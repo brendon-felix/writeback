@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { ArrowDownToLine, ArrowUpRight, BookOpen, Braces, ChevronDown, ChevronRight, Circle, FileText, Inbox, Link2, PanelLeft, Plus, Search, X } from 'lucide-svelte';
+  import { ArrowDownToLine, ArrowUpRight, BookOpen, Braces, ChevronDown, ChevronRight, Circle, FileText, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-svelte';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
+  import WindowControls from './WindowControls.svelte';
   import { EditorView } from '@codemirror/view';
   import type { ViewUpdate } from '@codemirror/view';
   import type { EditorState } from '@codemirror/state';
@@ -13,8 +15,9 @@
 
   type Position = { anchor: number; head: number; scroll: number };
   type Session = { state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
-  type Layout = { active: string; tabs: string[]; positions: Record<string, Position>; live: boolean; modal: boolean };
-  const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], positions: {}, live: true, modal: true };
+  type Layout = { active: string; tabs: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; rail: boolean; railWidth: number };
+  const defaultRailWidth = 242;
+  const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], positions: {}, live: true, modal: true, rail: true, railWidth: defaultRailWidth };
   const key = 'writeback.layout.1';
   const readLayout = () => {
     try { return { ...defaults, ...JSON.parse(localStorage.getItem(key) ?? '{}') } as Layout; }
@@ -23,7 +26,10 @@
   const initial = readLayout();
   const groups = ['Workspace', 'Capture'] as const;
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
+  const isWindows = /Windows/i.test(navigator.userAgent);
+  const nativeWindow = getCurrentWindow();
   const captureMod = mod === '⌘' ? '⌘ ⇧ Space' : 'Ctrl Shift Space';
+  const clampRail = (width: number) => Number.isFinite(width) ? Math.min(310, Math.max(190, width)) : defaultRailWidth;
   const sessions = new Map<string, Session>();
   const positions = initial.positions;
   let editorHost: HTMLDivElement;
@@ -36,7 +42,11 @@
   let active = $state('');
   let live = $state(initial.live);
   let modal = $state(initial.modal);
-  let rail = $state(true);
+  let rail = $state(initial.rail);
+  let railWidth = $state(clampRail(initial.railWidth));
+  let drawer = $state(false);
+  let resizing = $state(false);
+  let drawerTimer: ReturnType<typeof setTimeout> | undefined;
   let expanded = $state({ Workspace: true, Capture: true });
   let picker = $state<'' | 'open' | 'link'>('');
   let query = $state('');
@@ -54,7 +64,7 @@
   const results = $derived(summaries.filter(note => (picker !== 'link' || note.id !== active) && `${note.title} ${note.group}`.toLowerCase().includes(query.trim().toLowerCase())));
 
   function persistLayout() {
-    try { localStorage.setItem(key, JSON.stringify({ active, tabs, positions, live, modal })); }
+    try { localStorage.setItem(key, JSON.stringify({ active, tabs, positions, live, modal, rail, railWidth })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
@@ -195,6 +205,51 @@
 
   function openCapture() { void desktop.openCapture().catch(e => { error = String(e); }); }
 
+  function toggleRail() {
+    clearTimeout(drawerTimer);
+    drawerTimer = undefined;
+    rail = !rail;
+    drawer = false;
+    persistLayout();
+  }
+
+  function trackPointer(event: PointerEvent) {
+    if (resizing) { railWidth = clampRail(event.clientX); return; }
+    if (rail || picker || event.pointerType !== 'mouse') return;
+    if (!drawer && event.clientX <= 16 && event.clientY >= 54) {
+      if (!drawerTimer) drawerTimer = setTimeout(() => { drawer = true; drawerTimer = undefined; }, 145);
+    } else if (drawer && event.clientX > railWidth + 24) {
+      if (!drawerTimer) drawerTimer = setTimeout(() => { drawer = false; drawerTimer = undefined; }, 195);
+    } else {
+      clearTimeout(drawerTimer);
+      drawerTimer = undefined;
+    }
+  }
+
+  function endResize() {
+    if (resizing) { resizing = false; persistLayout(); }
+  }
+
+  function resizeKeys(event: KeyboardEvent) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    railWidth = clampRail(railWidth + (event.key === 'ArrowLeft' ? -12 : 12));
+    persistLayout();
+  }
+
+  function dragHeader(event: MouseEvent) {
+    if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest('button,input')) return;
+    event.preventDefault();
+    if (event.detail === 2) void nativeWindow.toggleMaximize().catch(() => {});
+    else void nativeWindow.startDragging().catch(() => {});
+  }
+
+  function scrollUnderHeader(event: WheelEvent) {
+    if (!editor) return;
+    event.preventDefault();
+    editor.scrollDOM.scrollBy({ top: event.deltaY, left: event.deltaX });
+  }
+
   async function showPicker(kind: 'open' | 'link') {
     if (kind === 'link' && !editor) return;
     picker = kind;
@@ -234,19 +289,21 @@
   function bridgeKeys(event: KeyboardEvent) {
     if (event.isComposing || !(mod === '⌘' ? event.metaKey : event.ctrlKey) || event.altKey) return;
     const code = event.key.toLowerCase();
-    if (!['p', 'k', 's'].includes(code) && !(event.shiftKey && event.code === 'Space')) return;
+    if (!['p', 'k', 's', 'b'].includes(code) && !(event.shiftKey && event.code === 'Space')) return;
     event.preventDefault();
     event.stopPropagation();
     if (code === 'p') void showPicker('open');
     else if (code === 'k') void showPicker('link');
     else if (code === 's') { if (active) void flush(active); }
+    else if (code === 'b') toggleRail();
     else if (!hasShortcut) openCapture();
   }
 
   function railKeys(event: KeyboardEvent) {
     if (event.isComposing || !['j', 'k', 'ArrowDown', 'ArrowUp'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) return;
     if (!(event.target instanceof HTMLButtonElement) || !event.target.matches('[data-nav]')) return;
-    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.rail [data-nav]')];
+    const panel = event.target.closest('.rail');
+    const buttons = [...(panel?.querySelectorAll<HTMLButtonElement>('[data-nav]') ?? [])];
     const index = buttons.indexOf(event.target);
     if (index === -1) return;
     event.preventDefault();
@@ -278,24 +335,16 @@
       window.removeEventListener('keydown', bridgeKeys, true);
       window.removeEventListener('pagehide', persistLayout);
       clearTimeout(positionTimer);
+      clearTimeout(drawerTimer);
       cancelAnimationFrame(restoreRaf);
       editor?.destroy();
     };
   });
 </script>
 
-<div class="workspace" class:rail-collapsed={!rail}>
-  <header class="window-bar" data-tauri-drag-region>
-    <div class="identity"><span class="logo-mark"><ArrowDownToLine size={15} strokeWidth={2.5} /></span><strong>Writeback</strong><span class="preview-label">Preview</span></div>
-    <div class="top-actions">
-      <button class="icon-button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-pressed={rail} onclick={() => rail = !rail}><PanelLeft size={17} /></button>
-      <button class="pill" onclick={() => showPicker('open')}><Search size={15} /><span>Quick open</span><kbd>{mod} P</kbd></button>
-      <button class="pill add-capture" onclick={openCapture}><Plus size={16} /><span>Quick Capture</span>{#if hasShortcut}<kbd>{captureMod}</kbd>{/if}</button>
-    </div>
-  </header>
-
-  {#if rail}
-    <aside class="rail" aria-label="Notes sidebar">
+{#snippet sidebar(floating: boolean)}
+      <div class="rail-titlebar" data-tauri-drag-region></div>
+      <div class="identity"><span class="logo-mark"><ArrowDownToLine size={15} strokeWidth={2.5} /></span><div><strong>Writeback</strong><small>Local workspace</small></div></div>
       <div class="rail-inner">
         <div class="rail-heading">Open notes</div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs">
@@ -324,17 +373,46 @@
           </div>
         {/each}
       </div>
-      <footer class="rail-foot"><Circle size={8} fill="currentColor" /> Local workspace</footer>
-    </aside>
+      {#if !floating}<footer class="rail-foot"><Circle size={8} fill="currentColor" /> On this device</footer>{/if}
+{/snippet}
+
+<svelte:window onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
+
+<div class="workspace" class:rail-collapsed={!rail} class:resizing style:--rail-width={`${railWidth}px`}>
+  {#if isWindows}<WindowControls />{/if}
+  <aside class="rail-dock" id="notes-sidebar" aria-label="Notes sidebar" inert={!rail} aria-hidden={!rail}>
+    <div class="rail dock-panel frosted">{@render sidebar(false)}</div>
+  </aside>
+  <aside class="rail drawer frosted" class:visible={!rail && drawer} aria-label="Notes drawer" inert={rail || !drawer} aria-hidden={rail || !drawer}>
+    {@render sidebar(true)}
+  </aside>
+  {#if !rail && !drawer}<div class="rail-edge" aria-hidden="true"></div>{/if}
+  <button class="icon-button sidebar-toggle" aria-controls="notes-sidebar" aria-expanded={rail}
+    title={`${rail ? 'Hide' : 'Show'} sidebar (${mod} B)`} aria-label={rail ? 'Hide sidebar' : 'Show sidebar'} onclick={toggleRail}>
+    {#if rail}<PanelLeftClose size={17} />{:else}<PanelLeftOpen size={17} />{/if}
+  </button>
+  {#if rail}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex (a focusable adjustable separator is the accessible splitter pattern) -->
+    <div class="rail-grip" role="separator" tabindex="0" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin="190" aria-valuemax="310" aria-valuenow={railWidth}
+      onpointerdown={(event) => { if (event.button === 0) { event.preventDefault(); resizing = true; } }}
+      ondblclick={() => { railWidth = defaultRailWidth; persistLayout(); }} onkeydown={resizeKeys}><span></span></div>
   {/if}
 
   <main class="note-pane" aria-label="Note workspace">
-    <header class="note-bar">
+    <div class="top-edge" aria-hidden="true"></div>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
       <div class="breadcrumbs"><span>{card(active)?.group ?? 'Workspace'}</span><ChevronRight size={13} /><strong>{card(active)?.title ?? 'Writeback'}</strong></div>
-      <button class="icon-button compose-link" title="Insert wikilink" aria-label="Insert wikilink" onclick={() => showPicker('link')}><Link2 size={17} /></button>
-      <div class="mode-switch" aria-label="Markdown display">
-        <button class:chosen={live} aria-pressed={live} onclick={() => switchLive(true)}>Live Preview</button>
-        <button class:chosen={!live} aria-pressed={!live} onclick={() => switchLive(false)}><Braces size={13} /> Source</button>
+      <div class="top-actions">
+        <button class="pill glass quick-open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /><span>Quick open</span></button>
+        <div class="editor-tools glass">
+          <button class="icon-button compose-link" title={`Insert wikilink (${mod} K)`} aria-label="Insert wikilink" onclick={() => showPicker('link')}><Link2 size={16} /></button>
+          <div class="mode-switch" aria-label="Markdown display">
+            <button class:chosen={live} aria-pressed={live} onclick={() => switchLive(true)}>Live Preview</button>
+            <button class:chosen={!live} aria-pressed={!live} title="Source" onclick={() => switchLive(false)}><Braces size={13} /><span>Source</span></button>
+          </div>
+        </div>
+        <button class="pill glass add-capture" title={hasShortcut ? `Quick Capture (${captureMod})` : 'Quick Capture'} onclick={openCapture}><Plus size={16} /><span>Quick Capture</span></button>
       </div>
     </header>
     {#if error}<div class="status-banner error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onclick={() => error = ''}><X size={14} /></button></div>{/if}

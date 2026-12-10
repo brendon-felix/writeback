@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod chrome;
 mod focus;
 mod workspace;
 
@@ -129,6 +131,10 @@ pub fn run() {
     let capture_shortcut = Shortcut::new(Some(modifiers | Modifiers::SHIFT), Code::Space);
     tauri::Builder::default()
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            if let Some(main) = app.get_webview_window("main") {
+                chrome::apply(&main, 29.0)?;
+            }
             let root = app.path().app_local_data_dir()?.join("Preview workspace");
             let workspace = Workspace::open(root).map_err(std::io::Error::other)?;
             let window =

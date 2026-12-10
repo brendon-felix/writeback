@@ -9,6 +9,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Added one CodeMirror document per note with source/live views, construct-level reveal, clickable task widgets, wiki links, initial fenced-code highlighting, Vim and caret/scroll restoration (`src/editor.ts`, `src/preview.ts`).
 - Verified the actual macOS webview with native input and screenshots: invoke Capture from Finder, save, return to Finder, insert the capture link into a hub, and inspect the saved Markdown. Frontend and Rust tests pass locally. CI configuration covers macOS, Windows, and Linux builds; Windows/Linux runtime checks are not complete.
 
+- Reworked window chrome against Subthread’s actual shell: inset frosted sidebar, mounted sliding dock and hover drawer, transparent native title bar with continuous 29pt corners, and feathered scroll edge. Checked the macOS window visually.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux capture, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Expand from the synthetic workspace to user-created workspaces. Add Today, templates, a Resume surface, full file/search/backlink flows and the Arrowhead-inspired Vim preset.

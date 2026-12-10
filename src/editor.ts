@@ -40,6 +40,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     previewMode.of(live ? livePreview : []),
     vimMode.of(modal ? Prec.high(vim()) : []),
     markdownLanguage, drawSelection(), history(), syntaxHighlighting(highlighting), EditorView.lineWrapping,
+    EditorView.scrollMargins.of(() => ({ top: 66, bottom: 35 })),
     EditorView.contentAttributes.of({ 'aria-label': 'Markdown note', spellcheck: 'false' }),
     EditorView.updateListener.of(hooks.onUpdate),
     keymap.of([
