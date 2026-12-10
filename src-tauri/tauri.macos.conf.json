@@ -1,0 +1,5 @@
+{
+  "app": {
+    "windows": [{ "label": "main", "title": "Writeback", "width": 1180, "height": 820, "minWidth": 740, "minHeight": 510, "titleBarStyle": "Overlay", "hiddenTitle": true, "trafficLightPosition": {"x": 17, "y": 19} }]
+  }
+}
