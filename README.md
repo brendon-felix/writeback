@@ -21,6 +21,16 @@ The preview provisions an isolated **Preview workspace** under Writeback’s app
 
 ### Desktop smoke test
 
+On a logged-in macOS desktop, quit other Writeback copies so the global shortcut is free, grant your terminal Accessibility permission, and leave the desktop idle while the test runs:
+
+```sh
+APPLE_SIGNING_IDENTITY=- npm run tauri -- build --bundles app \
+  --config '{"productName":"Writeback Smoke","identifier":"dev.felixb.writeback.smoke"}'
+swift scripts/macos-smoke.swift "src-tauri/target/release/bundle/macos/Writeback Smoke.app"
+```
+
+The script drives native keyboard and mouse input, reads the accessibility tree, and checks the actual Markdown bytes. It writes only synthetic notes in the smoke app's separate application-data directory; each run uses unique note text. The same checks can be performed manually:
+
 1. From another app, open global Capture and type a unique synthetic thought. Dismiss with `Esc`, reopen, and check that the draft is unchanged. Save and check that focus returns to the prior app where supported.
 2. In Writeback, find the capture via Quick Open. Inspect the `.md` file in `Capture` and confirm it contains your exact text. Insert a link to it in a hub, verify that the link is written to disk, then click the rendered alias to reopen the capture.
 3. Put the caret near the end of a scrollable hub, switch tabs, and return. Quit and relaunch; check the active hub, caret line, and viewport. Toggle Source/Live Preview and confirm the source is unchanged. With Vim on, make an edit with `o` and leave insert mode with `Esc`.
