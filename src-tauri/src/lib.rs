@@ -16,6 +16,7 @@ struct Desktop {
     workspace: Mutex<Workspace>,
     capture_return: Mutex<FocusReturn>,
     shortcut_registered: AtomicBool,
+    workspace_ready: AtomicBool,
 }
 
 #[derive(Default)]
@@ -55,6 +56,53 @@ async fn save_note(
     desktop: State<'_, Desktop>,
 ) -> Result<Note> {
     with_workspace(desktop, |ws| ws.save(&id, &text, &revision))
+}
+
+#[tauri::command]
+fn workspace_ready(window: tauri::WebviewWindow, desktop: State<'_, Desktop>) {
+    if window.label() == "main" {
+        desktop.workspace_ready.store(true, Ordering::Release);
+    }
+}
+
+const QUIT_MENU_ITEM: &str = "writeback-quit";
+
+#[cfg(target_os = "macos")]
+fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+
+    // The platform's predefined Quit can terminate outside the Tauri exit
+    // callback (notably AppKit's terminate:). Keep the other stock items.
+    let menu = Menu::default(app)?;
+    if let Some(MenuItemKind::Submenu(submenu)) = menu.items()?.first() {
+        let items = submenu.items()?;
+        if let Some(predefined_quit) = items.last() {
+            submenu.remove(predefined_quit)?;
+        }
+        let quit = MenuItem::with_id(
+            app,
+            QUIT_MENU_ITEM,
+            format!("Quit {}", app.package_info().name),
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?;
+        submenu.append(&quit)?;
+    }
+    Ok(menu)
+}
+
+fn request_workspace_exit(app: &AppHandle) -> bool {
+    app.state::<Desktop>()
+        .workspace_ready
+        .load(Ordering::Acquire)
+        && app.emit_to("main", "workspace-exit-requested", ()).is_ok()
+}
+
+#[tauri::command]
+fn finish_workspace_exit(window: tauri::WebviewWindow) {
+    if window.label() == "main" {
+        window.app_handle().exit(0);
+    }
 }
 
 #[tauri::command]
@@ -129,7 +177,15 @@ pub fn run() {
         Modifiers::CONTROL
     };
     let capture_shortcut = Shortcut::new(Some(modifiers | Modifiers::SHIFT), Code::Space);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(workspace_menu);
+    builder
+        .on_menu_event(|app, event| {
+            if event.id() == QUIT_MENU_ITEM && !request_workspace_exit(app) {
+                app.exit(0);
+            }
+        })
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             if let Some(main) = app.get_webview_window("main") {
@@ -152,6 +208,7 @@ pub fn run() {
                 workspace: Mutex::new(workspace),
                 capture_return: Mutex::new(FocusReturn::default()),
                 shortcut_registered: AtomicBool::new(false),
+                workspace_ready: AtomicBool::new(false),
             });
             let x11_or_other = !cfg!(target_os = "linux")
                 || (std::env::var_os("DISPLAY").is_some()
@@ -193,7 +250,7 @@ pub fn run() {
                     api.prevent_close();
                     if cfg!(target_os = "macos") {
                         let _ = window.hide();
-                    } else {
+                    } else if !request_workspace_exit(window.app_handle()) {
                         window.app_handle().exit(0);
                     }
                 }
@@ -203,6 +260,8 @@ pub fn run() {
             list_notes,
             read_note,
             save_note,
+            workspace_ready,
+            finish_workspace_exit,
             has_capture_shortcut,
             open_capture,
             close_capture,
@@ -210,17 +269,26 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("failed to launch Writeback")
-        .run(|_app, _event| {
+        .run(|app, event| match event {
+            // Native quit gestures have no explicit exit code. The bridge's
+            // successful save-and-exit command uses code 0 and is not intercepted.
+            tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } => {
+                if request_workspace_exit(app) {
+                    api.prevent_exit();
+                }
+            }
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen {
+            tauri::RunEvent::Reopen {
                 has_visible_windows: false,
                 ..
-            } = _event
-            {
-                if let Some(window) = _app.get_webview_window("main") {
+            } => {
+                if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
             }
+            _ => {}
         });
 }

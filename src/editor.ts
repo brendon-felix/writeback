@@ -31,7 +31,11 @@ const highlighting = HighlightStyle.define([
 ]);
 
 export type NoteLink = (id: string, heading?: string) => void;
-export type EditorHooks = { onUpdate(update: ViewUpdate): void; follow: NoteLink };
+export type EditorHooks = { onUpdate(update: ViewUpdate): void; follow: NoteLink; linkMenu?(event: MouseEvent, id: string, heading?: string): void };
+
+function renderedLink(event: MouseEvent) {
+  return event.target instanceof Element ? event.target.closest<HTMLElement>('[data-note]') : null;
+}
 
 export function newEditorState(doc: string, start: { anchor: number; head: number }, live: boolean, modal: boolean, hooks: EditorHooks) {
   const crlf = doc.includes('\r\n') && !/(?<!\r)\n/.test(doc);
@@ -52,15 +56,28 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
       } },
       ...searchKeymap, ...defaultKeymap, ...historyKeymap,
     ]),
-    EditorView.domEventHandlers({ mousedown(event) {
-      if (!event.metaKey && !event.ctrlKey) return false;
-      if (!(event.target instanceof Element)) return false;
-      const hit = event.target.closest<HTMLElement>('[data-note]');
-      if (!hit?.dataset.note) return false;
-      event.preventDefault();
-      hooks.follow(hit.dataset.note, hit.dataset.heading || undefined);
-      return true;
-    } }),
+    Prec.high(EditorView.domEventHandlers({
+      mousedown(event) {
+        // Let click activate the existing rendered label before a caret can reveal its source.
+        if (event.button !== 0 || event.shiftKey || !renderedLink(event)) return false;
+        event.preventDefault();
+        return true;
+      },
+      click(event) {
+        const hit = renderedLink(event);
+        if (event.button !== 0 || event.shiftKey || !hit?.dataset.note) return false;
+        event.preventDefault();
+        hooks.follow(hit.dataset.note, hit.dataset.heading || undefined);
+        return true;
+      },
+      contextmenu(event) {
+        const hit = renderedLink(event);
+        if (!hit?.dataset.note || !hooks.linkMenu) return false;
+        event.preventDefault();
+        hooks.linkMenu(event, hit.dataset.note, hit.dataset.heading || undefined);
+        return true;
+      },
+    })),
   ] });
   return state.update({ selection: selectionAt(state, start.anchor, start.head) }).state;
 }

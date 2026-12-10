@@ -7,9 +7,10 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Added the shared Svelte shell, vertical note tabs, grouped file navigation, quick-open and link pickers, companion-inspired tokens, light/dark styling, and a standalone capture window (`src/`).
 - Added local preview workspace and fixture notes, atomic writes, stale-revision checks, and the native capture shortcut with Wayland fallback and macOS external focus restoration (`src-tauri/`, `fixtures/`).
 - Added one CodeMirror document per note with source/live views, construct-level reveal, clickable task widgets, wiki links, initial fenced-code highlighting, Vim and caret/scroll restoration (`src/editor.ts`, `src/preview.ts`).
-- Verified the actual macOS webview with native input and screenshots: invoke Capture from Finder, save, return to Finder, insert the capture link into a hub, and inspect the saved Markdown. Frontend and Rust tests pass locally. CI configuration covers macOS, Windows, and Linux builds; Windows/Linux runtime checks are not complete.
-
-- Reworked window chrome against Subthread’s actual shell: inset frosted sidebar, mounted sliding dock and hover drawer, transparent native title bar with continuous 29pt corners, and feathered scroll edge. Checked the macOS window visually.
+- Ran the native macOS capture-to-resume smoke test in an isolated acceptance bundle: global shortcut from Finder, Escape and recover the unchanged draft, save and return to Finder, reopen via Quick Open, insert a wikilink in Desk Lamp, inspect both Markdown files, and follow the rendered alias. Verified Vim editing, unchanged Markdown through Source/Live Preview switches, and hub/caret/viewport restoration after switching tabs and relaunching.
+- Fixed the immediate-quit autosave race found during the smoke test. macOS Quit now waits for pending Markdown saves; Windows/Linux window close uses the same flush path. Reproduced the missing edit before the fix and verified the edit on disk after `⌘Q` with the fix.
+- Matched Subthread’s layering: one window backdrop behind the editor and transparent outer dock; the inner panel retains its inset rounding and frost. Checked the actual macOS window. Added right-click note/tab/link actions, direct link activation, new-capture and tab-cycle shortcuts.
+- Six frontend tests and two Rust tests pass on macOS; signed Mac bundle builds. GitHub CI builds all three desktop platforms. Windows/Linux native runtime is a separate open check.
 
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux capture, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.

@@ -14,6 +14,7 @@
   import { Prec } from '@codemirror/state';
 
   type Position = { anchor: number; head: number; scroll: number };
+  type NoteMenu = { id: string; heading?: string; x: number; y: number; returnTo?: HTMLElement };
   type Session = { state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
   type Layout = { active: string; tabs: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; rail: boolean; railWidth: number };
   const defaultRailWidth = 242;
@@ -35,6 +36,8 @@
   let editorHost: HTMLDivElement;
   let pickerInput = $state<HTMLInputElement>();
   let pickerDialog = $state<HTMLDialogElement>();
+  let noteMenu = $state<NoteMenu>();
+  let noteMenuDialog = $state<HTMLDialogElement>();
   let editor: EditorView | undefined;
   let openOrdinal = 0;
   let summaries = $state<NoteSummary[]>([]);
@@ -53,6 +56,7 @@
   let choice = $state(0);
   let latest = $state<NoteSummary | undefined>();
   let hasShortcut = $state(false);
+  let quitting = $state(false);
   let status = $state('Opening workspace…');
   let message = $state('');
   let error = $state('');
@@ -62,6 +66,11 @@
 
   const card = (id: string) => summaries.find(note => note.id === id);
   const results = $derived(summaries.filter(note => (picker !== 'link' || note.id !== active) && `${note.title} ${note.group}`.toLowerCase().includes(query.trim().toLowerCase())));
+
+  function wikiText(id: string, heading?: string) {
+    const label = (card(id)?.title ?? id).replace(/[\[\]|\r\n]/g, '').trim();
+    return `[[${id}${heading ? `#${heading}` : ''}|${label || 'Capture'}]]`;
+  }
 
   function persistLayout() {
     try { localStorage.setItem(key, JSON.stringify({ active, tabs, positions, live, modal, rail, railWidth })); }
@@ -116,6 +125,28 @@
     return saved;
   }
 
+  async function quitAfterSaving() {
+    if (quitting) return;
+    quitting = true;
+    // Stop input before taking the final save snapshot. A failed save leaves
+    // the working buffer available rather than discarding it on quit.
+    await tick();
+    rememberPosition();
+    persistLayout();
+    try {
+      const ids = [...sessions.keys()];
+      const saved = await Promise.all(ids.map(flush));
+      const failed = ids[saved.indexOf(false)];
+      if (failed) {
+        quitting = false;
+        await tick();
+        await openNote(failed);
+        error = `Writeback stayed open because this note could not be saved. ${error}`;
+      } else await desktop.finishWorkspaceExit();
+    } catch (e) { error = `Could not quit Writeback: ${e}`; }
+    finally { quitting = false; }
+  }
+
   function editorUpdate(id: string, update: ViewUpdate) {
     const session = sessions.get(id);
     if (!session) return;
@@ -138,6 +169,7 @@
         const state = newEditorState(note.text, positions[id] ?? { anchor: 0, head: 0 }, live, modal, {
           onUpdate: update => editorUpdate(id, update),
           follow: (target, section) => { void openNote(target, section); },
+          linkMenu: (event, target, section) => { void showNoteMenu(event, target, section); },
         });
         session = { state, text: note.text, saved: note.text, revision: note.revision };
         sessions.set(id, session);
@@ -215,7 +247,7 @@
 
   function trackPointer(event: PointerEvent) {
     if (resizing) { railWidth = clampRail(event.clientX); return; }
-    if (rail || picker || event.pointerType !== 'mouse') return;
+    if (rail || picker || noteMenu || event.pointerType !== 'mouse') return;
     if (!drawer && event.clientX <= 16 && event.clientY >= 54) {
       if (!drawerTimer) drawerTimer = setTimeout(() => { drawer = true; drawerTimer = undefined; }, 145);
     } else if (drawer && event.clientX > railWidth + 24) {
@@ -250,6 +282,48 @@
     editor.scrollDOM.scrollBy({ top: event.deltaY, left: event.deltaX });
   }
 
+  async function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string) {
+    event.preventDefault();
+    clearTimeout(drawerTimer);
+    drawerTimer = undefined;
+    const trigger = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : undefined;
+    const keyboard = event instanceof KeyboardEvent || (!event.clientX && !event.clientY);
+    const rect = trigger?.getBoundingClientRect();
+    noteMenu = { id, heading, x: keyboard ? rect?.left ?? 16 : event.clientX,
+      y: keyboard ? rect?.bottom ?? 16 : event.clientY, returnTo: trigger };
+    await tick();
+    const dialog = noteMenuDialog;
+    if (!dialog || !noteMenu) return;
+    if (!dialog.open) dialog.showModal();
+    const bounds = dialog.getBoundingClientRect();
+    dialog.style.left = `${Math.max(8, Math.min(noteMenu.x, innerWidth - bounds.width - 8))}px`;
+    dialog.style.top = `${Math.max(8, Math.min(noteMenu.y, innerHeight - bounds.height - 8))}px`;
+    dialog.querySelector('button')?.focus();
+  }
+
+  function dismissNoteMenu() {
+    const target = noteMenu?.returnTo;
+    noteMenuDialog?.close();
+    noteMenu = undefined;
+    if (target?.isConnected) target.focus();
+    else editor?.focus();
+  }
+
+  function noteMenuKeys(event: KeyboardEvent) {
+    const items = [...(noteMenuDialog?.querySelectorAll('button') ?? [])];
+    if (!items.length || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[next]?.focus();
+  }
+
+  async function copyNoteLink(id: string, heading?: string) {
+    try { await navigator.clipboard.writeText(wikiText(id, heading)); }
+    catch { error = 'Could not copy the wikilink.'; }
+  }
+
   async function showPicker(kind: 'open' | 'link') {
     if (kind === 'link' && !editor) return;
     picker = kind;
@@ -271,8 +345,7 @@
     const kind = picker;
     dismissPicker();
     if (kind === 'link' && editor) {
-      const label = note.title.replace(/[\[\]|\r\n]/g, '').trim();
-      insertAtSelection(editor, `[[${note.id}|${label || 'Capture'}]]`);
+      insertAtSelection(editor, wikiText(note.id));
     } else void openNote(note.id);
   }
 
@@ -287,19 +360,34 @@
   }
 
   function bridgeKeys(event: KeyboardEvent) {
-    if (event.isComposing || !(mod === '⌘' ? event.metaKey : event.ctrlKey) || event.altKey) return;
+    if (event.isComposing || noteMenu || quitting) return;
+    const mac = mod === '⌘';
+    const cycle = !event.metaKey && (mac ? event.altKey && !event.ctrlKey : event.ctrlKey && !event.altKey);
+    if (event.key === 'Tab' && cycle && !picker && tabs.length > 1) {
+      event.preventDefault();
+      event.stopPropagation();
+      const index = tabs.indexOf(active);
+      const next = index < 0 ? 0 : (index + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length;
+      void openNote(tabs[next]);
+      return;
+    }
+    if (!(mac ? event.metaKey : event.ctrlKey) || event.altKey) return;
     const code = event.key.toLowerCase();
-    if (!['p', 'k', 's', 'b'].includes(code) && !(event.shiftKey && event.code === 'Space')) return;
+    if (!['p', 'k', 's', 'b'].includes(code) && !(code === 'n' && !event.shiftKey) && !(event.shiftKey && event.code === 'Space')) return;
     event.preventDefault();
     event.stopPropagation();
     if (code === 'p') void showPicker('open');
     else if (code === 'k') void showPicker('link');
     else if (code === 's') { if (active) void flush(active); }
     else if (code === 'b') toggleRail();
-    else if (!hasShortcut) openCapture();
+    else if (code === 'n' || !hasShortcut) openCapture();
   }
 
-  function railKeys(event: KeyboardEvent) {
+  function railKeys(event: KeyboardEvent, id?: string) {
+    if (!event.isComposing && id && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      void showNoteMenu(event, id);
+      return;
+    }
     if (event.isComposing || !['j', 'k', 'ArrowDown', 'ArrowUp'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) return;
     if (!(event.target instanceof HTMLButtonElement) || !event.target.matches('[data-nav]')) return;
     const panel = event.target.closest('.rail');
@@ -313,14 +401,18 @@
 
   onMount(() => {
     let mounted = true;
-    let unlisten: (() => void) | undefined;
+    const listeners: (() => void)[] = [];
     window.addEventListener('keydown', bridgeKeys, true);
     window.addEventListener('pagehide', persistLayout);
     void (async () => {
       try {
         const unsub = await desktop.onCapture(note => { replaceSummary(note); latest = note; expanded.Capture = true; });
         if (!mounted) { unsub(); return; }
-        unlisten = unsub;
+        listeners.push(unsub);
+        const exitUnsub = await desktop.onExitRequested(() => { void quitAfterSaving(); });
+        if (!mounted) { exitUnsub(); return; }
+        listeners.push(exitUnsub);
+        await desktop.workspaceReady();
         const [notes, shortcut] = await Promise.all([desktop.list(), desktop.hasShortcut()]);
         if (!mounted) return;
         summaries = notes;
@@ -331,7 +423,7 @@
     })();
     return () => {
       mounted = false;
-      unlisten?.();
+      listeners.forEach(unlisten => unlisten());
       window.removeEventListener('keydown', bridgeKeys, true);
       window.removeEventListener('pagehide', persistLayout);
       clearTimeout(positionTimer);
@@ -350,7 +442,7 @@
         <nav aria-label="Vertical note tabs" class="vertical-tabs">
           {#each tabs as id (id)}
             <div class="tab-row" class:active={active === id}>
-              <button class="tab-main" aria-current={active === id ? 'page' : undefined} data-nav onkeydown={railKeys} onclick={() => openNote(id)}><FileText size={15} /><span>{card(id)?.title ?? id}</span></button>
+              <button class="tab-main" aria-current={active === id ? 'page' : undefined} data-nav onkeydown={(event) => railKeys(event, id)} oncontextmenu={(event) => showNoteMenu(event, id)} onclick={() => openNote(id)}><FileText size={15} /><span>{card(id)?.title ?? id}</span></button>
               <button class="tab-close" title="Close tab" aria-label={`Close ${card(id)?.title ?? id}`} onclick={() => closeTab(id)}><X size={13} /></button>
             </div>
           {/each}
@@ -358,14 +450,14 @@
         <div class="rail-rule"></div>
         {#each groups as group (group)}
           <div class="file-section">
-            <button class="section-heading" data-nav onkeydown={railKeys} aria-expanded={expanded[group]} onclick={() => expanded[group] = !expanded[group]}>
+            <button class="section-heading" data-nav onkeydown={(event) => railKeys(event)} aria-expanded={expanded[group]} onclick={() => expanded[group] = !expanded[group]}>
               {#if expanded[group]}<ChevronDown size={13} />{:else}<ChevronRight size={13} />{/if}
               {#if group === 'Capture'}<Inbox size={14} />{:else}<BookOpen size={14} />{/if}
               <span>{group}</span>
             </button>
             {#if expanded[group]}
               {#each summaries.filter(note => note.group === group) as note (note.id)}
-                <button class="file-row" class:current={active === note.id} data-nav onkeydown={railKeys} title={note.title} onclick={() => openNote(note.id)}><FileText size={14} /><span>{note.title}</span></button>
+                <button class="file-row" class:current={active === note.id} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.title} onclick={() => openNote(note.id)}><FileText size={14} /><span>{note.title}</span></button>
               {:else}
                 {#if group === 'Capture'}<p class="empty-rail">Untitled thoughts land here.</p>{/if}
               {/each}
@@ -378,7 +470,7 @@
 
 <svelte:window onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
 
-<div class="workspace" class:rail-collapsed={!rail} class:resizing style:--rail-width={`${railWidth}px`}>
+<div class="workspace" class:rail-collapsed={!rail} class:resizing inert={quitting} style:--rail-width={`${railWidth}px`}>
   {#if isWindows}<WindowControls />{/if}
   <aside class="rail-dock" id="notes-sidebar" aria-label="Notes sidebar" inert={!rail} aria-hidden={!rail}>
     <div class="rail dock-panel frosted">{@render sidebar(false)}</div>
@@ -412,7 +504,7 @@
             <button class:chosen={!live} aria-pressed={!live} title="Source" onclick={() => switchLive(false)}><Braces size={13} /><span>Source</span></button>
           </div>
         </div>
-        <button class="pill glass add-capture" title={hasShortcut ? `Quick Capture (${captureMod})` : 'Quick Capture'} onclick={openCapture}><Plus size={16} /><span>Quick Capture</span></button>
+        <button class="pill glass add-capture" title={`Quick Capture (${mod} N${hasShortcut ? ` or ${captureMod}` : ''})`} onclick={openCapture}><Plus size={16} /><span>Quick Capture</span></button>
       </div>
     </header>
     {#if error}<div class="status-banner error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onclick={() => error = ''}><X size={14} /></button></div>{/if}
@@ -425,6 +517,18 @@
     <div class="toast glass" role="status"><span class="toast-icon"><ArrowDownToLine size={15} /></span><div><strong>Capture saved</strong><p>{latest.title}</p></div><button class="icon-button" title="Open capture" aria-label="Open saved capture" onclick={() => { const id = latest?.id; latest = undefined; if (id) void openNote(id); }}><ArrowUpRight size={16} /></button><button class="icon-button" aria-label="Dismiss capture notification" onclick={() => latest = undefined}><X size={15} /></button></div>
   {/if}
 </div>
+
+{#if noteMenu}
+  {@const { id, heading } = noteMenu}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions (modal menu owns backdrop dismissal and keys) -->
+  <dialog class="note-menu glass" bind:this={noteMenuDialog} aria-label="Note actions"
+    oncancel={(event) => { event.preventDefault(); dismissNoteMenu(); }}
+    onclick={(event) => { if (event.target === event.currentTarget) dismissNoteMenu(); }} onkeydown={noteMenuKeys}>
+    <button onclick={() => { dismissNoteMenu(); void openNote(id, heading); }}>Open note</button>
+    <button onclick={() => { void copyNoteLink(id, heading); dismissNoteMenu(); }}>Copy wikilink</button>
+    {#if tabs.includes(id)}<button onclick={() => { dismissNoteMenu(); void closeTab(id); }}>Close tab</button>{/if}
+  </dialog>
+{/if}
 
 {#if picker}
   <dialog class="picker glass" bind:this={pickerDialog} aria-label={picker === 'link' ? 'Insert wikilink' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>

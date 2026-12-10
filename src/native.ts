@@ -12,5 +12,8 @@ export const desktop = {
   openCapture: () => invoke<void>('open_capture'),
   closeCapture: () => invoke<void>('close_capture'),
   hasShortcut: () => invoke<boolean>('has_capture_shortcut'),
+  workspaceReady: () => invoke<void>('workspace_ready'),
+  finishWorkspaceExit: () => invoke<void>('finish_workspace_exit'),
+  onExitRequested: (receive: () => void) => listen('workspace-exit-requested', receive),
   onCapture: (receive: (summary: NoteSummary) => void) => listen<NoteSummary>('capture-saved', ({ payload }) => receive(payload)),
 };

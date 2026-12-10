@@ -15,9 +15,16 @@ The preview provisions an isolated **Preview workspace** under Writeback’s app
 
 ## Try the preview
 
-- Open **Quick Capture**, or press `⌘⇧Space` on macOS / `Ctrl+Shift+Space` on Windows or an X11 desktop if the shortcut is available. Save with `⌘Enter` / `Ctrl+Enter`. The in-app action works without a global shortcut, including on Wayland. Returning to an external app depends on the OS focus policy.
-- Open the new file under **Capture**. Switch to **Desk Lamp** or **Systems Design**, choose **Insert wikilink** (`⌘K` / `Ctrl+K`), and select the capture. Modifier-click a rendered wikilink, or put the caret inside it and press `⌘Enter` / `Ctrl+Enter`, to follow it.
-- Switch between **Live Preview** and **Source** without switching documents. The Vim toggle is at the bottom. Open notes with `⌘P` / `Ctrl+P`, or use `j`/`k` on a focused sidebar item. The preview remembers tab, caret, and scroll context locally.
+- Open **Quick Capture** with `⌘N` / `Ctrl+N` in Writeback, or use `⌘⇧Space` on macOS / `Ctrl+Shift+Space` on Windows or X11 if the global shortcut is available. Save with `⌘Enter` / `Ctrl+Enter`. The in-app action also works without a global shortcut, including on Wayland. Returning to an external app depends on the OS focus policy.
+- Open the new file under **Capture** or with Quick Open (`⌘P` / `Ctrl+P`). In **Desk Lamp** or **Systems Design**, choose **Insert wikilink** (`⌘K` / `Ctrl+K`), then choose the capture. Click a rendered wikilink to follow it, or put the caret inside the markup and press `⌘Enter` / `Ctrl+Enter`. Right-click a sidebar note, tab, or rendered link for note actions.
+- Switch between **Live Preview** and **Source** without switching documents. The Vim toggle is at the bottom. Cycle open tabs with `Option+Tab` / `Option+Shift+Tab` on macOS or `Ctrl+Tab` / `Ctrl+Shift+Tab` elsewhere. On a focused sidebar item, use `j`/`k` to move focus. Writeback remembers active tab, caret, and scroll context locally.
+
+### Desktop smoke test
+
+1. From another app, open global Capture and type a unique synthetic thought. Dismiss with `Esc`, reopen, and check that the draft is unchanged. Save and check that focus returns to the prior app where supported.
+2. In Writeback, find the capture via Quick Open. Inspect the `.md` file in `Capture` and confirm it contains your exact text. Insert a link to it in a hub, verify that the link is written to disk, then click the rendered alias to reopen the capture.
+3. Put the caret near the end of a scrollable hub, switch tabs, and return. Quit and relaunch; check the active hub, caret line, and viewport. Toggle Source/Live Preview and confirm the source is unchanged. With Vim on, make an edit with `o` and leave insert mode with `Esc`.
+4. On macOS, make another edit and press `⌘Q` immediately, without waiting for “Saved locally.” Confirm the last edit is on disk before relaunching. On Windows/Linux, repeat with the window close control.
 
 ## Checks
 

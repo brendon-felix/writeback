@@ -32,6 +32,28 @@ describe('one-document Live Preview', () => {
     expect(view.state.sliceDoc()).toBe(fixture);
   });
 
+  it('opens a rendered heading link with a click and offers link context actions', () => {
+    const linkMenu = vi.fn();
+    const follow = vi.fn();
+    const text = '# Heading\n\n[[course#Next step|continue]]';
+    editor = new EditorView({ state: newEditorState(text, { anchor: 0, head: 0 }, true, true, { ...hooks, follow, linkMenu }), parent: document.body });
+    const link = editor.contentDOM.querySelector<HTMLElement>('[role=link]')!;
+    const pointer = (type: string, options: MouseEventInit = {}) => new MouseEvent(type, { bubbles: true, cancelable: true, ...options });
+    const down = pointer('mousedown');
+    link.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    expect(follow).not.toHaveBeenCalled();
+    link.dispatchEvent(pointer('click', { shiftKey: true }));
+    expect(follow).not.toHaveBeenCalled();
+    link.click();
+    expect(follow).toHaveBeenCalledWith('course', 'Next step');
+    const context = pointer('contextmenu', { button: 2 });
+    link.dispatchEvent(context);
+    expect(context.defaultPrevented).toBe(true);
+    expect(linkMenu).toHaveBeenCalledWith(context, 'course', 'Next step');
+    expect(editor.state.sliceDoc()).toBe(text);
+  });
+
   it('uses the same selection and undo history in Source', () => {
     const view = setup();
     const from = fixture.indexOf('bold');

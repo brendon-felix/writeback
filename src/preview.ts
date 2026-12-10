@@ -82,7 +82,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
         const { id, heading, labelFrom, labelTo } = wikiParts(state, from, to);
         hide(from, labelFrom);
         hide(labelTo, to);
-        mark(labelFrom, labelTo, 'wb-wiki', { 'data-note': id, 'data-heading': heading ?? '', title: 'Modifier-click or use Ctrl/⌘+Enter to follow' });
+        mark(labelFrom, labelTo, 'wb-wiki', { role: 'link', 'data-note': id, 'data-heading': heading ?? '', title: 'Open linked note' });
       } else mark(from, to, 'wb-wiki-source');
       return false;
     }
