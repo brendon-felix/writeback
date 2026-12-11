@@ -72,10 +72,15 @@ describe('one-document Live Preview', () => {
     const view = setup();
     const checkbox = view.contentDOM.querySelector<HTMLButtonElement>('.wb-checkbox');
     expect(checkbox?.getAttribute('aria-checked')).toBe('false');
+    checkbox?.focus();
     checkbox?.click();
     expect(view.state.sliceDoc()).toBe(fixture.replace('[ ]', '[x]'));
+    expect(view.contentDOM.querySelector('.wb-checkbox')).toBe(checkbox);
+    expect(document.activeElement).toBe(checkbox);
+    expect(checkbox?.getAttribute('aria-checked')).toBe('true');
     expect(undo(view)).toBe(true);
     expect(view.state.sliceDoc()).toBe(fixture);
+    expect(checkbox?.getAttribute('aria-checked')).toBe('false');
   });
 
   it('runs normal-mode operations on Markdown, not its projected text', () => {

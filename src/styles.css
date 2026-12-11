@@ -171,8 +171,20 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .wb-wiki { cursor: pointer; color: var(--teal); text-decoration: underline; text-decoration-color: var(--ring); text-underline-offset: .19em; }
 .wb-wiki-source { color: var(--teal); }
 .wb-quote { border-left: 2px solid var(--ring); color: var(--muted); padding-left: 10px !important; }
-.wb-checkbox { width: 14px; height: 14px; border: 1px solid var(--ring); border-radius: 4px; color: var(--teal); font: 11px/1 var(--font); vertical-align: middle; margin: 0 1px; }
-.wb-checkbox[aria-checked=true] { background: var(--teal-wash); }
+.wb-checkbox { position: relative; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; vertical-align: -.29em; cursor: pointer; color: var(--paper); }
+.wb-checkbox::before { content: ''; position: absolute; inset: 2px; border-radius: 5px; border: 1px solid var(--faint); background: var(--inset); box-shadow: inset 0 1px 2px var(--shadow); transition: background .14s, border-color .14s, transform .14s var(--ease-out); }
+.wb-checkbox svg { position: relative; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transform: scale(.7); transition: opacity .12s, transform .16s var(--ease-out); }
+.wb-checkbox:hover::before { border-color: var(--teal); background: var(--raised); }
+.wb-checkbox:active::before, .wb-checkbox:active svg { transform: scale(.88); }
+.wb-checkbox[aria-checked='true']::before { background: var(--teal); border-color: var(--teal); box-shadow: inset 0 1px 0 #ffffff22; }
+.wb-checkbox[aria-checked='true'] svg { opacity: 1; transform: scale(1); }
+.wb-checkbox[aria-checked='true']:active svg { transform: scale(.88); }
+@media (prefers-reduced-motion: reduce) { .wb-checkbox::before, .wb-checkbox svg { transition: none; } }
+@media (forced-colors: active) {
+  .wb-checkbox { color: HighlightText; }
+  .wb-checkbox::before { border-color: ButtonText; background: ButtonFace; forced-color-adjust: none; }
+  .wb-checkbox[aria-checked='true']::before { background: Highlight; border-color: Highlight; }
+}
 .picker { position: fixed; inset: min(16vh, 145px) 0 auto; margin: 0 auto; width: min(510px, 88vw); padding: 0; color: var(--ink); border-radius: 13px; overflow: hidden; }
 .picker::backdrop { background: #0005; }
 .note-menu { position: fixed; inset: 0 auto auto 0; margin: 0; min-width: 154px; padding: 4px; color: var(--ink); border-radius: 10px; }
