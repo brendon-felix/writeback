@@ -394,17 +394,37 @@ export function previewDecorations(state: EditorState): DecorationSet {
       decorations.push(Decoration.replace({ widget: new TaskCheckbox(marker, from) }).range(from, to));
     } else if (name === 'QuoteMark') {
       lineStyle(from, 'wb-quote');
-      if (!touched(from, state.doc.lineAt(from).to)) hide(from, to);
+      const line = state.doc.lineAt(from);
+      if (!touched(from, line.to)) {
+        const padding = calloutLines.has(line.number) && to < line.to && /^[\t ]$/.test(text(to, to + 1));
+        hide(from, to + (padding ? 1 : 0));
+      }
     }
     // CodeMirror owns line breaking/scroll mapping. No DOM-only hacks: every replacement maps to its source range.
   } });
-  // Use only the innermost callout's skin for each line. Styling both would
-  // make the nested title's color depend on the order of CSS rules.
-  for (const [number, { kind, depth, head, end }] of calloutLines) {
+  // The text and surface use the innermost type; parent tints continue
+  // through the gutters so nested cards don't cut a hole in the outer card.
+  const calloutSkins = new Map<string, string>();
+  for (const [number, { kind, parents, head, end }] of calloutLines) {
+    const key = `${kind}:${parents.join(',')}`;
+    let style = calloutSkins.get(key);
+    if (!style) {
+      style = `--wb-callout-depth:${parents.length};--wb-callout-color:var(--wb-callout-${kind}-tone)`;
+      if (parents.length) {
+        const gutters = parents.flatMap((parent, i) => {
+          const tint = `color-mix(in srgb, var(--wb-callout-${parent}-tone) var(--wb-callout-tint), transparent)`;
+          const offset = `${i} * var(--wb-callout-step)`;
+          return [`calc(${offset})`, `calc(100% - ${offset})`].map(x =>
+            `linear-gradient(${tint}, ${tint}) ${x} 0 / var(--wb-callout-step) 100% no-repeat`);
+        });
+        style += `;--wb-callout-gutters:${gutters.join(',')}`;
+      }
+      calloutSkins.set(key, style);
+    }
     decorations.push(Decoration.line({ attributes: {
-      class: `wb-callout wb-callout-${kind}${head ? ' wb-callout-head' : ''}${end ? ' wb-callout-end' : ''}`,
+      class: `wb-callout wb-callout-${kind}${parents.length ? ' wb-callout-nested' : ''}${head ? ' wb-callout-head' : ''}${end ? ' wb-callout-end' : ''}`,
       'data-callout': kind,
-      style: `--wb-callout-depth:${Math.min(depth, 6)}`,
+      style,
     } }).range(state.doc.line(number).from));
   }
   return Decoration.set(decorations, true);

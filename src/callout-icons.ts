@@ -31,13 +31,13 @@ const paths = {
 export type CalloutKind = keyof typeof paths;
 export const isCalloutKind = (type: string): type is CalloutKind => Object.hasOwn(paths, type);
 
-export function calloutIcon(doc: Document, kind: CalloutKind | 'open' | 'closed') {
-  const disclosure = kind === 'open' || kind === 'closed';
+export function calloutIcon(doc: Document, kind: CalloutKind | 'disclosure') {
+  const disclosure = kind === 'disclosure';
   const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const path = doc.createElementNS(svg.namespaceURI, 'path');
-  for (const [key, value] of Object.entries({ viewBox: '0 0 24 24', width: disclosure ? '13' : '16', height: disclosure ? '13' : '16', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(key, value);
+  for (const [key, value] of Object.entries({ viewBox: '0 0 24 24', width: disclosure ? '14' : '16', height: disclosure ? '14' : '16', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(key, value);
   svg.setAttribute('class', disclosure ? 'wb-callout-arrow' : 'wb-callout-icon');
-  path.setAttribute('d', kind === 'open' ? 'm6 9 6 6 6-6' : kind === 'closed' ? 'm9 18 6-6-6-6' : paths[kind]);
+  path.setAttribute('d', disclosure ? 'm6 9 6 6 6-6' : paths[kind]);
   svg.append(path);
   return svg;
 }

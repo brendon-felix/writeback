@@ -179,7 +179,8 @@ const folding = codeFolding({
 const highlighting = HighlightStyle.define([
   { tag: [tags.processingInstruction, tags.comment], color: 'var(--faint)' },
   { tag: [tags.keyword, tags.operatorKeyword, tags.bool], color: 'var(--accent)' },
-  { tag: [tags.string, tags.quote], color: 'var(--teal)' },
+  { tag: tags.string, color: 'var(--teal)' },
+  { tag: tags.quote, class: 'wb-preview-quote-text' },
   { tag: [tags.number, tags.atom], color: 'var(--code-number)' },
   { tag: [tags.emphasis], fontStyle: 'italic' },
   { tag: [tags.strong], fontWeight: '650' },

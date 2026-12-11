@@ -31,33 +31,48 @@ export const calloutState = StateField.define<Map<number, boolean>>({
 });
 
 class CalloutTitle extends WidgetType {
-  constructor(readonly at: number, readonly kind: CalloutKind, readonly text: string, readonly custom: boolean, readonly open: boolean | undefined) { super(); }
-  eq(other: CalloutTitle) { return this.at === other.at && this.kind === other.kind && this.text === other.text && this.custom === other.custom && this.open === other.open; }
+  constructor(readonly kind: CalloutKind, readonly label: string) { super(); }
+  eq(other: CalloutTitle) { return this.kind === other.kind && this.label === other.label; }
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument;
-    const title = doc.createElement(this.open === undefined ? 'span' : 'button');
+    const title = doc.createElement('span');
     title.className = 'wb-callout-title';
-    if (this.open !== undefined) {
-      (title as HTMLButtonElement).type = 'button';
-      title.setAttribute('aria-expanded', String(this.open));
-      title.setAttribute('aria-label', this.open ? 'Collapse callout' : 'Expand callout');
-      title.setAttribute('aria-description', this.text);
-      title.addEventListener('mousedown', event => { if (event instanceof MouseEvent && event.button === 0) event.preventDefault(); });
-      title.addEventListener('click', () => {
-        const restoreFocus = doc.activeElement === title;
-        view.dispatch({ effects: setCallout.of({ at: this.at, open: !this.open }) });
-        if (restoreFocus) view.dom.querySelector<HTMLElement>(`.wb-callout-title[data-callout-at="${this.at}"]`)?.focus();
-      });
-    }
-    title.dataset.calloutAt = String(this.at);
-    title.append(calloutIcon(doc, this.kind));
-    if (!this.custom) title.append(this.text);
-    if (this.open !== undefined) title.append(calloutIcon(doc, this.open ? 'open' : 'closed'));
+    title.append(calloutIcon(doc, this.kind), this.label);
     return title;
   }
 }
 
-export type CalloutLine = { kind: CalloutKind; depth: number; head: boolean; end: boolean };
+class CalloutDisclosure extends WidgetType {
+  constructor(readonly at: number, readonly label: string, readonly open: boolean) { super(); }
+  eq(other: CalloutDisclosure) { return this.at === other.at && this.label === other.label && this.open === other.open; }
+  updateDOM(button: HTMLElement) {
+    const action = this.open ? 'Collapse callout' : 'Expand callout';
+    button.dataset.calloutAt = String(this.at);
+    button.setAttribute('aria-expanded', String(this.open));
+    button.setAttribute('aria-label', action);
+    button.setAttribute('aria-description', this.label);
+    button.title = action;
+    return true;
+  }
+  toDOM(view: EditorView) {
+    const doc = view.dom.ownerDocument;
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'wb-callout-disclosure';
+    button.append(calloutIcon(doc, 'disclosure'));
+    this.updateDOM(button);
+    button.addEventListener('mousedown', event => { if (event.button === 0) event.preventDefault(); });
+    button.addEventListener('click', () => {
+      const at = Number(button.dataset.calloutAt);
+      const restoreFocus = doc.activeElement === button;
+      view.dispatch({ effects: setCallout.of({ at, open: button.getAttribute('aria-expanded') !== 'true' }) });
+      if (restoreFocus && !button.isConnected) view.dom.querySelector<HTMLElement>(`.wb-callout-disclosure[data-callout-at="${at}"]`)?.focus();
+    });
+    return button;
+  }
+}
+
+export type CalloutLine = { kind: CalloutKind; parents: readonly CalloutKind[]; head: boolean; end: boolean };
 
 export function decorateCallout(
   state: EditorState, node: SyntaxNode, decorations: Range<Decoration>[], lines: Map<number, CalloutLine>,
@@ -77,15 +92,20 @@ export function decorateCallout(
   // Keep the whole nested prefix editable when the caret is on the title line.
   const editing = touched(first.from, first.to);
   const collapse = hidden && !editing;
-  const depth = (lines.get(first.number)?.depth ?? -1) + 1;
+  const parent = lines.get(first.number);
+  const parents = parent ? [...parent.parents.slice(-5), parent.kind] : [];
   const end = collapse ? first.number : last.number;
-  for (let n = first.number; n <= end; n++) lines.set(n, { kind, depth, head: n === first.number, end: n === end });
+  for (let n = first.number; n <= end; n++) lines.set(n, { kind, parents, head: n === first.number, end: n === end });
   if (!editing) {
     const custom = titleEnd < first.to;
     const label = custom ? state.sliceDoc(titleEnd, first.to) : type.replace(/(^|[-_])([a-z])/g, (_, boundary, letter: string) => `${boundary ? ' ' : ''}${letter.toUpperCase()}`);
-    const title = new CalloutTitle(node.from, kind, label, custom, foldable ? !hidden : undefined);
-    decorations.push(Decoration.replace({ widget: title }).range(node.from, titleEnd));
+    decorations.push(Decoration.replace({ widget: new CalloutTitle(kind, custom ? '' : label) }).range(node.from, titleEnd));
+    // Leave custom Markdown in the line so links and formatting retain their
+    // own decorations. The disclosure belongs after the full rendered title.
+    if (foldable) decorations.push(Decoration.widget({ widget: new CalloutDisclosure(node.from, label, !hidden), side: 1 }).range(first.to));
   }
-  if (collapse) decorations.push(Decoration.replace({ block: true, inclusive: false }).range(bodyFrom, node.to));
+  // Include the line break after the title. A block replacement for the
+  // body leaves empty editor lines on both sides of the hidden range.
+  if (collapse) decorations.push(Decoration.replace({ inclusive: false }).range(first.to, node.to));
   return { mark: !editing ? node.from : -1, prefixEnd: titleEnd, collapsed: collapse ? { from: bodyFrom, to: node.to } : undefined };
 }

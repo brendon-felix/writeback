@@ -73,25 +73,48 @@ describe('rich Markdown Live Preview', () => {
   });
 
   it('renders nested callouts with independent disclosure and preserves formatted custom titles', () => {
-    const source = '# Callouts\n\n> [!Question]+ Outer **question**\n> > [!Todo]- Inner task\n> > > [!Example] Example within the task\n> > > A **nested** body\n>\n> Ending in the outer callout.';
-    const { parent, view, destroy } = mount(source);
+    const source = '# Callouts\n\n> [!Question]+ Outer **question** [[Topic|Topic link]]\n> > [!Todo]- Inner task\n> > > [!Example] Example within the task\n> > > A **nested** body\n>\n> Ending in the outer callout.';
+    const { parent, view, follow, destroy } = mount(source);
     try {
       const headings = () => [...parent.querySelectorAll<HTMLElement>('.wb-callout-head')];
       expect(headings().map(line => line.dataset.callout)).toEqual(['question', 'todo']);
       expect(headings()[0].querySelector('.wb-strong')?.textContent).toBe('question');
+      const link = headings()[0].querySelector<HTMLElement>('[data-note="Topic"]')!;
+      const outerToggle = headings()[0].querySelector('.wb-callout-disclosure')!;
+      expect(link.compareDocumentPosition(outerToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(link.contains(outerToggle)).toBe(false);
+      link.click();
+      expect(follow).toHaveBeenCalledWith('Topic', undefined);
+      expect(outerToggle.getAttribute('aria-expanded')).toBe('true');
       const toggle = headings()[1].querySelector('button')!;
       expect(toggle.getAttribute('aria-description')).toBe('Inner task');
       toggle.focus();
       toggle.click();
       expect(headings().map(line => line.dataset.callout)).toEqual(['question', 'todo', 'example']);
       expect(headings().map(line => line.style.getPropertyValue('--wb-callout-depth'))).toEqual(['0', '1', '2']);
-      expect(headings()[1].querySelector('button[aria-expanded=true]')).toBe(document.activeElement);
+      expect(headings()[1].querySelector('button[aria-expanded=true]')).toBe(toggle);
+      expect(toggle).toBe(document.activeElement);
       expect(parent.textContent).toContain('Ending in the outer callout.');
       headings()[0].querySelector('button')!.click();
       expect(headings().map(line => line.dataset.callout)).toEqual(['question']);
       headings()[0].querySelector('button')!.click();
       expect(headings().map(line => line.dataset.callout)).toEqual(['question', 'todo', 'example']);
       expect(view.state.doc.toString()).toBe(source);
+    } finally { destroy(); }
+  });
+
+  it('reveals a collapsed callout for editing and restores its compact view afterward', () => {
+    const source = '# Callouts\n\n> [!Tip]- Folded\n> Body to edit\n\nOutside.';
+    const { parent, view, destroy } = mount(source);
+    try {
+      expect(parent.textContent).not.toContain('Body to edit');
+      view.dispatch({ selection: { anchor: source.indexOf('Body to edit') + 1 } });
+      expect(parent.textContent).toContain('Body to edit');
+      expect(parent.querySelector('.wb-callout-disclosure')?.getAttribute('aria-expanded')).toBe('true');
+      view.dispatch({ selection: { anchor: source.indexOf('Outside') } });
+      expect(parent.textContent).not.toContain('Body to edit');
+      expect(parent.querySelector('.wb-callout-disclosure')?.getAttribute('aria-expanded')).toBe('false');
+      expect(view.state.sliceDoc()).toBe(source);
     } finally { destroy(); }
   });
 
