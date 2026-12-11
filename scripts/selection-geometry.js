@@ -43,6 +43,18 @@ async (page) => page.evaluate(async () => {
       'Character selections should retain their partial start');
     expect(!inside(selected.x + 25, y + 3 * view.defaultLineHeight), 'Character selections should retain their partial end');
 
+    view.dispatch({ selection: { anchor: 0, head: 3 } });
+    await measure();
+    const widthWithoutNewline = path().getBBox().width;
+    view.dispatch({ selection: { anchor: 0, head: 4 } });
+    await measure();
+    const newlineTail = path().getBBox().width - widthWithoutNewline;
+    expect(newlineTail >= 3 && newlineTail <= 5, 'Selecting a newline should add a small visible tail');
+    const blankLine = view.state.doc.line(3).from;
+    view.dispatch({ selection: { anchor: blankLine, head: blankLine + 1 } });
+    await measure();
+    expect(Math.abs(path().getBBox().width - newlineTail) < .25, 'A newline on a blank line should match the inline tail width');
+
     view.setState(makeState('Keep **bold** and `code` together', false));
     view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
     await measure();

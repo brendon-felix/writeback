@@ -86,8 +86,8 @@ function selectionMarkers(view: EditorView): LayerMarker[] {
   for (const selection of selections) {
     const groups: Box[][] = [];
     let rows: Box[] = [];
-    function add(box: Box) {
-      const next = { left: box.left - x - 2 * scaleX, right: box.right - x + 2 * scaleX,
+    function add(box: Box, horizontalPad = 2 * scaleX) {
+      const next = { left: box.left - x - horizontalPad, right: box.right - x + horizontalPad,
         top: box.top - y - scaleY, bottom: box.bottom - y + scaleY };
       const last = rows.at(-1);
       if (last && next.top > last.top && next.bottom > last.bottom
@@ -107,20 +107,32 @@ function selectionMarkers(view: EditorView): LayerMarker[] {
       for (let pos = from; pos < to;) {
         const line = state.doc.lineAt(pos);
         const end = Math.min(to, line.to);
+        let boxes: Box[] = [];
         if (end > pos) {
           const start = view.domAtPos(pos, 1), finish = view.domAtPos(end, -1);
           range.setStart(start.node, start.offset);
           range.setEnd(finish.node, finish.offset);
-          for (const box of mergeRowBoxes(range.getClientRects())) add(box);
-        } else if (pos === line.to && selection.to > line.to) {
-          // A selected newline on its own still gets a short, visible mark.
-          const at = view.coordsAtPos(pos, -1);
+          boxes = mergeRowBoxes(range.getClientRects());
+        }
+        if (to > line.to) {
+          // Show the selected newline as a short tail on the last wrapped row.
+          const at = view.coordsAtPos(line.to, -1);
           if (at) {
-            const width = Math.max(3, view.defaultCharacterWidth) * scaleX;
-            add({ left: rtl ? at.left - width : at.left, right: rtl ? at.left : at.left + width,
+            const width = 4 * scaleX;
+            const edge = rtl ? 'left' : 'right';
+            const finalBox = boxes.find(box => Math.abs(box[edge] - at.left) <= scaleX
+              && box.top < at.bottom && box.bottom > at.top);
+            if (finalBox) finalBox[edge] += rtl ? -width : width;
+            else if (!boxes.length) {
+              // Align with the padded text edge, but don't add that padding to
+              // the width of a newline-only mark: it should match the tail.
+              const left = at.left - (rtl ? width - 2 * scaleX : 2 * scaleX);
+              add({ left, right: left + width, top: at.top, bottom: at.bottom }, 0);
+            } else boxes.push({ left: rtl ? at.left - width : at.left, right: rtl ? at.left : at.left + width,
               top: at.top, bottom: at.bottom });
           }
         }
+        for (const box of boxes) add(box);
         pos = line.to + 1;
       }
     }
