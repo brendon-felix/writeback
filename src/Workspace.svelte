@@ -10,6 +10,7 @@
   import { Columns2, CornerDownRight, ListPlus, Rows2 } from 'lucide-svelte';
   import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
+  import { isTauri } from '@tauri-apps/api/core';
   import WindowControls from './WindowControls.svelte';
   import { EditorView } from '@codemirror/view';
   import { isolateHistory } from '@codemirror/commands';
@@ -20,7 +21,7 @@
   import type { ViewUpdate } from '@codemirror/view';
   import type { EditorState } from '@codemirror/state';
   import { desktop } from './native';
-  import type { AliasMention, AttachmentDrop, ImportedAttachments, Note, NoteHit, NoteSummary, WorkspaceInfo } from './native';
+  import type { AliasMention, AttachmentDrop, ContextMenuChoice, ImportedAttachments, Note, NoteHit, NoteSummary, WorkspaceInfo } from './native';
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
@@ -29,7 +30,7 @@
   import { stopInlineYouTube } from './youtube-player';
   import NewTab from './NewTab.svelte';
   import VaultTree from './VaultTree.svelte';
-  import { ancestors, baseName, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, vaultPaths, type VaultTreeAction } from './vault-tree';
+  import { ancestors, baseName, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, vaultPaths, type VaultEntry, type VaultTreeAction } from './vault-tree';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
@@ -54,7 +55,8 @@
   import type { PropertyControls, PropertyDisplay } from './property-preview';
 
   type Position = { anchor: number; head: number; scroll: number };
-  type NoteMenu = { id: string; heading?: string; x: number; y: number; returnTo?: HTMLElement };
+  type MenuAction = { label: string; run: () => void; danger?: boolean };
+  type NoteMenu = { items: (MenuAction | null)[]; x: number; y: number; returnTo?: HTMLElement };
   type Session = { identity: { id: string }; path?: string; state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
   type Layout = { panes?: Pane; activePane?: string; active: string; tabs: string[]; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
   const defaultRailWidth = 242;
@@ -101,7 +103,10 @@
   let editorWidth = $state(readEditorWidth(initial.editorWidth));
   let pickerInput = $state<HTMLInputElement>();
   let pickerDialog = $state<HTMLDialogElement>();
-  let noteMenu = $state<NoteMenu>();
+  let noteMenu = $state.raw<NoteMenu>();
+  let nativeMenuOpen = $state(false);
+  let menuRequest = 0;
+  let pendingMenu: { request: number; menu: NoteMenu; workspace: WorkspaceInfo } | undefined;
   let noteMenuDialog = $state<HTMLDialogElement>();
   let editor: EditorView | undefined;
   let openOrdinal = 0;
@@ -178,7 +183,7 @@
   let readyForFiles = false;
   let picker = $state<'' | 'open' | 'link'>('');
   $effect(() => {
-    if (picker || noteMenu || filesVisible || settingsOpen || tagsOpen || attachmentPicker || propertyDialog || aliasMentionTarget || vaultAction || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
+    if (picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || attachmentPicker || propertyDialog || aliasMentionTarget || vaultAction || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
   });
   let query = $state('');
   let choice = $state(0);
@@ -1098,7 +1103,7 @@
 
   function trackPointer(event: PointerEvent) {
     if (resizing) { railWidth = clampRail(event.clientX); return; }
-    if (rail || focusMode || picker || filesVisible || noteMenu || tabDrag || event.pointerType !== 'mouse') return;
+    if (rail || focusMode || picker || filesVisible || noteMenu || nativeMenuOpen || tabDrag || event.pointerType !== 'mouse') return;
     if (!drawer && event.clientX <= 16 && event.clientY >= 54) {
       if (!drawerTimer) drawerTimer = setTimeout(() => { drawer = true; drawerTimer = undefined; }, 145);
     } else if (drawer && event.clientX > railWidth + 24) {
@@ -1131,37 +1136,95 @@
     if (editor) scrollEditorHeader(editor, event);
   }
 
-  async function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string) {
+  function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string) {
+    const items: (MenuAction | null)[] = [
+      { label: 'Open note', run: () => navigateNote(id, heading) },
+      { label: 'Open in new tab', run: () => navigateNote(id, heading, true) },
+    ];
+    if (card(id)?.group !== 'Files') items.push({ label: 'Copy wikilink', run: () => void copyNoteLink(id, heading) });
+    if (tabs.includes(id)) items.push(null, { label: 'Close tab', run: () => void closeTab(id) });
+    void showContextMenu(event, items);
+  }
+
+  function showVaultMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string) {
+    const change = (label: string, action: VaultTreeAction, danger = false): MenuAction => ({
+      label, danger, run: () => void requestVaultAction(action),
+    });
+    const items: (MenuAction | null)[] = entry === 'folder' ? [
+      change('New note here…', { kind: 'new-note', parent: path }),
+      change('New folder…', { kind: 'new-folder', parent: path }),
+    ] : noteId ? [
+      { label: 'Open note', run: () => navigateNote(noteId) },
+      { label: 'Open in new tab', run: () => navigateNote(noteId, undefined, true) },
+      { label: 'Copy wikilink', run: () => void copyNoteLink(noteId) },
+    ] : [];
+    if (path) items.push(null,
+      change('Rename…', { kind: 'rename', path, entry }),
+      change('Move to folder…', { kind: 'move', path, entry }),
+      change('Move to Trash…', { kind: 'remove', path, entry }, true),
+    );
+    else items.push(null, { label: 'Refresh files', run: () => void refreshCatalog() });
+    void showContextMenu(event, items);
+  }
+
+  async function showContextMenu(event: MouseEvent | KeyboardEvent, items: (MenuAction | null)[]) {
     event.preventDefault();
+    if (!loaded || switchingWorkspace || vaultChanging || quitting || nativeMenuOpen || noteMenu) return;
     clearTimeout(drawerTimer);
     drawerTimer = undefined;
     const trigger = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : undefined;
-    const keyboard = event instanceof KeyboardEvent || (!event.clientX && !event.clientY);
-    const rect = trigger?.getBoundingClientRect();
-    noteMenu = { id, heading, x: keyboard ? rect?.left ?? 16 : event.clientX,
-      y: keyboard ? rect?.bottom ?? 16 : event.clientY, returnTo: trigger };
+    const atPointer = event instanceof MouseEvent && event.type === 'contextmenu' && (event.clientX || event.clientY);
+    const anchor = trigger ?? (event.target instanceof Element ? event.target : undefined);
+    const rect = anchor?.getBoundingClientRect();
+    const menu: NoteMenu = { items, x: Math.max(0, atPointer ? event.clientX : rect?.left ?? 16),
+      y: Math.max(0, atPointer ? event.clientY : rect?.bottom ?? 16), returnTo: trigger };
+    if (isTauri()) {
+      const request = ++menuRequest;
+      const workspace = workspaceInfo;
+      pendingMenu = { request, menu, workspace };
+      nativeMenuOpen = true;
+      try {
+        await desktop.popupContextMenu(request, items.map(item => item?.label ?? null), menu.x, menu.y);
+        // The menu event may be delivered just after the popup returns.
+        return;
+      } catch {
+        if (pendingMenu?.request !== request || workspaceInfo !== workspace || !anchor?.isConnected) return;
+        pendingMenu = undefined;
+      } finally { nativeMenuOpen = false; }
+    }
+    noteMenu = menu;
     await tick();
     const dialog = noteMenuDialog;
-    if (!dialog || !noteMenu) return;
+    if (!dialog || noteMenu !== menu) return;
     if (!dialog.open) dialog.showModal();
     const bounds = dialog.getBoundingClientRect();
-    dialog.style.left = `${Math.max(8, Math.min(noteMenu.x, innerWidth - bounds.width - 8))}px`;
-    dialog.style.top = `${Math.max(8, Math.min(noteMenu.y, innerHeight - bounds.height - 8))}px`;
-    dialog.querySelector('button')?.focus();
+    dialog.style.left = `${Math.max(8, Math.min(menu.x, innerWidth - bounds.width - 8))}px`;
+    dialog.style.top = `${Math.max(8, Math.min(menu.y, innerHeight - bounds.height - 8))}px`;
+    dialog.querySelector('button')?.focus({ preventScroll: true });
+  }
+
+  function chooseNativeMenuItem(choice: ContextMenuChoice) {
+    if (pendingMenu?.request !== choice.request) return;
+    const { workspace, menu } = pendingMenu;
+    pendingMenu = undefined;
+    if (workspace !== workspaceInfo || switchingWorkspace || quitting) return;
+    const action = menu.items[choice.index];
+    if (!action) return;
+    menu.returnTo?.focus({ preventScroll: true });
+    action.run();
   }
 
   function dismissNoteMenu() {
     const target = noteMenu?.returnTo;
     noteMenuDialog?.close();
     noteMenu = undefined;
-    if (target?.isConnected) target.focus();
+    if (target?.isConnected) target.focus({ preventScroll: true });
     else editor?.focus();
   }
 
-  function openFromNoteMenu(inNewTab = false) {
-    const selection = noteMenu;
+  function chooseNoteMenuItem(action: MenuAction) {
     dismissNoteMenu();
-    if (selection) navigateNote(selection.id, selection.heading, inNewTab);
+    action.run();
   }
 
   function noteMenuKeys(event: KeyboardEvent) {
@@ -1175,8 +1238,11 @@
   }
 
   async function copyNoteLink(id: string, heading?: string) {
-    try { await navigator.clipboard.writeText(wikiText(id, heading)); }
-    catch { error = 'Could not copy the wikilink.'; }
+    const text = wikiText(id, heading);
+    try {
+      if (isTauri()) await desktop.copyText(text);
+      else await navigator.clipboard.writeText(text);
+    } catch { error = 'Could not copy the wikilink.'; }
   }
 
   function showFiles() {
@@ -1870,7 +1936,7 @@
         const exitUnsub = await desktop.onExitRequested(() => { void quitAfterSaving(); });
         if (!mounted) { exitUnsub(); return; }
         listeners.push(exitUnsub);
-        for (const register of [() => desktop.onFilesOpened(receiveFiles), () => desktop.onBrowseRequested(browseDirect), () => desktop.onShortcut(runShortcut), () => desktop.onAttachmentDrop(nativeAttachmentDrop)]) {
+        for (const register of [() => desktop.onFilesOpened(receiveFiles), () => desktop.onBrowseRequested(browseDirect), () => desktop.onShortcut(runShortcut), () => desktop.onAttachmentDrop(nativeAttachmentDrop), () => desktop.onContextMenuChoice(chooseNativeMenuItem)]) {
           const stop = await register();
           if (!mounted) { stop(); return; }
           listeners.push(stop);
@@ -1886,6 +1952,7 @@
     })();
     return () => {
       mounted = false;
+      pendingMenu = undefined;
       readyForFiles = false;
       listeners.forEach(unlisten => unlisten());
       window.removeEventListener('keydown', bridgeKeys, true);
@@ -1934,8 +2001,7 @@
           <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} expanded={vaultExpanded}
             busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id, inNewTab) => navigateNote(id, undefined, inNewTab)}
             onAction={requestVaultAction} onNoteDrag={(event, id) => startTabDrag(event, id, floating, false)}
-            onDragEnd={finishTabDrag} vim={modal} onExit={returnFromFileTree} onRefresh={() => void refreshCatalog()}
-            onCopyLink={(path) => { const note = summaries.find(note => vaultPath(note) === path); if (note) void copyNoteLink(note.id); }} />
+            onDragEnd={finishTabDrag} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
         {/if}
         {#each groups.filter(group => group === 'Workspace' ? workspaceInfo.kind === 'preview' : summaries.some(note => note.group === group)) as group (group)}
           {@const items = summaries.filter(note => note.group === group)}
@@ -2166,15 +2232,19 @@
 {/if}
 
 {#if noteMenu}
-  {@const { id, heading } = noteMenu}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (modal menu owns backdrop dismissal and keys) -->
-  <dialog class="note-menu frosted" bind:this={noteMenuDialog} use:dismissBackdrop={dismissNoteMenu} aria-label="Note actions"
+  <dialog class="note-menu frosted" bind:this={noteMenuDialog} use:dismissBackdrop={dismissNoteMenu} aria-label="Context menu"
     oncancel={(event) => { event.preventDefault(); dismissNoteMenu(); }}
     onkeydown={noteMenuKeys}>
-    <button onclick={() => openFromNoteMenu()}>Open note</button>
-    <button onclick={() => openFromNoteMenu(true)}>Open in new tab</button>
-    {#if card(id)?.group !== 'Files'}<button onclick={() => { void copyNoteLink(id, heading); dismissNoteMenu(); }}>Copy wikilink</button>{/if}
-    {#if tabs.includes(id)}<button onclick={() => { const closing = id; dismissNoteMenu(); void closeTab(closing); }}>Close tab</button>{/if}
+    <div role="menu" aria-label="Actions">
+      {#each noteMenu.items as action}
+        {#if action}
+          <button role="menuitem" class:danger={action.danger} onclick={() => chooseNoteMenuItem(action)}>{action.label}</button>
+        {:else}
+          <hr />
+        {/if}
+      {/each}
+    </div>
   </dialog>
 {/if}
 

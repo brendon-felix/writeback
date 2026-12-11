@@ -16,6 +16,7 @@ export type VaultChange = { kind: 'new-folder'; parent: string; name: string }
 export type FileMatch = { path: string; label: string };
 export type NoteHit = { id: string; title: string; group: NoteSummary['group']; line: number; column: number; snippet: string };
 export type AttachmentDrop = { token: string; x: number; y: number };
+export type ContextMenuChoice = { request: number; index: number };
 export type ImportedAttachments = { paths: string[]; errors: string[] };
 
 async function importAttachment(root: string, name: string, file: File) {
@@ -40,6 +41,7 @@ export const desktop = {
   findFiles: (query: string, relativeTo: string | null) => invoke<FileMatch[]>('find_local_files', { query, relativeTo }),
   openFile: (path: string, relativeTo: string | null) => invoke<Note>('open_local_file', { path, relativeTo }),
   openWeb: (url: string) => invoke<void>('open_web_link', { url }),
+  copyText: (text: string) => invoke<void>('plugin:clipboard-manager|write_text', { text }),
   importAttachment,
   importDrop: (root: string, token: string) => invoke<ImportedAttachments>('import_dropped_attachments', { root, token }),
   importClipboard: (root: string) => invoke<ImportedAttachments>('import_clipboard_attachments', { root }),
@@ -51,6 +53,8 @@ export const desktop = {
   onFilesOpened: (receive: () => void) => listen('local-files-opened', receive),
   onBrowseRequested: (receive: () => void) => listen('browse-file-requested', receive),
   onShortcut: (receive: (shortcut: WorkspaceShortcut) => void) => listen<WorkspaceShortcut>('workspace-shortcut', ({ payload }) => receive(payload)),
+  popupContextMenu: (request: number, items: (string | null)[], x: number, y: number) => invoke<void>('popup_context_menu', { request, items, x, y }),
+  onContextMenuChoice: (receive: (choice: ContextMenuChoice) => void) => listen<ContextMenuChoice>('context-menu-choice', ({ payload }) => receive(payload)),
   list: () => invoke<NoteSummary[]>('list_notes'),
   tags: (drafts: Record<string, string>) => invoke<TagCount[]>('list_tags', { drafts }),
   aliases: () => invoke<AliasEntry[]>('list_aliases'),

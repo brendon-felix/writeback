@@ -100,9 +100,20 @@ async (page) => page.evaluate(async () => {
   const rail = () => document.querySelector('.rail-dock');
   const tree = () => rail().querySelector('[aria-label="Vault files"]');
   const editor = () => document.querySelector('.current-pane .cm-editor');
-  const action = async (label, text) => {
+  const treeAction = async (label, text) => {
+    const rows = [...tree().querySelectorAll('[data-tree-path]')];
+    const positions = () => {
+      const top = rows[0].getBoundingClientRect().top;
+      return rows.map(row => row.getBoundingClientRect().top - top);
+    };
+    const before = positions();
     tree().querySelector(`[aria-label="Actions for ${label}"]`).click();
-    const control = await wait(() => button(text, tree()), `Missing ${text} action for ${label}`);
+    const menu = await wait(() => document.querySelector('.note-menu[open]'), `Missing overlay menu for ${label}`);
+    assert(positions().every((top, i) => Math.abs(top - before[i]) < 0.1), `Opening ${label}'s menu moved the file rows`);
+    return wait(() => button(text, menu), `Missing ${text} action for ${label}`);
+  };
+  const action = async (label, text) => {
+    const control = await treeAction(label, text);
     control.click();
     return wait(() => document.querySelector('.vault-dialog[open]'), 'Missing vault action dialog');
   };
@@ -218,8 +229,13 @@ async (page) => page.evaluate(async () => {
     await wait(() => currentText() === 'Synthetic topic text', 'Existing vault wikilink did not resolve');
     await wait(() => tabCount() === 1 && !rail().querySelector('[aria-label="Close Index"]'), 'Plain wikilink did not replace the current tab');
     assert(folders.Alpha[0].text.endsWith('Navigation draft'), 'Replacing the tab did not save its text');
-    tree().querySelector('[aria-label="Actions for Index.md"]').click();
-    const newTreeTab = await wait(() => button('Open in new tab', tree()), 'Tree context menu did not open');
+    const indexRow = button('Index.md', tree());
+    indexRow.focus();
+    indexRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+    const keyboardMenu = await wait(() => document.querySelector('.note-menu[open]'), 'Shift+F10 did not open the file context menu');
+    keyboardMenu.dispatchEvent(new Event('cancel', { cancelable: true }));
+    await wait(() => document.activeElement === indexRow && !document.querySelector('.note-menu[open]'), 'Dismissal did not return focus to the file row');
+    const newTreeTab = await treeAction('Index.md', 'Open in new tab');
     newTreeTab.click();
     await wait(() => currentText()?.endsWith('Navigation draft') && tabCount() === 2, 'Tree menu did not open a new tab');
     modifierClick(button('Embedded.md', tree()), 'ctrlKey');
@@ -309,7 +325,7 @@ async (page) => page.evaluate(async () => {
     app = mount(Workspace, { target });
     await wait(() => currentText() === '# Exact Markdown\n', 'Relaunch did not reopen the selected vault and tab');
     assert(button('Renamed topics', tree())?.getAttribute('aria-expanded') === 'true', 'Folder expansion did not survive relaunch');
-    return { onboarding: true, folders: true, quickOpen: true, treeFocus: true, treeMotions: true, wiki: true, replaceTab: true, openInNewTab: true, namedNote: true, move: true, folderRename: true, noteRename: true, linkUpdate: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, restore: true };
+    return { onboarding: true, folders: true, quickOpen: true, treeFocus: true, treeMotions: true, overlayMenus: true, wiki: true, replaceTab: true, openInNewTab: true, namedNote: true, move: true, folderRename: true, noteRename: true, linkUpdate: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, restore: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);

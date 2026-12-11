@@ -203,6 +203,65 @@ fn main_window(window: &tauri::WebviewWindow) -> Result<()> {
     }
 }
 
+const CONTEXT_ITEM_PREFIX: &str = "writeback-context-";
+
+#[derive(Clone, serde::Serialize)]
+struct ContextMenuChoice {
+    request: u32,
+    index: usize,
+}
+
+fn context_menu_choice(id: &str) -> Option<ContextMenuChoice> {
+    let (request, index) = id.strip_prefix(CONTEXT_ITEM_PREFIX)?.split_once(':')?;
+    Some(ContextMenuChoice {
+        request: request.parse().ok()?,
+        index: index.parse().ok()?,
+    })
+}
+
+#[tauri::command]
+async fn popup_context_menu(
+    window: tauri::WebviewWindow,
+    request: u32,
+    items: Vec<Option<String>>,
+    x: f64,
+    y: f64,
+) -> Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+
+    main_window(&window)?;
+    if !(0.0..=32768.0).contains(&x)
+        || !(0.0..=32768.0).contains(&y)
+        || items.len() > 12
+        || !items.iter().any(Option::is_some)
+        || items.iter().flatten().any(|label| {
+            label.trim().is_empty() || label.len() > 128 || label.chars().any(char::is_control)
+        })
+    {
+        return Err("Invalid context menu.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || -> tauri::Result<()> {
+        let menu = Menu::new(&window)?;
+        for (index, label) in items.into_iter().enumerate() {
+            if let Some(label) = label {
+                menu.append(&MenuItem::with_id(
+                    &window,
+                    format!("{CONTEXT_ITEM_PREFIX}{request}:{index}"),
+                    label,
+                    true,
+                    None::<&str>,
+                )?)?;
+            } else {
+                menu.append(&PredefinedMenuItem::separator(&window)?)?;
+            }
+        }
+        window.popup_menu_at(&menu, tauri::LogicalPosition::new(x, y))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 async fn read_vault_image(
     window: tauri::WebviewWindow,
@@ -905,7 +964,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .on_menu_event(|app, event| {
-            if event.id() == QUIT_MENU_ITEM && !request_workspace_exit(app) {
+            if let Some(choice) = context_menu_choice(event.id().as_ref()) {
+                let _ = app.emit_to("main", "context-menu-choice", choice);
+            } else if event.id() == QUIT_MENU_ITEM && !request_workspace_exit(app) {
                 app.exit(0);
             } else if event.id() == OPEN_MENU_ITEM {
                 show_workspace(app);
@@ -989,6 +1050,7 @@ pub fn run() {
             open_local_file,
             open_web_link,
             read_vault_image,
+            popup_context_menu,
             youtube::youtube_available,
             youtube::show_youtube,
             youtube::position_youtube,

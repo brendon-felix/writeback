@@ -1,10 +1,11 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { isTauri } from '@tauri-apps/api/core';
 import { Vim } from '@replit/codemirror-vim';
+import { desktop } from './native';
 
 const installed = new WeakSet<ReturnType<typeof Vim.getRegisterController>>();
 
 async function copyYank(text: string) {
-  if (isTauri()) await invoke('plugin:clipboard-manager|write_text', { text });
+  if (isTauri()) await desktop.copyText(text);
   else await navigator.clipboard.writeText(text);
 }
 
