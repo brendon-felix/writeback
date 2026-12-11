@@ -1,5 +1,5 @@
 export const defaultEditorWidth = 798;
-export const minimumEditorWidth = 320;
+export const minimumEditorWidth = 520;
 export const editorEdges = ['left', 'right'] as const;
 export type EditorEdge = typeof editorEdges[number];
 
@@ -14,6 +14,6 @@ export function dragEditorWidth(start: number, deltaX: number, available: number
 }
 
 export function readEditorWidth(width: unknown) {
-  return typeof width === 'number' && Number.isFinite(width) && width >= minimumEditorWidth
-    ? Math.round(width) : defaultEditorWidth;
+  return typeof width === 'number' && Number.isFinite(width) && width > 0
+    ? Math.max(minimumEditorWidth, Math.round(width)) : defaultEditorWidth;
 }

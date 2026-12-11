@@ -1,5 +1,5 @@
 {
   "app": {
-    "windows": [{ "label": "main", "title": "Writeback", "width": 1180, "height": 820, "minWidth": 740, "minHeight": 510, "titleBarStyle": "Overlay", "hiddenTitle": true, "decorations": false, "visible": false }]
+    "windows": [{ "label": "main", "title": "Writeback", "width": 1180, "height": 820, "minWidth": 840, "minHeight": 510, "titleBarStyle": "Overlay", "hiddenTitle": true, "decorations": false, "visible": false }]
   }
 }
