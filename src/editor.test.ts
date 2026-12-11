@@ -1,12 +1,53 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { undo, redo } from '@codemirror/commands';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { foldEffect } from '@codemirror/language';
 import { getCM, Vim } from '@replit/codemirror-vim';
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { lineNumberMode, markdownLanguage, newEditorState, numberedGutter, previewMode, sourceDisplay } from './editor';
 import { livePreview } from './preview';
+
+it.each(['desktop', 'browser'])('copies Vim yanks in %s without changing Vim registers or copying deletes', (platform) => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: platform === 'browser' ? writeText : undefined } });
+  if (platform === 'desktop') {
+    vi.stubGlobal('isTauri', true);
+    mockIPC((command, args) => {
+      expect(command).toBe('plugin:clipboard-manager|write_text');
+      return writeText((args as { text: string }).text);
+    });
+  }
+  const view = new EditorView({ state: newEditorState('**first**\nsecond', { anchor: 0, head: 0 }, true, true, { onUpdate() {}, follow() {} }) });
+  try {
+    const cm = getCM(view)!;
+    const keys = (...keys: string[]) => keys.forEach(key => Vim.handleKey(cm, key, 'user'));
+    keys('y', 'y');
+    expect(writeText).toHaveBeenLastCalledWith('**first**\n');
+    expect(Vim.getRegisterController().getRegister('0').toString()).toBe('**first**\n');
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(2).from) });
+    keys('v', 'l', 'y');
+    expect(writeText).toHaveBeenLastCalledWith('se');
+    Vim.handleEx(cm as Parameters<typeof Vim.handleEx>[0], 'yank');
+    expect(writeText).toHaveBeenLastCalledWith('second\n');
+    expect(view.state.sliceDoc()).toBe('**first**\nsecond');
+    keys('"', 'a', 'y', 'y');
+    expect(Vim.getRegisterController().getRegister('a').toString()).toBe('second\n');
+    keys('"', '_', 'y', 'y');
+    keys('d', 'w');
+    expect(writeText).toHaveBeenCalledTimes(3);
+  } finally {
+    view.destroy();
+    if (platform === 'desktop') {
+      clearMocks();
+      vi.unstubAllGlobals();
+    }
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
 
 it('edits several ranges in one undo step and preserves them across preview changes', () => {
   const text = 'first old\r\nsecond old';

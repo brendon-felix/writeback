@@ -27,6 +27,7 @@ import { runEmbeddedQuery } from './fenced-embeds';
 import { editorScrollMargins, smoothScroll } from './smooth-scroll';
 import { alternateTasks } from './tasks';
 import { markdownExtras } from './markdown-extras';
+import { installVimClipboard } from './vim-clipboard';
 import { loadVaultImage, type VaultImageLoader } from './image-preview';
 
 export const previewMode = new Compartment();
@@ -37,6 +38,7 @@ export const vimEditing: Extension = [
   ViewPlugin.define(view => {
     // Vim mode is view-local; expose it to the pointer transaction filter.
     const cm = getCM(view);
+    if (cm) installVimClipboard();
     const remember = () => { if (cm) vimForState.set(view.state, cm); };
     remember();
     return { update: remember };

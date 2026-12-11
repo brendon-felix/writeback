@@ -898,6 +898,7 @@ pub fn run() {
     }));
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .on_menu_event(|app, event| {
             if event.id() == QUIT_MENU_ITEM && !request_workspace_exit(app) {
                 app.exit(0);
