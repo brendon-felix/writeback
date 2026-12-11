@@ -162,10 +162,13 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-list-line::before { content: ''; pointer-events: none; position: absolute; inset-block: 0; inset-inline-start: calc(var(--wb-list-step) / 2); width: calc(var(--wb-list-depth) * var(--wb-list-step)); background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--wb-list-step)); }
 .wb-list-bullet { display: inline-flex; width: .55em; height: 1em; align-items: center; justify-content: center; vertical-align: -.1em; }
 .wb-list-bullet::before { content: ''; width: .3em; height: .3em; border-radius: 50%; background: var(--faint); }
-.wb-list-fold { display: inline-grid; place-items: center; width: 1em; height: 1em; margin-inline-start: -1em; vertical-align: -.08em; color: var(--faint); border-radius: 4px; cursor: pointer; }
-.wb-list-fold::before { content: ''; width: 5px; height: 5px; border-block-end: 1px solid currentColor; border-inline-end: 1px solid currentColor; transform: translateY(-1px) rotate(45deg); }
+.wb-list-fold { display: inline-flex; align-items: center; position: relative; width: 1em; height: 1em; margin-inline-start: -1em; vertical-align: -.08em; color: var(--faint); border-radius: 4px; cursor: pointer; }
+.wb-list-fold-bullet { width: 1.55em; justify-content: flex-end; vertical-align: -.1em; }
+.wb-list-fold::before { content: ''; position: absolute; inset-inline-start: calc(.5em - 2.5px); width: 5px; height: 5px; border-block-end: 1px solid currentColor; border-inline-end: 1px solid currentColor; transform: translateY(-1px) rotate(45deg); opacity: 0; transition: opacity .16s; }
 .wb-list-fold[aria-expanded='false']::before { transform: translateX(-1px) rotate(-45deg); }
+.cm-line:hover .wb-list-fold::before, .wb-list-fold:focus-visible::before { opacity: 1; }
 .wb-list-fold:hover { color: var(--ink); background: var(--teal-wash); }
+@media (prefers-reduced-motion: reduce) { .wb-list-fold::before { transition: none; } }
 .editor-host .cm-cursor { border-color: var(--ink); }
 /* The Vim adapter sets the block's line-height to its measured height. */
 .editor-host .cm-fat-cursor { border-radius: clamp(0px, calc(0.2lh - 4px), 2px); }
