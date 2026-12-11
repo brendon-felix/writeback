@@ -13,6 +13,7 @@ import { textSelection } from './selection';
 import { listEditing } from './lists';
 
 export const previewMode = new Compartment();
+export const sourceDisplay = EditorView.editorAttributes.of({ class: 'wb-source' });
 export const vimMode = new Compartment();
 export const lineNumberMode = new Compartment();
 export const numberedGutter = [lineNumbers(), EditorView.editorAttributes.of({ class: 'wb-numbered' })];
@@ -66,7 +67,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
   const crlf = doc.includes('\r\n') && !/(?<!\r)\n/.test(doc);
   const state = EditorState.create({ doc, extensions: [
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
-    previewMode.of(live ? livePreview : []),
+    previewMode.of(live ? livePreview : sourceDisplay),
     vimMode.of(modal ? Prec.high(vim()) : []),
     lineNumberMode.of([]),
     markdownLanguage, codeFolding(), listEditing, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,

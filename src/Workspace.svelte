@@ -10,7 +10,7 @@
   import type { Note, NoteSummary } from './native';
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
-  import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, vimMode } from './editor';
+  import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
   import { CodeMirror, getCM, vim } from '@replit/codemirror-vim';
   import { Prec } from '@codemirror/state';
@@ -197,7 +197,7 @@
       } else if (switching) editor.setState(session.state);
       const view = editor;
       const effects = [];
-      if ((previewMode.get(view.state) === livePreview) !== live) effects.push(previewMode.reconfigure(live ? livePreview : []));
+      if ((previewMode.get(view.state) === livePreview) !== live) effects.push(previewMode.reconfigure(live ? livePreview : sourceDisplay));
       if ((!Array.isArray(vimMode.get(view.state))) !== modal) effects.push(vimMode.reconfigure(modal ? Prec.high(vim()) : []));
       if ((lineNumberMode.get(view.state) === numberedGutter) !== lineNumbers) effects.push(lineNumberMode.reconfigure(lineNumbers ? numberedGutter : []));
       if (effects.length) view.dispatch({ effects });
@@ -233,7 +233,7 @@
 
   function switchLive(value: boolean) {
     live = value;
-    editor?.dispatch({ effects: previewMode.reconfigure(live ? livePreview : []) });
+    editor?.dispatch({ effects: previewMode.reconfigure(live ? livePreview : sourceDisplay) });
     persistLayout();
     editor?.focus();
   }
