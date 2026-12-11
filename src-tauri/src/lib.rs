@@ -246,6 +246,15 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
+                #[cfg(target_os = "macos")]
+                if matches!(
+                    event,
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(true)
+                ) {
+                    if let Some(main) = window.app_handle().get_webview_window("main") {
+                        let _ = chrome::realign(&main);
+                    }
+                }
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     if cfg!(target_os = "macos") {

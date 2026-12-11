@@ -165,6 +165,36 @@ func launch() {
     waitFor("The workspace did not load") { lookup("Quick open", role: "AXButton") }
 }
 
+func checkTrafficLights() {
+    guard let w = window(), let originalSize = attribute(w, "AXSize") else { fail("Window size unavailable") }
+    func aligned() -> Bool {
+        guard let origin = position(w) else { return false }
+        return [("AXCloseButton", 27.0), ("AXMinimizeButton", 47.0), ("AXZoomButton", 67.0)].allSatisfy { role, expectedX in
+            guard let raw = attribute(w, role), CFGetTypeID(raw) == AXUIElementGetTypeID(),
+                  let topLeft = position(raw as! AXUIElement),
+                  let value = attribute(raw as! AXUIElement, "AXSize"),
+                  CFGetTypeID(value) == AXValueGetTypeID() else { return false }
+            var size = CGSize.zero
+            guard AXValueGetValue(value as! AXValue, .cgSize, &size) else { return false }
+            return abs(topLeft.x + size.width / 2 - origin.x - expectedX) < 0.5
+                && abs(topLeft.y + size.height / 2 - origin.y - 27) < 0.5
+        }
+    }
+    waitFor("Traffic lights did not align with the sidebar corner") { aligned() ? true : nil }
+    var smaller = CGSize(width: 1010, height: 740)
+    let value = AXValueCreate(.cgSize, &smaller)!
+    let result = AXUIElementSetAttributeValue(w, "AXSize" as CFString, value)
+    require(result == .success, "Could not resize the workspace window")
+    waitFor("Window did not resize") { () -> Bool? in
+        guard let value = attribute(w, "AXSize"), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var size = CGSize.zero
+        return AXValueGetValue(value as! AXValue, .cgSize, &size) && size == smaller ? true : nil
+    }
+    waitFor("Traffic lights moved off the sidebar corner after resize") { aligned() ? true : nil }
+    require(AXUIElementSetAttributeValue(w, "AXSize" as CFString, originalSize) == .success, "Could not restore the window size")
+    print("PASS native traffic lights aligned with the sidebar before and after resize")
+}
+
 func quit() {
     key(12, .maskCommand) // Q
     waitFor("The smoke bundle did not quit") { running(smokeID) == nil ? true : nil }
@@ -178,6 +208,7 @@ let captureDirectory = root.appendingPathComponent("Capture")
 let hub = root.appendingPathComponent("Workspace/project.md")
 
 launch()
+checkTrafficLights()
 activate(finderID)
 key(49, [.maskCommand, .maskShift], front: finderID) // Space
 waitFor("Global shortcut did not show Capture") { focusedCapture() }
