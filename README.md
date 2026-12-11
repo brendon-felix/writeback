@@ -57,7 +57,7 @@ Writeback keeps one editable Markdown document. Move the caret into a construct 
 - **Tags:** Use `#inbox/to-read` in a note or add a YAML list in Source (for example, `tags: [inbox/to-read, reading]`). Click a tag to find matching notes, use `tag:#inbox` in Search All Notes, or open the toolbar’s **Browse Tags** (`#`) to see the hierarchy and note counts. Matching ignores case, and parent tags include descendants.
 - **Other formatting:** Aligned pipe tables render with inline formatting; `==highlight==` supports Obsidian’s color emoji prefixes. Live Preview also styles tags, hides `%%` and HTML comments away from the caret, numbers named footnotes, and renders callouts with `+`/`-` disclosure. Edit table rows and columns in Markdown.
 - **Links and embeds:** Follow wikilinks and relative Markdown links to notes, headings, and `^block-id` targets. Use `![[Note#^block-id]]` to embed an excerpt. Local `![[Chart.svg#invert|600]]` embeds preserve the image’s proportions and apply Minimal-style inversion in dark mode only. Local audio/video use playback controls, `![[Paper.pdf#page=3&height=400]]` previews a PDF, and `![[Map.canvas]]` shows Canvas shapes. Remote images and HTTP(S) links open on click rather than loading inside notes.
-- **Diagrams and search:** Fenced `mermaid` blocks render offline. Fenced `query` blocks show linked workspace search results for words, quoted phrases, and `OR`.
+- **Diagrams and search:** Fenced `mermaid` blocks render offline. Fenced `query` blocks show linked workspace search results for words, quoted phrases, `tag:` filters, and `OR`.
 
 See [the Markdown compatibility inventory](docs/markdown-compatibility.md) for what’s supported and what remains.
 

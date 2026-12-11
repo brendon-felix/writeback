@@ -31,6 +31,7 @@ describe('document and media embeds', () => {
 describe('diagram and query fences', () => {
   it('parses quoted phrases, AND, and OR; rejects unsupported advanced operators', async () => {
     expect(queryTerms('red "annual plan" OR blue')).toEqual([['red', 'annual plan'], ['blue']]);
+    expect(queryTerms('tag:#Inbox/To-read "annual plan"')).toEqual([['tag:#Inbox/To-read', 'annual plan']]);
     for (const bad of ['one OR', 'file:note', '-note', '"unfinished']) expect(() => queryTerms(bad)).toThrow();
     const hit = (id: string): NoteHit => ({ id, title: id, group: 'Workspace', snippet: 'result', line: 1, column: 0 });
     const catalog: Record<string, NoteHit[]> = { red: [hit('a'), hit('b')], 'annual plan': [hit('b')], blue: [hit('c'), hit('b')] };

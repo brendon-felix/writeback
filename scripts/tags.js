@@ -40,7 +40,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => view.state.selection.main.head === note.text.indexOf('#Inbox'), 'Result did not navigate to the tag');
     find('button[aria-label="Browse tags"]').click();
     (await wait(() => find('.tag-browser[open] button[aria-label="Collapse #Inbox"]'), 'Tag browser did not show a parent')).click();
-    if (find('button[aria-label="Find #Inbox/To-read"]')) throw new Error('Collapsing a parent did not hide its child');
+    await wait(() => !find('button[aria-label="Find #Inbox/To-read"]'), 'Collapsing a parent did not hide its child');
     find('button[aria-label="Expand #Inbox"]').click();
     await wait(() => find('button[aria-label="Find #Inbox/To-read"]'), 'The child did not reappear');
     find('button[aria-label="Find #Inbox"]').click();

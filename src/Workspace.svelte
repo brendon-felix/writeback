@@ -672,6 +672,7 @@
     if (noteMenu) dismissNoteMenu();
     if (settingsOpen) dismissSettings();
     searchInitial = undefined;
+    tagsOpen = false;
     readyForFiles = false;
     try {
       await tick();

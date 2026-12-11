@@ -21,7 +21,7 @@ This inventory follows Obsidian Help’s [basic syntax](https://obsidian.md/help
 
 - **Documents and media:** `![[Paper.pdf#page=3&height=400]]` shows a local PDF with page controls. `![[Recording.wav]]` and `![[Clip.webm]]` use system playback controls without autoplay; decoding depends on installed WebView codecs. Images also accept BMP and AVIF where the WebView can decode them. PDFs and media are limited to 32 MiB each; PDF previews omit scripting, interactive forms, annotations, and password-protected documents.
 - **Canvas:** `![[Map.canvas]]` previews JSON Canvas node shapes and connections, without rendering card contents or loading external resources.
-- **Search:** a `query` fence displays up to 20 clickable results. It supports words, quoted phrases, implicit AND and uppercase `OR`. Advanced Obsidian Search operators and completeness beyond Writeback’s bounded search results are not supported.
+- **Search:** a `query` fence displays up to 20 clickable results. It supports words, quoted phrases, `tag:` filters, implicit AND and uppercase `OR`. Advanced Obsidian Search operators and completeness beyond Writeback’s bounded search results are not supported.
 - **Diagrams:** a `mermaid` fence renders offline. The `class Node internal-link` convention generates links below the diagram instead of enabling Mermaid callbacks inside it. Diagrams that require HTML labels, external images, or per-diagram configuration are outside this inert preview.
 
 ## Compatibility boundaries
