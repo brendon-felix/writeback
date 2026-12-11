@@ -656,7 +656,6 @@
 
 {#snippet sidebar(floating: boolean)}
       <div class="rail-titlebar" data-tauri-drag-region></div>
-      <div class="identity"><span class="logo-mark"><ArrowDownToLine size={15} strokeWidth={2.5} /></span><div><strong>Writeback</strong><small>Local workspace</small></div></div>
       <div class="rail-actions">
         <button class="catch-thought" title={`Catch a thought (${mod} N${hasShortcut ? ` or ${captureMod}` : ''})`} onclick={openCapture}><Plus size={15} />Catch a thought</button>
         <button class="icon-button" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>

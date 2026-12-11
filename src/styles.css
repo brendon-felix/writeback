@@ -86,11 +86,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail-collapsed .window-bar { padding-left: 53px; }
 .mac .rail-collapsed .window-bar { padding-left: 128px; }
 .windows .window-bar { padding-right: 149px; }
-.identity, .breadcrumbs, .mode-switch, .section-heading, .rail-foot, .capture-heading, .rail-actions { display: flex; align-items: center; }
-.identity { gap: 9px; margin: 2px 14px 17px; pointer-events: none; user-select: none; }
-.identity strong { display: block; font-size: 14px; letter-spacing: -.02em; }
-.identity small { display: block; color: var(--faint); font-size: 11px; }
-.logo-mark, .toast-icon { display: grid; place-items: center; color: var(--accent); background: var(--accent-wash); border-radius: 9px; width: 29px; height: 29px; }
+.breadcrumbs, .mode-switch, .section-heading, .rail-foot, .capture-heading, .rail-actions { display: flex; align-items: center; }
+.toast-icon { display: grid; place-items: center; color: var(--accent); background: var(--accent-wash); border-radius: 9px; width: 29px; height: 29px; }
 .icon-button { display: grid; place-items: center; height: 30px; min-width: 30px; border-radius: 999px; color: var(--muted); }
 .icon-button:hover, .tab-close:hover { background: var(--teal-wash); color: var(--ink); }
 .rail-actions { flex: none; gap: 4px; margin: 0 12px 4px; }
