@@ -465,17 +465,26 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-footnote-definition { color: var(--muted); }
 .wb-inline-footnote-toggle { color: var(--teal); font-size: .75em; vertical-align: super; }
 .wb-inline-footnote-body { margin-inline: .35em; padding: .12em .4em; border-radius: 4px; background: var(--teal-wash); }
-.editor-host .wb-callout { --wb-callout-color: var(--task-blue); background: color-mix(in srgb, var(--wb-callout-color) 12%, transparent); border-inline-start: 2px solid color-mix(in srgb, var(--wb-callout-color) 68%, transparent); padding-inline: 10px; }
+.editor-host .wb-callout { background: color-mix(in srgb, var(--wb-callout-color) 12%, transparent); border-inline-start: 2px solid color-mix(in srgb, var(--wb-callout-color) 68%, transparent); padding-inline: 10px; margin-inline-start: calc(var(--wb-callout-depth, 0) * 1em); }
 .editor-host .wb-callout.wb-list-line { padding-inline-start: calc(10px + var(--wb-list-padding)); }
-.editor-host .wb-callout-green { --wb-callout-color: var(--teal); }
-.editor-host .wb-callout-gold { --wb-callout-color: var(--accent); }
-.editor-host .wb-callout-red { --wb-callout-color: var(--danger); }
-.editor-host .wb-callout-violet { --wb-callout-color: var(--code-number); }
-.editor-host .wb-callout-neutral { --wb-callout-color: var(--muted); }
+.wb-callout-note     { --wb-callout-color: light-dark(#245ca4, #81b5ff); }
+.wb-callout-abstract { --wb-callout-color: light-dark(#1a647b, #70ccdf); }
+.wb-callout-info     { --wb-callout-color: light-dark(#185e93, #78c4f8); }
+.wb-callout-todo     { --wb-callout-color: light-dark(#484fa2, #a4adff); }
+.wb-callout-tip      { --wb-callout-color: light-dark(#176859, #69d6bd); }
+.wb-callout-success  { --wb-callout-color: light-dark(#356521, #a2d886); }
+.wb-callout-question { --wb-callout-color: light-dark(#765709, #eac765); }
+.wb-callout-warning  { --wb-callout-color: light-dark(#8a481c, #f8b071); }
+.wb-callout-failure  { --wb-callout-color: light-dark(#8c3055, #f495bd); }
+.wb-callout-danger   { --wb-callout-color: light-dark(#a53230, #ff9695); }
+.wb-callout-bug      { --wb-callout-color: light-dark(#823575, #e6a1e2); }
+.wb-callout-example  { --wb-callout-color: light-dark(#674395, #c8a9ff); }
+.wb-callout-quote    { --wb-callout-color: light-dark(#4e5968, #b2becd); }
 .editor-host .wb-callout-head { border-start-start-radius: 7px; border-start-end-radius: 7px; font-weight: 650; color: var(--wb-callout-color); padding-block-start: 3px; }
 .editor-host .wb-callout-end { border-end-start-radius: 7px; border-end-end-radius: 7px; padding-block-end: 3px; }
-.wb-callout-title { display: inline-flex; align-items: baseline; gap: .35em; margin-inline-end: .38em; color: inherit; font-weight: 650; }
+.wb-callout-title { display: inline-flex; align-items: center; vertical-align: -.1em; gap: .35em; margin-inline-end: .38em; color: inherit; font-weight: 650; }
 button.wb-callout-title { cursor: pointer; }
+.wb-callout-icon, .wb-callout-arrow { display: inline-flex; flex: none; }
 .wb-callout-arrow { color: var(--muted); }
 .wb-quote:not(.wb-callout) { border-left: 2px solid var(--ring); color: var(--muted); padding-left: 10px !important; }
 .wb-task-box { --task-fill: var(--teal); position: relative; display: inline-grid; flex: none; place-items: center; width: 20px; height: 20px; color: var(--paper); }

@@ -3,7 +3,7 @@ import { decorateList, foldToggle } from './lists';
 import { TaskCheckbox } from './tasks';
 import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
 import { frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
-import { calloutState, decorateCallout } from './callouts';
+import { calloutState, decorateCallout, type CalloutLine } from './callouts';
 import { decodeEntity, renderSafeHtml, webLink } from './html-preview';
 import { highlightColor } from './markdown-extras';
 import { externalImageLink, imageSpec, loadVaultImage, VaultImageWidget } from './image-preview';
@@ -154,6 +154,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
   let embeds = 0, attachments = 0, fencedEmbeds = 0;
   const revisions = state.field(embedRevisions, false);
   const context = state.facet(wikiContext);
+  const calloutLines = new Map<number, CalloutLine>();
   const calloutPrefixes: { from: number; to: number }[] = [];
   const collapsedCallouts: { from: number; to: number }[] = [];
 
@@ -162,7 +163,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
     if (name !== 'Document' && from < propertiesEnd) return false;
     if (calloutPrefixes.some(range => from >= range.from && to <= range.to) || collapsedCallouts.some(range => from >= range.from && to <= range.to)) return false;
     if (name === 'Blockquote') {
-      const callout = decorateCallout(state, node.node, decorations, touched);
+      const callout = decorateCallout(state, node.node, decorations, calloutLines, touched);
       if (callout?.mark !== undefined && callout.mark >= 0) calloutPrefixes.push({ from: callout.mark, to: callout.prefixEnd });
       if (callout?.collapsed) collapsedCallouts.push(callout.collapsed);
     }
@@ -371,6 +372,15 @@ export function previewDecorations(state: EditorState): DecorationSet {
     }
     // CodeMirror owns line breaking/scroll mapping. No DOM-only hacks: every replacement maps to its source range.
   } });
+  // Use only the innermost callout's skin for each line. Styling both would
+  // make the nested title's color depend on the order of CSS rules.
+  for (const [number, { kind, depth, head, end }] of calloutLines) {
+    decorations.push(Decoration.line({ attributes: {
+      class: `wb-callout wb-callout-${kind}${head ? ' wb-callout-head' : ''}${end ? ' wb-callout-end' : ''}`,
+      'data-callout': kind,
+      style: `--wb-callout-depth:${Math.min(depth, 6)}`,
+    } }).range(state.doc.line(number).from));
+  }
   return Decoration.set(decorations, true);
 }
 

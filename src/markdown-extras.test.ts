@@ -45,6 +45,54 @@ describe('rich Markdown Live Preview', () => {
       expect(view.state.doc.toString()).toBe(source);
     } finally { destroy(); }
   });
+  it('gives every built-in callout a distinct icon and title, with case-insensitive aliases and fallback', () => {
+    const builtIns = ['note', 'abstract', 'info', 'todo', 'tip', 'success', 'question', 'warning', 'failure', 'danger', 'bug', 'example', 'quote'];
+    const aliases = { summary: 'abstract', tldr: 'abstract', hint: 'tip', important: 'tip', check: 'success', done: 'success', help: 'question', faq: 'question', caution: 'warning', attention: 'warning', fail: 'failure', missing: 'failure', error: 'danger', cite: 'quote' };
+    const inspect = (types: string[]) => {
+      const source = '# Callouts\n\n' + types.map(type => `> [!${type.toUpperCase()}]`).join('\n\n');
+      const { parent, view, destroy } = mount(source);
+      try {
+        const headers = [...parent.querySelectorAll<HTMLElement>('.wb-callout-head')];
+        expect(headers).toHaveLength(types.length);
+        expect(view.state.doc.toString()).toBe(source);
+        return headers.map(line => ({ kind: line.dataset.callout, title: line.textContent?.trim(), path: line.querySelector('.wb-callout-icon path')?.getAttribute('d') }));
+      } finally { destroy(); }
+    };
+    const canonical = inspect(builtIns);
+    expect(new Set(canonical.map(callout => callout.path)).size).toBe(builtIns.length);
+    const alternate = [...Object.keys(aliases), 'custom-todo', 'constructor'];
+    for (const [i, callout] of [...canonical, ...inspect(alternate)].entries()) {
+      const type = [...builtIns, ...alternate][i];
+      const kind = builtIns.includes(type) ? type : Object.hasOwn(aliases, type) ? aliases[type as keyof typeof aliases] : 'note';
+      const title = type.split('-').map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
+      expect(callout.path).toBeTruthy();
+      expect(callout).toEqual({ kind, title, path: canonical[builtIns.indexOf(kind)].path });
+    }
+  });
+
+  it('renders nested callouts with independent disclosure and preserves formatted custom titles', () => {
+    const source = '# Callouts\n\n> [!Question]+ Outer **question**\n> > [!Todo]- Inner task\n> > > [!Example] Example within the task\n> > > A **nested** body\n>\n> Ending in the outer callout.';
+    const { parent, view, destroy } = mount(source);
+    try {
+      const headings = () => [...parent.querySelectorAll<HTMLElement>('.wb-callout-head')];
+      expect(headings().map(line => line.dataset.callout)).toEqual(['question', 'todo']);
+      expect(headings()[0].querySelector('.wb-strong')?.textContent).toBe('question');
+      const toggle = headings()[1].querySelector('button')!;
+      expect(toggle.getAttribute('aria-description')).toBe('Inner task');
+      toggle.focus();
+      toggle.click();
+      expect(headings().map(line => line.dataset.callout)).toEqual(['question', 'todo', 'example']);
+      expect(headings().map(line => line.style.getPropertyValue('--wb-callout-depth'))).toEqual(['0', '1', '2']);
+      expect(headings()[1].querySelector('button[aria-expanded=true]')).toBe(document.activeElement);
+      expect(parent.textContent).toContain('Ending in the outer callout.');
+      headings()[0].querySelector('button')!.click();
+      expect(headings().map(line => line.dataset.callout)).toEqual(['question']);
+      headings()[0].querySelector('button')!.click();
+      expect(headings().map(line => line.dataset.callout)).toEqual(['question', 'todo', 'example']);
+      expect(view.state.doc.toString()).toBe(source);
+    } finally { destroy(); }
+  });
+
   it('renders math, safe HTML, dividers, tables, highlights, tags, comments and headings without changing bytes', () => {
     const test = mount(sample);
     const { view, parent } = test;

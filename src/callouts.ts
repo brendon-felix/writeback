@@ -3,13 +3,9 @@ import type { EditorState, Range } from '@codemirror/state';
 import { Decoration, WidgetType } from '@codemirror/view';
 import type { EditorView } from '@codemirror/view';
 import type { SyntaxNode } from '@lezer/common';
+import { calloutIcon, isCalloutKind, type CalloutKind } from './callout-icons';
 
-const families: Record<string, [string, string]> = {
-  note: ['blue', '✎'], abstract: ['blue', '≡'], info: ['blue', 'ℹ'], todo: ['blue', '☐'],
-  tip: ['green', '✦'], success: ['green', '✓'], question: ['gold', '?'], warning: ['gold', '!'],
-  failure: ['red', '×'], danger: ['red', '⚡'], bug: ['red', '!'], example: ['violet', '≡'], quote: ['neutral', '❝'],
-};
-const aliases: Record<string, string> = {
+const aliases: Record<string, CalloutKind> = {
   summary: 'abstract', tldr: 'abstract', hint: 'tip', important: 'tip', check: 'success', done: 'success',
   help: 'question', faq: 'question', caution: 'warning', attention: 'warning', fail: 'failure',
   missing: 'failure', error: 'danger', cite: 'quote',
@@ -35,8 +31,8 @@ export const calloutState = StateField.define<Map<number, boolean>>({
 });
 
 class CalloutTitle extends WidgetType {
-  constructor(readonly at: number, readonly icon: string, readonly fallback: string, readonly open: boolean | undefined) { super(); }
-  eq(other: CalloutTitle) { return this.at === other.at && this.icon === other.icon && this.fallback === other.fallback && this.open === other.open; }
+  constructor(readonly at: number, readonly kind: CalloutKind, readonly text: string, readonly custom: boolean, readonly open: boolean | undefined) { super(); }
+  eq(other: CalloutTitle) { return this.at === other.at && this.kind === other.kind && this.text === other.text && this.custom === other.custom && this.open === other.open; }
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument;
     const title = doc.createElement(this.open === undefined ? 'span' : 'button');
@@ -45,49 +41,49 @@ class CalloutTitle extends WidgetType {
       (title as HTMLButtonElement).type = 'button';
       title.setAttribute('aria-expanded', String(this.open));
       title.setAttribute('aria-label', this.open ? 'Collapse callout' : 'Expand callout');
+      title.setAttribute('aria-description', this.text);
       title.addEventListener('mousedown', event => { if (event instanceof MouseEvent && event.button === 0) event.preventDefault(); });
-      title.addEventListener('click', () => view.dispatch({ effects: setCallout.of({ at: this.at, open: !this.open }) }));
+      title.addEventListener('click', () => {
+        const restoreFocus = doc.activeElement === title;
+        view.dispatch({ effects: setCallout.of({ at: this.at, open: !this.open }) });
+        if (restoreFocus) view.dom.querySelector<HTMLElement>(`.wb-callout-title[data-callout-at="${this.at}"]`)?.focus();
+      });
     }
-    const icon = doc.createElement('span');
-    icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = this.icon;
-    title.append(icon);
-    if (this.fallback) title.append(this.fallback);
-    if (this.open !== undefined) {
-      const arrow = doc.createElement('span');
-      arrow.className = 'wb-callout-arrow';
-      arrow.setAttribute('aria-hidden', 'true');
-      arrow.textContent = this.open ? '⌄' : '›';
-      title.append(arrow);
-    }
+    title.dataset.calloutAt = String(this.at);
+    title.append(calloutIcon(doc, this.kind));
+    if (!this.custom) title.append(this.text);
+    if (this.open !== undefined) title.append(calloutIcon(doc, this.open ? 'open' : 'closed'));
     return title;
   }
 }
 
+export type CalloutLine = { kind: CalloutKind; depth: number; head: boolean; end: boolean };
+
 export function decorateCallout(
-  state: EditorState, node: SyntaxNode, decorations: Range<Decoration>[],
+  state: EditorState, node: SyntaxNode, decorations: Range<Decoration>[], lines: Map<number, CalloutLine>,
   touched: (from: number, to: number) => boolean,
 ) {
   const first = state.doc.lineAt(node.from);
   const header = /^>[\t ]*\[!([a-z\d_-]+)\]([+-])?([\t ]*)/i.exec(state.sliceDoc(node.from, first.to));
   if (!header) return;
   const type = header[1].toLowerCase();
-  const [tone, icon] = families[aliases[type] ?? type] ?? families.note;
+  const kind: CalloutKind = isCalloutKind(type) ? type : Object.hasOwn(aliases, type) ? aliases[type] : 'note';
   const titleEnd = node.from + header[0].length;
   const last = state.doc.lineAt(node.to);
   const bodyFrom = first.number < last.number ? state.doc.line(first.number + 1).from : node.to;
   const foldable = !!header[2] && bodyFrom < node.to;
   const preferred = state.field(calloutState, false)?.get(node.from) ?? header[2] !== '-';
   const hidden = foldable && !preferred && !touched(bodyFrom, node.to);
-  // When the title line is selected, keep source available and leave the body
-  // open so deleting or changing the header never edits invisible text.
-  const editing = touched(node.from, first.to);
+  // Keep the whole nested prefix editable when the caret is on the title line.
+  const editing = touched(first.from, first.to);
   const collapse = hidden && !editing;
-  for (let n = first.number; n <= (collapse ? first.number : last.number); n++) {
-    decorations.push(Decoration.line({ class: `wb-callout wb-callout-${tone}${n === first.number ? ' wb-callout-head' : ''}${n === (collapse ? first.number : last.number) ? ' wb-callout-end' : ''}` }).range(state.doc.line(n).from));
-  }
+  const depth = (lines.get(first.number)?.depth ?? -1) + 1;
+  const end = collapse ? first.number : last.number;
+  for (let n = first.number; n <= end; n++) lines.set(n, { kind, depth, head: n === first.number, end: n === end });
   if (!editing) {
-    const title = new CalloutTitle(node.from, icon, titleEnd === first.to ? type[0].toUpperCase() + type.slice(1) : '', foldable ? !hidden : undefined);
+    const custom = titleEnd < first.to;
+    const label = custom ? state.sliceDoc(titleEnd, first.to) : type.replace(/(^|[-_])([a-z])/g, (_, boundary, letter: string) => `${boundary ? ' ' : ''}${letter.toUpperCase()}`);
+    const title = new CalloutTitle(node.from, kind, label, custom, foldable ? !hidden : undefined);
     decorations.push(Decoration.replace({ widget: title }).range(node.from, titleEnd));
   }
   if (collapse) decorations.push(Decoration.replace({ block: true, inclusive: false }).range(bodyFrom, node.to));
