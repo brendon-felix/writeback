@@ -13,6 +13,7 @@
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
+  import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
   import EditorWidthHandle from './EditorWidthHandle.svelte';
@@ -757,7 +758,7 @@
 {/if}
 
 {#if settingsOpen}
-  <dialog class="picker workspace-settings glass" bind:this={settings} aria-label="Writeback settings"
+  <dialog class="picker workspace-settings glass" bind:this={settings} use:dismissBackdrop={dismissSettings} aria-label="Writeback settings"
     oncancel={(event) => { event.preventDefault(); dismissSettings(); }}>
     <header><h2>Settings</h2><button class="icon-button" aria-label="Close settings" onclick={dismissSettings}><X size={15} /></button></header>
     <div class="workspace-settings-body">
@@ -786,9 +787,9 @@
 {#if noteMenu}
   {@const { id, heading } = noteMenu}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (modal menu owns backdrop dismissal and keys) -->
-  <dialog class="note-menu glass" bind:this={noteMenuDialog} aria-label="Note actions"
+  <dialog class="note-menu glass" bind:this={noteMenuDialog} use:dismissBackdrop={dismissNoteMenu} aria-label="Note actions"
     oncancel={(event) => { event.preventDefault(); dismissNoteMenu(); }}
-    onclick={(event) => { if (event.target === event.currentTarget) dismissNoteMenu(); }} onkeydown={noteMenuKeys}>
+    onkeydown={noteMenuKeys}>
     <button onclick={() => { dismissNoteMenu(); void openNote(id, heading); }}>Open note</button>
     {#if card(id)?.group !== 'Files'}<button onclick={() => { void copyNoteLink(id, heading); dismissNoteMenu(); }}>Copy wikilink</button>{/if}
     {#if tabs.includes(id)}<button onclick={() => { dismissNoteMenu(); void closeTab(id); }}>Close tab</button>{/if}
@@ -800,7 +801,7 @@
 {/if}
 
 {#if picker}
-  <dialog class="picker glass" bind:this={pickerDialog} aria-label={picker === 'link' ? 'Insert wikilink' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
+  <dialog class="picker glass" bind:this={pickerDialog} use:dismissBackdrop={dismissPicker} aria-label={picker === 'link' ? 'Insert wikilink' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
       <div class="picker-input"><Search size={18} /><input aria-label="Find a note" bind:this={pickerInput} bind:value={query} placeholder={picker === 'link' ? 'Find a note to link…' : 'Find a note…'} oninput={() => choice = 0} onkeydown={pickerKey} aria-controls="picker-items" /><button class="icon-button" aria-label="Close picker" onclick={dismissPicker}><X size={16} /></button></div>
       <div class="picker-items" id="picker-items">
         {#each results as note, i (note.id)}

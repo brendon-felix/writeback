@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dismissBackdrop } from './dismiss-backdrop';
   import { onMount } from 'svelte';
   import { FileText, FolderOpen, Search, X } from 'lucide-svelte';
   import { desktop } from './native';
@@ -74,7 +75,7 @@
   });
 </script>
 
-<dialog class="picker file-picker glass" aria-label="Open File" bind:this={dialog} oncancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+<dialog class="picker file-picker glass" aria-label="Open File" bind:this={dialog} use:dismissBackdrop={() => { if (!busy) onClose(); }} oncancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
   <div class="picker-input"><Search size={18} /><input bind:this={input} bind:value={query} aria-label="Find a file or enter a path" placeholder="Find a file or enter a path…" oninput={search} onkeydown={key} /><button class="icon-button" aria-label="Close Open File" disabled={busy} onclick={onClose}><X size={16} /></button></div>
   <div class="picker-items" aria-busy={loading}>
     {#each results as result, i (result.path)}
