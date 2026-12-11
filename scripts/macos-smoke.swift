@@ -431,6 +431,24 @@ func exerciseVault() throws {
             window().flatMap { root in elements(root).first { label($0, "AXValue").contains("Obsidian 1.0 is live!") } }
         }
         print("PASS packaged HTTPS iframe (load/unload) and sanitized X post preview")
+        key(45, .maskCommand)
+        paste("YouTube fixture\n\n![](https://www.youtube.com/watch?v=M7lc1UVf-VE)\n\nEnd of video fixture.")
+        let title = "YouTube Developers Live: Embedded Web Player Customization"
+        waitFor("YouTube card did not appear") { lookup("Load player", role: "AXButton") }
+        require(lookup(title) == nil, "YouTube loaded without a click")
+        click("Load player")
+        waitFor("YouTube player did not load") { lookup(title) }
+        click("Play video")
+        waitFor("YouTube did not advance playback") {
+            window().flatMap { root in elements(root).first { item in
+                ["AXValue", "AXDescription", "AXTitle"].contains { key in
+                    label(item, key).range(of: "Time elapsed [1-9][0-9]* second", options: .regularExpression) != nil
+                }
+            } }
+        }
+        click("Unload player")
+        waitFor("YouTube player was not removed") { lookup(title) == nil ? true : nil }
+        print("PASS inline YouTube advanced playback before unloading")
     }
     quit()
     print("PASS opened a temporary vault, expanded folders, created and renamed a nested note, trashed its folder without losing contents, saved exact bytes, and restored the vault")

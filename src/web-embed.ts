@@ -1,5 +1,4 @@
 import { renderSafeHtml, setWebLink, webLink } from './html-preview';
-
 import { inlineYouTubeAvailable, openYouTube, type YouTubeVideo } from './youtube-player';
 
 export type WebEmbed = { url: string; youtube?: YouTubeVideo; frame?: string; post?: string; title: string; reason?: string; width?: number; height: number };
@@ -183,6 +182,7 @@ export function webEmbedElement(doc: Document, spec: WebEmbed, measure: () => vo
         slot.className = 'wb-youtube-slot';
         slot.textContent = 'YouTube player';
         host.append(slot);
+        slot.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
         button.textContent = 'Unload player';
         button.setAttribute('aria-expanded', 'true');
         measure();
