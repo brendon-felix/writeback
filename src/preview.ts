@@ -1,5 +1,5 @@
-import { foldEffect, syntaxTree, unfoldEffect } from '@codemirror/language';
-import { decorateList } from './lists';
+import { foldable, foldEffect, syntaxTree, unfoldEffect } from '@codemirror/language';
+import { decorateList, foldToggle } from './lists';
 import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
@@ -99,6 +99,10 @@ export function previewDecorations(state: EditorState): DecorationSet {
   syntaxTree(state).iterate({ enter(node) {
     const { from, to, name } = node;
     if (name === 'ListItem') decorateList(state, node.node, decorations);
+    if (/^(?:ATX|Setext)Heading[1-6]$/.test(name)) {
+      const section = foldable(state, state.doc.lineAt(from).from, state.doc.lineAt(to).to);
+      if (section) decorations.push(foldToggle(state, section, from, 'heading'));
+    }
     if (name === 'FencedCode') {
       decorateCode(state, node.node, decorations);
       return false;

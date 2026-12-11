@@ -70,9 +70,9 @@ it('renders nested bullets and folds without changing the source', () => {
   const fold = view.dom.querySelector<HTMLButtonElement>('.wb-list-fold-bullet')!;
   fold.querySelector<HTMLElement>('.wb-list-bullet')!.click();
   expect(foldedRanges(view.state).size).toBe(1);
-  expect(view.dom.querySelector('.wb-list-fold')?.getAttribute('aria-expanded')).toBe('false');
+  expect(fold.getAttribute('aria-expanded')).toBe('false');
   expect(view.dom.textContent).not.toContain('Other child');
-  expect(view.dom.querySelector('.wb-list-fold')).toBe(fold);
+  expect(view.dom.querySelector('.wb-list-fold-bullet')).toBe(fold);
   fold.querySelector<HTMLElement>('.wb-list-bullet')!.click();
   expect(foldedRanges(view.state).size).toBe(0);
   expect(view.state.sliceDoc()).toBe(text);

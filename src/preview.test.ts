@@ -54,6 +54,34 @@ describe('one-document Live Preview', () => {
     expect(editor.state.sliceDoc()).toBe(text);
   });
 
+  it('folds subsections only up to the next heading of the same or higher level', () => {
+    const text = '# Chapter\nIntro paragraph\n\n## Section\nNested paragraph\n\n### Detail\nDeep paragraph\n\n## Peer\nPeer paragraph\n\n# Next chapter\nOutside paragraph';
+    const view = setup(text);
+    const fold = (label: string) => [...view.contentDOM.querySelectorAll<HTMLButtonElement>('.wb-heading-fold')]
+      .find(button => button.closest('.cm-line')?.textContent?.trim().replace(/^#+\s+/, '').startsWith(label))!;
+    fold('Section').click();
+    expect(view.contentDOM.textContent).not.toContain('Deep paragraph');
+    expect(view.contentDOM.textContent).toContain('Peer paragraph');
+    fold('Chapter').click();
+    expect(view.contentDOM.textContent).not.toContain('Peer paragraph');
+    expect(view.contentDOM.textContent).toContain('Outside paragraph');
+    fold('Chapter').click();
+    expect(view.contentDOM.textContent).toContain('Peer paragraph');
+    expect(view.contentDOM.textContent).not.toContain('Nested paragraph');
+    fold('Section').click();
+    expect(view.contentDOM.textContent).toContain('Nested paragraph');
+    expect(view.state.sliceDoc()).toBe(text);
+  });
+
+  it('folds Setext headings without hiding the underline or the next peer', () => {
+    const text = 'Section\n-------\n\nSection body\n\n## Peer\nPeer body';
+    const view = setup(text, text.length);
+    view.contentDOM.querySelector<HTMLButtonElement>('.wb-heading-fold')!.click();
+    expect(view.contentDOM.textContent).toContain('-------');
+    expect(view.contentDOM.textContent).not.toContain('Section body');
+    expect(view.contentDOM.textContent).toContain('Peer body');
+  });
+
   it('uses the same selection and undo history in Source', () => {
     const view = setup();
     const from = fixture.indexOf('bold');

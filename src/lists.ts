@@ -105,23 +105,33 @@ class Bullet extends WidgetType {
   ignoreEvent() { return false; }
 }
 
-const foldWidgets = new WeakMap<HTMLElement, FoldList>();
-class FoldList extends WidgetType {
-  constructor(readonly from: number, readonly to: number, readonly closed: boolean, readonly bullet: boolean) { super(); }
-  eq(other: FoldList) { return this.from === other.from && this.to === other.to && this.closed === other.closed && this.bullet === other.bullet; }
+const foldWidgets = new WeakMap<HTMLElement, FoldToggle>();
+class FoldToggle extends WidgetType {
+  constructor(readonly from: number, readonly to: number, readonly closed: boolean, readonly kind: 'heading' | 'list item', readonly bullet: boolean) { super(); }
+  eq(other: FoldToggle) { return this.from === other.from && this.to === other.to && this.closed === other.closed && this.kind === other.kind && this.bullet === other.bullet; }
   updateDOM(button: HTMLElement) {
-    if (foldWidgets.get(button)?.bullet !== this.bullet) return false;
+    const prior = foldWidgets.get(button);
+    if (prior?.kind !== this.kind || prior.bullet !== this.bullet) return false;
     foldWidgets.set(button, this);
-    button.setAttribute('aria-label', this.closed ? 'Expand list item' : 'Collapse list item');
+    button.setAttribute('aria-label', `${this.closed ? 'Expand' : 'Collapse'} ${this.kind}`);
     button.setAttribute('aria-expanded', String(!this.closed));
     return true;
   }
   toDOM(view: EditorView) {
     const button = view.dom.ownerDocument.createElement('button');
-    button.className = 'wb-list-fold';
+    button.className = this.kind === 'heading' ? 'wb-list-fold wb-heading-fold' : 'wb-list-fold';
     button.type = 'button';
     foldWidgets.set(button, this);
     this.updateDOM(button);
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const chevron = view.dom.ownerDocument.createElementNS(svgNS, 'svg');
+    chevron.classList.add('wb-list-chevron');
+    chevron.setAttribute('viewBox', '0 0 12 12');
+    chevron.setAttribute('aria-hidden', 'true');
+    const path = view.dom.ownerDocument.createElementNS(svgNS, 'path');
+    path.setAttribute('d', 'M2.5 4.25 6 7.75 9.5 4.25');
+    chevron.append(path);
+    button.append(chevron);
     if (this.bullet) {
       button.classList.add('wb-list-fold-bullet');
       button.append(new Bullet().toDOM(view));
@@ -135,6 +145,14 @@ class FoldList extends WidgetType {
     });
     return button;
   }
+}
+
+export function foldToggle(state: State, range: { from: number; to: number }, at: number, kind: 'heading' | 'list item', bulletEnd?: number) {
+  let closed = false;
+  foldedRanges(state).between(range.from, range.from, (from, to) => { if (from === range.from && to === range.to) closed = true; });
+  const widget = new FoldToggle(range.from, range.to, closed, kind, bulletEnd !== undefined);
+  return bulletEnd === undefined ? Decoration.widget({ widget, side: -1 }).range(at)
+    : Decoration.replace({ widget }).range(at, bulletEnd);
 }
 
 export function decorateList(state: State, item: SyntaxNode, decorations: Range<Decoration>[]) {
@@ -154,10 +172,6 @@ export function decorateList(state: State, item: SyntaxNode, decorations: Range<
   const touched = state.selection.ranges.some(r => r.from <= mark.to && r.to >= mark.from);
   const bullet = item.parent?.name === 'BulletList' && !touched;
   if (item.to > line.to + 1 && state.doc.lineAt(item.to).number > line.number) {
-    let closed = false;
-    foldedRanges(state).between(line.to, line.to, (from, to) => { if (from === line.to && to === item.to) closed = true; });
-    const widget = new FoldList(line.to, item.to, closed, bullet);
-    decorations.push(bullet ? Decoration.replace({ widget }).range(mark.from, mark.to)
-      : Decoration.widget({ widget, side: -1 }).range(mark.from));
+    decorations.push(foldToggle(state, { from: line.to, to: item.to }, mark.from, 'list item', bullet ? mark.to : undefined));
   } else if (bullet) decorations.push(Decoration.replace({ widget: new Bullet() }).range(mark.from, mark.to));
 }
