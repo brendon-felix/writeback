@@ -191,7 +191,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .split .view-pane { overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
 .split .view-pane.current-pane { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent); }
 .split .view-pane.current-pane .pane-bar { background: color-mix(in srgb, var(--teal) 10%, var(--inset)); }
-.split .editor-host { --wb-editor-padding: clamp(16px, 4%, 36px); }
+/* Leave room for the disclosure gutter beyond the divider's 5px hit slop. */
+.split .editor-host { --wb-editor-padding: clamp(30px, 4%, 36px); }
 .split .editor-host .cm-content { padding-block-start: 20px; }
 .split .editor-host .cm-panels-top:has(> .cm-search) { inset-block-start: 6px; }
 .pane-bar { display: flex; align-items: center; flex: none; height: 34px; padding: 0 5px 0 10px; gap: 5px; background: var(--inset); border-bottom: 1px solid var(--line); }
@@ -239,7 +240,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-width-grip:focus-visible span { outline: 1px solid var(--ring); outline-offset: 3px; }
 @media (hover: none) { .editor-frame:not(:has(.dragging)) .editor-width-grip:not(.left) span { opacity: .65; } }
 @media (prefers-reduced-motion: reduce) { .editor-width-grip span, .editor-width-guide { transition: none; } }
-.editor-host { flex: 1; min-height: 0; min-width: 0; --wb-editor-padding: min(clamp(25px, 6.5vw, 80px), max(25px, calc(var(--wb-editor-width, 798px) / 10))); }
+.editor-host { flex: 1; min-height: 0; min-width: 0; --wb-editor-padding: clamp(44px, min(6.5vw, calc(var(--wb-editor-width, 798px) / 10)), 80px); }
 .editor-host .cm-editor { height: 100%; font-size: 15px; }
 .editor-host .cm-editor.cm-focused { outline: none; }
 .editor-host .cm-scroller { height: 100%; font-family: var(--font); line-height: 1.65; }
@@ -261,10 +262,12 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .cm-foldPlaceholder { margin-inline: .35em 0; padding: 0 .2em; border: 0; border-radius: 4px; background: transparent; color: var(--faint); font-size: .85em; font-weight: 400; }
 .editor-host .cm-foldPlaceholder:hover { background: var(--teal-wash); color: var(--teal); }
 .editor-host .wb-numbered { --wb-note-inset: calc(max(0px, (100% - var(--wb-editor-width, 798px)) / 2) + var(--wb-editor-padding)); }
-.editor-host .wb-numbered .cm-gutters { margin-inline-start: max(0px, calc(var(--wb-note-inset) - 2.4em)); border: 0; background: transparent; color: var(--faint); }
+/* Keep line numbers, the resize grip, and heading disclosures in separate lanes. */
+.split-canvas:not(.split) .wb-numbered { --wb-note-leading: max(78px, var(--wb-note-inset)); }
+.editor-host .wb-numbered .cm-gutters { margin-inline-start: max(0px, calc(var(--wb-note-leading, var(--wb-note-inset)) - 2.4em - 22px)); border: 0; background: transparent; color: var(--faint); }
 .editor-host .wb-numbered .cm-lineNumbers { font: .78em/1.65 var(--mono); min-width: 2.4rem; }
 .editor-host .wb-numbered .cm-lineNumbers .cm-gutterElement { padding-block-start: 2px; padding-inline: 2px 14px; }
-.editor-host .wb-numbered .cm-content { flex: 1 1 0; width: auto; min-width: 0; max-width: none; margin-inline: 0; padding-inline: 4px var(--wb-note-inset); }
+.editor-host .wb-numbered .cm-content { flex: 1 1 0; width: auto; min-width: 0; max-width: none; margin-inline: 0; padding-inline: 26px var(--wb-note-inset); }
 .editor-host { --wb-list-inset: 1.15em; --wb-list-step: 1.7em; --wb-list-marker: .55em; }
 .editor-host .wb-list-line { --wb-list-padding: calc(var(--wb-list-inset) + var(--wb-list-depth) * var(--wb-list-step)); position: relative; padding-inline-start: var(--wb-list-padding); }
 /* Put each guide on its ancestor's marker center, not on the fold-control column. */

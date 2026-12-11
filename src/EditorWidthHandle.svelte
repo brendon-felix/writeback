@@ -8,6 +8,8 @@
   let near = $state<EditorEdge>();
   let edges = $state<{ left: number; right: number }>();
   const guideGap = 9;
+  // The heading disclosure occupies the 22px before the first text column.
+  const foldGuideGap = 34;
 
   function measureEdges() {
     const content = frame.querySelector<HTMLElement>('.cm-content');
@@ -15,9 +17,12 @@
     const bounds = frame.getBoundingClientRect();
     const column = content.getBoundingClientRect();
     const padding = getComputedStyle(content);
-    // Use the actual wrapping column, including gutter and scrollbar layout.
+    // Keep the entire left grip outside the disclosure lane and line-number gutter.
+    const textStart = column.left + parseFloat(padding.paddingLeft);
+    const gutter = frame.querySelector('.cm-gutters');
+    const leftGuide = Math.min(textStart - foldGuideGap, (gutter?.getBoundingClientRect().left ?? Infinity) - guideGap - 2);
     edges = {
-      left: Math.max(9, column.left - bounds.left + parseFloat(padding.paddingLeft) - guideGap),
+      left: Math.max(9, leftGuide - bounds.left),
       right: Math.min(bounds.width - 9, column.right - bounds.left - parseFloat(padding.paddingRight) + guideGap),
     };
   }
@@ -43,6 +48,10 @@
   function trackHover(event: PointerEvent) {
     if (drag || event.pointerType === 'touch') return;
     const bounds = frame.getBoundingClientRect();
+    if (event.target instanceof Element && event.target.closest('.wb-list-fold, .cm-foldPlaceholder, .cm-gutters')) {
+      near = undefined;
+      return;
+    }
     if (event.clientY < bounds.top || event.clientY > bounds.bottom || event.clientX < bounds.left || event.clientX > bounds.right) {
       near = undefined;
       return;
