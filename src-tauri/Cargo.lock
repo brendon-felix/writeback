@@ -4629,6 +4629,7 @@ dependencies = [
  "tempfile",
  "uuid",
  "walkdir",
+ "webview2-com",
  "windows",
  "wry",
 ]

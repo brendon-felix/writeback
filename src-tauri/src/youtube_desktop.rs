@@ -5,7 +5,6 @@ use std::cell::RefCell;
 use tauri::{webview::PlatformWebview, WebviewWindow};
 use wry::{
     dpi::{LogicalPosition, LogicalSize},
-    http::{header::REFERER, HeaderMap, HeaderValue},
     NewWindowResponse, PermissionResponse, Rect, WebView, WebViewBuilder,
 };
 
@@ -74,12 +73,7 @@ pub(super) fn show(
 ) -> Result<(), String> {
     let bounds = rect(window, &parent, bounds)
         .ok_or("Scroll the full player into view before loading it.")?;
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        REFERER,
-        HeaderValue::from_str(&format!("https://{identity}/"))
-            .map_err(|error| error.to_string())?,
-    );
+    let referrer = format!("https://{identity}/");
     close(None);
     // Build directly with Wry, not a Tauri WebviewBuilder: no IPC bridge,
     // application protocol handlers, editor cookies, or initialization scripts.
@@ -103,15 +97,18 @@ pub(super) fn show(
         .with_hotkeys_zoom(false)
         .with_autoplay(false)
         .with_bounds(bounds)
-        .with_url_and_headers(url, headers)
         .with_navigation_handler(|url| url.starts_with("https://www.youtube.com/embed/"))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_permission_handler(|_| PermissionResponse::Deny)
         .with_download_started_handler(|_, _| false);
     #[cfg(target_os = "windows")]
     let player = {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+        use windows::{
+            core::{w, HSTRING},
+            Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            },
         };
         use wry::{WebViewBuilderExtWindows, WebViewExtWindows};
         let view = builder
@@ -131,6 +128,26 @@ pub(super) fn show(
             )
         }
         .map_err(|error| error.to_string())?;
+        // WebView2's custom request headers do not establish the Chromium
+        // document referrer; YouTube rejects that navigation with Error 153.
+        // Set the actual navigation referrer via the native COM API. This
+        // does not activate a debugging port or expose anything to the page.
+        let navigation = HSTRING::from(
+            serde_json::json!({
+                "url": url,
+                "referrer": referrer,
+                "referrerPolicy": "strictOriginWhenCrossOrigin",
+            })
+            .to_string(),
+        );
+        unsafe {
+            view.webview().CallDevToolsProtocolMethod(
+                w!("Page.navigate"),
+                &navigation,
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            )
+        }
+        .map_err(|error| error.to_string())?;
         Player {
             token,
             view,
@@ -140,7 +157,16 @@ pub(super) fn show(
     };
     #[cfg(target_os = "linux")]
     let player = {
-        use wry::WebViewBuilderExtUnix;
+        use wry::{
+            http::{header::REFERER, HeaderMap, HeaderValue},
+            WebViewBuilderExtUnix,
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            REFERER,
+            HeaderValue::from_str(&referrer).map_err(|error| error.to_string())?,
+        );
+        let builder = builder.with_url_and_headers(url, headers);
         let editor = parent.inner();
         let previous = editor.parent().ok_or("Editor container unavailable.")?;
         let overlay = if let Some(overlay) = previous.downcast_ref::<gtk::Overlay>() {
