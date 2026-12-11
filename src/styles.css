@@ -95,13 +95,13 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .new-note { display: flex; align-items: center; flex: 1; gap: 6px; min-height: 31px; padding: 0 8px; border-radius: 8px; color: var(--accent); background: var(--accent-wash); white-space: nowrap; font-size: 12px; }
 .new-note:hover { background: color-mix(in srgb, var(--accent) 21%, transparent); }
 @media (max-width: 780px) { .breadcrumbs > span, .breadcrumbs > svg { display: none; } }
-.rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border: 1px solid var(--rail-border); border-radius: 19px; background: var(--rail); box-shadow: 0 1px 2px #0004; user-select: none; }
-.dock-panel { position: absolute; top: 8px; bottom: 8px; right: 0; width: calc(var(--rail-width) - 8px); }
+.rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 19px; user-select: none; }
+.dock-panel { position: absolute; top: 8px; bottom: 8px; right: 0; width: calc(var(--rail-width) - 8px); border: 1px solid var(--rail-border); background: var(--rail); box-shadow: 0 1px 2px #0004; }
 @supports (backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px)) {
   .dock-panel { background: var(--rail-tint); backdrop-filter: var(--surface-blur, blur(24px) saturate(160%)); -webkit-backdrop-filter: var(--surface-blur, blur(24px) saturate(160%)); }
-  .rail.drawer { background: var(--frosted-tint); }
 }
-.rail.drawer { position: absolute; inset: 8px auto 8px 8px; width: calc(var(--rail-width) - 8px); z-index: 12; pointer-events: none; border: .5px solid var(--frosted-rim); box-shadow: 0 12px 32px #0000004d, 0 1px 2px #00000033; transform: translateX(calc(-100% - 16px)); visibility: hidden; transition: transform .22s var(--ease-out), visibility 0s linear .22s; }
+/* Like Subthread, the hover drawer is a floating frosted surface, not a dock panel. */
+.rail.drawer { position: fixed; inset: 8px auto 8px 8px; width: calc(var(--rail-width) - 8px); z-index: 12; pointer-events: none; transform: translateX(calc(-100% - 16px)); visibility: hidden; transition: transform .2s var(--ease-out), visibility 0s linear .2s; }
 .rail.drawer.visible { pointer-events: auto; visibility: visible; transform: none; transition-delay: 0s; }
 .workspace:not(.rail-collapsed) .rail.drawer { transition: none; }
 .rail-edge { position: absolute; inset: 54px auto 8px 0; width: 16px; z-index: 6; }
@@ -166,11 +166,9 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .caption-controls button:hover { background: var(--teal-wash); }
 .caption-controls button.caption-close:hover { background: #c42b1c; color: #fff; }
 .windows { --surface-blur: none; --glass-tint: var(--raised); --legible-tint: var(--raised); --frosted-tint: var(--raised); --rail-tint: var(--rail); }
-.windows .rail.drawer { background: var(--rail); }
 .windows .top-edge::before { display: none; }
 @media (prefers-reduced-transparency: reduce) {
   :root { --surface-blur: none; --glass-tint: var(--raised); --legible-tint: var(--raised); --frosted-tint: var(--raised); --rail-tint: var(--rail); }
-  .rail.drawer { background: var(--rail); }
   .top-edge::before { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .rail.drawer, .rail-dock, .window-bar, .sidebar-toggle { transition: none; } }

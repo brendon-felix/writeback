@@ -5,7 +5,8 @@ async (page) => page.evaluate(async () => {
   const { openSearchPanel } = await import('/node_modules/.vite/deps/@codemirror_search.js');
   const { newEditorState } = await import('/src/editor.ts');
   const workspace = document.createElement('div');
-  workspace.className = 'workspace';
+  workspace.className = 'workspace rail-collapsed';
+  workspace.style.setProperty('--rail-width', '242px');
   workspace.innerHTML = '<div class="rail dock-panel"></div><aside class="rail drawer frosted visible"></aside><main class="note-pane"><div class="top-edge"></div><div class="editor-host"></div><div class="note-actions glass"></div></main><dialog class="picker legible">Test picker</dialog>';
   document.body.append(workspace);
   const view = new EditorView({ parent: workspace.querySelector('.editor-host'), state: newEditorState('Test note', { anchor: 0, head: 0 }, false, false, { onUpdate() {}, follow() {} }) });
@@ -18,6 +19,12 @@ async (page) => page.evaluate(async () => {
     root.classList.remove('windows');
     openSearchPanel(view);
     dialog.showModal();
+    const drawer = workspace.querySelector('.drawer');
+    const drawerStyle = getComputedStyle(drawer);
+    if (drawerStyle.position !== 'fixed' || drawerStyle.borderRadius !== '19px' || drawerStyle.top !== '8px' || drawerStyle.left !== '8px') {
+      throw new Error('The hover sidebar should be a floating, inset frosted drawer');
+    }
+    if (!/saturate\((1\.7|170%)\)/.test(blur(drawerStyle))) throw new Error('Drawer saturation does not match Subthread');
     const samples = {};
     for (const [selector, radius, opacity] of [
       ['.dock-panel', 24, .55], ['.drawer', 30, .88], ['.note-actions', 20, .5],
