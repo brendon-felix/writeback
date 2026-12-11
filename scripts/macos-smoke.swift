@@ -211,8 +211,9 @@ func currentLine() -> Int? {
 }
 
 let noteOnly = CommandLine.arguments.dropFirst(2).elementsEqual(["--new-note-only"])
-let vaultOnly = CommandLine.arguments.dropFirst(2).elementsEqual(["--vault-only"])
-require(CommandLine.arguments.count == 2 || noteOnly || vaultOnly, "Usage: swift scripts/macos-smoke.swift '/path/to/Writeback Smoke.app' [--new-note-only | --vault-only]")
+let webEmbeds = CommandLine.arguments.dropFirst(2).elementsEqual(["--web-embeds"])
+let vaultOnly = webEmbeds || CommandLine.arguments.dropFirst(2).elementsEqual(["--vault-only"])
+require(CommandLine.arguments.count == 2 || noteOnly || vaultOnly, "Usage: swift scripts/macos-smoke.swift '/path/to/Writeback Smoke.app' [--new-note-only | --vault-only | --web-embeds]")
 require(AXIsProcessTrusted(), "Grant the terminal Accessibility permission, then run again")
 let bundleURL = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 require(Bundle(url: bundleURL)?.bundleIdentifier == smokeID, "Use the isolated \(smokeID) bundle, not your normal app")
@@ -413,6 +414,21 @@ func exerciseVault() throws {
     }
     require((try? Data(contentsOf: folder.appendingPathComponent(dropped.lastPathComponent))) == raster, "Dropped file bytes changed")
     print("PASS copied and embedded a file delivered by a native AppKit drag")
+    if webEmbeds {
+        key(45, .maskCommand) // New Note, so the web test changes only a synthetic note.
+        paste("Web embed fixture\n\n<iframe src=\"https://example.com/\" title=\"Fixture page\" height=\"250\"></iframe>\n\n![](https://x.com/obsdmd/status/1580548874246443010)\n\nEnd of fixture.")
+        waitFor("The packaged embed controls did not appear") { lookup("Load preview: Fixture page", role: "AXButton") }
+        require(lookup("Example Domain") == nil && lookup("Obsidian 1.0 is live!") == nil, "Web content appeared without consent")
+        click("Load preview: Fixture page")
+        waitFor("The bundled WebView did not load the framed site") { lookup("Example Domain") }
+        click("Unload preview: Fixture page")
+        waitFor("Unloading did not remove the frame") { lookup("Example Domain") == nil ? true : nil }
+        click("Load preview: X / Twitter post")
+        waitFor("The packaged app did not load the public post text") {
+            window().flatMap { root in elements(root).first { label($0, "AXValue").contains("Obsidian 1.0 is live!") } }
+        }
+        print("PASS packaged HTTPS iframe (load/unload) and sanitized X post preview")
+    }
     quit()
     print("PASS opened a temporary vault, expanded folders, created and renamed a nested note, trashed its folder without losing contents, saved exact bytes, and restored the vault")
 }

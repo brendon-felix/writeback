@@ -5,7 +5,7 @@ const dollar = 36;
 const newLine = (char: number) => char === 10 || char === 13;
 const space = (char: number) => char === 32 || char === 9 || newLine(char);
 const highlight = { resolve: 'ObsidianHighlight', mark: 'HighlightMark' };
-const inlineHtml = /^(?:<(u|s|del|ins|mark|sub|sup|kbd|span|small|em|strong|b|i|a|abbr|code|q)\b(?:[^<>"']|"[^"]*"|'[^']*')*>|<(?:br|wbr)\s*\/?>)/i;
+const inlineHtml = /^(?:<(u|s|del|ins|mark|sub|sup|kbd|span|small|em|strong|b|i|a|abbr|code|q|iframe)\b(?:[^<>"']|"[^"]*"|'[^']*')*>|<(?:br|wbr)\s*\/?>)/i;
 const mathFence = /^\$\$(?!\$)/;
 const matchingFence = /^\$\$[\t ]*$/;
 

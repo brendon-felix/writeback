@@ -24,7 +24,7 @@ export function setWebLink(element: HTMLElement, value: string) {
 // Parse into a template (inert, including subresource requests), then make a
 // fresh tree. Never transfer source Elements, styles, IDs, handlers or resource
 // attributes to the app DOM. HTML in a note is data, not app UI.
-export function renderSafeHtml(doc: Document, source: string): DocumentFragment {
+export function renderSafeHtml(doc: Document, source: string, previewFrame?: (element: Element) => Node | undefined): DocumentFragment {
   const fragment = doc.createDocumentFragment();
   const template = doc.createElement('template');
   template.innerHTML = source;
@@ -35,7 +35,13 @@ export function renderSafeHtml(doc: Document, source: string): DocumentFragment 
     if (child.nodeType !== 1) return;
     const input = child as Element;
     const name = input.localName;
-    if (input.namespaceURI !== htmlNamespace || drop.has(name)) return;
+    if (input.namespaceURI !== htmlNamespace) return;
+    if (name === 'iframe' && previewFrame) {
+      const preview = previewFrame(input);
+      if (preview) parent.appendChild(preview);
+      return;
+    }
+    if (drop.has(name)) return;
     if (!tags.has(name)) {
       for (const nested of input.childNodes) copy(parent, nested, depth + 1);
       return;

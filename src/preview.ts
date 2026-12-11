@@ -11,6 +11,7 @@ import { inlineFootnoteElement, inMarkdownLink, linkParts, mathElement, previewL
 import { unresolvedWiki, wikiContext } from './wiki-links';
 import { embedRevisions, NoteEmbedWidget, openNoteEmbed, renderNoteEmbed } from './note-embed';
 import { attachmentSpec, AttachmentWidget } from './attachment-preview';
+import { iframeEmbed, providerEmbed, webEmbedElement } from './web-embed';
 import { fenceContent, runEmbeddedQuery } from './fenced-embeds';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
@@ -206,6 +207,12 @@ export function previewDecorations(state: EditorState): DecorationSet {
         const pipe = raw.indexOf('|');
         const rawPath = parts?.target ?? (pipe < 0 ? raw : raw.slice(0, pipe));
         const info = parts ? text(parts.labelFrom, parts.labelTo) : pipe < 0 ? '' : raw.slice(pipe + 1);
+        const web = parts && providerEmbed(rawPath, info);
+        if (web) {
+          const block = state.doc.lineAt(from).text.trim() === text(from, to);
+          widget(from, to, 'page', (doc, view) => webEmbedElement(doc, web, () => view.requestMeasure()), block);
+          return false;
+        }
         const image = imageSpec(rawPath, info, name === 'WikiEmbed');
         if (image?.path && image.mime && state.facet(loadVaultImage)) {
           decorations.push(Decoration.replace({ widget: new VaultImageWidget(image, from) }).range(from, to));
@@ -243,7 +250,10 @@ export function previewDecorations(state: EditorState): DecorationSet {
     if (name === 'HTMLBlock' || name === 'InlineHtmlSpan') {
       if (!touched(from, to) && to - from <= previewLimit) {
         const source = text(from, to);
-        widget(from, to, 'html', doc => renderSafeHtml(doc, source), name === 'HTMLBlock', source);
+        widget(from, to, 'html', (doc, view) => renderSafeHtml(doc, source, element => {
+          const spec = iframeEmbed(element);
+          return spec && webEmbedElement(doc, spec, () => view.requestMeasure());
+        }), name === 'HTMLBlock', source);
       }
       return false;
     }

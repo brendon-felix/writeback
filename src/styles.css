@@ -403,6 +403,13 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-wiki-source { color: var(--teal); }
 /* Same link hue, gentler contrast for missing targets and unfinished syntax. */
 .wb-wiki-unresolved { opacity: .75; }
+.wb-web-embed { display: grid; box-sizing: border-box; gap: .35rem; max-inline-size: 100%; margin-block: .4em; padding: 10px 12px; border: 1px solid var(--ring); border-radius: 8px; overflow-wrap: anywhere; }
+.wb-web-embed small { color: var(--muted); }
+.wb-web-embed-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+.wb-web-embed-actions button { padding: .2em .55em; border: 1px solid var(--ring); border-radius: 5px; }
+.wb-web-embed-actions button:hover { background: var(--teal-wash); }
+.wb-web-post blockquote { margin: 0; }
+.wb-web-embed iframe { display: block; inline-size: 100%; min-inline-size: 0; border: none; border-radius: 4px; background: var(--paper); }
 .editor-host [data-web-link] { color: var(--teal); text-decoration: underline; text-underline-offset: .18em; cursor: pointer; }
 .wb-tag { color: var(--teal); background: var(--teal-wash); border-radius: 4px; }
 .wb-tag[data-tag] { cursor: pointer; }

@@ -4,6 +4,7 @@ import type { SyntaxNode } from '@lezer/common';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { decodeEntity, renderSafeHtml, setWebLink } from './html-preview';
+import { disposeWebEmbeds } from './web-embed';
 import { highlightColor } from './markdown-extras';
 import { unresolvedWiki, type WikiContext } from './wiki-links';
 
@@ -104,6 +105,10 @@ export class RenderedWidget extends WidgetType {
       });
     }
     return host;
+  }
+
+  destroy(dom: HTMLElement) {
+    if (this.kind === 'html' || this.kind === 'page') disposeWebEmbeds(dom);
   }
 
   private reveal(view: EditorView) {
