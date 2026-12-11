@@ -1,7 +1,11 @@
+use block2::RcBlock;
+use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSApplication, NSColor, NSEvent, NSEventMask, NSEventModifierFlags, NSWindow, NSWindowButton,
+    NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_quartz_core::kCACornerCurveContinuous;
+use std::ptr::NonNull;
 use tauri::WebviewWindow;
 
 // Match the inset and corner radius of .dock-panel and .rail.drawer in styles.css.
@@ -43,12 +47,45 @@ pub fn apply(window: &WebviewWindow, radius: f64) -> tauri::Result<()> {
             }
         }
         align_traffic_lights(native);
+        route_window_shortcuts();
         native.invalidateShadow();
         if !window.is_visible().unwrap_or(true) {
             let _ = window.show();
             let _ = window.set_focus();
         }
     })
+}
+
+// A focused WebKit editor can claim the key-down before AppKit's Window menu
+// handles it. Give the native menu first refusal on Globe-Control chords.
+fn route_window_shortcuts() {
+    let handler = RcBlock::new(|event: NonNull<NSEvent>| {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return event.as_ptr();
+        };
+        // SAFETY: AppKit passes a live NSEvent for the duration of this callback.
+        let key = unsafe { event.as_ref() };
+        let flags = key.modifierFlags();
+        let chord = NSEventModifierFlags::Function | NSEventModifierFlags::Control;
+        if flags.contains(chord)
+            && !flags.contains(NSEventModifierFlags::Command)
+            && NSApplication::sharedApplication(mtm)
+                .windowsMenu()
+                .is_some_and(|menu| {
+                    // Restore is only enabled after a successful tile or fill.
+                    menu.update();
+                    menu.performKeyEquivalent(key)
+                })
+        {
+            return std::ptr::null_mut();
+        }
+        event.as_ptr()
+    });
+    // SAFETY: The block returns the original live event or null. AppKit copies
+    // the block and owns the event monitor for the lifetime of the app.
+    let _ = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler)
+    };
 }
 
 // AppKit lays out the titlebar again when the window changes size. Reapply

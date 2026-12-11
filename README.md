@@ -26,7 +26,7 @@ The preview provisions an isolated **Preview workspace** under Writeback’s app
 - **Workspace:** `⌘,` / `Ctrl+,` opens settings and the shortcut list. `Ctrl+Tab` and `Ctrl+Shift+Tab` cycle tabs, with `Option+Tab` aliases on macOS. `⌘⌥F` / `Ctrl+Alt+F` toggles Focus Mode; `⌘B` / `Ctrl+B` toggles the sidebar. `⌘R` / `Ctrl+R` refreshes the current note from disk without discarding unsaved changes.
 - **Tabs:** `⌘T` / `Ctrl+T` opens New Tab, with quick actions and recently visited notes. `⌘W` / `Ctrl+W` closes the current tab. Closing the last tab leaves the launcher visible; press the shortcut again to close the workspace window.
 - **Vim quit commands:** `:q`, `:wq`, and `:x` save and close the current note tab. `:qa`, `:wqa`, and `:xa` save all notes and quit Writeback. `:q!` and `:qa!` discard changes not yet saved; they do not roll back autosaves already written to disk.
-- **Windows:** On macOS, `⌘M` minimizes, `⌘H` hides, and `⌃⌘F` toggles full screen. On Windows/Linux, `F11` toggles full screen and `Alt+F4` is handled by the window manager. `⌘Q` / `Ctrl+Q` saves and quits.
+- **Windows:** On macOS, `⌘M` minimizes, `⌘H` hides, and `⌃⌘F` toggles full screen. On macOS 15 or later, the native **Window** menu also handles Globe/Fn–Control tiling shortcuts, including `Fn–Ctrl–F` to fill the desktop and `Fn–Ctrl–R` to restore the previous size. On Windows/Linux, `F11` toggles full screen and `Alt+F4` is handled by the window manager. `⌘Q` / `Ctrl+Q` saves and quits.
 
 ### Open files from disk
 
