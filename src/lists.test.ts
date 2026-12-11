@@ -60,6 +60,20 @@ it('does not continue a list lookalike in fenced code', () => {
   expect(view.state.sliceDoc()).toBe('```\n1. Code\n\n```');
 });
 
+it.each(['-', '+', '*', '1.', '1)'])('waits for the space after %s before indenting in Live Preview', marker => {
+  const view = editor('', 0, true);
+  view.dispatch(view.state.replaceSelection(marker), { userEvent: 'input.type' });
+  expect(view.contentDOM.querySelector('.wb-list-line')).toBeNull();
+  expect(view.contentDOM.textContent).toBe(marker);
+  view.dispatch(view.state.replaceSelection(' '), { userEvent: 'input.type' });
+  expect(view.contentDOM.querySelector('.wb-list-line')).not.toBeNull();
+  expect(!!view.contentDOM.querySelector('.wb-list-bullet')).toBe(marker.length === 1);
+  expect(view.state.sliceDoc()).toBe(`${marker} `);
+  view.dispatch({ changes: { from: marker.length, to: marker.length + 1 }, userEvent: 'delete.backward' });
+  expect(view.contentDOM.querySelector('.wb-list-line')).toBeNull();
+  expect(view.contentDOM.textContent).toBe(marker);
+});
+
 it('renders nested bullets and folds without changing the source', () => {
   const text = '# Title\n\n- Parent\n  - Child\n  - Other child\n- Next\n\n1. Ordered';
   const view = editor(text, 0, true);

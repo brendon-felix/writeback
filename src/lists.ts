@@ -159,6 +159,9 @@ export function decorateList(state: State, item: SyntaxNode, decorations: Range<
   const mark = item.getChild('ListMark');
   if (!mark) return;
   const line = state.doc.lineAt(mark.from);
+  // CommonMark accepts a bare marker as an empty item. Live Preview waits
+  // for the separator so typing the marker alone doesn't shift the line.
+  if (!/^[\t ]/.test(line.text.slice(mark.to - line.from))) return;
   let depth = 0;
   for (let p = item.parent; p; p = p.parent) if (isList(p)) depth++;
   const prefix = state.sliceDoc(line.from, mark.from);
