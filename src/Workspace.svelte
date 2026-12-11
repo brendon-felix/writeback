@@ -1,5 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { flip } from 'svelte/animate';
+  import { slide } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import { reorderTabs } from './tab-order';
+  import type { DropSide } from './tab-order';
   import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import WindowControls from './WindowControls.svelte';
@@ -61,6 +66,9 @@
   let openOrdinal = 0;
   let summaries = $state<NoteSummary[]>([]);
   let tabs = $state([...initial.tabs]);
+  let tabDrag = $state<{ id: string; floating: boolean }>();
+  let tabDrop = $state<{ id: string; side: DropSide }>();
+  let tabAnnouncement = $state('');
   let active = $state(newTab);
   let recent = $state(initial.recent);
   let loaded = $state(false);
@@ -456,7 +464,7 @@
 
   function trackPointer(event: PointerEvent) {
     if (resizing) { railWidth = clampRail(event.clientX); return; }
-    if (rail || focusMode || picker || filesVisible || noteMenu || event.pointerType !== 'mouse') return;
+    if (rail || focusMode || picker || filesVisible || noteMenu || tabDrag || event.pointerType !== 'mouse') return;
     if (!drawer && event.clientX <= 16 && event.clientY >= 54) {
       if (!drawerTimer) drawerTimer = setTimeout(() => { drawer = true; drawerTimer = undefined; }, 145);
     } else if (drawer && event.clientX > railWidth + 24) {
@@ -727,6 +735,80 @@
     event.stopPropagation();
   }
 
+  function tabMotion(node: Element) {
+    const duration = node.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 175;
+    return { duration, easing: cubicOut };
+  }
+  const tabSlide = (node: Element) => slide(node, tabMotion(node));
+  const tabFlip = (node: Element, rects: { from: DOMRect; to: DOMRect }) => flip(node, rects, tabMotion(node));
+
+  function moveTab(id: string, target: string, side: DropSide) {
+    const next = reorderTabs(tabs, id, target, side);
+    if (next === tabs) return;
+    tabs = next;
+    persistLayout();
+    tabAnnouncement = `${card(id)?.title ?? 'New tab'} moved to position ${tabs.indexOf(id) + 1} of ${tabs.length}.`;
+  }
+
+  function startTabDrag(event: DragEvent, id: string, floating: boolean) {
+    if (!event.dataTransfer) return;
+    event.dataTransfer.effectAllowed = 'move';
+    // WebKit requires a payload. Do not expose the note's ID or contents.
+    event.dataTransfer.setData('application/x-writeback-tab', 'tab');
+    clearTimeout(drawerTimer);
+    drawerTimer = undefined;
+    tabDrag = { id, floating };
+    tabDrop = undefined;
+  }
+
+  function finishTabDrag() {
+    tabDrag = undefined;
+    tabDrop = undefined;
+  }
+
+  function tabDropTarget(event: DragEvent, floating: boolean) {
+    if (tabDrag?.floating !== floating || !(event.target instanceof Element)) return;
+    const row = event.target.closest<HTMLElement>('[data-tab-id]');
+    const nav = event.currentTarget as HTMLElement;
+    const rows = [...nav.querySelectorAll<HTMLElement>('[data-tab-id]:not([inert])')];
+    const target = row && rows.includes(row) ? row : rows.find(item => event.clientY <= item.getBoundingClientRect().bottom) ?? rows.at(-1);
+    if (!target) return;
+    const { top, height } = target.getBoundingClientRect();
+    return { id: target.dataset.tabId!, side: (event.clientY < top + height / 2 ? 'before' : 'after') as DropSide };
+  }
+
+  function tabDragOver(event: DragEvent, floating: boolean) {
+    const target = tabDropTarget(event, floating);
+    if (!target || !tabDrag) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    tabDrop = reorderTabs(tabs, tabDrag.id, target.id, target.side) === tabs ? undefined : target;
+  }
+
+  function tabDropOn(event: DragEvent, floating: boolean) {
+    const target = tabDropTarget(event, floating);
+    if (!target || !tabDrag) return;
+    event.preventDefault();
+    moveTab(tabDrag.id, target.id, target.side);
+    finishTabDrag();
+  }
+
+  function tabKeys(event: KeyboardEvent, id: string) {
+    if (!event.isComposing && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+      event.preventDefault();
+      const up = event.key === 'ArrowUp';
+      const target = tabs[tabs.indexOf(id) + (up ? -1 : 1)];
+      if (target !== undefined) {
+        const button = event.currentTarget as HTMLButtonElement;
+        moveTab(id, target, up ? 'before' : 'after');
+        // A keyed DOM move can blur the moved button in some WebViews.
+        void tick().then(() => { if (button.isConnected) button.focus({ preventScroll: true }); });
+      }
+      return;
+    }
+    railKeys(event, id);
+  }
+
   function railKeys(event: KeyboardEvent, id?: string) {
     if (!event.isComposing && id && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
       void showNoteMenu(event, id);
@@ -797,11 +879,18 @@
       <button class="open-file-action" title={`Search All Notes (${mod} Shift F)`} onclick={showSearch}><Search size={15} /> Search All Notes…</button>
       <div class="rail-inner">
         <div class="rail-tabs-heading"><div class="rail-heading">Tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={() => showNewTab(true)}><Plus size={14} /></button></div>
-        <nav aria-label="Vertical note tabs" class="vertical-tabs">
+        <nav aria-label="Vertical note tabs" class="vertical-tabs" ondragover={(event) => tabDragOver(event, floating)}
+          ondragleave={(event) => { if (tabDrag?.floating === floating && !event.currentTarget.contains(event.relatedTarget as Node | null)) tabDrop = undefined; }}
+          ondrop={(event) => tabDropOn(event, floating)}>
           {#each tabs as id (id)}
-            <div class="tab-row" class:active={active === id}>
-              <button class="tab-main" aria-current={active === id ? 'page' : undefined} data-nav onkeydown={(event) => railKeys(event, id)} oncontextmenu={(event) => { if (id) void showNoteMenu(event, id); }} onclick={() => activateTab(id)}><FileText size={15} /><span>{id ? card(id)?.title ?? id : 'New tab'}</span></button>
-              <button class="tab-close" title="Close tab" aria-label={`Close ${id ? card(id)?.title ?? id : 'new tab'}`} onclick={() => closeTab(id)}><X size={13} /></button>
+            <div class="tab-slot" data-tab-id={id} animate:tabFlip transition:tabSlide>
+              <div class="tab-row" class:active={active === id} class:dragging={tabDrag?.id === id && tabDrag.floating === floating}
+                class:drop-before={tabDrag?.floating === floating && tabDrop?.id === id && tabDrop.side === 'before'}
+                class:drop-after={tabDrag?.floating === floating && tabDrop?.id === id && tabDrop.side === 'after'}>
+                <button class="tab-main" draggable="true" ondragstart={(event) => startTabDrag(event, id, floating)} ondragend={finishTabDrag}
+                  aria-keyshortcuts="Alt+Shift+ArrowUp Alt+Shift+ArrowDown" aria-current={active === id ? 'page' : undefined} data-nav onkeydown={(event) => tabKeys(event, id)} oncontextmenu={(event) => { if (id) void showNoteMenu(event, id); }} onclick={() => activateTab(id)}><FileText size={15} /><span>{id ? card(id)?.title ?? id : 'New tab'}</span></button>
+                <button class="tab-close" title="Close tab" aria-label={`Close ${id ? card(id)?.title ?? id : 'new tab'}`} onclick={() => closeTab(id)}><X size={13} /></button>
+              </div>
             </div>
           {/each}
         </nav>
@@ -849,6 +938,7 @@
       ondblclick={() => { railWidth = defaultRailWidth; persistLayout(); }} onkeydown={resizeKeys}><span></span></div>
   {/if}
 
+  <span class="sr-only" role="status">{tabAnnouncement}</span>
   <main class="note-pane" aria-label="Note workspace" style:--wb-editor-width={`${editorWidth}px`}>
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->

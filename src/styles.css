@@ -116,8 +116,14 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail-tabs-heading .icon-button { min-width: 24px; height: 24px; }
 .rail-inner { flex: 1; min-height: 0; overflow: auto; padding: 2px 8px 12px; }
 .rail-heading { color: var(--faint); font-size: 11px; font-weight: 540; padding: 0 9px 6px; letter-spacing: .025em; }
-.vertical-tabs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
-.tab-row { display: flex; align-items: center; min-height: 34px; border-radius: 8px; }
+.vertical-tabs { display: grid; grid-template-columns: minmax(0, 1fr); }
+.tab-slot { padding-block-start: 3px; }
+.tab-row { position: relative; display: flex; align-items: center; min-height: 34px; border-radius: 8px; }
+.tab-row.dragging { opacity: .48; }
+.tab-row:is(.drop-before, .drop-after)::after { content: ''; position: absolute; z-index: 1; inset-inline: 5px; height: 2px; border-radius: 2px; background: var(--teal); pointer-events: none; }
+.tab-row.drop-before::after { top: -2px; }
+.tab-row.drop-after::after { bottom: 0; }
+.tab-main:active { cursor: grabbing; }
 .tab-row:hover, .file-row:hover { background: var(--inset); }
 .tab-row.active, .picker-items .current { background: var(--teal-wash); color: var(--teal); }
 .tab-main { display: flex; align-items: center; text-align: left; flex: 1; gap: 8px; padding: 0 8px; min-width: 0; min-height: 32px; border-radius: 7px; }
