@@ -238,6 +238,9 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-list-fold:hover { color: var(--ink); background: var(--teal-wash); }
 @media (prefers-reduced-motion: reduce) { .wb-list-chevron { transition: none; } }
 .editor-host .cm-cursor { border-color: var(--ink); }
+/* Give Vim the same overlay priority as CodeMirror's stock caret layer.
+   Inline widgets and their effects paint below it, but still receive clicks. */
+.editor-host .cm-vimCursorLayer { position: absolute; inset: 0 auto auto 0; z-index: 150; }
 /* The Vim adapter sets the block's line-height to its measured height. */
 .editor-host .cm-fat-cursor { border-radius: clamp(0px, calc(0.2lh - 4px), 2px); }
 /* Keep CodeMirror's cursor layer, but paint the selection around the text. */
