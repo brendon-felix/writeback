@@ -171,6 +171,17 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .cm-editor.cm-focused { outline: none; }
 .editor-host .cm-scroller { height: 100%; font-family: var(--font); line-height: 1.65; }
 .editor-host .wb-source .cm-scroller { font-family: 'Fira Code', var(--mono); }
+.wb-source .wb-syntax-heading { color: var(--accent); font-weight: 680; }
+.wb-source .wb-syntax-heading-mark, .wb-source .wb-syntax-marker { color: var(--accent); }
+.wb-source .wb-syntax-quote { color: var(--muted); }
+.wb-source .wb-syntax-link { color: var(--teal); }
+.wb-source .wb-syntax-link-mark { color: var(--faint); }
+.wb-source .wb-syntax-url { color: var(--teal); text-decoration: underline; text-decoration-color: var(--ring); text-underline-offset: .15em; }
+.wb-source .wb-syntax-code { color: var(--teal); }
+.wb-source .wb-syntax-literal { color: var(--code-number); }
+.wb-source .wb-syntax-strong { color: var(--accent); font-weight: 680; }
+.wb-source .wb-syntax-emphasis { color: var(--code-number); font-style: italic; }
+.wb-source .wb-syntax-strike { color: var(--muted); text-decoration: line-through; }
 .editor-host .cm-content { max-width: var(--wb-editor-width, 798px); width: 100%; min-height: 100%; margin: 0 auto; padding: 92px var(--wb-editor-padding) 100px; caret-color: var(--ink); }
 .editor-host .cm-line { padding: 0; }
 .wb-fold-slide { position: absolute; z-index: 2; left: 0; overflow: hidden; pointer-events: none; }

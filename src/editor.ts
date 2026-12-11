@@ -6,7 +6,8 @@ import { Compartment, EditorSelection, EditorState, findClusterBreak, Prec } fro
 import type { Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, lineNumbers, ViewPlugin } from '@codemirror/view';
 import type { ViewUpdate } from '@codemirror/view';
-import { tags } from '@lezer/highlight';
+import { styleTags, Tag, tags } from '@lezer/highlight';
+import type { MarkdownConfig } from '@lezer/markdown';
 import { GFM } from '@lezer/markdown';
 import { getCM, vim } from '@replit/codemirror-vim';
 import { livePreview, selectionAt, wikiAt, wikiMarkdown } from './preview';
@@ -18,7 +19,6 @@ import { headingFolding } from './heading-fold';
 import { keepCaretOutsideFrontmatter } from './frontmatter';
 
 export const previewMode = new Compartment();
-export const sourceDisplay = EditorView.editorAttributes.of({ class: 'wb-source' });
 export const vimMode = new Compartment();
 const vimForState = new WeakMap<EditorState, NonNullable<ReturnType<typeof getCM>>>();
 export const vimEditing: Extension = [
@@ -74,7 +74,39 @@ const fenceLanguages = [
   LanguageDescription.of({ name: 'Python', alias: ['py'], load: async () => (await import('@codemirror/lang-python')).python() }),
   LanguageDescription.of({ name: 'Rust', alias: ['rs'], load: async () => (await import('@codemirror/lang-rust')).rust() }),
 ];
-export const markdownLanguage = markdown({ codeLanguages: fenceLanguages, extensions: [GFM, wikiMarkdown], addKeymap: false });
+// Markdown's default grammar shares one generic tag across most punctuation.
+// Give structural markers their own roles without changing the parser or code languages.
+const headingMark = Tag.define(tags.processingInstruction);
+const listMark = Tag.define(tags.processingInstruction);
+const quoteMark = Tag.define(tags.processingInstruction);
+const linkMark = Tag.define(tags.processingInstruction);
+const codeMark = Tag.define(tags.processingInstruction);
+const markdownTokens: MarkdownConfig = { props: [styleTags({
+  HeaderMark: headingMark,
+  ListMark: listMark,
+  QuoteMark: quoteMark,
+  LinkMark: linkMark,
+  WikiLink: tags.link,
+  CodeMark: codeMark,
+})] };
+export const markdownLanguage = markdown({ codeLanguages: fenceLanguages, extensions: [GFM, wikiMarkdown, markdownTokens], addKeymap: false });
+
+const sourceMarkdown = HighlightStyle.define([
+  { tag: tags.heading, class: 'wb-syntax-heading' },
+  { tag: headingMark, class: 'wb-syntax-heading-mark' },
+  { tag: [listMark, tags.contentSeparator, tags.processingInstruction], class: 'wb-syntax-marker' },
+  { tag: [tags.quote, quoteMark], class: 'wb-syntax-quote' },
+  { tag: tags.link, class: 'wb-syntax-link' },
+  { tag: linkMark, class: 'wb-syntax-link-mark' },
+  { tag: tags.url, class: 'wb-syntax-url' },
+  { tag: [tags.monospace, codeMark], class: 'wb-syntax-code' },
+  { tag: [tags.labelName, tags.atom, tags.escape, tags.character], class: 'wb-syntax-literal' },
+  { tag: tags.strong, class: 'wb-syntax-strong' },
+  { tag: tags.emphasis, class: 'wb-syntax-emphasis' },
+  { tag: tags.strikethrough, class: 'wb-syntax-strike' },
+], { scope: markdownLanguage.language });
+
+export const sourceDisplay = [EditorView.editorAttributes.of({ class: 'wb-source' }), syntaxHighlighting(sourceMarkdown)];
 
 const highlighting = HighlightStyle.define([
   { tag: [tags.processingInstruction, tags.comment], color: 'var(--faint)' },
