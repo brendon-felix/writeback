@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { foldEffect } from '@codemirror/language';
+import { getCM, Vim } from '@replit/codemirror-vim';
 import { lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay } from './editor';
 import { livePreview } from './preview';
 
@@ -28,4 +29,31 @@ it('keeps the line number gutter off by default and toggles it without editing t
     expect(view.state.sliceDoc()).toBe(text);
     expect(view.state.selection.main).toMatchObject(selection);
   } finally { view.destroy(); }
+});
+
+it('places a Vim Normal mode click on the last grapheme, not the newline', () => {
+  const text = 'abc👩‍💻\n\nLast';
+  const view = new EditorView({ state: newEditorState(text, { anchor: 0, head: 0 }, true, true, { onUpdate() {}, follow() {} }) });
+  const clickAt = (line: number) => view.dispatch({ selection: { anchor: view.state.doc.line(line).to }, userEvent: 'select.pointer' });
+  try {
+    clickAt(1);
+    expect(view.state.selection.main.head).toBe(3);
+    clickAt(2);
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(2).from);
+    clickAt(3);
+    expect(view.state.selection.main.head).toBe(text.length - 1);
+    Vim.handleKey(getCM(view)!, 'i', 'user');
+    clickAt(1);
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(1).to);
+  } finally { view.destroy(); }
+});
+
+it('preserves pointer selection endpoints when dragging or editing without Vim', () => {
+  for (const modal of [true, false]) {
+    const view = new EditorView({ state: newEditorState('abc\nnext', { anchor: 0, head: 0 }, false, modal, { onUpdate() {}, follow() {} }) });
+    try {
+      view.dispatch({ selection: { anchor: modal ? 1 : 3, head: 3 }, userEvent: 'select.pointer' });
+      expect(view.state.selection.main.head).toBe(3);
+    } finally { view.destroy(); }
+  }
 });

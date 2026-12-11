@@ -17,11 +17,10 @@
   import type { WorkspaceShortcut } from './shortcuts';
   import EditorWidthHandle from './EditorWidthHandle.svelte';
   import { defaultEditorWidth, readEditorWidth } from './editor-width';
-  import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimMode } from './editor';
+  import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimEditing, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
-  import { CodeMirror, getCM, vim } from '@replit/codemirror-vim';
+  import { CodeMirror, getCM } from '@replit/codemirror-vim';
   import { bindVimPrompt } from './vim-prompt';
-  import { Prec } from '@codemirror/state';
 
   type Position = { anchor: number; head: number; scroll: number };
   type NoteMenu = { id: string; heading?: string; x: number; y: number; returnTo?: HTMLElement };
@@ -219,7 +218,7 @@
       const view = editor;
       const effects = [];
       if ((previewMode.get(view.state) === livePreview) !== live) effects.push(previewMode.reconfigure(live ? livePreview : sourceDisplay));
-      if ((!Array.isArray(vimMode.get(view.state))) !== modal) effects.push(vimMode.reconfigure(modal ? Prec.high(vim()) : []));
+      if ((vimMode.get(view.state) === vimEditing) !== modal) effects.push(vimMode.reconfigure(modal ? vimEditing : []));
       if ((lineNumberMode.get(view.state) === numberedGutter) !== lineNumbers) effects.push(lineNumberMode.reconfigure(lineNumbers ? numberedGutter : []));
       if (effects.length) view.dispatch({ effects });
       if (switching || effects.length) bindVimMode();
@@ -306,7 +305,7 @@
 
   function toggleVim() {
     modal = !modal;
-    editor?.dispatch({ effects: vimMode.reconfigure(modal ? Prec.high(vim()) : []) });
+    editor?.dispatch({ effects: vimMode.reconfigure(modal ? vimEditing : []) });
     bindVimMode();
     persistLayout();
     editor?.focus();

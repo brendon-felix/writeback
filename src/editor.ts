@@ -2,12 +2,13 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { codeFolding, HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language';
 import { search, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorState, Prec } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, findClusterBreak, Prec } from '@codemirror/state';
+import type { Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, lineNumbers, ViewPlugin } from '@codemirror/view';
 import type { ViewUpdate } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { GFM } from '@lezer/markdown';
-import { vim } from '@replit/codemirror-vim';
+import { getCM, vim } from '@replit/codemirror-vim';
 import { livePreview, selectionAt, wikiAt, wikiMarkdown } from './preview';
 import { textSelection } from './selection';
 import { listEditing } from './lists';
@@ -17,6 +18,26 @@ import { foldSlide } from './fold-slide';
 export const previewMode = new Compartment();
 export const sourceDisplay = EditorView.editorAttributes.of({ class: 'wb-source' });
 export const vimMode = new Compartment();
+const vimForState = new WeakMap<EditorState, NonNullable<ReturnType<typeof getCM>>>();
+export const vimEditing: Extension = [
+  Prec.high(vim()),
+  ViewPlugin.define(view => {
+    // Vim mode is view-local; expose it to the pointer transaction filter.
+    const cm = getCM(view);
+    const remember = () => { if (cm) vimForState.set(view.state, cm); };
+    remember();
+    return { update: remember };
+  }),
+  EditorState.transactionFilter.of(tr => {
+    if (!tr.isUserEvent('select.pointer') || !tr.selection || tr.docChanged) return tr;
+    const mode = vimForState.get(tr.startState)?.state.vim;
+    if (!mode || mode.insertMode) return tr;
+    const { main } = tr.selection;
+    const line = tr.newDoc.lineAt(main.head);
+    if (!main.empty || main.head !== line.to || !line.length) return tr;
+    return [tr, { selection: tr.selection.replaceRange(EditorSelection.cursor(line.from + findClusterBreak(line.text, line.length, false))), sequential: true }];
+  }),
+];
 export const lineNumberMode = new Compartment();
 export const numberedGutter = [lineNumbers(), EditorView.editorAttributes.of({ class: 'wb-numbered' })];
 
@@ -74,7 +95,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
   const state = EditorState.create({ doc, extensions: [
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     previewMode.of(live ? livePreview : sourceDisplay),
-    vimMode.of(modal ? Prec.high(vim()) : []),
+    vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),
     markdownLanguage, search({ top: true }), codeFolding(), foldSlide, listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
     EditorView.scrollMargins.of(() => ({ top: 66, bottom: 64 })),
