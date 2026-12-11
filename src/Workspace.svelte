@@ -640,7 +640,9 @@
       case 'quit': void quitAfterSaving(); return true;
       case 'close-tab':
         if (browsing) return true;
-        if (settingsOpen) dismissSettings();
+        const taskStatus = editor?.dom.querySelector<HTMLDialogElement>('.wb-task-status[open]');
+        if (taskStatus) taskStatus.close();
+        else if (settingsOpen) dismissSettings();
         else if (noteMenu) dismissNoteMenu();
         else if (searchInitial !== undefined) dismissSearch();
         else if (filesVisible) closeFiles();

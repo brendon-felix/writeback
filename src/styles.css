@@ -356,19 +356,35 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-wiki-source { color: var(--teal); }
 .wb-quote { border-left: 2px solid var(--ring); color: var(--muted); padding-left: 10px !important; }
 .wb-checkbox { position: relative; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; vertical-align: -.29em; cursor: pointer; color: var(--paper); }
-.wb-checkbox::before { content: ''; position: absolute; inset: 2px; border-radius: 5px; border: 1px solid var(--faint); background: var(--inset); box-shadow: inset 0 1px 2px var(--shadow); transition: background .14s, border-color .14s, transform .14s var(--ease-out); }
-.wb-checkbox svg { position: relative; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transform: scale(.7); transition: opacity .12s, transform .16s var(--ease-out); }
-.wb-checkbox:hover::before { border-color: var(--teal); background: var(--raised); }
+.wb-checkbox[data-tone='box']::before { content: ''; position: absolute; inset: 2px; border-radius: 5px; border: 1px solid var(--faint); background: var(--inset); box-shadow: inset 0 1px 2px var(--shadow); transition: background .14s, border-color .14s, transform .14s var(--ease-out); }
+.wb-checkbox svg, .wb-task-status-options svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.wb-checkbox svg { position: relative; transition: opacity .12s, transform .16s var(--ease-out); }
+.wb-checkbox[data-tone='box'][aria-checked='false'] svg { opacity: 0; transform: scale(.7); }
+.wb-checkbox:not([data-tone='box']):hover { background: var(--teal-wash); }
+.wb-checkbox[data-tone='teal'], .wb-task-status-options [data-tone='teal'] svg { color: var(--teal); }
+.wb-checkbox[data-tone='accent'], .wb-task-status-options [data-tone='accent'] svg { color: var(--accent); }
+.wb-checkbox[data-tone='violet'], .wb-task-status-options [data-tone='violet'] svg { color: var(--code-number); }
+.wb-checkbox[data-tone='danger'], .wb-task-status-options [data-tone='danger'] svg { color: var(--danger); }
+.wb-checkbox[data-tone='muted'], .wb-task-status-options [data-tone='muted'] svg { color: var(--muted); }
+.wb-checkbox[data-tone='box']:hover::before { border-color: var(--teal); background: var(--raised); }
 .wb-checkbox:active::before, .wb-checkbox:active svg { transform: scale(.88); }
-.wb-checkbox[aria-checked='true']::before { background: var(--teal); border-color: var(--teal); box-shadow: inset 0 1px 0 #ffffff22; }
+.wb-checkbox[data-tone='box'][aria-checked='true']::before { background: var(--teal); border-color: var(--teal); box-shadow: inset 0 1px 0 #ffffff22; }
 .wb-checkbox[aria-checked='true'] svg { opacity: 1; transform: scale(1); }
 .wb-checkbox[aria-checked='true']:active svg { transform: scale(.88); }
 @media (prefers-reduced-motion: reduce) { .wb-checkbox::before, .wb-checkbox svg { transition: none; } }
 @media (forced-colors: active) {
-  .wb-checkbox { color: HighlightText; }
-  .wb-checkbox::before { border-color: ButtonText; background: ButtonFace; forced-color-adjust: none; }
-  .wb-checkbox[aria-checked='true']::before { background: Highlight; border-color: Highlight; }
+  .wb-checkbox[data-tone='box'] { color: HighlightText; }
+  .wb-checkbox[data-tone='box']::before { border-color: ButtonText; background: ButtonFace; forced-color-adjust: none; }
+  .wb-checkbox[data-tone='box'][aria-checked='true']::before { background: Highlight; border-color: Highlight; }
 }
+.wb-task-status { position: fixed; inset: 0 auto auto 0; margin: 0; width: min(340px, calc(100vw - 16px)); max-height: min(380px, calc(100vh - 16px)); padding: 8px; border-radius: 12px; color: var(--ink); }
+.wb-task-status::backdrop { background: transparent; }
+.wb-task-status h2 { margin: 2px 6px 6px; font-size: 12px; font-weight: 650; color: var(--muted); }
+.wb-task-status-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+.wb-task-status-options button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 6px; border-radius: 6px; text-align: left; }
+.wb-task-status-options button span { flex: 1; }
+.wb-task-status-options button:is(:hover, [aria-pressed='true']) { background: var(--teal-wash); }
+.wb-task-status-options button:focus-visible { outline-offset: -2px; }
 .picker { position: fixed; inset: min(16vh, 145px) 0 auto; margin: 0 auto; width: min(510px, 88vw); padding: 0; color: var(--ink); border-radius: 13px; overflow: hidden; }
 .picker::backdrop { background: #0005; }
 .note-search { width: min(590px, 88vw); }

@@ -1,11 +1,12 @@
 import { foldable, foldEffect, syntaxTree, unfoldEffect } from '@codemirror/language';
 import { decorateList, foldToggle } from './lists';
+import { TaskCheckbox } from './tasks';
 import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
 import { frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
 import type { Range } from '@codemirror/state';
-import { Decoration, EditorView, WidgetType } from '@codemirror/view';
+import { Decoration, EditorView } from '@codemirror/view';
 import type { DecorationSet } from '@codemirror/view';
 import type { MarkdownConfig } from '@lezer/markdown';
 
@@ -42,43 +43,6 @@ export function wikiAt(state: EditorState, position: number) {
     if (node.name === 'WikiLink' && position >= node.from && position <= node.to) match = wikiParts(state, node.from, node.to);
   } });
   return match;
-}
-
-const taskWidgets = new WeakMap<HTMLElement, TaskCheckbox>();
-
-class TaskCheckbox extends WidgetType {
-  constructor(readonly checked: boolean, readonly from: number) { super(); }
-  eq(other: TaskCheckbox) { return this.checked === other.checked && this.from === other.from; }
-  toDOM(view: EditorView) {
-    const doc = view.dom.ownerDocument;
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.className = 'wb-checkbox';
-    button.setAttribute('role', 'checkbox');
-    button.setAttribute('aria-label', 'Markdown task');
-    const ns = 'http://www.w3.org/2000/svg';
-    const icon = doc.createElementNS(ns, 'svg');
-    icon.setAttribute('viewBox', '0 0 16 16');
-    icon.setAttribute('aria-hidden', 'true');
-    const check = doc.createElementNS(ns, 'path');
-    check.setAttribute('d', 'M4 8.2l2.7 2.7L12 5.5');
-    icon.append(check);
-    button.append(icon);
-    this.updateDOM(button);
-    button.addEventListener('mousedown', (event) => event.preventDefault());
-    button.addEventListener('click', () => {
-      const task = taskWidgets.get(button);
-      if (!task || view.state.readOnly) return;
-      view.dispatch({ changes: { from: task.from + 1, to: task.from + 2, insert: task.checked ? ' ' : 'x' }, userEvent: 'input' });
-    });
-    return button;
-  }
-  updateDOM(button: HTMLElement) {
-    // Keep the focused button and its transition alive when Markdown changes.
-    taskWidgets.set(button, this);
-    button.setAttribute('aria-checked', String(this.checked));
-    return true;
-  }
 }
 
 const inline: Record<string, { className: string; marker: string }> = {
@@ -134,8 +98,8 @@ export function previewDecorations(state: EditorState): DecorationSet {
       mark(from, to, className);
       if (!touched(from, to)) for (const delimiter of node.node.getChildren(marker)) hide(delimiter.from, delimiter.to);
     } else if (name === 'TaskMarker' && !touched(from, to)) {
-      const checked = /x/i.test(state.doc.sliceString(from, to));
-      decorations.push(Decoration.replace({ widget: new TaskCheckbox(checked, from) }).range(from, to));
+      const marker = state.doc.sliceString(from + 1, from + 2);
+      decorations.push(Decoration.replace({ widget: new TaskCheckbox(marker, from) }).range(from, to));
     } else if (name === 'QuoteMark') {
       lineStyle(from, 'wb-quote');
       if (!touched(from, state.doc.lineAt(from).to)) hide(from, to);

@@ -7,8 +7,8 @@ import type { Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, lineNumbers, ViewPlugin } from '@codemirror/view';
 import type { ViewUpdate } from '@codemirror/view';
 import { styleTags, Tag, tags } from '@lezer/highlight';
+import { Autolink, Strikethrough, Table } from '@lezer/markdown';
 import type { MarkdownConfig } from '@lezer/markdown';
-import { GFM } from '@lezer/markdown';
 import { getCM, vim } from '@replit/codemirror-vim';
 import { livePreview, selectionAt, wikiAt, wikiMarkdown } from './preview';
 import { textSelection } from './selection';
@@ -18,6 +18,7 @@ import { foldSlide } from './fold-slide';
 import { headingFolding } from './heading-fold';
 import { keepCaretOutsideFrontmatter } from './frontmatter';
 import { editorScrollMargins, smoothScroll } from './smooth-scroll';
+import { alternateTasks } from './tasks';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
@@ -106,7 +107,7 @@ const markdownTokens: MarkdownConfig = { props: [styleTags({
   WikiLink: tags.link,
   CodeMark: codeMark,
 })] };
-export const markdownLanguage = markdown({ codeLanguages: fenceLanguages, extensions: [GFM, wikiMarkdown, markdownTokens], addKeymap: false });
+export const markdownLanguage = markdown({ codeLanguages: fenceLanguages, extensions: [Table, alternateTasks, Strikethrough, Autolink, wikiMarkdown, markdownTokens], addKeymap: false });
 
 const sourceMarkdown = HighlightStyle.define([
   { tag: tags.heading, class: 'wb-syntax-heading' },

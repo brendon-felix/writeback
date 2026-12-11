@@ -22,6 +22,15 @@ it('continues a task unchecked and exits a top-level empty item', () => {
   expect(view.state.sliceDoc()).toBe('- [x] Done\n');
 });
 
+it('continues an alternate task as unchecked without changing the existing status', () => {
+  const text = '- [/] In progress';
+  const view = editor(text, text.length);
+  expect(press(view, 'Enter')).toBe(true);
+  expect(view.state.sliceDoc()).toBe(`${text}\n- [ ] `);
+  expect(undo(view)).toBe(true);
+  expect(view.state.sliceDoc()).toBe(text);
+});
+
 it('continues a list on Enter in Vim insert mode', () => {
   const view = editor('- One', 4, true, true);
   for (const key of ['a', 'Enter']) {

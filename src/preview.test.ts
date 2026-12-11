@@ -150,6 +150,26 @@ describe('one-document Live Preview', () => {
     expect(checkbox?.getAttribute('aria-checked')).toBe('false');
   });
 
+  it('renders alternate task states by their exact marker and preserves the Markdown', () => {
+    const text = 'Intro [?] literal\n\n- [/] Active\n  - [-] Canceled\n  - [!] Important\n- [i] Info\n- [I] Idea\n- [X] Done\n- [z] Unknown\n- [!]no separator\n\n```md\n- [?] Not a task\n```';
+    const view = setup(text);
+    const widgets = [...view.contentDOM.querySelectorAll('.wb-checkbox')];
+    expect(widgets.map(widget => widget.getAttribute('aria-label'))).toEqual([
+      'Markdown task: In progress', 'Markdown task: Canceled', 'Markdown task: Important',
+      'Markdown task: Information', 'Markdown task: Idea', 'Markdown task: Done',
+    ]);
+    expect(widgets[5].getAttribute('aria-checked')).toBe('true');
+    expect(widgets[0].hasAttribute('aria-checked')).toBe(false);
+    expect(view.contentDOM.textContent).toContain('[z] Unknown');
+    expect(view.contentDOM.textContent).toContain('Intro [?] literal');
+    const marker = text.indexOf('[/]');
+    view.dispatch({ selection: { anchor: marker + 1 } });
+    expect(view.contentDOM.textContent).toContain('[/]');
+    view.dispatch({ effects: previewMode.reconfigure([]) });
+    expect(view.contentDOM.querySelector('.wb-checkbox')).toBeNull();
+    expect(view.state.sliceDoc()).toBe(text);
+  });
+
   it('runs normal-mode operations on Markdown, not its projected text', () => {
     const text = 'keep **bold** after\n';
     const start = text.indexOf('bold');

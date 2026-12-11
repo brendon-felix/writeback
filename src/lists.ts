@@ -1,4 +1,4 @@
-import { ensureSyntaxTree, foldEffect, foldedRanges, unfoldEffect } from '@codemirror/language';
+import { ensureSyntaxTree, foldEffect, foldedRanges, syntaxTree, unfoldEffect } from '@codemirror/language';
 import { insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
 import { countColumn, EditorState, Prec, Transaction } from '@codemirror/state';
 import type { ChangeSpec, EditorState as State } from '@codemirror/state';
@@ -40,8 +40,24 @@ let preparingContinuation = false;
 function continueList(view: EditorView) {
   if (view.state.readOnly || view.composing) return false;
   let transaction: Transaction | undefined;
+  // The stock continuation recognizes [x] but not themed markers. Give it
+  // an equal-length temporary view of those tasks so it inserts [ ] without
+  // rewriting the original status or disturbing its offsets/undo history.
+  const state = view.state;
+  const normalized: ChangeSpec[] = [];
+  const tree = syntaxTree(state);
+  for (const range of state.selection.ranges) {
+    let node: SyntaxNode | null = tree.resolveInner(range.from, -1);
+    while (node && node.name !== 'Task') node = node.parent;
+    const marker = node?.getChild('TaskMarker');
+    if (!marker || range.from < marker.to || state.doc.lineAt(range.to).number !== state.doc.lineAt(marker.from).number) continue;
+    if (!/[ xX]/.test(state.sliceDoc(marker.from + 1, marker.from + 2))) {
+      normalized.push({ from: marker.from + 1, to: marker.from + 2, insert: 'x' });
+    }
+  }
+  const continuationState = normalized.length ? state.update({ changes: normalized, filter: false }).state : state;
   preparingContinuation = true;
-  try { continueMarkup({ state: view.state, dispatch: tr => { transaction = tr; } }); }
+  try { continueMarkup({ state: continuationState, dispatch: tr => { transaction = tr; } }); }
   finally { preparingContinuation = false; }
   if (!transaction) return false;
   // Let our own pass number siblings after insertion. The stock command's

@@ -28,6 +28,16 @@ The preview provisions an isolated **Preview workspace** under Writeback’s app
 - **Vim quit commands:** `:q`, `:wq`, and `:x` save and close the current note tab. `:qa`, `:wqa`, and `:xa` save all notes and quit Writeback. `:q!` and `:qa!` discard changes not yet saved; they do not roll back autosaves already written to disk.
 - **Windows:** On macOS, `⌘M` minimizes, `⌘H` hides, and `⌃⌘F` toggles full screen. On macOS 15 or later, the native **Window** menu also handles Globe/Fn–Control tiling shortcuts, including `Fn–Ctrl–F` to fill the desktop and `Fn–Ctrl–R` to restore the previous size. On Windows/Linux, `F11` toggles full screen and `Alt+F4` is handled by the window manager. `⌘Q` / `Ctrl+Q` saves and quits.
 
+### Task statuses
+
+Live Preview recognizes the [Minimal theme’s checkbox markers](https://minimal.guide/checklists). Right-click any task marker (or focus it and press `Shift+F10`) to choose a status. Regular checkboxes still toggle with a click; clicking an alternate icon opens the status picker.
+
+- **Tasks:** `[ ]` to do, `[x]` done, `[/]` in progress, `[-]` canceled, `[>]` forwarded, `[<]` scheduled.
+- **Notes:** `[?]` question, `[!]` important, `[*]` star, `["]` quote, `[l]` location, `[b]` bookmark, `[i]` information, `[S]` savings, `[I]` idea.
+- **Other markers:** `[p]` pro, `[c]` con, `[f]` fire, `[k]` key, `[w]` win, `[u]` up, `[d]` down.
+
+These are Markdown markers, not scheduling actions. Unknown markers remain plain text, and Source mode shows the exact character stored on disk.
+
 ### Open files from disk
 
 - **Open File…** in the sidebar (`⌘O` / `Ctrl+O`) fuzzy-finds names and paths. Search starts in Documents (or the current file’s folder). Use **Choose Search Folder…** to search another folder without indexing the whole machine.
