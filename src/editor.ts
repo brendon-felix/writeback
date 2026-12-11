@@ -3,7 +3,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import { codeFolding, HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language';
 import { searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
-import { drawSelection, EditorView, keymap, ViewPlugin } from '@codemirror/view';
+import { drawSelection, EditorView, keymap, lineNumbers, ViewPlugin } from '@codemirror/view';
 import type { ViewUpdate } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { GFM } from '@lezer/markdown';
@@ -14,6 +14,8 @@ import { listEditing } from './lists';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
+export const lineNumberMode = new Compartment();
+export const numberedGutter = [lineNumbers(), EditorView.editorAttributes.of({ class: 'wb-numbered' })];
 
 // Both cursor layers use measured coordinates. CodeMirror's normal resize
 // debounce lets the text reflow before those layers catch up during a drag.
@@ -66,6 +68,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     previewMode.of(live ? livePreview : []),
     vimMode.of(modal ? Prec.high(vim()) : []),
+    lineNumberMode.of([]),
     markdownLanguage, codeFolding(), listEditing, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
     EditorView.scrollMargins.of(() => ({ top: 66, bottom: 64 })),
     EditorView.contentAttributes.of({ 'aria-label': 'Markdown note', spellcheck: 'false' }),

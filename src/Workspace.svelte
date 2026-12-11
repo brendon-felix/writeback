@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { ArrowDownToLine, ArrowUpRight, BookOpen, Braces, ChevronDown, ChevronRight, Circle, FileText, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-svelte';
+  import { ArrowDownToLine, ArrowUpRight, BookOpen, Braces, ChevronDown, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import WindowControls from './WindowControls.svelte';
   import { EditorView } from '@codemirror/view';
@@ -10,7 +10,7 @@
   import type { Note, NoteSummary } from './native';
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
-  import { gotoHeading, newEditorState, previewMode, vimMode } from './editor';
+  import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
   import { CodeMirror, getCM, vim } from '@replit/codemirror-vim';
   import { Prec } from '@codemirror/state';
@@ -18,9 +18,9 @@
   type Position = { anchor: number; head: number; scroll: number };
   type NoteMenu = { id: string; heading?: string; x: number; y: number; returnTo?: HTMLElement };
   type Session = { state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
-  type Layout = { active: string; tabs: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; rail: boolean; railWidth: number };
+  type Layout = { active: string; tabs: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number };
   const defaultRailWidth = 242;
-  const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], positions: {}, live: true, modal: true, rail: true, railWidth: defaultRailWidth };
+  const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth };
   const key = 'writeback.layout.1';
   const readLayout = () => {
     try { return { ...defaults, ...JSON.parse(localStorage.getItem(key) ?? '{}') } as Layout; }
@@ -47,6 +47,7 @@
   let active = $state('');
   let live = $state(initial.live);
   let modal = $state(initial.modal);
+  let lineNumbers = $state(initial.lineNumbers === true);
   let rail = $state(initial.rail);
   let railWidth = $state(clampRail(initial.railWidth));
   let drawer = $state(false);
@@ -80,7 +81,7 @@
   }
 
   function persistLayout() {
-    try { localStorage.setItem(key, JSON.stringify({ active, tabs, positions, live, modal, rail, railWidth })); }
+    try { localStorage.setItem(key, JSON.stringify({ active, tabs, positions, live, modal, lineNumbers, rail, railWidth })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
@@ -198,6 +199,7 @@
       const effects = [];
       if ((previewMode.get(view.state) === livePreview) !== live) effects.push(previewMode.reconfigure(live ? livePreview : []));
       if ((!Array.isArray(vimMode.get(view.state))) !== modal) effects.push(vimMode.reconfigure(modal ? Prec.high(vim()) : []));
+      if ((lineNumberMode.get(view.state) === numberedGutter) !== lineNumbers) effects.push(lineNumberMode.reconfigure(lineNumbers ? numberedGutter : []));
       if (effects.length) view.dispatch({ effects });
       if (switching || effects.length) bindVimMode();
       cancelAnimationFrame(restoreRaf);
@@ -234,6 +236,12 @@
     editor?.dispatch({ effects: previewMode.reconfigure(live ? livePreview : []) });
     persistLayout();
     editor?.focus();
+  }
+
+  function toggleLineNumbers() {
+    lineNumbers = !lineNumbers;
+    editor?.dispatch({ effects: lineNumberMode.reconfigure(lineNumbers ? numberedGutter : []) });
+    persistLayout();
   }
 
   function bindVimMode() {
@@ -594,6 +602,7 @@
       </div>
       <span class="tool-divider" aria-hidden="true"></span>
       <button class="icon-button" title={`Insert wikilink (${mod} K)`} aria-label="Insert wikilink" onclick={() => showPicker('link')}><Link2 size={16} /></button>
+      <button class="icon-button" title="Line numbers" aria-label="Line numbers" aria-pressed={lineNumbers} onclick={toggleLineNumbers}><Hash size={15} /></button>
       <span class="tool-divider" aria-hidden="true"></span>
       <button class="editor-mode" data-mode={modal ? editorMode : 'Off'} aria-label={`Vim ${modal ? 'on' : 'off'}`} aria-pressed={modal}
         title={modal ? `Vim · ${editorMode} — click to disable` : 'Enable Vim'} onclick={toggleVim}>{modal ? editorMode : 'Vim off'}</button>
