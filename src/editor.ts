@@ -3,7 +3,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language';
 import { searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
-import { drawSelection, EditorView, keymap } from '@codemirror/view';
+import { drawSelection, EditorView, keymap, ViewPlugin } from '@codemirror/view';
 import type { ViewUpdate } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { GFM } from '@lezer/markdown';
@@ -12,6 +12,27 @@ import { livePreview, selectionAt, wikiAt, wikiMarkdown } from './preview';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
+
+// Both cursor layers use measured coordinates. CodeMirror's normal resize
+// debounce lets the text reflow before those layers catch up during a drag.
+const alignCursorOnResize = ViewPlugin.define(view => {
+  const ResizeObserver = view.dom.ownerDocument.defaultView?.ResizeObserver;
+  if (!ResizeObserver) return {};
+  let width = view.scrollDOM.clientWidth, height = view.scrollDOM.clientHeight;
+  const observer = new ResizeObserver(() => {
+    const nextWidth = view.scrollDOM.clientWidth, nextHeight = view.scrollDOM.clientHeight;
+    if (width === nextWidth && height === nextHeight) return;
+    width = nextWidth;
+    height = nextHeight;
+    if (!width || !height) return;
+    view.requestMeasure();
+    // ResizeObserver runs before paint, after reflow. A measured block lookup
+    // flushes layout now, including the Vim and selection layers.
+    view.lineBlockAtHeight(view.scrollDOM.scrollTop);
+  });
+  observer.observe(view.scrollDOM);
+  return { destroy: () => observer.disconnect() };
+});
 const fenceLanguages = [
   LanguageDescription.of({ name: 'JavaScript', alias: ['js', 'jsx', 'mjs'], load: async () => (await import('@codemirror/lang-javascript')).javascript({ jsx: true }) }),
   LanguageDescription.of({ name: 'TypeScript', alias: ['ts', 'tsx'], load: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true, jsx: true }) }),
@@ -43,7 +64,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     previewMode.of(live ? livePreview : []),
     vimMode.of(modal ? Prec.high(vim()) : []),
-    markdownLanguage, drawSelection(), history(), syntaxHighlighting(highlighting), EditorView.lineWrapping,
+    markdownLanguage, drawSelection(), history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
     EditorView.scrollMargins.of(() => ({ top: 66, bottom: 35 })),
     EditorView.contentAttributes.of({ 'aria-label': 'Markdown note', spellcheck: 'false' }),
     EditorView.updateListener.of(hooks.onUpdate),
