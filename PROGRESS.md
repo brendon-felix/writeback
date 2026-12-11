@@ -18,6 +18,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Replaced the separate capture window and global shortcut with New Note in the existing window. Legacy captures remain readable. The focused macOS smoke test passes create → type → save → close tab → reopen; the full smoke still intermittently reports a viewport mismatch on tab return or relaunch.
 
+- Added up to four split panes, edge/center previews for sidebar drags, split controls, keyboard/pointer resizing, and layout restoration. Each visible note has one mounted editor, retained across layout changes. Checked split geometry, focus, exact Markdown autosave, collapse, swap and restoration in macOS WebKit with mock IPC; 70 frontend and 9 Rust tests pass. Both signed macOS bundles build. Focused native New Note smoke passes; the full native smoke still reports the known viewport mismatch on tab return.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Expand from the synthetic workspace to user-created workspaces. Add Today, templates, a Resume surface, full file/search/backlink flows and the Arrowhead-inspired Vim preset.

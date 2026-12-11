@@ -28,6 +28,14 @@ The preview provisions an isolated **Preview workspace** under Writeback’s app
 - **Vim quit commands:** `:q`, `:wq`, and `:x` save and close the current note tab. `:qa`, `:wqa`, and `:xa` save all notes and quit Writeback. `:q!` and `:qa!` discard changes not yet saved; they do not roll back autosaves already written to disk.
 - **Windows:** On macOS, `⌘M` minimizes, `⌘H` hides, and `⌃⌘F` toggles full screen. On macOS 15 or later, the native **Window** menu also handles Globe/Fn–Control tiling shortcuts, including `Fn–Ctrl–F` to fill the desktop and `Fn–Ctrl–R` to restore the previous size. On Windows/Linux, `F11` toggles full screen and `Alt+F4` is handled by the window manager. `⌘Q` / `Ctrl+Q` saves and quits.
 
+### Split panes
+
+Drag a sidebar file or tab toward an edge of a note to split left, right, above, or below. The tinted preview shows the drop location. A center drop opens the note in that pane; dragging an already visible note onto another pane can swap the two. The header’s **Split right** and **Split down** buttons open a note picker instead.
+
+Drag a divider to resize, or focus it and use the arrow keys. Double-click it or press Enter to reset to an even split. **Close pane** leaves the note’s tab open. Writeback remembers up to four panes and their sizes for workspace notes across restarts. Pane transitions follow the system’s Reduce Motion setting.
+
+To run the pane interaction smoke test on macOS, start `npm run dev -- --strictPort` in one terminal and run `swift scripts/webkit-smoke.swift scripts/pane-layout.js` in another.
+
 ### Task statuses
 
 Live Preview recognizes the [Minimal theme’s checkbox markers](https://minimal.guide/checklists). Right-click any task marker (or focus it and press `Shift+F10`) to choose a status. Regular checkboxes still toggle with a click; clicking an alternate icon opens the status picker.

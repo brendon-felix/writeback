@@ -183,6 +183,47 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .status-banner.error { color: var(--danger); }
 .editor-frame { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; --wb-editor-edge: min(calc(50% - 14px), calc(var(--wb-editor-width, 798px) / 2)); }
 .editor-frame[hidden] { display: none; }
+.split-canvas { position: relative; flex: 1; min-height: 0; }
+.split-canvas { --split-header-gap: 56px; }
+.split-canvas.split { margin-top: var(--split-header-gap); }
+.view-pane { position: absolute; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.split .view-pane { overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+.split .view-pane.current-pane { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent); }
+.split .view-pane.current-pane .pane-bar { background: color-mix(in srgb, var(--teal) 10%, var(--inset)); }
+.split .editor-host { --wb-editor-padding: clamp(16px, 4%, 36px); }
+.split .editor-host .cm-content { padding-block-start: 20px; }
+.split .editor-host .cm-panels-top:has(> .cm-search) { inset-block-start: 6px; }
+.pane-bar { display: flex; align-items: center; flex: none; height: 34px; padding: 0 5px 0 10px; gap: 5px; background: var(--inset); border-bottom: 1px solid var(--line); }
+.pane-bar .icon-button { min-width: 24px; height: 24px; }
+.pane-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; color: var(--muted); text-align: left; font-size: 12px; }
+.pane-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.current-pane .pane-name { color: var(--ink); }
+.pane-empty { flex: 1; color: var(--muted); }
+.pane-divider { position: absolute; z-index: 3; height: 10px; transform: translateY(-50%); touch-action: none; cursor: row-resize; display: grid; place-items: center; }
+.pane-divider.vertical { width: 10px; height: auto; transform: translateX(-50%); cursor: col-resize; }
+.pane-divider i { width: 28px; height: 2px; border-radius: 2px; background: var(--ring); opacity: .6; pointer-events: none; }
+.pane-divider.vertical i { width: 2px; height: 28px; }
+.pane-divider:hover i, .pane-divider:focus-visible i, .pane-resizing .pane-divider i { opacity: 1; }
+.pane-drop-preview { position: absolute; z-index: 5; inset: 5px; opacity: 0; pointer-events: none; display: grid; place-items: center; border: 1px solid var(--ring); border-radius: 12px; background: color-mix(in srgb, var(--teal) 20%, transparent); }
+.pane-drop-preview.visible { opacity: 1; }
+@supports (backdrop-filter: blur(4px)) or (-webkit-backdrop-filter: blur(4px)) {
+  .pane-drop-preview.visible { -webkit-backdrop-filter: var(--surface-blur, blur(4px)); backdrop-filter: var(--surface-blur, blur(4px)); }
+}
+.pane-drop-preview[data-zone='left'] { right: calc(50% + 3px); }
+.pane-drop-preview[data-zone='right'] { left: calc(50% + 3px); }
+.pane-drop-preview[data-zone='top'] { bottom: calc(50% + 3px); }
+.pane-drop-preview[data-zone='bottom'] { top: calc(50% + 3px); }
+/* The first split makes room for pane titles below the workspace header. */
+.split-canvas:not(.split) .pane-drop-preview:is([data-zone='left'], [data-zone='right'], [data-zone='top']) { top: calc(var(--split-header-gap) + 5px); }
+.split-canvas:not(.split) .pane-drop-preview[data-zone='top'] { bottom: calc(50% - var(--split-header-gap) / 2 + 3px); }
+.split-canvas:not(.split) .pane-drop-preview[data-zone='bottom'] { top: calc(50% + var(--split-header-gap) / 2 + 3px); }
+.pane-drop-preview span { max-width: 85%; padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .split-canvas:not(.pane-resizing) .view-pane, .split-canvas:not(.pane-resizing) .pane-divider { transition: top .2s var(--ease-out), left .2s var(--ease-out), width .2s var(--ease-out), height .2s var(--ease-out); }
+  .split .view-pane { animation: pane-in .18s var(--ease-out); }
+  .pane-drop-preview { transition: inset .14s var(--ease-out), opacity .1s; }
+  @keyframes pane-in { from { opacity: 0; } }
+}
 .launcher-frame { display: flex; flex: 1; min-height: 0; }
 .launcher-frame:focus { outline: none; }
 .editor-width-guide, .editor-width-grip { position: absolute; left: calc(50% + var(--wb-editor-edge)); }
