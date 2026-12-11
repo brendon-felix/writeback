@@ -418,11 +418,14 @@ func exerciseVault() throws {
         key(45, .maskCommand) // New Note, so the web test changes only a synthetic note.
         paste("Web embed fixture\n\n<iframe src=\"https://example.com/\" title=\"Fixture page\" height=\"250\"></iframe>\n\n![](https://x.com/obsdmd/status/1580548874246443010)\n\nEnd of fixture.")
         waitFor("The packaged embed controls did not appear") { lookup("Load preview: Fixture page", role: "AXButton") }
-        require(lookup("Example Domain") == nil && lookup("Obsidian 1.0 is live!") == nil, "Web content appeared without consent")
+        func framedText() -> AXUIElement? {
+            window().flatMap { root in elements(root).first { label($0, "AXRole") == "AXStaticText" && label($0, "AXValue").contains("use in documentation examples") } }
+        }
+        require(framedText() == nil && lookup("Obsidian 1.0 is live!") == nil, "Web content appeared without consent")
         click("Load preview: Fixture page")
-        waitFor("The bundled WebView did not load the framed site") { lookup("Example Domain") }
+        waitFor("The bundled WebView did not load the framed site", framedText)
         click("Unload preview: Fixture page")
-        waitFor("Unloading did not remove the frame") { lookup("Example Domain") == nil ? true : nil }
+        waitFor("Unloading did not remove the frame") { framedText() == nil ? true : nil }
         click("Load preview: X / Twitter post")
         waitFor("The packaged app did not load the public post text") {
             window().flatMap { root in elements(root).first { label($0, "AXValue").contains("Obsidian 1.0 is live!") } }
