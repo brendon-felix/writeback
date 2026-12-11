@@ -30,8 +30,9 @@ describe('web embeds', () => {
     expect(post).toMatchObject({ title: 'X / Twitter post', post: 'https://x.com/obsdmd/status/1580548874246443010' });
     expect(providerEmbed('https://twitter.com.example.org/user/status/123', '')).toBeUndefined();
     expect(providerEmbed('https://x.com/user/status/invalid123', '')).toBeUndefined();
+    expect(providerEmbed('https://youtu.be/NnTvZWp5Q7o?t=1m12s&autoplay=1', '')?.youtube).toEqual({ id: 'NnTvZWp5Q7o', start: 72 });
     for (const url of ['https://www.youtube.com/watch?v=NnTvZWp5Q7o', 'https://youtu.be/NnTvZWp5Q7o', 'https://www.youtube-nocookie.com/embed/NnTvZWp5Q7o']) {
-      expect(providerEmbed(url, '')).toMatchObject({ title: 'YouTube video', reason: expect.stringContaining('referrer') });
+      expect(providerEmbed(url, '')).toMatchObject({ title: 'YouTube video', youtube: { id: 'NnTvZWp5Q7o', start: 0 } });
       expect(frameFor(url)?.frame).toBeUndefined();
     }
   });

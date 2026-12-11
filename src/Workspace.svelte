@@ -26,6 +26,7 @@
   import NoteSearch from './NoteSearch.svelte';
   import TagBrowser from './TagBrowser.svelte';
   import AttachmentPicker from './AttachmentPicker.svelte';
+  import { stopInlineYouTube } from './youtube-player';
   import NewTab from './NewTab.svelte';
   import VaultTree from './VaultTree.svelte';
   import { ancestors, baseName, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, vaultPaths, type VaultTreeAction } from './vault-tree';
@@ -135,6 +136,9 @@
   let browsing = false;
   let readyForFiles = false;
   let picker = $state<'' | 'open' | 'link'>('');
+  $effect(() => {
+    if (picker || noteMenu || filesVisible || settingsOpen || tagsOpen || attachmentPicker || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
+  });
   let query = $state('');
   let choice = $state(0);
   let creatingNote = $state(false);

@@ -28,7 +28,8 @@ async (page) => {
       try {
         const cards = host.querySelectorAll('.wb-web-embed');
         check(cards.length === 3 && !host.querySelector('iframe'), 'Opening the note should show only offline controls');
-        check(!cards[2].querySelector('button') && cards[2].textContent.includes('referrer'), 'YouTube did not offer an honest browser fallback');
+        await Promise.resolve();
+        check(!cards[2].querySelector('button') && cards[2].textContent.includes('unavailable'), 'YouTube did not offer an honest browser fallback');
         cards[2].querySelector('[data-web-link]').click();
         check(opened === 'https://www.youtube.com/watch?v=NnTvZWp5Q7o', 'Browser fallback did not open the original video URL');
         const button = cards[0].querySelector('button');

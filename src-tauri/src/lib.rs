@@ -5,6 +5,7 @@ mod search;
 mod tags;
 mod vault;
 mod workspace;
+mod youtube;
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -898,6 +899,8 @@ pub fn run() {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     if cfg!(target_os = "macos") {
+                        #[cfg(target_os = "macos")]
+                        youtube::close_on_hide(window);
                         let _ = window.hide();
                     } else if !request_workspace_exit(window.app_handle()) {
                         window.app_handle().exit(0);
@@ -919,6 +922,10 @@ pub fn run() {
             open_local_file,
             open_web_link,
             read_vault_image,
+            youtube::youtube_available,
+            youtube::show_youtube,
+            youtube::position_youtube,
+            youtube::close_youtube,
             import_attachment,
             import_dropped_attachments,
             import_clipboard_attachments,

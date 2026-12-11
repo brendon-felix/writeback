@@ -1,10 +1,19 @@
 import { renderSafeHtml, setWebLink, webLink } from './html-preview';
 
-export type WebEmbed = { url: string; frame?: string; post?: string; title: string; reason?: string; width?: number; height: number };
+import { inlineYouTubeAvailable, openYouTube, type YouTubeVideo } from './youtube-player';
+
+export type WebEmbed = { url: string; youtube?: YouTubeVideo; frame?: string; post?: string; title: string; reason?: string; width?: number; height: number };
 const activePreviews = new WeakMap<HTMLElement, () => void>();
 const youtube = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtu.be', 'youtube-nocookie.com', 'www.youtube-nocookie.com']);
 const social = new Set(['twitter.com', 'www.twitter.com', 'mobile.twitter.com', 'x.com', 'www.x.com', 'mobile.x.com']);
-const youtubeReason = 'The YouTube player requires a desktop-app referrer. Open the video in your browser.';
+const youtubeReason = 'Inline YouTube is unavailable on this platform. Open the video in your browser.';
+
+function startTime(url: URL) {
+  const time = url.searchParams.get('start') ?? url.searchParams.get('t') ?? new URLSearchParams(url.hash.slice(1)).get('t') ?? '';
+  if (/^\d{1,6}$/.test(time)) return Math.min(Number(time), 604_800);
+  const parts = /^(?:(\d{1,3})h)?(?:(\d{1,3})m)?(?:(\d{1,3})s)?$/.exec(time);
+  return parts ? Math.min(Number(parts[1] ?? 0) * 3600 + Number(parts[2] ?? 0) * 60 + Number(parts[3] ?? 0), 604_800) : 0;
+}
 
 function urlAt(source: string) {
   const safe = source.length <= 4096 && webLink(source.trim());
@@ -26,7 +35,7 @@ export function providerEmbed(source: string, label: string): WebEmbed | undefin
   const host = url.hostname.replace(/\.$/, '');
   if (youtube.has(host)) {
     const id = url.pathname === '/watch' ? url.searchParams.get('v') : /^\/(?:embed\/|shorts\/|live\/)?([\w-]{11})\/?$/.exec(url.pathname)?.[1];
-    if (id && /^[\w-]{11}$/.test(id)) return { url: url.href, title: title(label, 'YouTube video'), reason: youtubeReason, height: 360 };
+    if (id && /^[\w-]{11}$/.test(id)) return { url: url.href, youtube: { id, start: startTime(url) }, title: title(label, 'YouTube video'), height: 360 };
   }
   if (social.has(host)) {
     const path = /^\/(?:[a-z\d_]+\/status|i\/web\/status)\/\d{1,20}\/?$/i.exec(url.pathname)?.[0];
@@ -45,9 +54,9 @@ export function iframeEmbed(element: Element): WebEmbed | undefined {
   const blocked = youtube.has(url.hostname.replace(/\.$/, ''));
   const frame = !blocked && !provider?.post && canFrame(url) ? url.href : undefined;
   return {
-    url: url.href, frame, post: provider?.post,
+    url: url.href, frame, post: provider?.post, youtube: provider?.youtube,
     title: provider?.title ?? title(element.getAttribute('title') ?? '', url.hostname),
-    reason: blocked ? youtubeReason : !frame && !provider?.post ? 'Only HTTPS pages on public hostnames and the standard port can load inline.' : undefined,
+    reason: blocked ? (provider?.youtube ? undefined : 'This YouTube URL is not a single video.') : !frame && !provider?.post ? 'Only HTTPS pages on public hostnames and the standard port can load inline.' : undefined,
     width: dimension(element.getAttribute('width'), 200, 1440) ?? provider?.width,
     height: dimension(element.getAttribute('height'), 120, 900) ?? provider?.height ?? 360,
   };
@@ -154,6 +163,41 @@ export function webEmbedElement(doc: Document, spec: WebEmbed, measure: () => vo
       measure();
     });
     actions.append(toggle);
+  }
+  if (spec.youtube) {
+    const video = spec.youtube;
+    status.textContent = 'Checking inline playback availability…';
+    void inlineYouTubeAvailable().then(available => {
+      if (!host.isConnected) return;
+      if (!available) { status.textContent = youtubeReason; measure(); return; }
+      status.textContent = 'Connect to YouTube only when you load the player.';
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Load player';
+      button.setAttribute('aria-expanded', 'false');
+      button.addEventListener('mousedown', event => { if (event.button === 0) event.preventDefault(); });
+      button.addEventListener('click', () => {
+        const existing = activePreviews.get(host);
+        if (existing) { existing(); return; }
+        const slot = doc.createElement('span');
+        slot.className = 'wb-youtube-slot';
+        slot.textContent = 'YouTube player';
+        host.append(slot);
+        button.textContent = 'Unload player';
+        button.setAttribute('aria-expanded', 'true');
+        measure();
+        activePreviews.set(host, openYouTube(slot, video, message => { status.textContent = message; }, () => {
+          activePreviews.delete(host);
+          slot.remove();
+          button.textContent = 'Load player';
+          button.setAttribute('aria-expanded', 'false');
+          status.textContent = 'Player unloaded.';
+          measure();
+        }));
+      });
+      actions.prepend(button);
+      measure();
+    });
   }
   actions.append(browser);
   return host;
