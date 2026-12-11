@@ -23,6 +23,16 @@ it('distinguishes selecting a vault from opening an individual file', () => {
   }
 });
 
+it('focuses the file tree only with the platform modifier and Shift+E', () => {
+  for (const mac of [true, false]) {
+    const e = { key: 'E', code: 'KeyE', shiftKey: true, metaKey: mac, ctrlKey: !mac };
+    expect(workspaceShortcut(key(e), mac)).toBe('file-tree');
+    expect(workspaceShortcut(key({ ...e, shiftKey: false }), mac)).toBeUndefined();
+    expect(workspaceShortcut(key({ ...e, altKey: true }), mac)).toBeUndefined();
+    expect(workspaceShortcut(key(e), !mac)).toBeUndefined();
+  }
+});
+
 it('cycles tabs without taking over system window cycling or optional editing chords', () => {
   expect(workspaceShortcut(key({ key: 'Tab', ctrlKey: true }), true)).toBe('next-tab');
   expect(workspaceShortcut(key({ key: 'Tab', ctrlKey: true, shiftKey: true }), false)).toBe('previous-tab');

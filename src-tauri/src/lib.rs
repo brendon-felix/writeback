@@ -553,6 +553,11 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
     if let Some(MenuItemKind::Submenu(view)) = menus.get(3) {
         view.append(&action("sidebar", "Toggle Sidebar", "CmdOrCtrl+B")?)?;
         view.append(&action(
+            "file-tree",
+            "Focus File Tree",
+            "CmdOrCtrl+Shift+E",
+        )?)?;
+        view.append(&action(
             "focus-mode",
             "Toggle Focus Mode",
             "CmdOrCtrl+Alt+F",

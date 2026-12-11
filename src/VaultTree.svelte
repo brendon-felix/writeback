@@ -1,14 +1,14 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { ChevronRight, Ellipsis, FileText, Folder, FolderOpen } from 'lucide-svelte';
-  import { baseName, buildVaultTree, canMove, type VaultEntry, type VaultFolder, type VaultTreeAction } from './vault-tree';
+  import { baseName, buildVaultTree, canMove, parentPath, type VaultEntry, type VaultFolder, type VaultTreeAction } from './vault-tree';
   import type { NoteSummary } from './native';
 
-  let { folders, notes, name, active, expanded, busy, onToggle, onOpen, onAction, onNoteDrag, onDragEnd, onNavigate, onRefresh, onCopyLink }: {
+  let { folders, notes, name, active, expanded, busy, onToggle, onOpen, onAction, onNoteDrag, onDragEnd, vim, onExit, onRefresh, onCopyLink }: {
     folders: string[]; notes: NoteSummary[]; name: string; active: string; expanded: ReadonlySet<string>; busy: boolean;
     onToggle: (path: string) => void; onOpen: (id: string, newTab?: boolean) => void; onAction: (action: VaultTreeAction) => void;
     onNoteDrag: (event: DragEvent, id: string) => void; onDragEnd: () => void;
-    onNavigate: (event: KeyboardEvent) => void; onRefresh: () => void; onCopyLink: (path: string) => void;
+    vim: boolean; onExit: () => void; onRefresh: () => void; onCopyLink: (path: string) => void;
   } = $props();
   const tree = $derived(buildVaultTree(folders, notes));
   const mime = 'application/x-writeback-vault-entry';
@@ -35,12 +35,76 @@
     closeMenu();
     onAction(value);
   }
-  function keys(event: KeyboardEvent, path: string, entry: VaultEntry) {
-    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) void toggleMenu(event, path, entry);
-    else if (entry === 'folder' && path && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
+  let pending: { row: HTMLButtonElement; at: number; count: string; first: boolean } | undefined;
+  function keys(event: KeyboardEvent, path: string, entry: VaultEntry, noteId?: string) {
+    const { key } = event;
+    if (event.isComposing || event.altKey || event.metaKey || event.getModifierState('AltGraph')) { pending = undefined; return; }
+    if (!event.ctrlKey && (key === 'ContextMenu' || (event.shiftKey && key === 'F10'))) {
+      pending = undefined;
+      void toggleMenu(event, path, entry);
+      return;
+    }
+    const row = event.currentTarget as HTMLButtonElement;
+    const now = performance.now();
+    const sequence = pending?.row === row && now - pending.at < 1000 ? pending : undefined;
+    pending = undefined;
+    const digit = /^[1-9]$/.test(key) || (key === '0' && !!sequence?.count);
+    if (vim && !event.ctrlKey && !event.shiftKey && !sequence?.first && (key === 'g' || digit)) {
       event.preventDefault();
-      if (expanded.has(path) !== (event.key === 'ArrowRight')) onToggle(path);
-    } else onNavigate(event);
+      pending = event.repeat ? sequence : { row, at: now, count: key === 'g' ? '' : ((sequence?.count ?? '') + key).slice(0, 4), first: key === 'g' };
+      return;
+    }
+    if (sequence?.first && key === 'g' && event.repeat) { pending = sequence; return; }
+    const halfPage = vim && event.ctrlKey && !event.shiftKey && (key === 'u' || key === 'd');
+    if (event.ctrlKey && !halfPage) return;
+    const standard = ['Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key);
+    const modal = vim && (/^[hjklG{}t-]$/.test(key) || (key === 'g' && sequence?.first));
+    if (!standard && !halfPage && !modal) return;
+    const motion = key;
+    event.preventDefault();
+    event.stopPropagation();
+    if (motion === 'Escape') { onExit(); return; }
+    if (motion === 't') { if (noteId && !busy && !event.repeat) onOpen(noteId, true); return; }
+    const rows = [...(row.closest('.vault-tree')?.querySelectorAll<HTMLButtonElement>('[data-tree-path]') ?? [])];
+    const index = rows.indexOf(row);
+    const byPath = (value: string) => rows.find(item => item.dataset.treePath === value);
+    const count = Number(sequence?.count) || 1;
+    let next: HTMLButtonElement | undefined;
+    switch (motion) {
+      case 'j': case 'ArrowDown': next = rows[Math.min(rows.length - 1, index + count)]; break;
+      case 'k': case 'ArrowUp': next = rows[Math.max(0, index - count)]; break;
+      case 'Home': case 'g': next = rows[0]; break;
+      case 'End': case 'G': next = rows.at(-1); break;
+      case '-': if (path) next = byPath(parentPath(path)); break;
+      case '{': case '}': {
+        const candidates = motion === '}' ? rows.slice(index + 1) : rows.slice(0, index).reverse();
+        next = candidates.filter(item => item.dataset.treeFolder !== undefined)[count - 1];
+        break;
+      }
+      case 'u': case 'd': {
+        const height = row.closest('.rail-inner')?.clientHeight ?? 0;
+        const heightPerRow = row.getBoundingClientRect().height || 28;
+        const amount = Math.max(1, Math.floor(height / heightPerRow / 2));
+        next = rows[Math.max(0, Math.min(rows.length - 1, index + (motion === 'd' ? amount : -amount)))];
+        break;
+      }
+      case 'l': case 'ArrowRight':
+        if (entry === 'folder') {
+          if (path && !expanded.has(path)) onToggle(path);
+          else if (rows[index + 1] && parentPath(rows[index + 1].dataset.treePath!) === path) next = rows[index + 1];
+        }
+        break;
+      case 'h': case 'ArrowLeft': {
+        // Like Zed: collapse the selected directory, or its nearest open
+        // ancestor, and put focus on the row that remains visible.
+        let folder = entry === 'folder' ? path : parentPath(path);
+        while (folder && !expanded.has(folder)) folder = parentPath(folder);
+        if (folder) { onToggle(folder); next = byPath(folder); }
+        else if (path) next = byPath('');
+        break;
+      }
+    }
+    next?.focus();
   }
   function start(event: DragEvent, path: string, entry: VaultEntry, id?: string) {
     if (busy || !event.dataTransfer) { event.preventDefault(); return; }
@@ -108,8 +172,8 @@
       {@const label = baseName(item.path)}
       <li>
         <div class="tree-row" class:drop={over === item.path}>
-          <button class="tree-main" data-nav type="button" title={item.path} draggable={!busy} aria-expanded={opened}
-            onkeydown={(event) => keys(event, item.path, 'folder')} onclick={() => onToggle(item.path)}
+          <button class="tree-main" data-tree-path={item.path} data-tree-folder type="button" title={item.path} draggable={!busy} aria-expanded={opened}
+            onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, item.path, 'folder')} onclick={() => onToggle(item.path)}
             oncontextmenu={(event) => toggleMenu(event, item.path, 'folder')}
             ondragstart={(event) => start(event, item.path, 'folder')} ondragend={finish}
             ondragover={(event) => dragOver(event, item.path)} ondragleave={() => { if (over === item.path) over = undefined; }} ondrop={(event) => drop(event, item.path)}>
@@ -127,8 +191,8 @@
       {@const label = baseName(path)}
       <li>
         <div class="tree-row" class:current={active === note.id}>
-          <button class="tree-main tree-note file-row" data-nav type="button" title={path} draggable={!busy}
-            aria-current={active === note.id ? 'page' : undefined} onkeydown={(event) => keys(event, path, 'note')}
+          <button class="tree-main tree-note file-row" data-tree-path={path} type="button" title={path} draggable={!busy}
+            aria-current={active === note.id ? 'page' : undefined} onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, path, 'note', note.id)}
             oncontextmenu={(event) => toggleMenu(event, path, 'note')} ondragstart={(event) => start(event, path, 'note', note.id)}
             ondragend={finish} onclick={(event) => onOpen(note.id, event.metaKey || event.ctrlKey)}><FileText size={14} /><span class="tree-label">{label}</span></button>
           {@render actions(path, 'note', label)}
@@ -142,7 +206,7 @@
 
 <nav aria-label="Vault files" class="vault-tree">
   <div class="tree-row root" class:drop={over === ''}>
-    <button class="tree-main" data-nav type="button" title={`${name} (vault root)`} onkeydown={(event) => keys(event, '', 'folder')}
+    <button class="tree-main" data-tree-path="" data-tree-folder type="button" title={`${name} (vault root)`} onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, '', 'folder')}
       oncontextmenu={(event) => toggleMenu(event, '', 'folder')} onclick={(event) => toggleMenu(event, '', 'folder')}
       aria-expanded={menu?.path === ''} ondragover={(event) => dragOver(event, '')} ondragleave={() => { if (over === '') over = undefined; }} ondrop={(event) => drop(event, '')}>
       <FolderOpen size={15} /><span class="tree-label">{name}</span>

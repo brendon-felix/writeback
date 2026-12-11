@@ -676,6 +676,7 @@
         { id: 'source', label: 'Source Mode', run: () => switchLive(false) },
         { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
         { id: 'sidebar', label: 'Toggle Sidebar', run: toggleRail },
+        ...(workspaceInfo.kind === 'folder' ? [{ id: 'file-tree', label: 'Focus File Tree', run: toggleFileTreeFocus }] : []),
         { id: 'new-tab', label: 'New Tab', run: () => showNewTab(true) },
         { id: 'close-tab', label: 'Close Tab', run: closeTabOrWindow },
       ], () => { if (active) void flush(active); }, (all, discard) => {
@@ -1066,6 +1067,33 @@
     rail = !rail;
     drawer = false;
     persistLayout();
+  }
+
+  function returnFromFileTree() {
+    if (editor) editor.focus();
+    else focusLauncher();
+  }
+
+  function toggleFileTreeFocus() {
+    if (!loaded || workspaceInfo.kind !== 'folder') return;
+    if (document.activeElement?.closest('.vault-tree')) {
+      returnFromFileTree();
+      return;
+    }
+    clearTimeout(drawerTimer);
+    drawerTimer = undefined;
+    drawer = false;
+    focusMode = false;
+    rail = true;
+    revealInTree(vaultPath(card(active)));
+    persistLayout();
+    const info = workspaceInfo;
+    void tick().then(() => {
+      if (!railDocked || workspaceInfo !== info || switchingWorkspace) return;
+      const tree = document.querySelector('#notes-sidebar .vault-tree');
+      const row = tree?.querySelector<HTMLButtonElement>('[aria-current="page"]') ?? tree?.querySelector<HTMLButtonElement>('[data-tree-path]');
+      row?.focus();
+    });
   }
 
   function trackPointer(event: PointerEvent) {
@@ -1588,6 +1616,10 @@
       case 'save': if (active) void flush(active); break;
       case 'refresh': if (!picker) void refreshCurrent(); break;
       case 'sidebar': toggleRail(); break;
+      case 'file-tree':
+        if (picker || workspaceInfo.kind !== 'folder' || document.querySelector('dialog[open]')) return false;
+        toggleFileTreeFocus();
+        break;
       case 'focus-mode': toggleFocusMode(); break;
       case 'new-note': if (!picker) void createNote(); break;
       case 'add-property': if (!editor || picker) return false; propertyActions.edit(editor); break;
@@ -1602,7 +1634,7 @@
       return;
     }
     const command = workspaceShortcut(event, mod === '⌘');
-    if (event.repeat && (command === 'close-tab' || command === 'new-tab' || command === 'new-note')) {
+    if (event.repeat && (command === 'close-tab' || command === 'new-tab' || command === 'new-note' || command === 'file-tree')) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -1898,7 +1930,7 @@
           <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} expanded={vaultExpanded}
             busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id, inNewTab) => navigateNote(id, undefined, inNewTab)}
             onAction={requestVaultAction} onNoteDrag={(event, id) => startTabDrag(event, id, floating, false)}
-            onDragEnd={finishTabDrag} onNavigate={railKeys} onRefresh={() => void refreshCatalog()}
+            onDragEnd={finishTabDrag} vim={modal} onExit={returnFromFileTree} onRefresh={() => void refreshCatalog()}
             onCopyLink={(path) => { const note = summaries.find(note => vaultPath(note) === path); if (note) void copyNoteLink(note.id); }} />
         {/if}
         {#each groups.filter(group => group === 'Workspace' ? workspaceInfo.kind === 'preview' : summaries.some(note => note.group === group)) as group (group)}
@@ -2118,6 +2150,8 @@
         <dt>Quick Open / Open File</dt><dd><kbd>{mod} P</kbd> / <kbd>{mod} O</kbd></dd>
         <dt>Open Folder as Vault</dt><dd><kbd>{mod} {mod === '⌘' ? '⌥' : 'Alt'} O</kbd></dd>
         <dt>Focus mode / Sidebar</dt><dd><kbd>{mod} {mod === '⌘' ? '⌥' : 'Alt'} F</kbd> / <kbd>{mod} B</kbd></dd>
+        <dt>Focus file tree / return to note</dt><dd><kbd>{mod} ⇧ E</kbd></dd>
+        <dt>File tree: move / collapse / expand</dt><dd><kbd>j</kbd> <kbd>k</kbd> <kbd>h</kbd> <kbd>l</kbd> or arrow keys</dd>
         <dt>Refresh note</dt><dd><kbd>{mod} R</kbd></dd>
         <dt>Full screen</dt><dd><kbd>{mod === '⌘' ? '⌃ ⌘ F' : 'F11'}</kbd></dd>
         {#if mod === '⌘'}<dt>Minimize / Hide</dt><dd><kbd>⌘ M</kbd> / <kbd>⌘ H</kbd></dd>{/if}
