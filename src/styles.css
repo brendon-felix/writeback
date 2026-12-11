@@ -281,6 +281,32 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   overflow-wrap: anywhere;
 }
 .editor-host .cm-vim-panel:has(input) { inline-size: 360px; border-color: var(--ring); }
+/* The Vim adapter sets every message to inline red, including routine yanks. */
+.editor-host .cm-vim-message { color: var(--ink) !important; }
+.editor-host .cm-panels-bottom > .cm-vim-panel:has(> div > .cm-vim-message) {
+  padding: 6px 12px;
+  border: .5px solid var(--legible-rim);
+  border-radius: 999px;
+  font: 500 12px/1.5 var(--font);
+}
+@supports (backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px)) {
+  .editor-host .cm-panels-bottom > .cm-vim-panel:has(> div > .cm-vim-message) {
+    background: var(--legible-tint);
+    -webkit-backdrop-filter: var(--surface-blur, blur(20px) saturate(150%));
+    backdrop-filter: var(--surface-blur, blur(20px) saturate(150%));
+  }
+}
+.editor-host .cm-vim-panel > div > .cm-vim-message { white-space: pre-wrap !important; }
+.editor-host .cm-vim-panel > div > .cm-vim-message::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-inline-end: 8px;
+  border-radius: 50%;
+  background: var(--teal);
+  vertical-align: .12em;
+}
 @container note-pane (min-width: 860px) {
   .editor-host .cm-panels-bottom > .cm-vim-panel { inset-block-end: 20px; max-inline-size: min(440px, calc(50% - 190px)); }
 }
