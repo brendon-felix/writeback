@@ -27,6 +27,17 @@ it('edits several ranges in one undo step and preserves them across preview chan
   } finally { view.destroy(); }
 });
 
+it('moves only cursors inside a newly collapsed section', () => {
+  const text = '# Section\n\nBody\n\n# Next\n\nOutside';
+  const view = new EditorView({ state: newEditorState(text, { anchor: text.length, head: text.length }, true, false, { onUpdate() {}, follow() {} }) });
+  try {
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(text.indexOf('Body') + 1), EditorSelection.cursor(text.length)], 1) });
+    view.dom.querySelector<HTMLButtonElement>('[aria-label="Collapse heading"]')!.click();
+    expect(view.state.selection.ranges.map(range => range.head)).toEqual([text.indexOf('\n'), text.length]);
+    expect(view.state.selection.main.head).toBe(text.length);
+  } finally { view.destroy(); }
+});
+
 it('keeps multi-cursors out of hidden frontmatter and disables them in read-only embeds', () => {
   const text = '---\ntitle: Note\n---\n\nBody';
   const state = newEditorState(text, { anchor: 0, head: 0 }, true, false, { onUpdate() {}, follow() {} });

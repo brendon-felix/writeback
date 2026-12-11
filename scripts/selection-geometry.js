@@ -2,8 +2,7 @@
 // npx -y @playwright/cli run-code --filename scripts/selection-geometry.js
 async (page) => page.evaluate(async () => {
   await import('/src/styles.css');
-  const { EditorView } = await import('/node_modules/.vite/deps/@codemirror_view.js');
-  const { Vim, getCM } = await import('/node_modules/.vite/deps/@replit_codemirror-vim.js');
+  const { EditorView, Vim, getCM } = await import('/scripts/editor-smoke.ts');
   const { newEditorState } = await import('/src/editor.ts');
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   async function measure() { await frame(); await frame(); }

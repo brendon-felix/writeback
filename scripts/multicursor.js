@@ -50,6 +50,10 @@ async (page) => page.evaluate(async () => {
     check(followed === 0 && heads().length === 3, 'Option-click followed a wiki link instead of adding a cursor');
     click(point(3, 0));
     check(heads().length === 1 && heads()[0] === at(3, 0), 'Plain click did not clear extra cursors');
+    const mac = /Mac/.test(navigator.platform);
+    key('ArrowUp', { altKey: true, metaKey: mac, ctrlKey: !mac });
+    check(String(heads()) === String([at(2, 0), at(3, 0)]), 'Keyboard add-cursor did not select the row above');
+    key('Escape');
 
     drag(point(1, 1), point(3, 4), { altKey: true, shiftKey: true }, 1);
     check(String(spans()) === 'irs,the,hir', `Option+Shift drag selected ${spans()}`);
