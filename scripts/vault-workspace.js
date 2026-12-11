@@ -33,7 +33,21 @@ async (page) => page.evaluate(async () => {
       const destination = [action.parent, action.name].filter(Boolean).join('/');
       const matches = path => path === action.path || path.startsWith(`${action.path}/`);
       if (action.kind === 'new-folder') paths[selected.name].push(destination);
+      const linkUpdates = [];
       if (action.kind === 'relocate') {
+        if (action.updateLinks) {
+          const oldLink = action.path.replace(/\.md$/, '');
+          for (const row of notes) {
+            const from = row.text.indexOf(`[[${oldLink}|`);
+            if (from < 0) continue;
+            const start = from + 2;
+            const to = start + oldLink.length;
+            const insert = destination.replace(/\.md$/, '');
+            linkUpdates.push({ id: row.summary.id, previous: row.revision, revision: 'renamed', changes: [{ from: start, to, insert }] });
+            row.text = row.text.slice(0, start) + insert + row.text.slice(to);
+            row.revision = 'renamed';
+          }
+        }
         paths[selected.name] = paths[selected.name].map(path => matches(path) ? destination + path.slice(action.path.length) : path);
         for (const row of notes.filter(row => matches(row.summary.path))) {
           const path = destination + row.summary.path.slice(action.path.length);
@@ -46,7 +60,7 @@ async (page) => page.evaluate(async () => {
         paths[selected.name] = paths[selected.name].filter(path => !matches(path));
         return { ...catalog(), recovery: '.writeback-trash/example' };
       }
-      return catalog();
+      return { ...catalog(), linkUpdates };
     }
     if (command === 'read_note') return notes.find(row => row.summary.id === args.id);
     if (command === 'pending_local_files') return { notes: [], errors: [] };
@@ -126,7 +140,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => currentText() === 'Synthetic topic text', 'Quick Open did not open the nested note');
     assert(button('Topic.md', tree()), 'Quick Open did not reveal the active note’s ancestors');
     button('Index.md', rail()).click();
-    const link = await wait(() => editor()?.querySelector('[data-note="Topics/Topic"]'), 'Existing vault wikilink did not render');
+    let link = await wait(() => editor()?.querySelector('[data-note="Topics/Topic"]'), 'Existing vault wikilink did not render');
     const missing = editor().querySelector('[data-note="Missing note"]');
     const draftLink = editor().querySelector('.wb-wiki-source.wb-wiki-unresolved');
     assert(missing && getComputedStyle(missing).color === getComputedStyle(link).color && +getComputedStyle(missing).opacity < +getComputedStyle(link).opacity, 'Missing links should use a faded version of the normal link color');
@@ -137,6 +151,18 @@ async (page) => page.evaluate(async () => {
     assert(getComputedStyle(caption).color === getComputedStyle(link).color, 'Embed caption and normal wikilinks should share link color');
     link.click();
     await wait(() => currentText() === 'Synthetic topic text', 'Existing vault wikilink did not resolve');
+    const topicView = EditorView.findFromDOM(editor());
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+    const renameTopic = await wait(() => document.querySelector('.vault-dialog[open]'), 'F2 did not open Rename');
+    assert(renameTopic.querySelector('input').value === 'Topic' && renameTopic.querySelector('[type=checkbox]').checked, 'Rename did not select the filename stem or default to link updates');
+    enterName(renameTopic, 'Renamed note');
+    await wait(() => button('Renamed note.md', tree()) && !document.querySelector('.vault-dialog[open]'), 'Active note rename did not update the tree');
+    assert(EditorView.findFromDOM(editor()) === topicView && currentText() === 'Synthetic topic text', 'Rename replaced the open editor or its text');
+    document.querySelector('.breadcrumbs .note-title').click();
+    const clickedRename = await wait(() => document.querySelector('.vault-dialog[open]'), 'Clicking the title did not open Rename');
+    button('Cancel', clickedRename).click();
+    button('Index.md', rail()).click();
+    await wait(() => currentText()?.includes('[[Topics/Renamed note|Go to topic]]'), 'Open background session did not receive the link rewrite');
     enterName(await action('Empty', 'New folder…'), 'Subfolder');
     await wait(() => button('Subfolder', tree()), 'New folder did not appear under Empty');
     enterName(await action('Subfolder', 'New note here…'), 'Draft');
@@ -175,7 +201,7 @@ async (page) => page.evaluate(async () => {
     removeFolder.querySelector('[type=submit]').click();
     await wait(() => !button('Empty', tree()) && !document.querySelector('.vault-dialog[open]'), 'Removing a folder did not update the tree');
     button('Index.md', rail()).click();
-    await wait(() => editor()?.querySelector('[data-note="Topics/Topic"].wb-wiki-unresolved'), 'A renamed destination should fade the old wikilink');
+    await wait(() => editor()?.querySelector('[data-note="Topics/Renamed note"].wb-wiki-unresolved'), 'A renamed destination should fade the old wikilink');
     button('New note', rail()).click();
     await wait(() => editor() && currentText() === '', 'New note did not open at the vault root');
     const view = EditorView.findFromDOM(editor());
@@ -197,7 +223,7 @@ async (page) => page.evaluate(async () => {
     app = mount(Workspace, { target });
     await wait(() => currentText() === '# Exact Markdown\n', 'Relaunch did not reopen the selected vault and tab');
     assert(button('Renamed topics', tree())?.getAttribute('aria-expanded') === 'true', 'Folder expansion did not survive relaunch');
-    return { onboarding: true, folders: true, quickOpen: true, wiki: true, namedNote: true, move: true, folderRename: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, restore: true };
+    return { onboarding: true, folders: true, quickOpen: true, wiki: true, namedNote: true, move: true, folderRename: true, noteRename: true, linkUpdate: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, restore: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);

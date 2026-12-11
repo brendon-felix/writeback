@@ -2,6 +2,7 @@ mod aliases;
 #[cfg(target_os = "macos")]
 mod chrome;
 mod local_files;
+mod rename_links;
 mod search;
 mod tags;
 mod vault;
@@ -780,6 +781,10 @@ struct VaultCatalog {
     notes: Vec<Summary>,
     folders: Vec<String>,
     recovery: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    link_updates: Vec<workspace::LinkUpdate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link_warnings: Option<usize>,
 }
 
 #[derive(serde::Deserialize)]
@@ -794,6 +799,8 @@ enum VaultAction {
         parent: String,
         name: String,
         folder: bool,
+        #[serde(default, rename = "updateLinks")]
+        update_links: bool,
     },
     Remove {
         path: String,
@@ -828,6 +835,8 @@ async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Res
             .ok_or("Open a vault folder first.")?
             .to_owned();
         vault::directory(&root, "")?;
+        let mut link_updates = Vec::new();
+        let mut link_warnings = None;
         let recovery = match action {
             Some(VaultAction::NewFolder { parent, name }) => {
                 vault::create_folder(&root, &parent, &name)?;
@@ -838,8 +847,18 @@ async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Res
                 parent,
                 name,
                 folder,
+                update_links,
             }) => {
-                vault::relocate(&root, &path, &parent, &name, folder)?;
+                let (updates, skipped) = workspace.relocate_vault_entry(
+                    &root,
+                    &path,
+                    &parent,
+                    &name,
+                    folder,
+                    update_links,
+                )?;
+                link_updates = updates;
+                link_warnings = (skipped > 0).then_some(skipped);
                 None
             }
             Some(VaultAction::Remove { path, folder }) => Some(vault::trash(&root, &path, folder)?),
@@ -850,6 +869,8 @@ async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Res
             notes: workspace.list()?,
             folders,
             recovery,
+            link_updates,
+            link_warnings,
         })
     })
     .await

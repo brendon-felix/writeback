@@ -114,6 +114,7 @@
   let vaultInput = $state('');
   let vaultDestination = $state('');
   let vaultProblem = $state('');
+  let updateRenameLinks = $state(true);
   let vaultTrigger: HTMLElement | undefined;
   let catalogOrdinal = 0;
   let tabs = $state<string[]>([]);
@@ -177,7 +178,7 @@
   let readyForFiles = false;
   let picker = $state<'' | 'open' | 'link'>('');
   $effect(() => {
-    if (picker || noteMenu || filesVisible || settingsOpen || tagsOpen || attachmentPicker || propertyDialog || aliasMentionTarget || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
+    if (picker || noteMenu || filesVisible || settingsOpen || tagsOpen || attachmentPicker || propertyDialog || aliasMentionTarget || vaultAction || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
   });
   let query = $state('');
   let choice = $state(0);
@@ -648,6 +649,7 @@
         { id: 'open-file', label: 'Open File', run: showFiles },
         { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
         { id: 'new-note', label: 'New Note', run: createNote },
+        { id: 'rename-note', label: 'Rename Current Note', run: () => { renameActiveNote(); } },
         { id: 'add-property', label: 'Add File Property', run: () => { if (editor) propertyActions.edit(editor); } },
         { id: 'insert-wikilink', label: 'Insert Wikilink', run: () => { void showPicker('link'); } },
         { id: 'alias-mentions', label: 'Find Unlinked Alias Mentions', run: showAliasMentions },
@@ -849,10 +851,19 @@
     if (parents.some(parent => !vaultExpanded.has(parent))) setVaultExpanded(new Set([...vaultExpanded, ...parents]));
   }
 
+  function renameActiveNote() {
+    const path = vaultPath(card(active));
+    if (!path || vaultAction || picker || settingsOpen || propertyDialog || aliasMentionTarget || noteMenu || searchInitial !== undefined || tagsOpen || filesVisible || attachmentPicker) return false;
+    void requestVaultAction({ kind: 'rename', path, entry: 'note' });
+    return true;
+  }
+
   async function requestVaultAction(action: VaultTreeAction) {
     if (workspaceInfo.kind !== 'folder' || vaultAction || !loaded || vaultChanging || switchingWorkspace || quitting || creatingNote || closingTabs.size) return;
     vaultTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     vaultInput = action.kind === 'rename' ? baseName(action.path) : '';
+    if (action.kind === 'rename' && action.entry === 'note') vaultInput = vaultInput.replace(/\.(?:md|markdown)$/i, '');
+    updateRenameLinks = true;
     vaultDestination = action.kind === 'move' ? action.parent ?? parentPath(action.path) : '';
     vaultProblem = '';
     vaultAction = action;
@@ -885,6 +896,13 @@
         panes = replacePane(panes, pane.id, leaf => ({ id: leaf.id, note: next }));
       }
     }
+    const remapAliases = (entries: AliasMap) => new Map([...entries].flatMap(([id, aliases]) => {
+      const next = map(id);
+      return next === undefined ? [] : [[next, aliases] as const];
+    }));
+    catalogAliases = remapAliases(catalogAliases);
+    draftAliases = remapAliases(draftAliases);
+    aliasCatalogFor = undefined;
     for (const [old, next] of mapping) {
       if (old === next) continue;
       const session = sessions.get(old);
@@ -940,8 +958,9 @@
         // catalog omit the old path. A stale dirty buffer must block the move.
         for (const [id, session] of sessions) if (session.path) affected.set(id, session.path);
         // Input is inert while IDs and native paths are being changed together.
+        const updateLinks = action.kind === 'rename' && entry === 'note' && updateRenameLinks;
         for (const [id, previous] of affected) {
-          if (!containsPath(path, previous)) continue;
+          if (!updateLinks && !containsPath(path, previous)) continue;
           while (sessions.has(id)) {
             if (!await flush(id)) throw new Error(`Save pending edits before changing “${path}”.`);
             const session = sessions.get(id)!;
@@ -949,11 +968,11 @@
           }
         }
         const parent = action.kind === 'move' ? vaultDestination : parentPath(path);
-        const filename = action.kind === 'rename' ? (entry === 'note' ? noteName(name) : name) : baseName(path);
+        const filename = action.kind === 'rename' ? (entry === 'note' && !/\.(?:md|markdown)$/i.test(name) ? name + (path.match(/\.(?:md|markdown)$/i)?.[0] ?? '.md') : name) : baseName(path);
         const destination = action.kind === 'remove' ? undefined : joinPath(parent, filename);
         const catalog = await desktop.changeVault(action.kind === 'remove'
           ? { kind: 'remove', path, folder: entry === 'folder' }
-          : { kind: 'relocate', path, parent, name: filename, folder: entry === 'folder' });
+          : { kind: 'relocate', path, parent, name: filename, folder: entry === 'folder', ...(updateLinks ? { updateLinks } : {}) });
         const mapping = relocatedPaths(affected, catalog.notes, path, destination);
         summaries = catalog.notes;
         vaultFolders = catalog.folders;
@@ -961,7 +980,25 @@
           ? [folder] : destination === undefined ? [] : [destination + folder.slice(path.length)]);
         setVaultExpanded(new Set([...nextExpanded, ...(destination ? ancestors(destination) : [])]));
         remapVaultEntries(mapping);
-        message = catalog.recovery ? `Moved to ${catalog.recovery}` : `Moved to ${destination}`;
+        let stale = 0;
+        for (const update of catalog.linkUpdates ?? []) {
+          const session = sessions.get(update.id);
+          if (!session) continue;
+          if (session.revision !== update.previous || session.text !== session.saved) { stale++; continue; }
+          const transaction = session.state.update({ changes: update.changes, userEvent: 'input.rename-links', annotations: isolateHistory.of('full') });
+          if (!transaction.docChanged) continue;
+          session.saved = session.text = transaction.state.sliceDoc();
+          session.revision = update.revision;
+          clearTimeout(session.timer);
+          const mounted = [...paneEditors.values()].find(entry => entry.note === update.id);
+          if (mounted) mounted.view.dispatch(transaction);
+          else session.state = transaction.state;
+          for (const { view } of paneEditors.values()) view.dispatch({ effects: refreshEmbeddedNote.of(update.id) });
+        }
+        const missed = (catalog.linkWarnings ?? 0) + stale;
+        message = catalog.recovery ? `Moved to ${catalog.recovery}` : action.kind === 'rename' ? `Renamed to ${filename}` : `Moved to ${destination}`;
+        if (catalog.linkUpdates?.length) message += ` · Updated links in ${catalog.linkUpdates.length} note(s)`;
+        if (missed) message += ` · ${missed} note(s) could not be updated or refreshed.`;
       }
       persistLayout();
       succeeded = true;
@@ -1534,6 +1571,11 @@
   }
 
   function bridgeKeys(event: KeyboardEvent) {
+    if (event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const command = workspaceShortcut(event, mod === '⌘');
     if (event.repeat && (command === 'close-tab' || command === 'new-tab' || command === 'new-note')) {
       event.preventDefault();
@@ -1884,7 +1926,7 @@
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
-      <div class="breadcrumbs"><span>{card(active)?.group === 'Files' ? 'Files' : card(active)?.group === 'Capture' ? 'Capture' : workspaceName}</span><ChevronRight size={13} /><strong title={card(active)?.path}>{card(active)?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong></div>
+      <div class="breadcrumbs"><span>{card(active)?.group === 'Files' ? 'Files' : card(active)?.group === 'Capture' ? 'Capture' : workspaceName}</span><ChevronRight size={13} />{#if vaultPath(card(active))}<button class="note-title" title="Rename note (F2)" aria-label={`Rename ${card(active)?.title}`} onclick={renameActiveNote}>{card(active)?.title}</button>{:else}<strong title={card(active)?.path}>{card(active)?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>{/if}</div>
       {#if !focusMode}
         <div class="header-tools" role="group" aria-label="Workspace tools">
           {#if workspaceInfo.kind === 'folder' && active.startsWith('vault-')}
@@ -2005,6 +2047,9 @@
       {:else}
         <p>{'entry' in vaultAction && vaultAction.entry === 'folder' ? 'This folder and everything in it' : 'This note'} will be moved to <code>.writeback-trash</code> in this vault. You can recover it from there using your file manager.</p>
       {/if}
+      {#if vaultAction.kind === 'rename' && vaultAction.entry === 'note'}
+        <label class="rename-update-links"><input type="checkbox" bind:checked={updateRenameLinks} disabled={vaultChanging} /> Update links to this note</label>
+      {/if}
       {#if vaultProblem}<p class="vault-problem" role="alert">{vaultProblem}</p>{/if}
       <div class="vault-dialog-buttons">
         <button type="button" onclick={dismissVaultAction} disabled={vaultChanging}>Cancel</button>
@@ -2041,6 +2086,7 @@
         <dt>Find in note</dt><dd><kbd>{mod} F</kbd></dd>
         <dt>Find next / previous</dt><dd><kbd>{mod} G</kbd> / <kbd>{mod} Shift G</kbd></dd>
         <dt>New note</dt><dd><kbd>{mod} N</kbd></dd>
+        <dt>Rename note in vault</dt><dd><kbd>F2</kbd></dd>
         <dt>Add file property</dt><dd><kbd>{mod} ;</kbd></dd>
         <dt>New tab / Close tab</dt><dd><kbd>{mod} T</kbd> / <kbd>{mod} W</kbd></dd>
         <dt>Cycle tabs</dt><dd><kbd>Ctrl Tab</kbd> / <kbd>Ctrl Shift Tab</kbd></dd>

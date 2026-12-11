@@ -39,6 +39,21 @@ pub struct Note {
     pub revision: String,
 }
 
+#[derive(Serialize)]
+pub(crate) struct LinkUpdate {
+    pub id: String,
+    pub previous: String,
+    pub revision: String,
+    pub changes: Vec<LinkChange>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct LinkChange {
+    pub from: usize,
+    pub to: usize,
+    pub insert: String,
+}
+
 #[derive(Clone)]
 pub struct Workspace {
     root: PathBuf,
@@ -268,6 +283,107 @@ impl Workspace {
         external.sort();
         ids.extend(external);
         Ok(ids)
+    }
+
+    pub(crate) fn relocate_vault_entry(
+        &mut self,
+        root: &Path,
+        old: &str,
+        parent: &str,
+        name: &str,
+        folder: bool,
+        update: bool,
+    ) -> Result<(Vec<LinkUpdate>, usize)> {
+        let destination = if parent.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{parent}/{name}")
+        };
+        let update = update && !folder && old != destination;
+        if update {
+            self.refresh_vault();
+        }
+        let before: Vec<_> = if update {
+            self.list()?
+                .into_iter()
+                .filter(|note| note.group == "Workspace")
+                .filter_map(|note| note.path)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        vault::relocate(root, old, parent, name, folder)?;
+        if !update {
+            return Ok((Vec::new(), 0));
+        }
+        self.refresh_vault();
+        let after: Vec<_> = before
+            .iter()
+            .map(|path| {
+                if path == old {
+                    destination.clone()
+                } else {
+                    path.clone()
+                }
+            })
+            .collect();
+        let original = crate::rename_links::Catalog::new(&before);
+        let renamed = crate::rename_links::Catalog::new(&after);
+        let mut updates = Vec::new();
+        let mut skipped = 0;
+        for id in self.vault_files.keys() {
+            let Ok(note) = self.read(id) else {
+                skipped += 1;
+                continue;
+            };
+            if !note.text.contains('[') {
+                continue;
+            }
+            let Some(path) = note.summary.path.as_deref() else {
+                continue;
+            };
+            let source = if path == destination { old } else { path };
+            let changes = crate::rename_links::changes(
+                &note.text,
+                source,
+                &original,
+                &renamed,
+                old,
+                &destination,
+            );
+            if changes.is_empty() {
+                continue;
+            }
+            let mut bytes = 0;
+            let mut utf16 = 0;
+            let mut offset = |end: usize| {
+                let part = &note.text[bytes..end];
+                bytes = end;
+                utf16 += part.encode_utf16().count() - part.matches("\r\n").count();
+                utf16
+            };
+            let mut text = note.text.clone();
+            for (range, insert) in changes.iter().rev() {
+                text.replace_range(range.clone(), insert);
+            }
+            match self.save(id, &text, &note.revision) {
+                Ok(saved) => updates.push(LinkUpdate {
+                    id: id.clone(),
+                    previous: note.revision,
+                    revision: saved.revision,
+                    changes: changes
+                        .into_iter()
+                        .map(|(range, insert)| LinkChange {
+                            from: offset(range.start),
+                            to: offset(range.end),
+                            insert,
+                        })
+                        .collect(),
+                }),
+                Err(_) => skipped += 1,
+            }
+        }
+        Ok((updates, skipped))
     }
 
     pub(crate) fn alias_catalog(&self) -> Result<Vec<crate::aliases::Entry>> {
@@ -678,6 +794,60 @@ mod tests {
         let note = ws.create_note_in("", Some("Study"), None).unwrap();
         assert_eq!(note.summary.path.as_deref(), Some("Study/Untitled.md"));
         assert!(!folder.path().join("Untitled.md").exists());
+    }
+
+    #[test]
+    fn case_only_rename_keeps_the_file_and_updates_the_link() {
+        let data = tempfile::tempdir().unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let root = vault.path().canonicalize().unwrap();
+        fs::write(root.join("Note.md"), "# Note\n").unwrap();
+        fs::write(root.join("Source.md"), "[[Note]]\n").unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(&root).unwrap()).unwrap();
+        let (updates, skipped) = ws
+            .relocate_vault_entry(&root, "Note.md", "", "NOTE.md", false, true)
+            .unwrap();
+        assert_eq!((updates.len(), skipped), (1, 0));
+        assert!(fs::read_dir(&root)
+            .unwrap()
+            .any(|entry| entry.unwrap().file_name() == "NOTE.md"));
+        assert_eq!(
+            fs::read_to_string(root.join("Source.md")).unwrap(),
+            "[[NOTE]]\n"
+        );
+    }
+
+    #[test]
+    fn renaming_updates_saved_links_and_reports_editor_offsets() {
+        let data = tempfile::tempdir().unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let root = vault.path().canonicalize().unwrap();
+        fs::write(root.join("Old.markdown"), "# Heading\r\n").unwrap();
+        let original = "# Source\r\n\r\n🎉 [[Old#Heading|label]]\r\n";
+        fs::write(root.join("Source.md"), original).unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(&root).unwrap()).unwrap();
+        let (updates, skipped) = ws
+            .relocate_vault_entry(&root, "Old.markdown", "", "New name.markdown", false, true)
+            .unwrap();
+        assert_eq!(skipped, 0);
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].previous, revision(original));
+        assert_eq!(updates[0].changes[0].from, 15);
+        assert_eq!(updates[0].changes[0].to, 18);
+        let updated = "# Source\r\n\r\n🎉 [[New name#Heading|label]]\r\n";
+        assert_eq!(fs::read_to_string(root.join("Source.md")).unwrap(), updated);
+        assert_eq!(updates[0].revision, revision(updated));
+        assert!(!root.join("Old.markdown").exists());
+        assert_eq!(
+            fs::read(root.join("New name.markdown")).unwrap(),
+            b"# Heading\r\n"
+        );
+        assert!(ws
+            .relocate_vault_entry(&root, "New name.markdown", "", "Source.md", false, true)
+            .is_err());
+        assert_eq!(fs::read_to_string(root.join("Source.md")).unwrap(), updated);
     }
 
     #[test]

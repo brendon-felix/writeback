@@ -439,6 +439,26 @@ pub fn relocate(
     if !folder && !markdown_path(root, &destination) {
         return Err("A note name must end in .md or .markdown.".into());
     }
+    // A case-only rename on a case-insensitive volume may report the
+    // original entry as the destination. Never overwrite another entry.
+    if source.parent() == destination.parent()
+        && fs::symlink_metadata(&destination).is_ok_and(|entry| !entry.is_symlink())
+        && destination.canonicalize().ok().as_deref() == Some(source.as_path())
+    {
+        let temporary =
+            source.with_file_name(format!(".writeback-rename-{}", uuid::Uuid::new_v4()));
+        rename_new(&source, &temporary)?;
+        if let Err(error) = rename_new(&temporary, &destination) {
+            rename_new(&temporary, &source).map_err(|rollback| {
+                format!(
+                    "{error}; could not restore the original name ({rollback}). File is at {}",
+                    temporary.display()
+                )
+            })?;
+            return Err(error);
+        }
+        return Ok(());
+    }
     rename_new(&source, &destination)
 }
 
