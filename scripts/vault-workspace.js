@@ -1,7 +1,7 @@
 // With Vite running: swift scripts/webkit-smoke.swift scripts/vault-workspace.js
 async (page) => page.evaluate(async () => {
   const { mockIPC, mockWindows } = await import('/node_modules/@tauri-apps/api/mocks.js');
-  const { EditorView } = await import('/node_modules/.vite/deps/@codemirror_view.js');
+  const { EditorView, mount, unmount } = await import('/scripts/editor-smoke.ts');
   mockWindows('main');
   let selected = { kind: 'none' };
   let next = null;
@@ -37,7 +37,6 @@ async (page) => page.evaluate(async () => {
   }, { shouldMockEvents: true });
   await import('/src/styles.css');
   const { default: Workspace } = await import('/src/Workspace.svelte');
-  const { mount, unmount } = await import('/node_modules/.vite/deps/svelte.js');
   const target = document.getElementById('app');
   const keys = ['writeback.layout.1.local-files', ...[alpha, beta].map(info => `writeback.layout.1.vault:${info.root}`)];
   const backup = new Map(keys.map(key => [key, localStorage.getItem(key)]));

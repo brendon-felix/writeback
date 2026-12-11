@@ -210,7 +210,10 @@ func exerciseVault() throws {
     defer { try? files.removeItem(at: folder) }
     let body = "A synthetic note in a nested folder."
     let existing = folder.appendingPathComponent("Untitled.md")
-    try Data(body.utf8).write(to: nested.appendingPathComponent("Field notes.md"))
+    let note = body + "\n\n![[Diagram.png|48]]\n\nAn equation: $x^2$."
+    try Data(note.utf8).write(to: nested.appendingPathComponent("Field notes.md"))
+    let raster = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLrtAAAAABJRU5ErkJggg==")!
+    try raster.write(to: nested.appendingPathComponent("Diagram.png"))
     try Data("Keep this file".utf8).write(to: existing)
 
     launch()
@@ -232,6 +235,7 @@ func exerciseVault() throws {
     waitFor("The selected folder was not loaded") { lookup("Field notes", role: "AXButton") }
     quickOpen("Field notes", group: "Nested/Field notes.md")
     waitFor("Quick Open did not load the nested note") { lookup(body, role: "AXStaticText") }
+    waitFor("The local Markdown image did not render") { lookup("Diagram.png", role: "AXImage") }
 
     key(45, .maskCommand) // New Note
     waitFor("New note did not open in the selected folder") {

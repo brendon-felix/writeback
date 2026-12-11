@@ -1,0 +1,26 @@
+# Obsidian Markdown compatibility in Writeback
+
+This inventory follows Obsidian Help’s [basic syntax](https://obsidian.md/help/syntax), [advanced syntax](https://obsidian.md/help/advanced-syntax), [Markdown extensions](https://obsidian.md/help/obsidian-flavored-markdown), [HTML](https://obsidian.md/help/html), and [callouts](https://obsidian.md/help/callouts). The target is comparable editing and presentation, not Obsidian configuration or plugin compatibility. All markup remains in the same editable source buffer.
+
+## Available in Live Preview
+
+- **Text and paragraphs:** hard breaks, escapes, entities, bold, italics, combined emphasis, strikethrough, inline code and highlights (`==…==`, including color emoji prefixes). Physical lines remain separate in the editor; there is no separate Reading view or strict-line-break setting.
+- **Headings, quotes and dividers:** ATX and Setext headings, section folding, blockquotes, and thematic breaks (`***`, `---`, `___`, including spaced variants). Setext marks stay visible, and YAML is kept separate from rules.
+- **Lists and code:** ordered/unordered and nested lists, folding and editable task boxes, standard and supported alternate task markers, inline and fenced/indented code. Fenced code uses the available CodeMirror languages, not Prism.
+- **Links:** wikilinks and aliases, note-relative Markdown links, inline/reference HTTP(S) links and autolinks, same-note and cross-note headings, and `^block-id` targets. Unresolved or ambiguous vault links don’t pick a random file. There is no cross-vault `obsidian://` routing, rename tracking, graph or backlinks.
+- **Math:** inline `$…$`; display `$$…$$` on its own line or between fence lines. KaTeX bundles fonts and renders offline. MathJax-only packages and commands, nested display fences, persistent macros shared across expressions, and cross-equation references aren’t supported.
+- **HTML:** static block and common paired inline tags, including native disclosures, tables, lists, and `<u>`/`<kbd>`. Markdown inside HTML stays literal. Notes cannot apply arbitrary CSS, inject scripts/handlers, or load frames, forms, or resources through HTML. HTTP(S) links require deliberate activation and open outside the editor.
+- **Tables:** headers, alignment, rows, inline emphasis/code/links/math and escaped pipes in wikilinks. The rendered table has an Edit action to reveal its source. Spreadsheet-style cell editing, insertion menus, row sorting/reordering, and image widgets inside cells are not implemented.
+- **Callouts:** standard type colors and aliases, default/custom titles, `+`/`-` disclosure and Markdown body content. Nested quotes remain editable; nested visual chrome and Obsidian’s type picker and CSS overrides aren’t replicated.
+- **Footnotes, comments, tags and properties:** named `[^id]` footnotes with numbering, jump-to-definition and indented continuation; `%%…%%` and HTML comments are hidden away from the caret; inline tags are styled; YAML properties are preserved in Source. No inline `^[…]` rendering (Obsidian documents it as Reading view only), tag browser, properties inspector or property-driven UI.
+- **Images:** vault-local Markdown images and `![[image.png|200]]` with optional sizing. PNG, JPEG, GIF, and WebP files up to 8 MiB resolve relative to the note or vault root; paths outside the vault and symlinks are excluded. Remote images are explicit browser links, not automatic requests.
+
+## Still outstanding
+
+- Mermaid diagrams and diagram-to-note links. Mermaid fences remain editable code.
+- Inline note/section/block transclusion, attachments beyond raster images (PDF, audio, video, SVG), embedded search, and web embeds.
+- Rich table controls, Reading view, and the fuller properties and tag workflows described above.
+
+## Verification
+
+`npm test` exercises parsing, source preservation, and widgets. With Vite running, `swift scripts/webkit-smoke.swift scripts/rich-markdown.js` checks real WebKit layout, math fonts, dividers, safe disclosures, tables, local image decoding, callout disclosure and the source toggle. The native `--vault-only` smoke also checks raster attachments in the isolated app.

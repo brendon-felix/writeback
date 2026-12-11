@@ -141,9 +141,26 @@
     return workspaceInfo.kind === 'folder' && note?.group === 'Workspace' ? note.path : undefined;
   }
 
-  function resolveLink(target: string) {
+  function resolveLink(target: string, sourceId?: string) {
+    if (!target) return sourceId || active;
     if (card(target)) return target;
     const path = target.replace(/^\//, '');
+    const sourcePath = vaultPath(card(sourceId ?? ''));
+    if (sourcePath && !target.startsWith('/')) {
+      const parts = sourcePath.split('/').slice(0, -1);
+      for (const part of target.split('/')) {
+        if (part === '..') {
+          if (!parts.length) return undefined;
+          parts.pop();
+        } else if (part && part !== '.') parts.push(part);
+      }
+      const relative = parts.join('/');
+      const match = summaries.find(note => {
+        const candidate = vaultPath(note);
+        return candidate === relative || candidate?.replace(/\.(?:md|markdown)$/i, '') === relative;
+      });
+      if (match) return match.id;
+    }
     const exact = summaries.find(note => vaultPath(note) === path);
     if (exact) return exact.id;
     const pathWithoutExtension = (value: string) => value.replace(/\.(?:md|markdown)$/i, '');
@@ -156,8 +173,8 @@
     return matches.length === 1 ? matches[0].id : undefined;
   }
 
-  function followLink(target: string, heading?: string) {
-    const id = resolveLink(target);
+  function followLink(target: string, heading?: string, sourceId?: string) {
+    const id = resolveLink(target, sourceId);
     if (id || workspaceInfo.kind !== 'folder') void openNote(id ?? target, heading);
     else message = `No unique vault note found for “${target}”.`;
   }
@@ -320,10 +337,12 @@
         }
         const state = newEditorState(note.text, positions[id] ?? { anchor: 0, head: 0 }, live, modal, {
           onUpdate: update => editorUpdate(id, update),
-          follow: followLink,
-          linkMenu: (event, target, section) => {
-            const id = resolveLink(target);
-            if (id || workspaceInfo.kind !== 'folder') void showNoteMenu(event, id ?? target, section);
+          follow: (target, section, relative) => followLink(target || id, section, relative ? id : undefined),
+          openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
+          loadImage: id.startsWith('vault-') ? path => desktop.vaultImage(id, path) : undefined,
+          linkMenu: (event, target, section, relative) => {
+            const resolved = resolveLink(target || id, relative ? id : undefined);
+            if (resolved || workspaceInfo.kind !== 'folder') void showNoteMenu(event, resolved ?? target, section);
             else { event.preventDefault(); message = `No unique vault note found for “${target}”.`; }
           },
         });

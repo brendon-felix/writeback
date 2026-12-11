@@ -26,7 +26,7 @@ async (page) => page.evaluate(async () => {
   localStorage.removeItem(key);
   await import('/src/styles.css');
   const { default: Workspace } = await import('/src/Workspace.svelte');
-  const { mount, unmount } = await import('/node_modules/.vite/deps/svelte.js');
+  const { mount, unmount } = await import('/scripts/editor-smoke.ts');
   const target = document.getElementById('app');
   let app;
   try {

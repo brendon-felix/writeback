@@ -1,0 +1,72 @@
+const htmlNamespace = 'http://www.w3.org/1999/xhtml';
+const tags = new Set(`a abbr address article aside b bdi bdo blockquote br caption cite code col colgroup dd del details dfn div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i ins kbd li main mark ol p pre q rp rt ruby s samp section small span strong sub summary sup table tbody td tfoot th thead time tr u ul var wbr`.split(' '));
+const drop = new Set('audio button canvas embed form iframe input link math meta noscript object script select style svg template textarea video'.split(' '));
+
+// URLs in notes are inert until a deliberate click. Every app-side opener
+// must validate again before handing a URL to the operating system.
+export function webLink(value: string) {
+  try {
+    const url = new URL(value);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch { /* Relative or invalid URL. */ }
+  return undefined;
+}
+
+export function setWebLink(element: HTMLElement, value: string) {
+  const url = webLink(value);
+  if (!url) return false;
+  element.dataset.webLink = url;
+  element.setAttribute('role', 'link');
+  element.tabIndex = 0;
+  return true;
+}
+
+// Parse into a template (inert, including subresource requests), then make a
+// fresh tree. Never transfer source Elements, styles, IDs, handlers or resource
+// attributes to the app DOM. HTML in a note is data, not app UI.
+export function renderSafeHtml(doc: Document, source: string): DocumentFragment {
+  const fragment = doc.createDocumentFragment();
+  const template = doc.createElement('template');
+  template.innerHTML = source;
+  let budget = 4000;
+  function copy(parent: Node, child: Node, depth: number) {
+    if (--budget < 0 || depth > 64) return;
+    if (child.nodeType === 3) { parent.appendChild(doc.createTextNode(child.nodeValue ?? '')); return; }
+    if (child.nodeType !== 1) return;
+    const input = child as Element;
+    const name = input.localName;
+    if (input.namespaceURI !== htmlNamespace || drop.has(name)) return;
+    if (!tags.has(name)) {
+      for (const nested of input.childNodes) copy(parent, nested, depth + 1);
+      return;
+    }
+    const output = doc.createElement(name);
+    for (const attr of ['title', 'lang', 'dir']) {
+      const value = input.getAttribute(attr);
+      if (value !== null && (attr !== 'dir' || /^(?:ltr|rtl|auto)$/i.test(value))) output.setAttribute(attr, value);
+    }
+    if (name === 'details' && input.hasAttribute('open')) output.setAttribute('open', '');
+    if (name === 'a') setWebLink(output, input.getAttribute('href') ?? '');
+    for (const [attribute, allowed] of [
+      ['colspan', name === 'td' || name === 'th'], ['rowspan', name === 'td' || name === 'th'],
+      ['span', name === 'col' || name === 'colgroup'], ['start', name === 'ol'], ['value', name === 'li'],
+    ] as const) {
+      const value = input.getAttribute(attribute);
+      if (allowed && value && /^-?\d{1,3}$/.test(value)) output.setAttribute(attribute, value);
+    }
+    if (name === 'th' && /^(?:col|colgroup|row|rowgroup)$/.test(input.getAttribute('scope') ?? '')) {
+      output.setAttribute('scope', input.getAttribute('scope')!);
+    }
+    parent.appendChild(output);
+    for (const nested of input.childNodes) copy(output, nested, depth + 1);
+  }
+  for (const child of template.content.childNodes) copy(fragment, child, 0);
+  return fragment;
+}
+
+export function decodeEntity(doc: Document, source: string) {
+  if (!/^&(?:#[xX][0-9a-fA-F]+|#\d+|[A-Za-z][A-Za-z\d]*);$/.test(source)) return source;
+  const decoder = doc.createElement('textarea');
+  decoder.innerHTML = source;
+  return decoder.value;
+}

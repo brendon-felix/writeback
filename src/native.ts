@@ -16,6 +16,8 @@ export const desktop = {
   previewWorkspace: () => invoke<WorkspaceInfo>('use_preview_workspace'),
   findFiles: (query: string, relativeTo: string | null) => invoke<FileMatch[]>('find_local_files', { query, relativeTo }),
   openFile: (path: string, relativeTo: string | null) => invoke<Note>('open_local_file', { path, relativeTo }),
+  openWeb: (url: string) => invoke<void>('open_web_link', { url }),
+  vaultImage: (noteId: string, path: string) => invoke<ArrayBuffer>('read_vault_image', { noteId, path }),
   browseFile: (folder: boolean, relativeTo: string | null) => invoke<Note | null>('browse_local_file', { folder, relativeTo }),
   pendingFiles: () => invoke<{ notes: Note[]; errors: string[] }>('pending_local_files'),
   onFilesOpened: (receive: () => void) => listen('local-files-opened', receive),

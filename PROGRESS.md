@@ -22,10 +22,12 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added explicit **Open Folder as Vault** onboarding and switching. Nested Markdown stays in place, new notes use non-clobbering Untitled filenames at the root, and Quick Open and search use the selected folder. Vault selection and per-vault layouts survive restarts. Existing Preview workspace data remains opt-in and separate. Verified with synthetic Rust fixtures, mock-IPC WebKit workflows, and `scripts/macos-smoke.swift --vault-only` against an isolated signed bundle and real temporary folder picker.
 
+- Added offline LaTeX, sanitized HTML, thematic rules, pipe tables, highlights, tags, comments, footnotes, foldable callouts, reference/block links, and vault-local raster attachments to Live Preview. Obsidian’s documented Markdown features are tracked in `docs/markdown-compatibility.md`; rich WebKit smoke and parser/DOM tests cover source preservation and interactions.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, file rename/move and backlink flows, and the Arrowhead-inspired Vim preset.
-- Add rendered tables, TeX, Mermaid, local media and attachment behaviors; add stable suite deep links and finish file conflict/recovery checks.
+- Close the remaining Markdown gaps: Mermaid, note/block transclusion, more attachment types, table editing controls, and richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
 
 ## Decisions
 - Arrowhead is read-only reference; no personal notes in fixtures. No native glass bridge, migrations, plugins, sync or mobile client.

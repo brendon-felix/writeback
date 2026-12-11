@@ -1,7 +1,7 @@
 // With Vite running, use Playwright CLI's run-code --filename to verify real layout.
 async (page) => page.evaluate(async () => {
   await import('/src/styles.css');
-  const { EditorView } = await import('/node_modules/.vite/deps/@codemirror_view.js');
+  const { EditorView } = await import('/scripts/editor-smoke.ts');
   const { newEditorState } = await import('/src/editor.ts');
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   const host = Object.assign(document.createElement('div'), { className: 'editor-host' });

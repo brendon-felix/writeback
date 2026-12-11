@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { codeFolding, HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language';
+import { codeFolding, ensureSyntaxTree, HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorSelection, EditorState, findClusterBreak, Prec } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
@@ -19,6 +19,8 @@ import { headingFolding } from './heading-fold';
 import { keepCaretOutsideFrontmatter } from './frontmatter';
 import { editorScrollMargins, smoothScroll } from './smooth-scroll';
 import { alternateTasks } from './tasks';
+import { markdownExtras } from './markdown-extras';
+import { loadVaultImage } from './image-preview';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
@@ -107,7 +109,7 @@ const markdownTokens: MarkdownConfig = { props: [styleTags({
   WikiLink: tags.link,
   CodeMark: codeMark,
 })] };
-export const markdownLanguage = markdown({ codeLanguages: fenceLanguages, extensions: [Table, alternateTasks, Strikethrough, Autolink, wikiMarkdown, markdownTokens], addKeymap: false });
+export const markdownLanguage = markdown({ codeLanguages: fenceLanguages, extensions: [Table, alternateTasks, Strikethrough, Autolink, wikiMarkdown, markdownExtras, markdownTokens], addKeymap: false });
 
 const sourceMarkdown = HighlightStyle.define([
   { tag: tags.heading, class: 'wb-syntax-heading' },
@@ -154,17 +156,35 @@ const highlighting = HighlightStyle.define([
   { tag: [tags.strong], fontWeight: '650' },
 ]);
 
-export type NoteLink = (id: string, heading?: string) => void;
-export type EditorHooks = { onUpdate(update: ViewUpdate): void; follow: NoteLink; linkMenu?(event: MouseEvent, id: string, heading?: string): void };
+export type NoteLink = (id: string, heading?: string, relative?: boolean) => void;
+export type EditorHooks = {
+  onUpdate(update: ViewUpdate): void; follow: NoteLink; openWeb?(url: string): void;
+  loadImage?(path: string): Promise<ArrayBuffer>;
+  linkMenu?(event: MouseEvent, id: string, heading?: string, relative?: boolean): void;
+};
 
-function renderedLink(event: MouseEvent) {
-  return event.target instanceof Element ? event.target.closest<HTMLElement>('[data-note]') : null;
+function renderedLink(event: Event) {
+  return event.target instanceof Element ? event.target.closest<HTMLElement>('[data-note], [data-web-link]') : null;
+}
+
+function activateLink(event: Event, hooks: EditorHooks) {
+  const link = renderedLink(event);
+  if (!link) return false;
+  event.preventDefault();
+  const { note, heading, webLink, relative } = link.dataset;
+  if (webLink) hooks.openWeb?.(webLink);
+  else if (note !== undefined && (note || heading)) {
+    if (relative !== undefined) hooks.follow(note, heading || undefined, true);
+    else hooks.follow(note, heading || undefined);
+  }
+  return true;
 }
 
 export function newEditorState(doc: string, start: { anchor: number; head: number }, live: boolean, modal: boolean, hooks: EditorHooks) {
   const crlf = doc.includes('\r\n') && !/(?<!\r)\n/.test(doc);
   const state = EditorState.create({ doc, extensions: [
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
+    ...(hooks.loadImage ? [loadVaultImage.of(hooks.loadImage)] : []),
     previewMode.of(live ? livePreview : sourceDisplay),
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
@@ -176,7 +196,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     keymap.of([
       { key: 'Mod-Enter', run(view) {
         const link = wikiAt(view.state, view.state.selection.main.head);
-        if (!link?.id) return false;
+        if (!link || (!link.id && !link.heading)) return false;
         hooks.follow(link.id, link.heading);
         return true;
       } },
@@ -190,17 +210,17 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
         return true;
       },
       click(event) {
-        const hit = renderedLink(event);
-        if (event.button !== 0 || event.shiftKey || !hit?.dataset.note) return false;
-        event.preventDefault();
-        hooks.follow(hit.dataset.note, hit.dataset.heading || undefined);
-        return true;
+        return event.button === 0 && !event.shiftKey && activateLink(event, hooks);
+      },
+      keydown(event) {
+        return (event.key === 'Enter' || event.key === ' ') && !event.isComposing && activateLink(event, hooks);
       },
       contextmenu(event) {
         const hit = renderedLink(event);
-        if (!hit?.dataset.note || !hooks.linkMenu) return false;
+        if (hit?.dataset.note === undefined || !hooks.linkMenu) return false;
         event.preventDefault();
-        hooks.linkMenu(event, hit.dataset.note, hit.dataset.heading || undefined);
+        if (hit.dataset.relative !== undefined) hooks.linkMenu(event, hit.dataset.note, hit.dataset.heading || undefined, true);
+        else hooks.linkMenu(event, hit.dataset.note, hit.dataset.heading || undefined);
         return true;
       },
     })),
@@ -211,13 +231,20 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
 export function gotoHeading(view: EditorView, wanted: string) {
   const normalize = (s: string) => s.trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
   const target = normalize(wanted);
-  for (let i = 1; i <= view.state.doc.lines; i++) {
-    const line = view.state.doc.line(i);
-    const heading = /^#{1,6}[\t ]+(.+?)[\t ]*#*$/.exec(line.text);
-    if (heading && normalize(heading[1]) === target) {
-      view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: 'start', yMargin: 20 }) });
-      return true;
+  const { state } = view;
+  const tree = ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
+  let at: number | undefined;
+  tree.iterate({ enter(node) {
+    if (at !== undefined) return false;
+    if (wanted.startsWith('^')) {
+      if (node.name === 'BlockId' && state.sliceDoc(node.from, node.to) === wanted) at = node.from;
+    } else if (/^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) {
+      const line = state.doc.lineAt(node.from);
+      const label = state.sliceDoc(node.from, line.to).replace(/^#{1,6}[\t ]+|[\t ]+#+[\t ]*$/g, '');
+      if (normalize(label) === target) at = line.from;
     }
-  }
-  return false;
+  } });
+  if (at === undefined) return false;
+  view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: 20 }) });
+  return true;
 }

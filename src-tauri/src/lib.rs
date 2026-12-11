@@ -140,6 +140,74 @@ fn main_window(window: &tauri::WebviewWindow) -> Result<()> {
     }
 }
 
+#[tauri::command]
+async fn read_vault_image(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+    note_id: String,
+    path: String,
+) -> Result<tauri::ipc::Response> {
+    main_window(&window)?;
+    let (root, current) = with_workspace(desktop, |workspace| {
+        let root = workspace
+            .folder()
+            .ok_or("Open a vault to preview attachments.")?;
+        let note = workspace.path(&note_id)?;
+        if !note_id.starts_with("vault-") || !note.starts_with(root) {
+            return Err("Open this note from the vault to preview its attachments.".into());
+        }
+        Ok((root.to_owned(), note.parent().unwrap_or(root).to_owned()))
+    })?;
+    tauri::async_runtime::spawn_blocking(move || {
+        vault::read_image(&root, &current, &path).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn open_web_link(window: tauri::WebviewWindow, url: String) -> Result<()> {
+    main_window(&window)?;
+    if url.len() > 4096 {
+        return Err("The link is too long.".into());
+    }
+    let url = tauri::Url::parse(&url).map_err(|error| error.to_string())?;
+    if !matches!(url.scheme(), "https" | "http")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Only HTTP and HTTPS links can be opened.".into());
+    }
+    // Launch a single validated URL through the platform browser handler,
+    // without loading remote content into the privileged editor WebView.
+    #[cfg(target_os = "macos")]
+    let mut opener = std::process::Command::new("/usr/bin/open");
+    #[cfg(target_os = "linux")]
+    let mut opener = std::process::Command::new("xdg-open");
+    #[cfg(target_os = "windows")]
+    let mut opener = {
+        let system = std::env::var_os("SystemRoot").ok_or("Windows system folder not found.")?;
+        let mut command =
+            std::process::Command::new(PathBuf::from(system).join("System32/rundll32.exe"));
+        command.arg("url.dll,FileProtocolHandler");
+        command
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = opener
+            .arg(url.as_str())
+            .status()
+            .map_err(|error| error.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("The default browser could not open the link.".into())
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 fn file_roots(
     app: &AppHandle,
     desktop: &Desktop,
@@ -525,6 +593,8 @@ pub fn run() {
             read_note,
             save_note,
             open_local_file,
+            open_web_link,
+            read_vault_image,
             find_local_files,
             browse_local_file,
             pending_local_files,

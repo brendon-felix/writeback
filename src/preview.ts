@@ -3,6 +3,11 @@ import { decorateList, foldToggle } from './lists';
 import { TaskCheckbox } from './tasks';
 import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
 import { frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
+import { calloutState, decorateCallout } from './callouts';
+import { decodeEntity, renderSafeHtml, webLink } from './html-preview';
+import { highlightColor } from './markdown-extras';
+import { externalImageLink, imageSpec, loadVaultImage, VaultImageWidget } from './image-preview';
+import { linkParts, mathElement, previewLimit, referenceKey, relativeLink, RenderedWidget, tableElement, wikiTarget } from './preview-widgets';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
 import type { Range } from '@codemirror/state';
@@ -11,17 +16,19 @@ import type { DecorationSet } from '@codemirror/view';
 import type { MarkdownConfig } from '@lezer/markdown';
 
 export const wikiMarkdown: MarkdownConfig = {
-  defineNodes: ['WikiLink'],
+  defineNodes: ['WikiLink', 'WikiEmbed'],
   parseInline: [{
     name: 'WikiLink', before: 'Link',
     parse(cx, next, from) {
-      if (next !== 91 || cx.char(from + 1) !== 91 || cx.char(from - 1) === 33) return -1;
-      for (let pos = from + 2; pos < cx.end; pos++) {
+      const embed = next === 33;
+      const start = from + (embed ? 1 : 0);
+      if (cx.char(start) !== 91 || cx.char(start + 1) !== 91 || (!embed && cx.char(from - 1) === 33)) return -1;
+      for (let pos = start + 2; pos < cx.end; pos++) {
         const char = cx.char(pos);
         if (char === 10 || char === 13 || char === 91) return -1;
         if (char === 93) {
-          return cx.char(pos + 1) === 93 && pos > from + 2
-            ? cx.addElement(cx.elt('WikiLink', from, pos + 2)) : -1;
+          return cx.char(pos + 1) === 93 && pos > start + 2
+            ? cx.addElement(cx.elt(embed ? 'WikiEmbed' : 'WikiLink', from, pos + 2)) : -1;
         }
       }
       return -1;
@@ -31,10 +38,8 @@ export const wikiMarkdown: MarkdownConfig = {
 
 export function wikiParts(state: EditorState, from: number, to: number) {
   const inner = state.doc.sliceString(from + 2, to - 2);
-  const pipe = inner.indexOf('|');
-  const rawTarget = (pipe === -1 ? inner : inner.slice(0, pipe)).replace(/\\$/, '').trim();
-  const [id, ...heading] = rawTarget.split('#');
-  return { id, heading: heading.join('#') || undefined, labelFrom: from + 2 + (pipe < 0 ? 0 : pipe + 1), labelTo: to - 2 };
+  const { id, heading, pipe } = wikiTarget(inner);
+  return { id, heading, labelFrom: from + 2 + (pipe < 0 ? 0 : pipe + 1), labelTo: to - 2 };
 }
 
 export function wikiAt(state: EditorState, position: number) {
@@ -43,6 +48,46 @@ export function wikiAt(state: EditorState, position: number) {
     if (node.name === 'WikiLink' && position >= node.from && position <= node.to) match = wikiParts(state, node.from, node.to);
   } });
   return match;
+}
+
+type NoteMetadata = { footnotes: Map<string, { at: number; number: number }>; linkReferences: Map<string, string> };
+const metadataCache = new WeakMap<ReturnType<typeof syntaxTree>, NoteMetadata>();
+const label = (source: string) => /^\[\^([^\]]+)\]/.exec(source)?.[1]?.toLowerCase() ?? '';
+
+function noteMetadata(state: EditorState): NoteMetadata {
+  const tree = syntaxTree(state);
+  const cached = metadataCache.get(tree);
+  if (cached) return cached;
+  const footnotes = new Map<string, { at: number; number: number }>();
+  const refs = new Set<string>();
+  const linkReferences = new Map<string, string>();
+  const propertiesEnd = state.facet(hiddenFrontmatter);
+  const text = (from: number, to: number) => state.doc.sliceString(from, to);
+  tree.iterate({ enter(node) {
+    if (node.from < propertiesEnd && node.name !== 'Document') return false;
+    if (node.name === 'FootnoteDefinition') {
+      const marker = node.node.getChild('FootnoteMark')!;
+      const id = label(text(marker.from, marker.to));
+      if (!footnotes.has(id)) footnotes.set(id, { at: marker.from, number: 0 });
+    } else if (node.name === 'FootnoteReference') refs.add(label(text(node.from, node.to)));
+    else if (node.name === 'LinkReference') {
+      const marker = node.node.getChild('LinkLabel');
+      const url = node.node.getChild('URL');
+      if (marker && url) {
+        const key = referenceKey(text(marker.from, marker.to));
+        if (!linkReferences.has(key)) linkReferences.set(key, text(url.from, url.to));
+      }
+    }
+  } });
+  let number = 1;
+  for (const id of refs) {
+    const note = footnotes.get(id);
+    if (note) note.number = number++;
+  }
+  for (const note of footnotes.values()) if (!note.number) note.number = number++;
+  const result = { footnotes, linkReferences };
+  metadataCache.set(tree, result);
+  return result;
 }
 
 const inline: Record<string, { className: string; marker: string }> = {
@@ -62,10 +107,23 @@ export function previewDecorations(state: EditorState): DecorationSet {
     if (to > from) decorations.push(Decoration.mark({ class: cls, attributes }).range(from, to));
   };
   const lineStyle = (at: number, cls: string) => decorations.push(Decoration.line({ class: cls }).range(state.doc.lineAt(at).from));
+  const text = (from: number, to: number) => state.doc.sliceString(from, to);
+  const widget = (from: number, to: number, kind: string, render: RenderedWidget['render'], block = false, source = text(from, to), renderKey?: object) =>
+    decorations.push(Decoration.replace({ widget: new RenderedWidget(kind, from, source, render, block, renderKey), block, inclusive: false }).range(from, to));
+  const tree = syntaxTree(state);
+  const { footnotes, linkReferences } = noteMetadata(state);
+  const calloutPrefixes: { from: number; to: number }[] = [];
+  const collapsedCallouts: { from: number; to: number }[] = [];
 
-  syntaxTree(state).iterate({ enter(node) {
+  tree.iterate({ enter(node) {
     const { from, to, name } = node;
     if (name !== 'Document' && from < propertiesEnd) return false;
+    if (calloutPrefixes.some(range => from >= range.from && to <= range.to) || collapsedCallouts.some(range => from >= range.from && to <= range.to)) return false;
+    if (name === 'Blockquote') {
+      const callout = decorateCallout(state, node.node, decorations, touched);
+      if (callout?.mark !== undefined && callout.mark >= 0) calloutPrefixes.push({ from: callout.mark, to: callout.prefixEnd });
+      if (callout?.collapsed) collapsedCallouts.push(callout.collapsed);
+    }
     if (name === 'ListItem') decorateList(state, node.node, decorations);
     if (/^(?:ATX|Setext)Heading[1-6]$/.test(name)) {
       const section = foldable(state, state.doc.lineAt(from).from, state.doc.lineAt(to).to);
@@ -75,18 +133,133 @@ export function previewDecorations(state: EditorState): DecorationSet {
       decorateCode(state, node.node, decorations);
       return false;
     }
+    if (name === 'CodeBlock') {
+      for (let i = state.doc.lineAt(from).number; i <= state.doc.lineAt(to).number; i++) lineStyle(state.doc.line(i).from, 'wb-code-line');
+      return false;
+    }
+    if (name === 'MathInline' || name === 'MathDisplay') {
+      const block = name === 'MathDisplay';
+      const fences = node.node.getChildren('MathMark');
+      const latex = block ? fences.length === 2 ? text(fences[0].to, fences[1].from).trim() : '' : text(from + 1, to - 1);
+      if (!touched(from, to) && latex) widget(from, to, 'math', doc => mathElement(doc, latex, block), block);
+      return false;
+    }
+    if (name === 'Image' || name === 'WikiEmbed') {
+      if (!touched(from, to)) {
+        const parts = name === 'Image' ? linkParts(node.node, text, linkReferences) : undefined;
+        const raw = name === 'WikiEmbed' ? text(from + 3, to - 2).replace(/\\\|/g, '|') : '';
+        const pipe = raw.indexOf('|');
+        const rawPath = parts?.target ?? (pipe < 0 ? raw : raw.slice(0, pipe));
+        const info = parts ? text(parts.labelFrom, parts.labelTo) : pipe < 0 ? '' : raw.slice(pipe);
+        const image = imageSpec(rawPath, info, name === 'WikiEmbed');
+        if (image?.path && image.mime && state.facet(loadVaultImage)) {
+          const { path, mime, width, height, label } = image;
+          decorations.push(Decoration.replace({ widget: new VaultImageWidget({ path, mime, width, height, label }, from) }).range(from, to));
+        } else if (image?.remote) {
+          const { remote, label } = image;
+          widget(from, to, 'external-image', doc => externalImageLink(doc, remote, label));
+        }
+      }
+      return false;
+    }
+    if (name === 'HTMLBlock' || name === 'InlineHtmlSpan') {
+      if (!touched(from, to) && to - from <= previewLimit) {
+        const source = text(from, to);
+        widget(from, to, 'html', doc => renderSafeHtml(doc, source), name === 'HTMLBlock', source);
+      }
+      return false;
+    }
+    if (name === 'HorizontalRule') {
+      if (!touched(from, to)) widget(from, to, 'divider', doc => doc.createElement('hr'), true);
+      return false;
+    }
+    if (name === 'Table' && !touched(from, to) && to - from <= previewLimit && node.node.getChildren('TableRow').length < 400) {
+      const table = node.node;
+      widget(from, to, 'table', doc => tableElement(doc, table, text, linkReferences), true, text(from, to), linkReferences.size ? linkReferences : undefined);
+      return false;
+    }
+    if (['ObsidianComment', 'ObsidianCommentBlock', 'Comment', 'CommentBlock', 'BlockId', 'LinkReference'].includes(name)) {
+      if (!touched(from, to)) {
+        if (state.doc.lineAt(from).number === state.doc.lineAt(to).number) hide(from, to);
+        else decorations.push(Decoration.replace({ block: true, inclusive: false }).range(from, to));
+      } else mark(from, to, 'wb-comment-source');
+      return false;
+    }
+    if (name === 'FootnoteReference') {
+      const note = footnotes.get(label(text(from, to)));
+      if (!touched(from, to) && note) {
+        widget(from, to, 'footnote', (doc, view) => {
+          const button = doc.createElement('button');
+          button.type = 'button';
+          button.textContent = String(note.number);
+          button.setAttribute('aria-label', `Go to footnote ${note.number}`);
+          button.addEventListener('mousedown', event => { if (event.button === 0) event.preventDefault(); });
+          button.addEventListener('click', () => {
+            view.dispatch({ selection: { anchor: note.at }, effects: EditorView.scrollIntoView(note.at, { y: 'center' }) });
+            view.focus();
+          });
+          return button;
+        }, false, `${text(from, to)}:${note.at}:${note.number}`);
+      }
+      return false;
+    }
+    if (name === 'FootnoteMark') {
+      lineStyle(from, 'wb-footnote-definition');
+      const note = footnotes.get(label(text(from, to)));
+      if (!touched(from, to) && note) widget(from, to, 'footnote-label', doc => doc.createTextNode(`${note.number}. `), false, String(note.number));
+      return false;
+    }
+    if (name === 'ObsidianTag') {
+      mark(from, to, 'wb-tag');
+      return false;
+    }
+    if (name === 'ObsidianHighlight') {
+      const delimiters = node.node.getChildren('HighlightMark');
+      const color = highlightColor(text(delimiters[0].to, delimiters.at(-1)!.from));
+      mark(from, to, `wb-highlight${color.color ? ` wb-highlight-${color.color}` : ''}`);
+      if (!touched(from, to)) {
+        for (const delimiter of delimiters) hide(delimiter.from, delimiter.to);
+        hide(delimiters[0].to, delimiters[0].to + color.length);
+      }
+    }
+    if (name === 'Escape' || name === 'HardBreak') {
+      if (!touched(from, to)) hide(from, name === 'Escape' ? from + 1 : Math.min(to, state.doc.lineAt(from).to));
+      return false;
+    }
+    if (name === 'Entity') {
+      if (!touched(from, to)) widget(from, to, 'entity', doc => doc.createTextNode(decodeEntity(doc, text(from, to))));
+      return false;
+    }
+    if (name === 'URL' && !['Link', 'Autolink', 'Image', 'LinkReference'].includes(node.node.parent?.name ?? '')) {
+      const url = webLink(text(from, to));
+      if (url && !touched(from, to)) mark(from, to, 'wb-web-link', { role: 'link', tabindex: '0', 'data-web-link': url, title: url });
+    }
+    if (name === 'Link' || name === 'Autolink') {
+      const parts = linkParts(node.node, text, linkReferences);
+      if (parts && !touched(from, to)) {
+        const url = webLink(parts.target);
+        const local = !url && relativeLink(parts.target);
+        if (url || local) {
+          hide(from, parts.labelFrom);
+          hide(parts.labelTo, to);
+          mark(parts.labelFrom, parts.labelTo, url ? 'wb-web-link' : 'wb-wiki', url
+            ? { role: 'link', tabindex: '0', 'data-web-link': url, title: url }
+            : { role: 'link', tabindex: '0', 'data-note': local && local.id || '', 'data-heading': local && local.heading || '', 'data-relative': '' });
+        }
+      }
+    }
     if (name === 'WikiLink') {
       if (!touched(from, to)) {
         const { id, heading, labelFrom, labelTo } = wikiParts(state, from, to);
         hide(from, labelFrom);
         hide(labelTo, to);
-        mark(labelFrom, labelTo, 'wb-wiki', { role: 'link', 'data-note': id, 'data-heading': heading ?? '', title: 'Open linked note' });
+        mark(labelFrom, labelTo, 'wb-wiki', { role: 'link', tabindex: '0', 'data-note': id, 'data-heading': heading ?? '', title: 'Open linked note' });
       } else mark(from, to, 'wb-wiki-source');
       return false;
     }
-    if (/^ATXHeading[1-6]$/.test(name)) {
+    if (/^(?:ATX|Setext)Heading[1-6]$/.test(name)) {
       lineStyle(from, `wb-heading wb-h${name.at(-1)}`);
-      if (!touched(from, to)) {
+      if (name.startsWith('ATX') && !touched(from, to)) {
         for (const child of node.node.getChildren('HeaderMark')) {
           let end = child.to;
           if (child.from === from) while (end < to && /[\t ]/.test(state.doc.sliceString(end, end + 1))) end++;
@@ -113,6 +286,7 @@ const previewField = StateField.define<DecorationSet>({
   create: previewDecorations,
   update(value, tr) {
     return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state)
+      || tr.startState.field(calloutState, false) !== tr.state.field(calloutState, false)
       || tr.startState.field(codeHover, false) !== tr.state.field(codeHover, false)
       || tr.effects.some(effect => effect.is(foldEffect) || effect.is(unfoldEffect))
       ? previewDecorations(tr.state) : value;
@@ -120,7 +294,7 @@ const previewField = StateField.define<DecorationSet>({
   provide: field => EditorView.decorations.from(field),
 });
 
-export const livePreview: Extension = [frontmatterPreview, codeHover, previewField, codeHoverEvents];
+export const livePreview: Extension = [frontmatterPreview, codeHover, calloutState, previewField, codeHoverEvents];
 
 export function insertAtSelection(view: EditorView, text: string) {
   view.dispatch(view.state.replaceSelection(text), { userEvent: 'input' });

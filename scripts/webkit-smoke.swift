@@ -23,6 +23,10 @@ final class Smoke: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         window.makeFirstResponder(webView)
         webView.navigationDelegate = self
         webView.load(URLRequest(url: url))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            FileHandle.standardError.write(Data("WebKit smoke test timed out.\n".utf8))
+            exit(1)
+        }
     }
 
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {

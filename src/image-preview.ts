@@ -1,0 +1,90 @@
+import { Facet } from '@codemirror/state';
+import { WidgetType } from '@codemirror/view';
+import type { EditorView } from '@codemirror/view';
+import { setWebLink, webLink } from './html-preview';
+
+export const loadVaultImage = Facet.define<(path: string) => Promise<ArrayBuffer>, ((path: string) => Promise<ArrayBuffer>) | undefined>({
+  combine: values => values[0],
+});
+
+const mimeTypes: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+};
+
+export function imageSpec(rawPath: string, rawLabel: string, wiki = false) {
+  const size = /\|([1-9]\d{0,3})(?:x([1-9]\d{0,3}))?$/.exec(rawLabel);
+  const label = (size ? rawLabel.slice(0, size.index) : rawLabel).trim();
+  const path = rawPath.trim();
+  const remote = !wiki && webLink(path);
+  if (remote) return { label: label || 'Open image', remote };
+  if (!path || /^(?:[a-z][a-z\d+.-]*:|\/\/|\\)/i.test(path)) return;
+  let decoded = path;
+  try { if (!wiki) decoded = decodeURIComponent(path); } catch { return; }
+  const mime = mimeTypes[decoded.split('.').at(-1)?.toLowerCase() ?? ''];
+  if (!mime) return;
+  return {
+    label: label || decoded.split('/').at(-1) || 'Image', path: decoded, mime,
+    width: size ? Math.min(Number(size[1]), 1920) : undefined,
+    height: size?.[2] ? Math.min(Number(size[2]), 1440) : undefined,
+  };
+}
+
+type LocalImage = { label: string; path: string; mime: string; width?: number; height?: number };
+const linkedImages = new WeakMap<HTMLElement, { url?: string; cancelled: boolean }>();
+
+export class VaultImageWidget extends WidgetType {
+  constructor(readonly spec: LocalImage, readonly from: number) { super(); }
+  eq(other: VaultImageWidget) {
+    const { path, label, width, height } = other.spec;
+    return this.from === other.from && this.spec.path === path && this.spec.label === label && this.spec.width === width && this.spec.height === height;
+  }
+  toDOM(view: EditorView) {
+    const doc = view.dom.ownerDocument;
+    const span = doc.createElement('span');
+    span.className = 'wb-image';
+    const preview = doc.createElement('img');
+    preview.alt = this.spec.label;
+    preview.decoding = 'async';
+    if (this.spec.width) preview.width = this.spec.width;
+    if (this.spec.height) preview.height = this.spec.height;
+    span.textContent = this.spec.label;
+    span.addEventListener('dblclick', () => {
+      view.dispatch({ selection: { anchor: this.from } });
+      view.focus();
+    });
+    const pending: { url?: string; cancelled: boolean } = { cancelled: false };
+    linkedImages.set(span, pending);
+    const error = (reason: unknown) => {
+      if (pending.cancelled) return;
+      span.classList.add('wb-image-missing');
+      span.textContent = this.spec.label;
+      span.title = `Could not preview image: ${String(reason)}`;
+      view.requestMeasure();
+    };
+    preview.addEventListener('load', () => view.requestMeasure());
+    preview.addEventListener('error', () => error('This is not a readable image.'));
+    const load = view.state.facet(loadVaultImage);
+    void load?.(this.spec.path).then(bytes => {
+      if (pending.cancelled) return;
+      pending.url = URL.createObjectURL(new Blob([bytes], { type: this.spec.mime }));
+      preview.src = pending.url;
+      span.replaceChildren(preview);
+      view.requestMeasure();
+    }).catch(error);
+    return span;
+  }
+  destroy(dom: HTMLElement) {
+    const pending = linkedImages.get(dom);
+    if (pending) {
+      pending.cancelled = true;
+      if (pending.url) URL.revokeObjectURL(pending.url);
+    }
+  }
+}
+
+export function externalImageLink(doc: Document, remote: string, label: string) {
+  const link = doc.createElement('span');
+  if (setWebLink(link, remote)) link.title = 'Open external image in your browser';
+  link.textContent = label;
+  return link;
+}

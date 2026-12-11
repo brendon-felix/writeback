@@ -45,6 +45,17 @@ Drag a divider to resize, or focus it and use the arrow keys. Double-click it or
 
 To run the pane interaction smoke test on macOS, start `npm run dev -- --strictPort` in one terminal and run `swift scripts/webkit-smoke.swift scripts/pane-layout.js` in another.
 
+### Markdown in Live Preview
+
+Writeback keeps one editable Markdown document. Move the caret into a construct to edit its markup, use **Edit** on a rendered block, or switch to **Source** to see everything. Rendering does not rewrite files.
+
+- **Math:** `$e^{i\pi}+1=0$` renders inline. Use `$$` on its own lines for a display equation, or `$$x^2$$` on one line. Math runs offline with [KaTeX](https://katex.org/docs/supported.html), so some MathJax-only commands and packages differ.
+- **HTML and rules:** Common static HTML such as `<details>`, `<summary>`, `<table>`, `<u>` and `<kbd>` renders without interpreting Markdown inside it. Scripts, frames, styles, event handlers, and automatically loaded remote resources are not allowed. Markdown dividers (`---`, `***`, `___`, including spaced variants) render as rules; YAML and Setext underlines retain their meaning.
+- **Other formatting:** Aligned pipe tables render with inline formatting; `==highlight==` supports Obsidian’s color emoji prefixes. Live Preview also styles tags, hides `%%` and HTML comments away from the caret, numbers named footnotes, and renders callouts with `+`/`-` disclosure. Edit table rows and columns in Markdown.
+- **Links and attachments:** Follow wikilinks and relative Markdown links to notes, headings, and `^block-id` targets. HTTP(S) links open in the system browser. Markdown image links and `![[image.png|200]]` can preview local PNG, JPEG, GIF, or WebP inside the vault. Remote images open on click rather than fetching automatically.
+
+See [the Markdown compatibility inventory](docs/markdown-compatibility.md) for what’s supported and what remains.
+
 ### Task statuses
 
 Live Preview recognizes the [Minimal theme’s checkbox markers](https://minimal.guide/checklists). Right-click any task marker (or focus it and press `Shift+F10`) to choose a status. Regular checkboxes still toggle with a click; clicking an alternate icon opens the status picker.

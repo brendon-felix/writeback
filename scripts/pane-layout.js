@@ -20,7 +20,7 @@ async (page) => page.evaluate(async () => {
     }, { shouldMockEvents: true });
     await import('/src/styles.css');
     const { default: Workspace } = await import('/src/Workspace.svelte');
-    const { mount, unmount } = await import('/node_modules/.vite/deps/svelte.js');
+    const { EditorView, mount, unmount } = await import('/scripts/editor-smoke.ts');
     const start = () => mount(Workspace, { target: document.getElementById('app') });
     const app = start();
     const wait = async (test, failure) => {
@@ -82,7 +82,6 @@ async (page) => page.evaluate(async () => {
     await wait(() => list()[0] === stacked, 'Center drop did not swap the two panes');
     original.focus();
     await wait(() => document.querySelector('.current-pane .cm-content') === original, 'Focusing the other editor did not activate its pane');
-    const { EditorView } = await import('/node_modules/.vite/deps/@codemirror_view.js');
     const view = EditorView.findFromDOM(original.closest('.cm-editor'));
     view.dispatch({ changes: { from: view.state.doc.length, insert: ' **edited**' } });
     await wait(() => savedText === 'Test note welcome **edited**', 'Edit in newly active pane did not autosave exact Markdown');

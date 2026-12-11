@@ -1,8 +1,7 @@
 // With Vite running, verify the real task status picker in Playwright or WKWebView.
 async (page) => page.evaluate(async () => {
   await import('/src/styles.css');
-  const { EditorView } = await import('/node_modules/.vite/deps/@codemirror_view.js');
-  const { undo } = await import('/node_modules/.vite/deps/@codemirror_commands.js');
+  const { EditorView, undo } = await import('/scripts/editor-smoke.ts');
   const { newEditorState } = await import('/src/editor.ts');
   const host = Object.assign(document.createElement('div'), { className: 'editor-host' });
   host.style.cssText = 'position:fixed;inset:0 auto auto 0;height:500px;width:700px';
