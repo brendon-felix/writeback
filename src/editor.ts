@@ -10,7 +10,8 @@ import { styleTags, Tag, tags } from '@lezer/highlight';
 import { Autolink, Strikethrough, Table } from '@lezer/markdown';
 import type { MarkdownConfig } from '@lezer/markdown';
 import { getCM, vim } from '@replit/codemirror-vim';
-import { livePreview, selectionAt, wikiAt, wikiMarkdown } from './preview';
+import { livePreview, selectionAt, wikiAt, wikiMarkdown, wikiSourcePreview } from './preview';
+import { wikiCatalog, wikiContext, type WikiContext } from './wiki-links';
 import { textSelection } from './selection';
 import { listEditing } from './lists';
 import { tabIndentation } from './indentation';
@@ -126,7 +127,7 @@ const sourceMarkdown = HighlightStyle.define([
   { tag: tags.strikethrough, class: 'wb-syntax-strike' },
 ], { scope: markdownLanguage.language });
 
-export const sourceDisplay = [EditorView.editorAttributes.of({ class: 'wb-source' }), syntaxHighlighting(sourceMarkdown)];
+export const sourceDisplay = [EditorView.editorAttributes.of({ class: 'wb-source' }), syntaxHighlighting(sourceMarkdown), wikiSourcePreview];
 
 const folding = codeFolding({
   placeholderDOM(view, unfold) {
@@ -160,6 +161,7 @@ export type NoteLink = (id: string, heading?: string, relative?: boolean) => voi
 export type EditorHooks = {
   onUpdate(update: ViewUpdate): void; follow: NoteLink; openWeb?(url: string): void;
   loadImage?(path: string): Promise<ArrayBuffer>;
+  wiki?: WikiContext;
   linkMenu?(event: MouseEvent, id: string, heading?: string, relative?: boolean): void;
 };
 
@@ -185,6 +187,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
   const state = EditorState.create({ doc, extensions: [
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     ...(hooks.loadImage ? [loadVaultImage.of(hooks.loadImage)] : []),
+    wikiCatalog.of(hooks.wiki ? wikiContext.of(hooks.wiki) : []),
     previewMode.of(live ? livePreview : sourceDisplay),
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),

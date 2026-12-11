@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -31,6 +31,7 @@
   import { defaultEditorWidth, readEditorWidth } from './editor-width';
   import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimEditing, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
+  import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
   import { CodeMirror, getCM, Vim } from '@replit/codemirror-vim';
   import { bindVimPrompt } from './vim-prompt';
   import { scrollEditorHeader } from './smooth-scroll';
@@ -137,6 +138,19 @@
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
 
   const card = (id: string) => summaries.find(note => note.id === id);
+  const resolveWiki = $derived(wikiResolver(summaries, workspaceInfo.kind === 'folder'));
+
+  function configureWiki(view: EditorView, source: string, resolve: typeof resolveWiki) {
+    const current = view.state.facet(wikiContext);
+    if (current?.resolve !== resolve || current.source !== source) {
+      view.dispatch({ effects: wikiCatalog.reconfigure(wikiContext.of({ source, resolve })) });
+    }
+  }
+
+  $effect(() => {
+    const resolve = resolveWiki;
+    untrack(() => { for (const { view, note } of paneEditors.values()) configureWiki(view, note, resolve); });
+  });
   const recentNotes = $derived(recent.map(card).filter((note): note is NoteSummary => !!note).slice(0, 6));
   const sidebarLimit = 200;
   const results = $derived(summaries.filter(note => (!pendingSplit || !geometry.panes.some(pane => pane.note === note.id)) && (picker !== 'link' || (note.id !== active && note.group !== 'Files')) && `${note.title} ${note.group} ${note.path ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 150));
@@ -153,40 +167,8 @@
     return workspaceInfo.kind === 'folder' && note?.group === 'Workspace' ? note.path : undefined;
   }
 
-  function resolveLink(target: string, sourceId?: string) {
-    if (!target) return sourceId || active;
-    if (card(target)) return target;
-    const path = target.replace(/^\//, '');
-    const sourcePath = vaultPath(card(sourceId ?? ''));
-    if (sourcePath && !target.startsWith('/')) {
-      const parts = sourcePath.split('/').slice(0, -1);
-      for (const part of target.split('/')) {
-        if (part === '..') {
-          if (!parts.length) return undefined;
-          parts.pop();
-        } else if (part && part !== '.') parts.push(part);
-      }
-      const relative = parts.join('/');
-      const match = summaries.find(note => {
-        const candidate = vaultPath(note);
-        return candidate === relative || candidate?.replace(/\.(?:md|markdown)$/i, '') === relative;
-      });
-      if (match) return match.id;
-    }
-    const exact = summaries.find(note => vaultPath(note) === path);
-    if (exact) return exact.id;
-    const pathWithoutExtension = (value: string) => value.replace(/\.(?:md|markdown)$/i, '');
-    const matches = summaries.filter(note => {
-      const candidate = vaultPath(note);
-      if (!candidate) return false;
-      if (path.includes('/')) return candidate === path || pathWithoutExtension(candidate) === path;
-      return candidate.split('/').at(-1) === path || note.title === path;
-    });
-    return matches.length === 1 ? matches[0].id : undefined;
-  }
-
-  function followLink(target: string, heading?: string, sourceId?: string) {
-    const id = resolveLink(target, sourceId);
+  function followLink(target: string, heading: string | undefined, sourceId: string) {
+    const id = resolveWiki(target, sourceId);
     if (id || workspaceInfo.kind !== 'folder') void openNote(id ?? target, heading);
     else message = `No unique vault note found for “${target}”.`;
   }
@@ -250,8 +232,12 @@
   }
 
   function replaceSummary(note: NoteSummary) {
-    if (summaries.some(s => s.id === note.id)) summaries = summaries.map(n => n.id === note.id ? note : n);
-    else summaries = [...summaries.slice(0, 4), note, ...summaries.slice(4)];
+    const previous = card(note.id);
+    if (!previous) summaries = [...summaries.slice(0, 4), note, ...summaries.slice(4)];
+    else if (previous.path === note.path && previous.title === note.title && previous.group === note.group) {
+      // Autosaving a note shouldn't invalidate the link index just because its timestamp changed.
+      previous.modifiedMs = note.modifiedMs;
+    } else summaries = summaries.map(n => n.id === note.id ? note : n);
   }
 
   function scheduleSave(id: string, session: Session) {
@@ -353,11 +339,12 @@
         const identity = session?.identity ?? { id };
         const state = newEditorState(note.text, positions[id] ?? { anchor: 0, head: 0 }, live, modal, {
           onUpdate: update => editorUpdate(identity.id, update),
-          follow: (target, section, relative) => followLink(target || identity.id, section, relative ? identity.id : undefined),
+          follow: (target, section) => followLink(target, section, identity.id),
+          wiki: { resolve: resolveWiki, source: id },
           openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
           loadImage: id.startsWith('vault-') ? path => desktop.vaultImage(identity.id, path) : undefined,
-          linkMenu: (event, target, section, relative) => {
-            const resolved = resolveLink(target || identity.id, relative ? identity.id : undefined);
+          linkMenu: (event, target, section) => {
+            const resolved = resolveWiki(target, identity.id);
             if (resolved || workspaceInfo.kind !== 'folder') void showNoteMenu(event, resolved ?? target, section);
             else { event.preventDefault(); message = `No unique vault note found for “${target}”.`; }
           },
@@ -400,6 +387,7 @@
       } else if (options?.reload) entry.view.setState(session.state);
       const view = entry.view;
       configureView(view);
+      configureWiki(view, id, resolveWiki);
       if (!options?.background && ordinal === openOrdinal) {
         editor = view;
         error = session.error ?? '';

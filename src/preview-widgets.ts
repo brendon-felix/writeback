@@ -5,6 +5,7 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { decodeEntity, renderSafeHtml, setWebLink } from './html-preview';
 import { highlightColor } from './markdown-extras';
+import { unresolvedWiki, type WikiContext } from './wiki-links';
 
 export const previewLimit = 64_000;
 
@@ -25,8 +26,10 @@ export function mathElement(doc: Document, source: string, displayMode: boolean)
 export function wikiTarget(raw: string) {
   const pipe = raw.indexOf('|');
   const target = (pipe === -1 ? raw : raw.slice(0, pipe)).replace(/\\$/, '').trim();
-  const [id, ...heading] = target.split('#');
-  return { id, heading: heading.join('#') || undefined, pipe };
+  const [id, ...section] = target.split('#');
+  const heading = section.join('#').trim() || undefined;
+  const incomplete = (!id.trim() && !heading) || (section.length > 0 && !heading) || (pipe >= 0 && !raw.slice(pipe + 1).trim());
+  return { id: id.trim(), heading, pipe, incomplete };
 }
 
 export function relativeLink(value: string) {
@@ -73,11 +76,12 @@ export class RenderedWidget extends WidgetType {
   constructor(
     readonly kind: string, readonly from: number, readonly source: string,
     readonly render: (doc: Document, view: EditorView) => Node,
-    readonly block = false, readonly renderKey?: object,
+    readonly block = false, readonly renderKey: readonly unknown[] = [],
   ) { super(); }
 
   eq(other: RenderedWidget) {
-    return this.kind === other.kind && this.from === other.from && this.source === other.source && this.renderKey === other.renderKey;
+    return this.kind === other.kind && this.from === other.from && this.source === other.source
+      && this.renderKey.length === other.renderKey.length && this.renderKey.every((key, index) => key === other.renderKey[index]);
   }
 
   toDOM(view: EditorView) {
@@ -119,7 +123,7 @@ const formatting: Record<string, [string, string]> = {
 };
 
 // Table cells use the already-parsed Markdown, not innerHTML or a second grammar.
-function appendInline(doc: Document, output: Node, node: SyntaxNode, text: Source, references: ReadonlyMap<string, string>, from = node.from, to = node.to) {
+function appendInline(doc: Document, output: Node, node: SyntaxNode, text: Source, references: ReadonlyMap<string, string>, context?: WikiContext, from = node.from, to = node.to) {
   let pos = from;
   for (let child = node.firstChild; child; child = child.nextSibling) {
     if (child.from < from || child.to > to) continue;
@@ -149,16 +153,25 @@ function appendInline(doc: Document, output: Node, node: SyntaxNode, text: Sourc
         if (color.color) wrapper.className = `wb-highlight-${color.color}`;
         start += color.length;
       }
-      appendInline(doc, wrapper, child, text, references, start, delimiters.at(-1)?.from ?? child.to);
+      appendInline(doc, wrapper, child, text, references, context, start, delimiters.at(-1)?.from ?? child.to);
       output.appendChild(wrapper);
       continue;
     }
-    if (child.name === 'WikiLink') {
+    if (child.name === 'WikiLink' || child.name === 'IncompleteWikiLink') {
       const raw = source.slice(2, -2);
-      const { id, heading, pipe } = wikiTarget(raw);
+      const { id, heading, pipe, incomplete } = wikiTarget(raw);
       const link = doc.createElement('span');
-      link.textContent = pipe < 0 ? raw : raw.slice(pipe + 1);
-      noteAttributes(link, id, heading);
+      if (incomplete || child.name === 'IncompleteWikiLink') {
+        link.className = 'wb-wiki-source wb-wiki-unresolved';
+        link.textContent = source;
+      } else {
+        link.textContent = pipe < 0 ? raw : raw.slice(pipe + 1);
+        noteAttributes(link, id, heading);
+        if (unresolvedWiki(context, id)) {
+          link.classList.add('wb-wiki-unresolved');
+          link.title = 'Linked note not found';
+        }
+      }
       output.appendChild(link);
       continue;
     }
@@ -166,7 +179,7 @@ function appendInline(doc: Document, output: Node, node: SyntaxNode, text: Sourc
       const parts = child.name === 'URL' ? { target: source, labelFrom: child.from, labelTo: child.to } : linkParts(child, text, references);
       if (parts) {
         const link = doc.createElement('span');
-        appendInline(doc, link, child, text, references, parts.labelFrom, parts.labelTo);
+        appendInline(doc, link, child, text, references, context, parts.labelFrom, parts.labelTo);
         if (!setWebLink(link, parts.target)) {
           const note = relativeLink(parts.target);
           if (note) noteAttributes(link, note.id, note.heading, true);
@@ -180,7 +193,7 @@ function appendInline(doc: Document, output: Node, node: SyntaxNode, text: Sourc
   if (to > pos) output.appendChild(doc.createTextNode(text(pos, to).replace(/\\\|/g, '|')));
 }
 
-export function tableElement(doc: Document, node: SyntaxNode, text: Source, references: ReadonlyMap<string, string>) {
+export function tableElement(doc: Document, node: SyntaxNode, text: Source, references: ReadonlyMap<string, string>, context?: WikiContext) {
   const table = doc.createElement('table');
   const header = node.getChild('TableHeader');
   const delimiter = node.getChild('TableDelimiter');
@@ -198,7 +211,7 @@ export function tableElement(doc: Document, node: SyntaxNode, text: Source, refe
       const td = doc.createElement(isHeader ? 'th' : 'td');
       if (isHeader) td.setAttribute('scope', 'col');
       td.style.textAlign = alignment[i] ?? 'left';
-      if (cells[i]) appendInline(doc, td, cells[i], text, references);
+      if (cells[i]) appendInline(doc, td, cells[i], text, references, context);
       tr.append(td);
     }
   }

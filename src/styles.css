@@ -401,6 +401,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 @media (hover: none) { .wb-code-copy button { opacity: 1; pointer-events: auto; } }
 .editor-host .wb-wiki { cursor: pointer; color: var(--teal); text-decoration: underline; text-decoration-color: var(--ring); text-underline-offset: .19em; }
 .wb-wiki-source { color: var(--teal); }
+/* Same link hue, gentler contrast for missing targets and unfinished syntax. */
+.wb-wiki-unresolved { opacity: .75; }
 .editor-host [data-web-link] { color: var(--teal); text-decoration: underline; text-underline-offset: .18em; cursor: pointer; }
 .wb-tag { color: var(--teal); background: var(--teal-wash); border-radius: 4px; }
 .wb-highlight, .wb-rendered mark { --wb-highlight-color: #e6b442; color: inherit; background: color-mix(in srgb, var(--wb-highlight-color) 29%, transparent); border-radius: 2px; }

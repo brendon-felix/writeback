@@ -8,6 +8,7 @@ import { decodeEntity, renderSafeHtml, webLink } from './html-preview';
 import { highlightColor } from './markdown-extras';
 import { externalImageLink, imageSpec, loadVaultImage, VaultImageWidget } from './image-preview';
 import { linkParts, mathElement, previewLimit, referenceKey, relativeLink, RenderedWidget, tableElement, wikiTarget } from './preview-widgets';
+import { unresolvedWiki, wikiContext } from './wiki-links';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
 import type { Range } from '@codemirror/state';
@@ -16,30 +17,32 @@ import type { DecorationSet } from '@codemirror/view';
 import type { MarkdownConfig } from '@lezer/markdown';
 
 export const wikiMarkdown: MarkdownConfig = {
-  defineNodes: ['WikiLink', 'WikiEmbed'],
+  defineNodes: ['WikiLink', 'WikiEmbed', 'IncompleteWikiLink'],
   parseInline: [{
     name: 'WikiLink', before: 'Link',
     parse(cx, next, from) {
       const embed = next === 33;
       const start = from + (embed ? 1 : 0);
       if (cx.char(start) !== 91 || cx.char(start + 1) !== 91 || (!embed && cx.char(from - 1) === 33)) return -1;
+      const incomplete = (to: number) => embed ? -1 : cx.addElement(cx.elt('IncompleteWikiLink', from, to));
       for (let pos = start + 2; pos < cx.end; pos++) {
         const char = cx.char(pos);
-        if (char === 10 || char === 13 || char === 91) return -1;
+        if (char === 10 || char === 13 || char === 91) return incomplete(pos);
         if (char === 93) {
-          return cx.char(pos + 1) === 93 && pos > start + 2
-            ? cx.addElement(cx.elt(embed ? 'WikiEmbed' : 'WikiLink', from, pos + 2)) : -1;
+          if (cx.char(pos + 1) !== 93) return incomplete(pos + 1);
+          if (pos === start + 2) return incomplete(pos + 2);
+          return cx.addElement(cx.elt(embed ? 'WikiEmbed' : 'WikiLink', from, pos + 2));
         }
       }
-      return -1;
+      return incomplete(cx.end);
     },
   }],
 };
 
 export function wikiParts(state: EditorState, from: number, to: number) {
   const inner = state.doc.sliceString(from + 2, to - 2);
-  const { id, heading, pipe } = wikiTarget(inner);
-  return { id, heading, labelFrom: from + 2 + (pipe < 0 ? 0 : pipe + 1), labelTo: to - 2 };
+  const { id, heading, pipe, incomplete } = wikiTarget(inner);
+  return { id, heading, incomplete, labelFrom: from + 2 + (pipe < 0 ? 0 : pipe + 1), labelTo: to - 2 };
 }
 
 export function wikiAt(state: EditorState, position: number) {
@@ -47,8 +50,36 @@ export function wikiAt(state: EditorState, position: number) {
   syntaxTree(state).iterate({ from: position, to: position, enter(node) {
     if (node.name === 'WikiLink' && position >= node.from && position <= node.to) match = wikiParts(state, node.from, node.to);
   } });
-  return match;
+  return match?.incomplete ? undefined : match;
 }
+
+const unresolvedSource = Decoration.mark({ class: 'wb-wiki-source wb-wiki-unresolved' });
+
+function wikiSourceDecorations(state: EditorState) {
+  const context = state.facet(wikiContext);
+  const result: Range<Decoration>[] = [];
+  syntaxTree(state).iterate({ enter({ name, from, to }) {
+    if (name === 'IncompleteWikiLink') result.push(unresolvedSource.range(from, to));
+    if (name === 'WikiLink') {
+      const link = wikiParts(state, from, to);
+      if (link.incomplete || unresolvedWiki(context, link.id)) result.push(unresolvedSource.range(from, to));
+    }
+  } });
+  return Decoration.set(result, true);
+}
+
+function wikiContextChanged(start: EditorState, state: EditorState) {
+  return start.facet(wikiContext) !== state.facet(wikiContext);
+}
+
+export const wikiSourcePreview = StateField.define<DecorationSet>({
+  create: wikiSourceDecorations,
+  update(value, tr) {
+    return tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state) || wikiContextChanged(tr.startState, tr.state)
+      ? wikiSourceDecorations(tr.state) : value;
+  },
+  provide: field => EditorView.decorations.from(field),
+});
 
 type NoteMetadata = { footnotes: Map<string, { at: number; number: number }>; linkReferences: Map<string, string> };
 const metadataCache = new WeakMap<ReturnType<typeof syntaxTree>, NoteMetadata>();
@@ -108,10 +139,11 @@ export function previewDecorations(state: EditorState): DecorationSet {
   };
   const lineStyle = (at: number, cls: string) => decorations.push(Decoration.line({ class: cls }).range(state.doc.lineAt(at).from));
   const text = (from: number, to: number) => state.doc.sliceString(from, to);
-  const widget = (from: number, to: number, kind: string, render: RenderedWidget['render'], block = false, source = text(from, to), renderKey?: object) =>
+  const widget = (from: number, to: number, kind: string, render: RenderedWidget['render'], block = false, source = text(from, to), renderKey?: readonly unknown[]) =>
     decorations.push(Decoration.replace({ widget: new RenderedWidget(kind, from, source, render, block, renderKey), block, inclusive: false }).range(from, to));
   const tree = syntaxTree(state);
   const { footnotes, linkReferences } = noteMetadata(state);
+  const context = state.facet(wikiContext);
   const calloutPrefixes: { from: number; to: number }[] = [];
   const collapsedCallouts: { from: number; to: number }[] = [];
 
@@ -175,7 +207,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
     }
     if (name === 'Table' && !touched(from, to) && to - from <= previewLimit && node.node.getChildren('TableRow').length < 400) {
       const table = node.node;
-      widget(from, to, 'table', doc => tableElement(doc, table, text, linkReferences), true, text(from, to), linkReferences.size ? linkReferences : undefined);
+      widget(from, to, 'table', doc => tableElement(doc, table, text, linkReferences, context), true, text(from, to), [linkReferences.size ? linkReferences : undefined, context]);
       return false;
     }
     if (['ObsidianComment', 'ObsidianCommentBlock', 'Comment', 'CommentBlock', 'BlockId', 'LinkReference'].includes(name)) {
@@ -248,13 +280,18 @@ export function previewDecorations(state: EditorState): DecorationSet {
         }
       }
     }
+    if (name === 'IncompleteWikiLink') {
+      decorations.push(unresolvedSource.range(from, to));
+      return false;
+    }
     if (name === 'WikiLink') {
-      if (!touched(from, to)) {
-        const { id, heading, labelFrom, labelTo } = wikiParts(state, from, to);
+      const { id, heading, incomplete, labelFrom, labelTo } = wikiParts(state, from, to);
+      const missing = incomplete || unresolvedWiki(context, id);
+      if (!incomplete && !touched(from, to)) {
         hide(from, labelFrom);
         hide(labelTo, to);
-        mark(labelFrom, labelTo, 'wb-wiki', { role: 'link', tabindex: '0', 'data-note': id, 'data-heading': heading ?? '', title: 'Open linked note' });
-      } else mark(from, to, 'wb-wiki-source');
+        mark(labelFrom, labelTo, missing ? 'wb-wiki wb-wiki-unresolved' : 'wb-wiki', { role: 'link', tabindex: '0', 'data-note': id, 'data-heading': heading ?? '', title: missing ? 'Linked note not found' : 'Open linked note' });
+      } else mark(from, to, missing ? 'wb-wiki-source wb-wiki-unresolved' : 'wb-wiki-source');
       return false;
     }
     if (/^(?:ATX|Setext)Heading[1-6]$/.test(name)) {
@@ -285,7 +322,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
 const previewField = StateField.define<DecorationSet>({
   create: previewDecorations,
   update(value, tr) {
-    return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state)
+    return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) || wikiContextChanged(tr.startState, tr.state)
       || tr.startState.field(calloutState, false) !== tr.state.field(calloutState, false)
       || tr.startState.field(codeHover, false) !== tr.state.field(codeHover, false)
       || tr.effects.some(effect => effect.is(foldEffect) || effect.is(unfoldEffect))

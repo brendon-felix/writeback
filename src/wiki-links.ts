@@ -1,0 +1,52 @@
+import { Compartment, Facet } from '@codemirror/state';
+import type { NoteSummary } from './native';
+
+const withoutExtension = (path: string) => path.replace(/\.(?:md|markdown)$/i, '');
+
+export function wikiResolver(notes: NoteSummary[], isVault: boolean) {
+  const ids = new Set(notes.map(note => note.id));
+  const paths = new Map<string, string>();
+  const sourcePaths = new Map<string, string>();
+  const stems = new Map<string, string | null>();
+  const names = new Map<string, string | null>();
+  function add(index: Map<string, string | null>, key: string, id: string) {
+    const existing = index.get(key);
+    index.set(key, existing === undefined || existing === id ? id : null);
+  }
+  if (isVault) for (const { id, path, group } of notes) {
+    if (!path || group !== 'Workspace') continue;
+    paths.set(path, id);
+    sourcePaths.set(id, path);
+    add(stems, withoutExtension(path), id);
+    const basename = path.slice(path.lastIndexOf('/') + 1);
+    add(names, basename, id);
+    add(names, withoutExtension(basename), id);
+  }
+  const atPath = (path: string) => paths.get(path) ?? stems.get(path);
+  return (target: string, sourceId: string): string | undefined => {
+    if (!target) return ids.has(sourceId) ? sourceId : undefined;
+    if (ids.has(target)) return target;
+    const path = target.replace(/^\//, '');
+    const sourcePath = sourcePaths.get(sourceId);
+    if (sourcePath && !target.startsWith('/')) {
+      const parts = sourcePath.split('/').slice(0, -1);
+      for (const part of target.split('/')) {
+        if (part === '..') {
+          if (!parts.length) return undefined;
+          parts.pop();
+        } else if (part && part !== '.') parts.push(part);
+      }
+      const match = atPath(parts.join('/'));
+      if (match !== undefined) return match ?? undefined;
+    }
+    return atPath(path) ?? (!target.startsWith('/') && !path.includes('/') ? names.get(path) ?? undefined : undefined);
+  };
+}
+
+export type WikiContext = { resolve: ReturnType<typeof wikiResolver>; source: string };
+export const wikiContext = Facet.define<WikiContext, WikiContext | undefined>({ combine: values => values[0] });
+export const wikiCatalog = new Compartment();
+
+export function unresolvedWiki(context: WikiContext | undefined, target: string) {
+  return context !== undefined && context.resolve(target, context.source) === undefined;
+}

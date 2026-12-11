@@ -3,7 +3,9 @@ import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getCM, Vim } from '@replit/codemirror-vim';
-import { newEditorState, previewMode } from './editor';
+import { newEditorState, previewMode, sourceDisplay } from './editor';
+import type { NoteSummary } from './native';
+import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
 import { livePreview, wikiAt } from './preview';
 
 const fixture = '# Heading\n\nKeep **bold**, and [[course|shown alias]] follows.\n\n- [ ] A task\n';
@@ -54,6 +56,39 @@ describe('one-document Live Preview', () => {
     view.dispatch({ selection: { anchor: 0 } });
     expect(view.contentDOM.textContent).toContain('Keep bold, and shown alias follows.');
     expect(view.state.sliceDoc()).toBe(fixture);
+  });
+
+  it('dims missing and unfinished wikilinks without hiding draft syntax or changing bytes', () => {
+    const note = (id: string, path: string): NoteSummary => ({ id, path, title: path, group: 'Workspace', modifiedMs: 0 });
+    const notes = [note('source', 'Projects/Source.md'), note('there', 'Projects/There.md')];
+    const text = '# Here\n\n[[There#Section|alias]] [[Missing]] [[#Here]] [[There|]]\n\n[[still typing\n\n`[[literal`\n\n| Note |\n| --- |\n| [[Missing]] |';
+    const context = (items: NoteSummary[]) => wikiContext.of({ source: 'source', resolve: wikiResolver(items, true) });
+    const view = setup(text);
+    view.dispatch({ effects: wikiCatalog.reconfigure(context(notes)) });
+    const faded = () => [...view.contentDOM.querySelectorAll('.wb-wiki-unresolved')].map(span => span.textContent);
+    expect(faded()).toEqual(['Missing', '[[There|]]', '[[still typing', 'Missing']);
+    expect(view.contentDOM.querySelector('[data-note="There"]')?.textContent).toBe('alias');
+    expect(view.contentDOM.querySelector('[data-note=""][data-heading="Here"]')?.classList.contains('wb-wiki-unresolved')).toBe(false);
+    expect(view.contentDOM.querySelectorAll('[data-note="still typing"]')).toHaveLength(0);
+    const markup = text.indexOf('[[Missing]]') + 4;
+    view.dispatch({ selection: { anchor: markup } });
+    expect(faded()).toContain('[[Missing]]');
+    view.dispatch({ selection: { anchor: 0 }, effects: wikiCatalog.reconfigure(context([...notes, note('added', 'Missing.md')])) });
+    expect(faded()).toEqual(['[[There|]]', '[[still typing']);
+    view.dispatch({ effects: previewMode.reconfigure(sourceDisplay) });
+    expect(faded()).toEqual(['[[There|]]', '[[still typing']);
+    expect(view.state.sliceDoc()).toBe(text);
+  });
+
+  it('resolves an explicit path or a unique name, favoring a note in the source folder', () => {
+    const note = (id: string, path: string): NoteSummary => ({ id, path, title: path, group: 'Workspace', modifiedMs: 0 });
+    const resolve = wikiResolver([note('source', 'Projects/Source.md'), note('local', 'Projects/Shared.md'), note('archive', 'Archive/Shared.markdown'), note('root', 'Root.md')], true);
+    expect(resolve('Shared', 'source')).toBe('local');
+    expect(resolve('Shared', 'root')).toBeUndefined();
+    expect(resolve('Archive/Shared', 'source')).toBe('archive');
+    expect(resolve('../Archive/Shared', 'source')).toBe('archive');
+    expect(resolve('/Shared', 'source')).toBeUndefined();
+    expect(resolve('../../Root', 'source')).toBeUndefined();
   });
 
   it('opens a rendered heading link with a click and offers link context actions', () => {

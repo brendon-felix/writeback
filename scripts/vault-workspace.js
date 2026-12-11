@@ -11,7 +11,7 @@ async (page) => page.evaluate(async () => {
   const beta = { kind: 'folder', root: '/Synthetic test/Beta', name: 'Beta' };
   const note = (id, title, path, text) => ({ summary: { id, title, path, group: 'Workspace', modifiedMs: 0 }, text, revision: '1' });
   const folders = {
-    Alpha: [note('index', 'Index', 'Index.md', 'Start here\n\n[[Topics/Topic|Go to topic]]'), note('topic', 'Topic', 'Topics/Topic.md', 'Synthetic topic text')],
+    Alpha: [note('index', 'Index', 'Index.md', 'Start here\n\n[[Topics/Topic|Go to topic]] [[Missing note]]\n\n[[still typing'), note('topic', 'Topic', 'Topics/Topic.md', 'Synthetic topic text')],
     Beta: [note('other', 'Other note', 'Other note.md', 'Unrelated vault')],
   };
   const paths = { Alpha: ['Topics', 'Empty'], Beta: [] };
@@ -122,7 +122,11 @@ async (page) => page.evaluate(async () => {
     await wait(() => currentText() === 'Synthetic topic text', 'Quick Open did not open the nested note');
     assert(button('Topic.md', tree()), 'Quick Open did not reveal the active note’s ancestors');
     button('Index.md', rail()).click();
-    const link = await wait(() => editor()?.querySelector('.wb-wiki'), 'Existing vault wikilink did not render');
+    const link = await wait(() => editor()?.querySelector('[data-note="Topics/Topic"]'), 'Existing vault wikilink did not render');
+    const missing = editor().querySelector('[data-note="Missing note"]');
+    const draftLink = editor().querySelector('.wb-wiki-source.wb-wiki-unresolved');
+    assert(missing && getComputedStyle(missing).color === getComputedStyle(link).color && +getComputedStyle(missing).opacity < +getComputedStyle(link).opacity, 'Missing links should use a faded version of the normal link color');
+    assert(draftLink?.textContent === '[[still typing' && +getComputedStyle(draftLink).opacity < 1, 'Unfinished links should remain visible but faded');
     link.click();
     await wait(() => currentText() === 'Synthetic topic text', 'Existing vault wikilink did not resolve');
     enterName(await action('Empty', 'New folder…'), 'Subfolder');
@@ -162,6 +166,8 @@ async (page) => page.evaluate(async () => {
     const removeFolder = await action('Empty', 'Move to Trash…');
     removeFolder.querySelector('[type=submit]').click();
     await wait(() => !button('Empty', tree()) && !document.querySelector('.vault-dialog[open]'), 'Removing a folder did not update the tree');
+    button('Index.md', rail()).click();
+    await wait(() => editor()?.querySelector('[data-note="Topics/Topic"].wb-wiki-unresolved'), 'A renamed destination should fade the old wikilink');
     button('New note', rail()).click();
     await wait(() => editor() && currentText() === '', 'New note did not open at the vault root');
     const view = EditorView.findFromDOM(editor());
