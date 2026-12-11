@@ -2,6 +2,7 @@
 mod chrome;
 mod local_files;
 mod search;
+mod tags;
 mod vault;
 mod workspace;
 
@@ -115,6 +116,21 @@ async fn search_notes(
     tauri::async_runtime::spawn_blocking(move || workspace.search(&query, &drafts))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn list_tags(
+    drafts: HashMap<String, String>,
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<Vec<tags::Count>> {
+    main_window(&window)?;
+    let workspace = with_workspace(desktop, |workspace| Ok(workspace.clone()))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(tags::catalog(workspace.search_documents(&drafts)?))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -694,6 +710,7 @@ pub fn run() {
             choose_workspace,
             use_preview_workspace,
             search_notes,
+            list_tags,
             read_note,
             save_note,
             open_local_file,

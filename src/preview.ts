@@ -7,7 +7,7 @@ import { calloutState, decorateCallout } from './callouts';
 import { decodeEntity, renderSafeHtml, webLink } from './html-preview';
 import { highlightColor } from './markdown-extras';
 import { externalImageLink, imageSpec, loadVaultImage, VaultImageWidget } from './image-preview';
-import { inlineFootnoteElement, linkParts, mathElement, previewLimit, referenceKey, relativeLink, RenderedWidget, tableElement, wikiTarget } from './preview-widgets';
+import { inlineFootnoteElement, inMarkdownLink, linkParts, mathElement, previewLimit, referenceKey, relativeLink, RenderedWidget, tableElement, tagAttributes, wikiTarget } from './preview-widgets';
 import { unresolvedWiki, wikiContext } from './wiki-links';
 import { embedRevisions, NoteEmbedWidget, openNoteEmbed, renderNoteEmbed } from './note-embed';
 import { attachmentSpec, AttachmentWidget } from './attachment-preview';
@@ -295,7 +295,9 @@ export function previewDecorations(state: EditorState): DecorationSet {
       return false;
     }
     if (name === 'ObsidianTag') {
-      mark(from, to, 'wb-tag');
+      if (!inMarkdownLink(node.node)) {
+        mark(from, to, 'wb-tag', touched(from, to) ? undefined : tagAttributes(text(from + 1, to)));
+      }
       return false;
     }
     if (name === 'ObsidianHighlight') {

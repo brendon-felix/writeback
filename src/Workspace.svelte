@@ -21,6 +21,7 @@
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
+  import TagBrowser from './TagBrowser.svelte';
   import NewTab from './NewTab.svelte';
   import VaultTree from './VaultTree.svelte';
   import { ancestors, baseName, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, vaultPaths, type VaultTreeAction } from './vault-tree';
@@ -122,6 +123,7 @@
   let focusMode = $state(false);
   const railDocked = $derived(rail && !focusMode);
   let searchInitial = $state<string>();
+  let tagsOpen = $state(false);
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
   let browsing = false;
@@ -360,6 +362,7 @@
             follow: (source, target, heading) => followLink(target, heading, source),
             image: desktop.vaultImage,
           },
+          searchTag: name => { void showSearch(`tag:#${name}`); },
           openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
           loadImage: id.startsWith('vault-') ? (path, wiki) => desktop.vaultImage(identity.id, path, wiki) : undefined,
           linkMenu: (event, target, section) => {
@@ -1058,9 +1061,27 @@
     void tick().then(() => editor?.focus());
   }
 
-  async function showSearch() {
+  async function showTags() {
+    if (!loaded || switchingWorkspace || browsing || tagsOpen) return;
+    if (picker) dismissPicker();
+    if (filesVisible) closeFiles();
+    if (settingsOpen) dismissSettings();
+    if (noteMenu) dismissNoteMenu();
+    searchInitial = undefined;
+    const current = workspaceInfo;
+    await refreshCatalog();
+    if (workspaceInfo === current && !switchingWorkspace) tagsOpen = true;
+  }
+
+  function dismissTags() {
+    tagsOpen = false;
+    void tick().then(() => editor?.focus());
+  }
+
+  async function showSearch(initial?: string) {
+    tagsOpen = false;
     if (!loaded || switchingWorkspace) return;
-    if (workspaceInfo.kind === 'none' && !summaries.length) {
+    if (initial === undefined && workspaceInfo.kind === 'none' && !summaries.length) {
       await openWorkspace();
       if (workspaceInfo.kind === 'none') return;
     }
@@ -1077,7 +1098,7 @@
     const selected = range && !range.empty ? editor?.state.sliceDoc(range.from, Math.min(range.to, range.from + 240)) ?? '' : '';
     const current = workspaceInfo;
     await refreshCatalog();
-    if (workspaceInfo === current && !switchingWorkspace) searchInitial = !selected.includes('\n') ? selected.slice(0, 240) : '';
+    if (workspaceInfo === current && !switchingWorkspace) searchInitial = initial ?? (!selected.includes('\n') ? selected.slice(0, 240) : '');
   }
 
   function chooseSearchHit(hit: NoteHit) {
@@ -1132,6 +1153,7 @@
         else if (settingsOpen) dismissSettings();
         else if (noteMenu) dismissNoteMenu();
         else if (searchInitial !== undefined) dismissSearch();
+        else if (tagsOpen) dismissTags();
         else if (filesVisible) closeFiles();
         else if (picker) dismissPicker();
         else closeTabOrWindow();
@@ -1142,7 +1164,7 @@
       case 'search-all': void showSearch(); return true;
       case 'open-vault': void openWorkspace(); return true;
     }
-    if (noteMenu || settingsOpen || searchInitial !== undefined || browsing) return false;
+    if (noteMenu || settingsOpen || searchInitial !== undefined || tagsOpen || browsing) return false;
     if (filesVisible && command !== 'open-file' && command !== 'browse-file') return false;
     switch (command) {
       case 'new-tab': if (!picker) showNewTab(true); return true;
@@ -1181,7 +1203,7 @@
     }
     const help = event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
       && !(event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))
-      && !picker && !filesVisible && !noteMenu && searchInitial === undefined;
+      && !picker && !filesVisible && !noteMenu && searchInitial === undefined && !tagsOpen;
     if (!(command ? runShortcut(command) : help && runShortcut('settings'))) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1441,7 +1463,7 @@
       {/if}
       <button class="open-file-action" title={workspaceInfo.kind === 'folder' ? workspaceInfo.root : 'Choose a folder for your notes'} onclick={() => openWorkspace()}><FolderOpen size={15} /> Open Folder as Vault…</button>
       <button class="open-file-action" title={`Open File (${mod} O)`} onclick={showFiles}><FolderOpen size={15} /> Open File…</button>
-      <button class="open-file-action" title={`Search All Notes (${mod} Shift F)`} onclick={showSearch}><Search size={15} /> Search All Notes…</button>
+      <button class="open-file-action" title={`Search All Notes (${mod} Shift F)`} onclick={() => showSearch()}><Search size={15} /> Search All Notes…</button>
       <div class="rail-inner">
         <div class="rail-tabs-heading"><div class="rail-heading">Tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={() => showNewTab(true)}><Plus size={14} /></button></div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs" ondragover={(event) => tabDragOver(event, floating)}
@@ -1520,7 +1542,8 @@
       <div class="breadcrumbs"><span>{card(active)?.group === 'Files' ? 'Files' : card(active)?.group === 'Capture' ? 'Capture' : workspaceName}</span><ChevronRight size={13} /><strong title={card(active)?.path}>{card(active)?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong></div>
       {#if !focusMode}
         <div class="header-tools" role="group" aria-label="Workspace tools">
-          <button class="icon-button glass" title={`Search All Notes (${mod} Shift F)`} aria-label="Search all notes" onclick={showSearch}><Search size={16} /></button>
+          <button class="icon-button glass" title="Browse Tags" aria-label="Browse tags" onclick={showTags}><Hash size={16} /></button>
+          <button class="icon-button glass" title={`Search All Notes (${mod} Shift F)`} aria-label="Search all notes" onclick={() => showSearch()}><Search size={16} /></button>
           {#if active && geometry.panes.length < 4}
             <button class="icon-button glass" title="Split right" aria-label="Split right" disabled={!canSplitRight} onclick={() => chooseSplit('right')}><Columns2 size={15} /></button>
             <button class="icon-button glass" title="Split down" aria-label="Split down" disabled={!canSplitDown} onclick={() => chooseSplit('bottom')}><Rows2 size={15} /></button>
@@ -1582,6 +1605,10 @@
   </main>
 
 </div>
+
+{#if tagsOpen}
+  <TagBrowser drafts={searchDrafts} choose={name => { void showSearch(`tag:#${name}`); }} dismiss={dismissTags} />
+{/if}
 
 {#if searchInitial !== undefined}
   <NoteSearch initial={searchInitial} drafts={searchDrafts} choose={chooseSearchHit} dismiss={dismissSearch} />

@@ -165,6 +165,7 @@ export type NoteLink = (id: string, heading?: string, relative?: boolean) => voi
 export type EditorHooks = {
   onUpdate(update: ViewUpdate): void; follow: NoteLink; openWeb?(url: string): void;
   loadImage?: VaultImageLoader;
+  searchTag?(name: string): void;
   wiki?: WikiContext;
   readOnly?: boolean;
   query?: (query: string) => Promise<import('./native').NoteSearchResults>;
@@ -180,15 +181,16 @@ export type EditorHooks = {
 };
 
 function renderedLink(event: Event) {
-  return event.target instanceof Element ? event.target.closest<HTMLElement>('[data-note], [data-web-link]') : null;
+  return event.target instanceof Element ? event.target.closest<HTMLElement>('[data-note], [data-web-link], [data-tag]') : null;
 }
 
 function activateLink(event: Event, hooks: EditorHooks) {
   const link = renderedLink(event);
   if (!link) return false;
   event.preventDefault();
-  const { note, heading, webLink, relative } = link.dataset;
-  if (webLink) hooks.openWeb?.(webLink);
+  const { note, heading, webLink, relative, tag } = link.dataset;
+  if (tag) hooks.searchTag?.(tag);
+  else if (webLink) hooks.openWeb?.(webLink);
   else if (note !== undefined && (note || heading)) {
     if (relative !== undefined) hooks.follow(note, heading || undefined, true);
     else hooks.follow(note, heading || undefined);
@@ -217,7 +219,7 @@ function embedRenderer(hooks: EditorHooks, embeds: NonNullable<EditorHooks['embe
     content.replaceChildren();
     if (!snippet.trim()) { content.textContent = 'This note has no content.'; return; }
     const nested = new EditorView({ parent: content, state: newEditorState(snippet, { anchor: 0, head: 0 }, true, false, {
-      readOnly: true, onUpdate() {}, openWeb: hooks.openWeb,
+      readOnly: true, onUpdate() {}, openWeb: hooks.openWeb, searchTag: hooks.searchTag,
       embeds: { ...embeds, trail: [...trail, key], budget },
       wiki: spec.context && { ...spec.context, source: id },
       follow: (target, heading) => embeds.follow(id, target, heading),

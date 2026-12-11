@@ -9,8 +9,9 @@ function mount(markdown: string, live = true) {
   const parent = document.body.appendChild(document.createElement('div'));
   const follow = vi.fn();
   const openWeb = vi.fn();
-  const view = new EditorView({ parent, state: newEditorState(markdown, { anchor: 0, head: 0 }, live, false, { onUpdate() {}, follow, openWeb }) });
-  return { view, parent, follow, openWeb, destroy() { view.destroy(); parent.remove(); } };
+  const searchTag = vi.fn();
+  const view = new EditorView({ parent, state: newEditorState(markdown, { anchor: 0, head: 0 }, live, false, { onUpdate() {}, follow, openWeb, searchTag }) });
+  return { view, parent, follow, openWeb, searchTag, destroy() { view.destroy(); parent.remove(); } };
 }
 
 const sample = [
@@ -32,6 +33,18 @@ const sample = [
 ].join('\n');
 
 describe('rich Markdown Live Preview', () => {
+  it('activates valid inline tags by click and keyboard without rewriting Markdown', () => {
+    const source = '# Title\n\n#Inbox/To-read #📚 #1984 #bad//path `#code` %% #comment %% [[Note#anchor]] [#label](#target) \\#escape https://example.test/#no';
+    const { parent, view, searchTag, destroy } = mount(source);
+    try {
+      const links = [...parent.querySelectorAll<HTMLElement>('[data-tag]')];
+      expect(links.map(link => link.dataset.tag)).toEqual(['Inbox/To-read', '📚']);
+      links[0].click();
+      links[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      expect(searchTag.mock.calls).toEqual([['Inbox/To-read'], ['📚']]);
+      expect(view.state.doc.toString()).toBe(source);
+    } finally { destroy(); }
+  });
   it('renders math, safe HTML, dividers, tables, highlights, tags, comments and headings without changing bytes', () => {
     const test = mount(sample);
     const { view, parent } = test;

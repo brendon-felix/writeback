@@ -14,6 +14,7 @@ export type VaultChange = { kind: 'new-folder'; parent: string; name: string }
 
 export type FileMatch = { path: string; label: string };
 export type NoteHit = { id: string; title: string; group: NoteSummary['group']; line: number; column: number; snippet: string };
+export type TagCount = { name: string; count: number };
 export type NoteSearchResults = { hits: NoteHit[]; truncated: boolean };
 export const desktop = {
   workspace: () => invoke<WorkspaceInfo>('get_workspace'),
@@ -29,6 +30,7 @@ export const desktop = {
   onBrowseRequested: (receive: () => void) => listen('browse-file-requested', receive),
   onShortcut: (receive: (shortcut: WorkspaceShortcut) => void) => listen<WorkspaceShortcut>('workspace-shortcut', ({ payload }) => receive(payload)),
   list: () => invoke<NoteSummary[]>('list_notes'),
+  tags: (drafts: Record<string, string>) => invoke<TagCount[]>('list_tags', { drafts }),
   search: (query: string, drafts: Record<string, string>) => invoke<NoteSearchResults>('search_notes', { query, drafts }),
   read: (id: string) => invoke<Note>('read_note', { id }),
   save: (id: string, text: string, revision: string) => invoke<Note>('save_note', { id, text, revision }),

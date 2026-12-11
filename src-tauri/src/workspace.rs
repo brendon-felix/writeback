@@ -246,6 +246,16 @@ impl Workspace {
         query: &str,
         drafts: &HashMap<String, String>,
     ) -> Result<crate::search::Results> {
+        Ok(crate::search::matches(
+            query,
+            self.search_documents(drafts)?,
+        ))
+    }
+
+    pub(crate) fn search_documents<'a>(
+        &'a self,
+        drafts: &'a HashMap<String, String>,
+    ) -> Result<impl Iterator<Item = crate::search::Document> + 'a> {
         let mut ids: Vec<_> = Vec::new();
         if matches!(self.selection, Selection::Preview) {
             ids.extend(FIXTURES.iter().map(|(id, _)| id.to_string()));
@@ -260,26 +270,23 @@ impl Workspace {
         let mut external: Vec<_> = self.external.keys().cloned().collect();
         external.sort();
         ids.extend(external);
-        Ok(crate::search::matches(
-            query,
-            ids.into_iter().filter_map(|id| {
-                let note = self.read(&id).ok()?;
-                let Summary {
-                    id, title, group, ..
-                } = note.summary;
-                let text = drafts
-                    .get(&id)
-                    .filter(|text| text.len() <= MAX_BYTES)
-                    .cloned()
-                    .unwrap_or(note.text);
-                Some(crate::search::Document {
-                    id,
-                    title,
-                    group,
-                    text,
-                })
-            }),
-        ))
+        Ok(ids.into_iter().filter_map(move |id| {
+            let note = self.read(&id).ok()?;
+            let Summary {
+                id, title, group, ..
+            } = note.summary;
+            let text = drafts
+                .get(&id)
+                .filter(|text| text.len() <= MAX_BYTES)
+                .cloned()
+                .unwrap_or(note.text);
+            Some(crate::search::Document {
+                id,
+                title,
+                group,
+                text,
+            })
+        }))
     }
 
     pub fn open_file(&mut self, path: &Path) -> Result<Note> {

@@ -152,9 +152,10 @@ export const markdownExtras: MarkdownConfig = {
       return marker ? cx.addElement(cx.elt('BlockId', from, from + marker.length)) : -1;
     } },
     { name: 'ObsidianTag', after: 'Escape', parse(cx, next, from) {
-      if (next !== 35 || /[\p{L}\p{N}_/#]/u.test(cx.slice(Math.max(from - 1, cx.offset), from))) return -1;
-      const tag = /^#[\p{L}\p{N}_/-]+/u.exec(cx.slice(from, Math.min(from + 256, cx.end)))?.[0];
-      return tag && /[\p{L}_-]/u.test(tag) ? cx.addElement(cx.elt('ObsidianTag', from, from + tag.length)) : -1;
+      if (next !== 35 || /[\p{L}\p{M}\p{N}_/#]$/u.test(cx.slice(Math.max(from - 2, cx.offset), from))) return -1;
+      const tag = /^#[\p{L}\p{M}\p{N}\p{S}_/\u200d-]+/u.exec(cx.slice(from, Math.min(from + 237, cx.end)))?.[0];
+      if (!tag || tag.length > 236 || tag.split('/').length > 32 || tag.endsWith('/') || tag.startsWith('#/') || tag.includes('//') || !/[\p{L}\p{S}_-]/u.test(tag)) return -1;
+      return cx.addElement(cx.elt('ObsidianTag', from, from + tag.length));
     } },
     { name: 'InlineHtmlSpan', before: 'HTMLTag', parse(cx, next, from) {
       if (next !== 60) return -1;

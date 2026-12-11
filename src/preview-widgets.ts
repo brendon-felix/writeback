@@ -122,6 +122,17 @@ const formatting: Record<string, [string, string]> = {
   Strikethrough: ['s', 'StrikethroughMark'], ObsidianHighlight: ['mark', 'HighlightMark'],
 };
 
+export function inMarkdownLink(node: SyntaxNode) {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (parent.name === 'Link' || parent.name === 'Image') return true;
+  }
+  return false;
+}
+
+export function tagAttributes(name: string) {
+  return { role: 'link', tabindex: '0', 'data-tag': name, title: 'Find notes with this tag' };
+}
+
 // Table cells use the already-parsed Markdown, not innerHTML or a second grammar.
 function appendInline(doc: Document, output: Node, node: SyntaxNode, text: Source, references: ReadonlyMap<string, string>, context?: WikiContext, from = node.from, to = node.to) {
   let pos = from;
@@ -131,6 +142,14 @@ function appendInline(doc: Document, output: Node, node: SyntaxNode, text: Sourc
     pos = child.to;
     const source = text(child.from, child.to);
     if (child.name === 'ObsidianComment' || child.name === 'Comment') continue;
+    if (child.name === 'ObsidianTag' && !inMarkdownLink(child)) {
+      const tag = doc.createElement('span');
+      tag.className = 'wb-tag';
+      tag.textContent = source;
+      for (const [key, value] of Object.entries(tagAttributes(source.slice(1)))) tag.setAttribute(key, value);
+      output.appendChild(tag);
+      continue;
+    }
     if (child.name === 'MathInline') { output.appendChild(mathElement(doc, source.slice(1, -1), false)); continue; }
     if (child.name === 'InlineHtmlSpan') { output.appendChild(renderSafeHtml(doc, source)); continue; }
     if (child.name === 'Escape' || child.name === 'Entity') {

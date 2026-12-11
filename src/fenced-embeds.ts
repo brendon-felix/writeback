@@ -12,8 +12,9 @@ export function queryTerms(source: string): string[][] {
   for (const token of tokens) {
     if (token === 'OR') groups.push([]);
     else if (token.startsWith('"') && token.length > 1) groups.at(-1)!.push(token.slice(1, -1).replace(/\\(["\\])/g, '$1'));
+    else if (/^tag:#?[\p{L}\p{M}\p{N}\p{S}_/\u200d-]+$/iu.test(token)) groups.at(-1)!.push(token);
     else if (/^[^"():/\[\]-][^"():\[\]]*$/.test(token)) groups.at(-1)!.push(token);
-    else throw new Error('Embedded search supports words, quoted phrases, and OR.');
+    else throw new Error('Embedded search supports words, quoted phrases, tag: filters, and OR.');
   }
   if (groups.some(group => !group.length || group.some(term => !term.trim()))) throw new Error('Enter a search term on each side of OR.');
   return groups;

@@ -34,6 +34,48 @@ pub(crate) fn matches(query: &str, documents: impl IntoIterator<Item = Document>
     if query.is_empty() || query.len() > 1024 {
         return Results::default();
     }
+    if query
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("tag:"))
+    {
+        let tag = query[4..].trim();
+        let target = tag.strip_prefix('#').unwrap_or(tag);
+        if !crate::tags::valid_path(target) {
+            return Results::default();
+        }
+        let target = target.to_lowercase();
+        let prefix = format!("{target}/");
+        let mut results = Results::default();
+        for doc in documents {
+            let Some(tag) = crate::tags::extract(&doc.text).into_iter().find(|tag| {
+                let name = tag.name.to_lowercase();
+                name == target || name.starts_with(&prefix)
+            }) else {
+                continue;
+            };
+            if results.hits.len() == MAX_HITS {
+                results.truncated = true;
+                break;
+            }
+            let before = &doc.text[..tag.offset];
+            let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+            let column = before
+                .rsplit('\n')
+                .next()
+                .unwrap_or_default()
+                .encode_utf16()
+                .count();
+            results.hits.push(Hit {
+                id: doc.id,
+                title: doc.title,
+                group: doc.group,
+                line,
+                column,
+                snippet: format!("#{}", tag.name),
+            });
+        }
+        return results;
+    }
     let Ok(regex) = RegexBuilder::new(&regex::escape(query))
         .case_insensitive(true)
         .build()
@@ -130,6 +172,32 @@ mod tests {
             group: "Workspace",
             text: text.into(),
         }
+    }
+
+    #[test]
+    fn tag_search_matches_descendants_not_prefixes_and_counts_each_note_once() {
+        let docs = || {
+            [
+                doc("a", "First", "Greeting\r\n🪴 #Inbox/To-read #inbox/DONE"),
+                doc(
+                    "b",
+                    "Second",
+                    "---\ntags:\n  - inbox\n  - '東京'\n---\n\nBody",
+                ),
+                doc("c", "Third", "#inboxes #inbox/ #elsewhere\n\n`#inbox`"),
+            ]
+        };
+        let hits = matches("TAG:#inbox", docs()).hits;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(
+            (hits[0].id.as_str(), hits[0].line, hits[0].column),
+            ("a", 2, 3)
+        );
+        assert_eq!((hits[1].id.as_str(), hits[1].line), ("b", 1));
+        assert_eq!(matches("tag:inbox/to-READ", docs()).hits.len(), 1);
+        let counts = crate::tags::catalog(docs());
+        let root = counts.iter().find(|tag| tag.name == "Inbox").unwrap();
+        assert_eq!(root.count, 2);
     }
 
     #[test]
