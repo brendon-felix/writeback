@@ -1,5 +1,7 @@
 import { foldEffect, syntaxTree, unfoldEffect } from '@codemirror/language';
 import { decorateList } from './lists';
+import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
+import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
 import type { Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
@@ -97,6 +99,10 @@ export function previewDecorations(state: EditorState): DecorationSet {
   syntaxTree(state).iterate({ enter(node) {
     const { from, to, name } = node;
     if (name === 'ListItem') decorateList(state, node.node, decorations);
+    if (name === 'FencedCode') {
+      decorateCode(state, node.node, decorations);
+      return false;
+    }
     if (name === 'WikiLink') {
       if (!touched(from, to)) {
         const { id, heading, labelFrom, labelTo } = wikiParts(state, from, to);
@@ -131,15 +137,18 @@ export function previewDecorations(state: EditorState): DecorationSet {
   return Decoration.set(decorations, true);
 }
 
-export const livePreview = StateField.define<DecorationSet>({
+const previewField = StateField.define<DecorationSet>({
   create: previewDecorations,
   update(value, tr) {
     return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state)
+      || tr.startState.field(codeHover, false) !== tr.state.field(codeHover, false)
       || tr.effects.some(effect => effect.is(foldEffect) || effect.is(unfoldEffect))
       ? previewDecorations(tr.state) : value;
   },
   provide: field => EditorView.decorations.from(field),
 });
+
+export const livePreview: Extension = [codeHover, previewField, codeHoverEvents];
 
 export function insertAtSelection(view: EditorView, text: string) {
   view.dispatch(view.state.replaceSelection(text), { userEvent: 'input' });
