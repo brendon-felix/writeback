@@ -48,6 +48,12 @@ Drag a divider to resize, or focus it and use the arrow keys. Double-click it or
 
 To run the pane interaction smoke test on macOS, start `npm run dev -- --strictPort` in one terminal and run `swift scripts/webkit-smoke.swift scripts/pane-layout.js` in another.
 
+### Multiple cursors
+
+- **Alt-click** (**Option-click** on macOS) adds a cursor. You can also add a cursor above or below with **Ctrl+Alt+↑/↓** (**Cmd+Option+↑/↓** on macOS).
+- **Shift+Alt-drag** (**Shift+Option-drag** on macOS) or **middle-button drag** selects a rectangle, one editable range per line.
+- Click normally or press **Escape** to keep just one cursor. The gestures work in Source and Live Preview, including with Vim enabled; Vim still handles its own Visual Block mode.
+
 ### Markdown in Live Preview
 
 Writeback keeps one editable Markdown document. Move the caret into a construct to edit its markup, use **Edit** on a rendered block, or switch to **Source** to see everything. Rendering does not rewrite files.

@@ -1,6 +1,6 @@
 import { ensureSyntaxTree, foldEffect, foldedRanges, syntaxTree, unfoldEffect } from '@codemirror/language';
 import { insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
-import { countColumn, EditorState, Prec, Transaction } from '@codemirror/state';
+import { countColumn, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state';
 import type { ChangeSpec, EditorState as State } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view';
 import type { Range } from '@codemirror/state';
@@ -227,9 +227,12 @@ class FoldToggle extends WidgetType {
     button.addEventListener('mousedown', e => e.preventDefault());
     button.addEventListener('click', () => {
       const { from, to, closed } = foldWidgets.get(button)!;
-      const selection = view.state.selection.main;
+      const selection = view.state.selection;
+      const inside = (range: typeof selection.main) => range.to > from && range.from < to;
       view.dispatch({ effects: (closed ? unfoldEffect : foldEffect).of({ from, to }),
-        selection: !closed && selection.to > from && selection.from < to ? { anchor: from } : undefined });
+        selection: !closed && selection.ranges.some(inside)
+          ? EditorSelection.create(selection.ranges.map(range => inside(range) ? EditorSelection.cursor(from) : range), selection.mainIndex)
+          : undefined });
     });
     return button;
   }

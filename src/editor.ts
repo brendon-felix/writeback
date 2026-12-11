@@ -4,7 +4,7 @@ import { codeFolding, ensureSyntaxTree, HighlightStyle, LanguageDescription, syn
 import { search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorSelection, EditorState, findClusterBreak, Prec, Text } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
-import { drawSelection, EditorView, keymap, lineNumbers, ViewPlugin } from '@codemirror/view';
+import { drawSelection, EditorView, keymap, lineNumbers, rectangularSelection, ViewPlugin } from '@codemirror/view';
 import type { ViewUpdate } from '@codemirror/view';
 import { styleTags, Tag, tags } from '@lezer/highlight';
 import { Autolink, Strikethrough, Table } from '@lezer/markdown';
@@ -39,7 +39,8 @@ export const vimEditing: Extension = [
     return { update: remember };
   }),
   EditorState.transactionFilter.of(tr => {
-    if (!tr.isUserEvent('select.pointer') || !tr.selection || tr.docChanged) return tr;
+    // A block selection may intentionally put several cursors at line ends.
+    if (!tr.isUserEvent('select.pointer') || !tr.selection || tr.selection.ranges.length > 1 || tr.docChanged) return tr;
     const mode = vimForState.get(tr.startState)?.state.vim;
     if (!mode || mode.insertMode) return tr;
     const { main } = tr.selection;
@@ -48,6 +49,24 @@ export const vimEditing: Extension = [
     return [tr, { selection: tr.selection.replaceRange(EditorSelection.cursor(line.from + findClusterBreak(line.text, line.length, false))), sequential: true }];
   }),
 ];
+const multipleCursors = [
+  EditorState.allowMultipleSelections.of(true),
+  EditorView.clickAddsSelectionRange.of(event => event.button === 0 && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey),
+  rectangularSelection({ eventFilter: event => event.button === 1 || (event.button === 0 && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) }),
+  Prec.highest(EditorView.domEventHandlers({
+    keydown(event, view) {
+      if (event.key !== 'Escape' || event.isComposing || view.composing || view.state.selection.ranges.length < 2) return false;
+      const vimState = getCM(view)?.state.vim;
+      // Vim owns its Visual Block cursor set and the Insert mode it creates.
+      if (vimState?.visualBlock || vimState?.wasInVisualBlock) return false;
+      view.dispatch({ selection: EditorSelection.cursor(view.state.selection.main.head), userEvent: 'select' });
+      // Let the same Escape cancel Vim operators or exit Insert/Visual mode.
+      return !vimState;
+    },
+    auxclick(event) { return event.button === 1; },
+  })),
+];
+
 export const lineNumberMode = new Compartment();
 export const numberedGutter = [lineNumbers(), EditorView.editorAttributes.of({ class: 'wb-numbered' })];
 
@@ -248,7 +267,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),
-    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, ...(hooks.readOnly ? [] : [drawSelection(), textSelection, history()]), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
+    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, ...(hooks.readOnly ? [] : [multipleCursors, drawSelection(), textSelection, history()]), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
     EditorView.scrollMargins.of(() => editorScrollMargins),
     EditorView.contentAttributes.of({ 'aria-label': hooks.readOnly ? 'Embedded Markdown' : 'Markdown note', spellcheck: 'false' }),
     EditorView.updateListener.of(hooks.onUpdate),
@@ -264,12 +283,12 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     Prec.high(EditorView.domEventHandlers({
       mousedown(event) {
         // Let click activate the existing rendered label before a caret can reveal its source.
-        if (event.button !== 0 || event.shiftKey || !renderedLink(event)) return false;
+        if (event.button !== 0 || event.shiftKey || event.altKey || !renderedLink(event)) return false;
         event.preventDefault();
         return true;
       },
       click(event) {
-        return event.button === 0 && !event.shiftKey && activateLink(event, hooks);
+        return event.button === 0 && !event.shiftKey && !event.altKey && activateLink(event, hooks);
       },
       keydown(event) {
         return (event.key === 'Enter' || event.key === ' ') && !event.isComposing && activateLink(event, hooks);

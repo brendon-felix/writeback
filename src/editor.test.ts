@@ -1,10 +1,55 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
+import { undo, redo } from '@codemirror/commands';
+import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { foldEffect } from '@codemirror/language';
 import { getCM, Vim } from '@replit/codemirror-vim';
 import { lineNumberMode, markdownLanguage, newEditorState, numberedGutter, previewMode, sourceDisplay } from './editor';
 import { livePreview } from './preview';
+
+it('edits several ranges in one undo step and preserves them across preview changes', () => {
+  const text = 'first old\r\nsecond old';
+  const view = new EditorView({ state: newEditorState(text, { anchor: 0, head: 0 }, true, false, { onUpdate() {}, follow() {} }) });
+  try {
+    const [first, second] = [1, 2].map(n => view.state.doc.line(n));
+    const selection = EditorSelection.create([EditorSelection.range(first.to - 3, first.to), EditorSelection.range(second.to - 3, second.to)], 1);
+    view.dispatch({ selection });
+    view.dispatch({ effects: previewMode.reconfigure(sourceDisplay) });
+    expect(view.state.selection.eq(selection)).toBe(true);
+    view.dispatch(view.state.replaceSelection('new'), { userEvent: 'input.type' });
+    expect(view.state.sliceDoc()).toBe('first new\r\nsecond new');
+    expect(undo(view)).toBe(true);
+    expect(view.state.sliceDoc()).toBe(text);
+    expect(view.state.selection.eq(selection)).toBe(true);
+    expect(redo(view)).toBe(true);
+    expect(view.state.sliceDoc()).toBe('first new\r\nsecond new');
+  } finally { view.destroy(); }
+});
+
+it('keeps multi-cursors out of hidden frontmatter and disables them in read-only embeds', () => {
+  const text = '---\ntitle: Note\n---\n\nBody';
+  const state = newEditorState(text, { anchor: 0, head: 0 }, true, false, { onUpdate() {}, follow() {} });
+  const next = state.update({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(text.length)], 1) }).state;
+  expect(next.selection.ranges.map(range => range.head)).toEqual([text.indexOf('\nBody'), text.length]);
+  expect(newEditorState(text, { anchor: 0, head: 0 }, true, false, { readOnly: true, onUpdate() {}, follow() {} }).facet(EditorState.allowMultipleSelections)).toBe(false);
+});
+
+it('clears additional cursors on Escape without swallowing Vim Escape', () => {
+  for (const modal of [false, true]) {
+    const view = new EditorView({ state: newEditorState('first\nsecond', { anchor: 0, head: 0 }, true, modal, { onUpdate() {}, follow() {} }) });
+    try {
+      const cm = getCM(view);
+      if (cm) Vim.handleKey(cm, 'i', 'user');
+      view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(2), EditorSelection.cursor(8)], 1) });
+      view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(view.state.selection.ranges).toHaveLength(1);
+      expect(view.state.selection.main.empty).toBe(true);
+      if (modal) expect(cm!.state.vim!.insertMode).toBeFalsy();
+      expect(view.state.sliceDoc()).toBe('first\nsecond');
+    } finally { view.destroy(); }
+  }
+});
 
 it('keeps the line number gutter off by default and toggles it without editing the note', () => {
   const text = '# Title\n\n- Parent\n  - Child\n- Next';
