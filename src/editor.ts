@@ -9,6 +9,7 @@ import { tags } from '@lezer/highlight';
 import { GFM } from '@lezer/markdown';
 import { vim } from '@replit/codemirror-vim';
 import { livePreview, selectionAt, wikiAt, wikiMarkdown } from './preview';
+import { textSelection } from './selection';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
@@ -64,7 +65,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     previewMode.of(live ? livePreview : []),
     vimMode.of(modal ? Prec.high(vim()) : []),
-    markdownLanguage, drawSelection(), history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
+    markdownLanguage, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
     EditorView.scrollMargins.of(() => ({ top: 66, bottom: 35 })),
     EditorView.contentAttributes.of({ 'aria-label': 'Markdown note', spellcheck: 'false' }),
     EditorView.updateListener.of(hooks.onUpdate),

@@ -18,6 +18,8 @@
   --faint: #a39b99;
   --teal: #9fc0bc;
   --teal-wash: #88abac22;
+  --selection-fill: #83b3b147;
+  --selection-rim: #c5eeeb23;
   --accent: #ee964b;
   --accent-wash: #ee964b20;
   --accent-ink: #2e282a;
@@ -35,6 +37,7 @@
     --raised: #f9f5f2; --frosted: #fdf9f6ef; --line: #46333522;
     --ring: #48736f; --ink: #322b2c; --muted: #645855; --faint: #706465;
     --teal: #345e59; --teal-wash: #48736f1d; --accent: #a44e17;
+    --selection-fill: #669d9652; --selection-rim: #3a6e6828;
     --accent-wash: #ad6c281b; --accent-ink: #fff7e9; --code-number: #6d4a91;
     --danger: #972d28; --shadow: #4f39322c;
   }
@@ -147,7 +150,13 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .cm-content { max-width: 798px; width: 100%; min-height: 100%; margin: 0 auto; padding: 92px clamp(25px, 6.5vw, 80px) 100px; caret-color: var(--ink); }
 .editor-host .cm-line { padding: 0; }
 .editor-host .cm-cursor { border-color: var(--ink); }
-.editor-host .cm-selectionBackground, .editor-host .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--teal-wash); }
+/* Keep CodeMirror's cursor layer, but paint the selection around the text. */
+.editor-host .cm-selectionBackground { visibility: hidden; }
+.wb-selection { position: absolute; border-radius: 4px; background: var(--selection-fill); box-shadow: inset 0 0 0 1px var(--selection-rim); }
+.cm-editor:not(.cm-focused) .wb-selection-layer { opacity: .65; }
+@media (forced-colors: active) {
+  .wb-selection { background: Highlight; forced-color-adjust: none; opacity: .55; }
+}
 .editor-host .cm-vim-panel, .editor-host .cm-panels { background: var(--inset); color: var(--ink); border-color: var(--line); }
 .wb-heading { color: var(--ink); font-weight: 680; }
 .wb-h1 { font-size: 2.12em; letter-spacing: -.045em; line-height: 1.23; padding-bottom: 6px !important; }
