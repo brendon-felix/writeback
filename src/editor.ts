@@ -20,6 +20,7 @@ import { headingFolding } from './heading-fold';
 import { frontmatterEnd, keepCaretOutsideFrontmatter } from './frontmatter';
 import { noteTarget } from './note-target';
 import { embedRevisions, openNoteEmbed, renderNoteEmbed, type EmbedRenderer } from './note-embed';
+import { runEmbeddedQuery } from './fenced-embeds';
 import { editorScrollMargins, smoothScroll } from './smooth-scroll';
 import { alternateTasks } from './tasks';
 import { markdownExtras } from './markdown-extras';
@@ -166,11 +167,14 @@ export type EditorHooks = {
   loadImage?: VaultImageLoader;
   wiki?: WikiContext;
   readOnly?: boolean;
+  query?: (query: string) => Promise<import('./native').NoteSearchResults>;
   embeds?: {
     read: (id: string) => Promise<string>;
     open: (id: string, heading?: string) => void;
     follow: (source: string, target: string, heading?: string) => void;
     image?: (source: string, path: string, wiki: boolean) => Promise<ArrayBuffer>;
+    trail?: readonly string[];
+    budget?: { remaining: number };
   };
   linkMenu?(event: MouseEvent, id: string, heading?: string, relative?: boolean): void;
 };
@@ -195,7 +199,12 @@ function activateLink(event: Event, hooks: EditorHooks) {
 function embedRenderer(hooks: EditorHooks, embeds: NonNullable<EditorHooks['embeds']>): EmbedRenderer {
   return async (parent, content, spec, signal) => {
     const id = spec.id!;
-    const source = id === spec.context?.source ? parent.state.doc.toString() : await embeds.read(id);
+    const trail = embeds.trail ?? [];
+    const key = `${id}#${spec.heading ?? ''}`;
+    const budget = embeds.budget ?? { remaining: 12 };
+    if (trail.includes(key)) throw new Error('Circular note embed.');
+    if (trail.length >= 3 || budget.remaining-- <= 0) throw new Error('Nested embed preview limit reached.');
+    const source = id === spec.context?.source && !trail.length ? parent.state.doc.toString() : await embeds.read(id);
     if (signal.aborted) return;
     const scanLimit = 256_000;
     const displayLimit = 24_000;
@@ -209,6 +218,7 @@ function embedRenderer(hooks: EditorHooks, embeds: NonNullable<EditorHooks['embe
     if (!snippet.trim()) { content.textContent = 'This note has no content.'; return; }
     const nested = new EditorView({ parent: content, state: newEditorState(snippet, { anchor: 0, head: 0 }, true, false, {
       readOnly: true, onUpdate() {}, openWeb: hooks.openWeb,
+      embeds: { ...embeds, trail: [...trail, key], budget },
       wiki: spec.context && { ...spec.context, source: id },
       follow: (target, heading) => embeds.follow(id, target, heading),
       loadImage: embeds.image && id.startsWith('vault-') ? (path, wiki) => embeds.image!(id, path, wiki) : undefined,
@@ -228,6 +238,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
   const state = EditorState.create({ doc, extensions: [
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     ...(hooks.loadImage ? [loadVaultImage.of(hooks.loadImage)] : []),
+    ...(hooks.query ? [runEmbeddedQuery.of(hooks.query)] : []),
     ...(hooks.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
     ...(hooks.embeds ? [renderNoteEmbed.of(embedRenderer(hooks, hooks.embeds)), openNoteEmbed.of(hooks.embeds.open), embedRevisions] : []),
     wikiCatalog.of(hooks.wiki ? wikiContext.of(hooks.wiki) : []),

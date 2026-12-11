@@ -11,7 +11,7 @@ export const loadVaultImage = Facet.define<VaultImageLoader, VaultImageLoader | 
 });
 
 const mimeTypes: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif',
 };
 
 export function imageSpec(rawPath: string, rawLabel: string, wiki = false) {

@@ -77,6 +77,18 @@ pub fn id(path: &Path) -> String {
 }
 
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_MEDIA_BYTES: u64 = 32 * 1024 * 1024;
+
+fn preview_limit(extension: &str) -> Option<u64> {
+    Some(match extension {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "canvas" => {
+            MAX_IMAGE_BYTES
+        }
+        "pdf" | "mp3" | "m4a" | "ogg" | "flac" | "wav" | "webm" | "3gp" | "mkv" | "mov" | "mp4"
+        | "ogv" => MAX_MEDIA_BYTES,
+        _ => return None,
+    })
+}
 
 #[derive(Clone, Debug)]
 pub enum ImageMatch {
@@ -86,11 +98,7 @@ pub enum ImageMatch {
 
 fn image_extension(path: &Path) -> Option<String> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    matches!(
-        extension.as_str(),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
-    )
-    .then_some(extension)
+    preview_limit(&extension).map(|_| extension)
 }
 
 pub fn read_image(
@@ -109,8 +117,9 @@ pub fn read_image(
     {
         return Err("Choose an image inside this vault.".into());
     }
-    let extension = image_extension(Path::new(requested))
-        .ok_or("Preview supports PNG, JPEG, GIF, WebP, and SVG images.")?;
+    let extension =
+        image_extension(Path::new(requested)).ok_or("This file type cannot be embedded.")?;
+    let limit = preview_limit(&extension).expect("supported extension");
     let mut resolved = None;
     for base in [current, root] {
         let mut path = if requested.starts_with('/') {
@@ -147,18 +156,23 @@ pub fn read_image(
             entry(root, &relative_path(relative))?.0
         }
         (None, Some(ImageMatch::Ambiguous)) if !requested.contains('/') => {
-            return Err("More than one image has this name; use its vault-relative path.".into());
+            return Err(
+                "More than one attachment has this name; use its vault-relative path.".into(),
+            );
         }
-        _ => return Err("This image was not found inside the vault.".into()),
+        _ => return Err("This attachment was not found inside the vault.".into()),
     };
     let metadata = exact_entry(&path)?;
-    if !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
-        return Err("Choose an image no larger than 8 MiB.".into());
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(format!(
+            "Choose an attachment no larger than {} MiB.",
+            limit / (1024 * 1024)
+        ));
     }
     let mut bytes = Vec::new();
     fs::File::open(&path)
         .map_err(|error| error.to_string())?
-        .take(MAX_IMAGE_BYTES + 1)
+        .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
     let signature = match extension.as_str() {
@@ -174,10 +188,37 @@ pub fn read_image(
                 && !text.contains("<!DOCTYPE")
                 && !text.contains("<!ENTITY")
         }),
+        "bmp" => bytes.starts_with(b"BM"),
+        "avif" => {
+            bytes.get(4..8) == Some(b"ftyp")
+                && bytes
+                    .get(8..bytes.len().min(64))
+                    .unwrap_or_default()
+                    .chunks_exact(4)
+                    .any(|brand| matches!(brand, b"avif" | b"avis"))
+        }
+        "pdf" => bytes.starts_with(b"%PDF-"),
+        "wav" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"),
+        "flac" => bytes.starts_with(b"fLaC"),
+        "ogg" | "ogv" => bytes.starts_with(b"OggS"),
+        "webm" | "mkv" => bytes.starts_with(b"\x1a\x45\xdf\xa3"),
+        "mp4" | "m4a" | "mov" | "3gp" => {
+            matches!(bytes.get(4..8), Some(b"ftyp" | b"moov" | b"mdat" | b"wide"))
+        }
+        "mp3" => {
+            bytes.starts_with(b"ID3")
+                || bytes.first() == Some(&0xff)
+                    && bytes.get(1).is_some_and(|byte| byte & 0xe0 == 0xe0)
+        }
+        "canvas" => std::str::from_utf8(&bytes).is_ok_and(|text| {
+            text.trim_start_matches('\u{feff}')
+                .trim_start()
+                .starts_with('{')
+        }),
         _ => false,
     };
-    if !signature || bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err("The image is invalid or too large to preview.".into());
+    if !signature || bytes.len() as u64 > limit {
+        return Err("The attachment is invalid or too large to preview.".into());
     }
     Ok(bytes)
 }
@@ -523,13 +564,43 @@ mod tests {
         fs::write(root.join("Other/Plan.png"), top).unwrap();
         assert!(read_image(&root, &notes, "Plan.png", lookup())
             .unwrap_err()
-            .contains("More than one image"));
+            .contains("More than one attachment"));
         let stale = Some(ImageMatch::Unique(attachments.join("Plan.png")));
         fs::remove_file(attachments.join("Plan.png")).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("Other/Plan.png"), attachments.join("Plan.png"))
             .unwrap();
         assert!(read_image(&root, &notes, "Plan.png", stale).is_err());
+    }
+
+    #[test]
+    fn document_and_media_attachments_are_indexed_and_checked() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().canonicalize().unwrap();
+        fs::create_dir(root.join("Media")).unwrap();
+        let files: [(&str, &[u8]); 4] = [
+            ("Book.pdf", b"%PDF-1.4\n"),
+            ("Tone.wav", b"RIFF1234WAVE"),
+            ("Clip.webm", b"\x1a\x45\xdf\xa3"),
+            ("Map.canvas", br#"{"nodes":[]}"#),
+        ];
+        for (name, bytes) in files {
+            fs::write(root.join("Media").join(name), bytes).unwrap();
+        }
+        let catalog = index(&root, 1024);
+        for (name, bytes) in files {
+            assert_eq!(
+                read_image(&root, &root, name, catalog.images.get(name).cloned()).unwrap(),
+                bytes
+            );
+        }
+        fs::write(root.join("Bad.pdf"), b"Not a PDF").unwrap();
+        fs::File::create(root.join("Huge.wav"))
+            .unwrap()
+            .set_len(MAX_MEDIA_BYTES + 1)
+            .unwrap();
+        assert!(read_image(&root, &root, "Bad.pdf", None).is_err());
+        assert!(read_image(&root, &root, "Huge.wav", None).is_err());
     }
 
     #[test]

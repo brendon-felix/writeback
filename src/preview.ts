@@ -10,6 +10,8 @@ import { externalImageLink, imageSpec, loadVaultImage, VaultImageWidget } from '
 import { inlineFootnoteElement, linkParts, mathElement, previewLimit, referenceKey, relativeLink, RenderedWidget, tableElement, wikiTarget } from './preview-widgets';
 import { unresolvedWiki, wikiContext } from './wiki-links';
 import { embedRevisions, NoteEmbedWidget, openNoteEmbed, renderNoteEmbed } from './note-embed';
+import { attachmentSpec, AttachmentWidget } from './attachment-preview';
+import { fenceContent, runEmbeddedQuery } from './fenced-embeds';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
 import type { Range } from '@codemirror/state';
@@ -149,7 +151,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
     decorations.push(Decoration.replace({ widget: new RenderedWidget(kind, from, source, render, block, renderKey), block, inclusive: false }).range(from, to));
   const tree = syntaxTree(state);
   const { footnotes, inlineFootnotes, linkReferences } = noteMetadata(state);
-  let embeds = 0;
+  let embeds = 0, attachments = 0, fencedEmbeds = 0;
   const revisions = state.field(embedRevisions, false);
   const context = state.facet(wikiContext);
   const calloutPrefixes: { from: number; to: number }[] = [];
@@ -170,6 +172,18 @@ export function previewDecorations(state: EditorState): DecorationSet {
       if (section) decorations.push(foldToggle(state, section, from, 'heading'));
     }
     if (name === 'FencedCode') {
+      const info = node.node.getChild('CodeInfo');
+      const kind = info && text(info.from, info.to).trim().toLowerCase();
+      const run = state.facet(runEmbeddedQuery);
+      if ((kind === 'mermaid' || (kind === 'query' && run)) && !touched(from, to) && fencedEmbeds < 12) {
+        const marks = node.node.getChildren('CodeMark');
+        const source = node.node.getChildren('CodeText').map(part => text(part.from, part.to)).join('\n').trim();
+        if (marks.length === 2 && source && source.length <= (kind === 'query' ? 1000 : 24_000)) {
+          widget(from, to, kind, (doc, view) => fenceContent(doc, kind, source, () => view.requestMeasure(), run, context?.source), true, text(from, to), [kind === 'query' ? context : undefined]);
+          fencedEmbeds++;
+          return false;
+        }
+      }
       decorateCode(state, node.node, decorations);
       return false;
     }
@@ -198,7 +212,16 @@ export function previewDecorations(state: EditorState): DecorationSet {
         } else if (image?.remote) {
           const { remote, label } = image;
           widget(from, to, 'external-image', doc => externalImageLink(doc, remote, label));
-        } else if (!image && name === 'WikiEmbed' && context && state.facet(renderNoteEmbed) && embeds < 24) {
+        } else if (!image && name === 'WikiEmbed') {
+          const attachment = attachmentSpec(rawPath, info);
+          if (attachment && state.facet(loadVaultImage) && attachments < 4) {
+            const block = state.doc.lineAt(from).text.trim() === text(from, to);
+            decorations.push(Decoration.replace({ widget: new AttachmentWidget(attachment, from, block), block }).range(from, to));
+            attachments++;
+            return false;
+          }
+        }
+        if (!image && name === 'WikiEmbed' && context && state.facet(renderNoteEmbed) && embeds < 24) {
           const { id: target, heading, incomplete } = wikiTarget(raw);
           const id = context.resolve(target, context.source);
           const open = state.facet(openNoteEmbed);

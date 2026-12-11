@@ -33,6 +33,7 @@
   import { insertAtSelection, livePreview } from './preview';
   import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
   import { refreshEmbeddedNote } from './note-embed';
+  import { embeddedQueries, embeddedQuery } from './fenced-embeds';
   import { CodeMirror, getCM, Vim } from '@replit/codemirror-vim';
   import { bindVimPrompt } from './vim-prompt';
   import { scrollEditorHeader } from './smooth-scroll';
@@ -266,6 +267,7 @@
       replaceSummary(note.summary);
       for (const { view, note: visible } of paneEditors.values()) {
         if (visible !== id) view.dispatch({ effects: refreshEmbeddedNote.of(id) });
+        for (const query of view.dom.querySelectorAll(embeddedQueries)) query.dispatchEvent(new Event('writeback-refresh-query'));
       }
       if (id === active) { status = text === session.text ? 'Saved locally' : 'Unsaved changes'; error = ''; }
       return true;
@@ -345,6 +347,10 @@
           onUpdate: update => editorUpdate(identity.id, update),
           follow: (target, section) => followLink(target, section, identity.id),
           wiki: { resolve: resolveWiki, source: id },
+          query: (query) => {
+            const drafts = searchDrafts();
+            return embeddedQuery(query, term => desktop.search(term, drafts));
+          },
           embeds: {
             read: async (target) => {
               const draft = sessions.get(target);

@@ -15,15 +15,19 @@ This inventory follows Obsidian Help’s [basic syntax](https://obsidian.md/help
 - **Footnotes, comments, tags and properties:** named `[^id]` footnotes with numbering, jump-to-definition and indented continuation. Inline `^[…]` notes share the numbering and can be expanded in place in Live Preview. `%%…%%` and HTML comments are hidden away from the caret; inline tags are styled; YAML properties are preserved in Source. No tag browser, properties inspector or property-driven UI.
 - **Images:** `![[image.png]]`, `![[image.png|200]]` (proportional width), `![[image.png|640x480]]` (width × height), and `![[image.png|Alt text|200]]`, plus vault-local Markdown images. PNG, JPEG, GIF, WebP, and sanitized SVG files up to 8 MiB resolve beside the note or from the vault root. A bare wikilink filename can also resolve to a unique image elsewhere in the vault; use an explicit vault-relative path to disambiguate. Hidden paths and symlinks are excluded. Remote images are explicit browser links, not automatic requests.
 
-- **Note and block embeds:** `![[Note]]`, `![[Note#Heading]]`, `![[Note#Parent#Child]]`, and `![[Note#^id]]` show a read-only Markdown preview with a link to the original. Block IDs work on paragraphs, list items, and on a separate line following a structured block. Source syntax and preview titles use the wikilink color. Previews are bounded, refresh when a visible target saves or when the vault catalog refreshes, and do not recursively expand nested note embeds.
+- **Note and block embeds:** `![[Note]]`, `![[Note#Heading]]`, `![[Note#Parent#Child]]`, and `![[Note#^id]]` show a read-only Markdown preview with a link to the original. Block IDs work on paragraphs, list items, and on a separate line following a structured block. Source syntax and preview titles use the wikilink color. Previews are bounded and refresh when their direct target saves or when the vault catalog refreshes. Nested notes render up to three levels, with circular references stopped and a per-branch work budget.
 - **Dark-mode images:** add `#invert` before any size, as in `![[Chart.svg#invert|600]]`. This uses the same inversion and hue-rotation approach as Minimal for raster and SVG files; it does not change the attachment or affect light mode. SVG is rendered as an image, with scripts, foreign content, and external resources removed.
 
-## Still outstanding
+- **Documents and media:** `![[Paper.pdf#page=3&height=400]]` shows a local PDF with page controls. `![[Recording.wav]]` and `![[Clip.webm]]` use system playback controls without autoplay; decoding depends on installed WebView codecs. Images also accept BMP and AVIF where the WebView can decode them. PDFs and media are limited to 32 MiB each; PDF previews omit scripting, interactive forms, annotations, and password-protected documents.
+- **Canvas:** `![[Map.canvas]]` previews JSON Canvas node shapes and connections, without rendering card contents or loading external resources.
+- **Search:** a `query` fence displays up to 20 clickable results. It supports words, quoted phrases, implicit AND and uppercase `OR`. Advanced Obsidian Search operators and completeness beyond Writeback’s bounded search results are not supported.
+- **Diagrams:** a `mermaid` fence renders offline. The `class Node internal-link` convention generates links below the diagram instead of enabling Mermaid callbacks inside it. Diagrams that require HTML labels, external images, or per-diagram configuration are outside this inert preview.
 
-- Mermaid diagrams and diagram-to-note links. Mermaid fences remain editable code.
-- PDF, audio, video, Canvas and search embeds, embedded web content, and recursive note embeds.
-- Rich table controls, Reading view, and the fuller properties and tag workflows described above.
+## Compatibility boundaries
+
+- Remote images and web content remain click-to-open rather than automatically loaded. Writeback does not embed arbitrary websites in the editor.
+- `.base` views, an editable Canvas workspace, file drag-and-drop import, and Obsidian’s full search and properties interfaces are app workflows, not required to interpret the Markdown extension table. Rich table controls and a separate Reading view also remain outside this milestone.
 
 ## Verification
 
-`npm test` exercises parsing, source preservation, and widgets. With Vite running, `swift scripts/webkit-smoke.swift scripts/rich-markdown.js` checks real WebKit layout, math fonts, dividers, safe disclosures, tables, local image decoding, callout disclosure and the source toggle. The native `--vault-only` smoke also checks raster attachments in the isolated app.
+`npm test` exercises parsing, source preservation, and widgets. With Vite running, `swift scripts/webkit-smoke.swift scripts/rich-markdown.js` checks real WebKit layout, math fonts, dividers, safe disclosures, tables, local image decoding, callout disclosure and the source toggle. `scripts/extended-embeds.js` checks PDF page selection, Canvas, audio/video, Mermaid, search, and the Source toggle in a real browser. The native `--vault-only` smoke additionally exercises attachments against an isolated temporary vault.

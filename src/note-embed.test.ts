@@ -14,7 +14,7 @@ afterAll(() => { if (!rects) Reflect.deleteProperty(Range.prototype, 'getClientR
 it('previews whole notes, sections, and structured blocks without changing either source', async () => {
   const source = '# Host\n\n![[Target]]\n\n![[Target#Top#Child]]\n\n![[Target#^list]]\n\nHost paragraph ^local\n\n![[#^local]]\n\n![[No note]]';
   let target = '---\ntags: private-property\n---\n\n# Top\n\nIntro text.\n\n## Child\n\n**A bold section.** [[Neighbor]]\n\n- One item\n- Two items\n\n^list\n\n## Sibling\n\nOutside this excerpt.\n\n![[Host]]';
-  const read = vi.fn(async () => target);
+  const read = vi.fn(async (id: string) => id === 'host' ? '![[Target]]' : target);
   const open = vi.fn(), follow = vi.fn();
   const resolve = wikiResolver([
     { id: 'host', title: 'Host', path: 'Host.md', group: 'Workspace', modifiedMs: 0 },
@@ -25,12 +25,12 @@ it('previews whole notes, sections, and structured blocks without changing eithe
     onUpdate() {}, follow() {}, wiki: { resolve, source: 'host' }, embeds: { read, open, follow },
   }) });
   try {
-    const bodies = () => [...view.dom.querySelectorAll('.wb-note-embed-body')];
-    await vi.waitFor(() => expect(bodies().filter(body => body.querySelector('.cm-editor'))).toHaveLength(4));
+    const bodies = () => [...view.dom.querySelectorAll('.wb-note-embed-body')].filter(body => !body.parentElement?.parentElement?.closest('.wb-note-embed-body'));
+    await vi.waitFor(() => expect(bodies().filter(body => body.querySelector(':scope > .cm-editor'))).toHaveLength(4));
     const [whole, section, block, local, missing] = bodies();
     expect(whole.textContent).toContain('Outside this excerpt.');
     expect(whole.textContent).not.toContain('private-property');
-    expect(whole.querySelector('.wb-note-embed')).toBeNull();
+    await vi.waitFor(() => expect(whole.textContent).toContain('Circular note embed.'));
     expect(section.querySelector('.wb-strong')?.textContent).toBe('A bold section.');
     expect(section.textContent).not.toContain('Outside this excerpt.');
     expect(section.querySelector('.cm-content')?.getAttribute('contenteditable')).toBe('false');
@@ -39,7 +39,7 @@ it('previews whole notes, sections, and structured blocks without changing eithe
     expect(block.textContent).not.toContain('Intro text');
     expect(local.textContent).toBe('Host paragraph');
     expect(missing.textContent).toBe('No unique note found.');
-    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(4);
     section.querySelector<HTMLElement>('[data-note="Neighbor"]')?.click();
     expect(follow).toHaveBeenCalledWith('target', 'Neighbor', undefined);
     section.parentElement?.querySelector<HTMLButtonElement>('.wb-note-embed-bar .wb-wiki')?.click();

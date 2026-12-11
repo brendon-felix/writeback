@@ -28,10 +28,12 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added read-only note, heading, and block embeds with bounded previews, shared link styling, numbered inline footnotes, and Minimal-style dark-mode `#invert` for raster and sanitized SVG images. Tests use synthetic notes and cover source preservation. See `docs/markdown-compatibility.md` for the remaining limits.
 
+- Added PDF page previews, audio/video playback, JSON Canvas shape previews, query fences, Mermaid diagrams, and depth-bounded nested note embeds. See the compatibility inventory for codec, query, and remote-content limits; the `extended-embeds.js` and native temporary-vault smokes cover the delivered cases.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, automatic link updates on rename/move and backlink flows, and the Arrowhead-inspired Vim preset.
-- Close the remaining Markdown gaps: Mermaid, recursive note/block embeds, more attachment types, table editing controls, and richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
+- Build richer Markdown workflows beyond the extension syntax: table editing, attachment import, and richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
 
 ## Decisions
 - Arrowhead is read-only reference; no personal notes in fixtures. No native glass bridge, migrations, plugins, sync or mobile client.

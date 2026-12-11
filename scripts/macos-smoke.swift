@@ -212,13 +212,23 @@ func exerciseVault() throws {
     defer { try? files.removeItem(at: folder) }
     let body = "A synthetic note in a nested folder."
     let existing = folder.appendingPathComponent("Untitled.md")
-    let note = body + "\n\n![[Diagram.png#invert|48]]\n\n![[Attachments/Diagram.png|Fixed image|40x28]]\n\nAn equation: $x^2$.\n\n![[Excerpt#^passage]]\n\n![[Vector.svg#invert|40]]"
+    let note = body + "\n\n![[Diagram.png#invert|48]]\n\n![[Attachments/Diagram.png|Fixed image|40x28]]\n\nAn equation: $x^2$.\n\n![[Excerpt#^passage]]\n\n![[Vector.svg#invert|40]]\n\n![[Paper.pdf#page=1&height=180]]\n\n![[Map.canvas]]\n\n```query\nunique-embed-needle\n```\n\n```mermaid\nflowchart LR\nA --> B\n```"
     try Data(note.utf8).write(to: nested.appendingPathComponent("Field notes.md"))
-    try Data("A passage from another note. ^passage\n\nThis is outside the block.".utf8).write(to: nested.appendingPathComponent("Excerpt.md"))
+    try Data("A passage from another note. ^passage\n\nThis is outside the block. unique-embed-needle".utf8).write(to: nested.appendingPathComponent("Excerpt.md"))
     let raster = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLrtAAAAABJRU5ErkJggg==")!
     try raster.write(to: attachments.appendingPathComponent("Diagram.png"))
     let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"2\"><rect width=\"4\" height=\"2\" fill=\"#b23b3b\"/></svg>"
     try Data(svg.utf8).write(to: attachments.appendingPathComponent("Vector.svg"))
+    let canvas = #"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":80,"height":40,"text":"Do not render this"}],"edges":[]}"#
+    try Data(canvas.utf8).write(to: attachments.appendingPathComponent("Map.canvas"))
+    let pdfURL = attachments.appendingPathComponent("Paper.pdf") as CFURL
+    var mediaBox = CGRect(x: 0, y: 0, width: 120, height: 100)
+    guard let pdf = CGContext(pdfURL, mediaBox: &mediaBox, nil) else { fail("Could not create fixture PDF") }
+    pdf.beginPDFPage(nil)
+    pdf.setFillColor(red: 0.1, green: 0.4, blue: 0.7, alpha: 1)
+    pdf.fill(CGRect(x: 10, y: 10, width: 60, height: 30))
+    pdf.endPDFPage()
+    pdf.closePDF()
     try Data("Keep this file".utf8).write(to: existing)
 
     launch()
@@ -248,6 +258,10 @@ func exerciseVault() throws {
     waitFor("The wiki block embed did not render from the other note") { lookup("A passage from another note.", role: "AXStaticText") }
     require(lookup("This is outside the block.", role: "AXStaticText") == nil, "The block embed showed unrelated note content")
     waitFor("The SVG #invert embed did not render from Attachments") { lookup("Vector.svg", role: "AXImage") }
+    waitFor("The packaged PDF worker did not render the requested page") { lookup("PDF page 1 of 1") }
+    waitFor("The Canvas preview did not render from Attachments") { lookup("Canvas with 1 nodes and 0 connections") }
+    waitFor("The packaged search embed did not find the other note") { lookup("1 matching note") }
+    waitFor("The packaged Mermaid diagram did not render") { lookup("Mermaid diagram", role: "AXImage") }
 
     click("Actions for Nested")
     click("New folder…")
