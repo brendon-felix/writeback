@@ -137,7 +137,7 @@ function selectionMarkers(view: EditorView): LayerMarker[] {
       }
     }
     if (groups.length) markers.push(new SelectionShape(view.dom.ownerDocument,
-      groups.map(rows => contour(rows, 5 * Math.min(scaleX, scaleY))).join(' ')));
+      groups.map(rows => contour(rows, 3.5 * Math.min(scaleX, scaleY))).join(' ')));
   }
   return markers;
 }
