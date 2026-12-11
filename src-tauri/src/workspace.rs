@@ -36,6 +36,7 @@ pub struct Note {
     pub revision: String,
 }
 
+#[derive(Clone)]
 pub struct Workspace {
     root: PathBuf,
     external: HashMap<String, PathBuf>,
@@ -81,12 +82,8 @@ impl Workspace {
         Err("Unknown note ID.".into())
     }
 
-    pub fn list(&self) -> Result<Vec<Summary>> {
-        let mut cards = Vec::new();
-        for &(id, _) in FIXTURES {
-            cards.push(self.read(id)?.summary);
-        }
-        let mut captures = Vec::new();
+    fn capture_ids(&self) -> Result<Vec<String>> {
+        let mut ids = Vec::new();
         for entry in fs::read_dir(self.root.join("Capture")).map_err(io)? {
             let entry = entry.map_err(io)?;
             if !entry.file_type().map_err(io)?.is_file()
@@ -96,10 +93,23 @@ impl Workspace {
             }
             if let Some(id) = entry.path().file_stem().and_then(|name| name.to_str()) {
                 if id.starts_with("capture-") && self.path(id).is_ok() {
-                    captures.push(self.read(id)?.summary);
+                    ids.push(id.to_owned());
                 }
             }
         }
+        Ok(ids)
+    }
+
+    pub fn list(&self) -> Result<Vec<Summary>> {
+        let mut cards = Vec::new();
+        for &(id, _) in FIXTURES {
+            cards.push(self.read(id)?.summary);
+        }
+        let mut captures = self
+            .capture_ids()?
+            .iter()
+            .map(|id| self.read(id).map(|note| note.summary))
+            .collect::<Result<Vec<_>>>()?;
         captures.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
         cards.extend(captures);
         cards.extend(
@@ -108,6 +118,40 @@ impl Workspace {
                 .filter_map(|id| self.read(id).ok().map(|n| n.summary)),
         );
         Ok(cards)
+    }
+
+    pub(crate) fn search(
+        &self,
+        query: &str,
+        drafts: &HashMap<String, String>,
+    ) -> Result<crate::search::Results> {
+        let mut ids: Vec<_> = FIXTURES.iter().map(|(id, _)| id.to_string()).collect();
+        let mut captures = self.capture_ids()?;
+        captures.sort();
+        ids.extend(captures);
+        let mut external: Vec<_> = self.external.keys().cloned().collect();
+        external.sort();
+        ids.extend(external);
+        Ok(crate::search::matches(
+            query,
+            ids.into_iter().filter_map(|id| {
+                let note = self.read(&id).ok()?;
+                let Summary {
+                    id, title, group, ..
+                } = note.summary;
+                let text = drafts
+                    .get(&id)
+                    .filter(|text| text.len() <= MAX_BYTES)
+                    .cloned()
+                    .unwrap_or(note.text);
+                Some(crate::search::Document {
+                    id,
+                    title,
+                    group,
+                    text,
+                })
+            }),
+        ))
     }
 
     pub fn open_file(&mut self, path: &Path) -> Result<Note> {

@@ -1,0 +1,178 @@
+use regex::RegexBuilder;
+use serde::Serialize;
+
+const MAX_HITS: usize = 100;
+const MAX_PER_NOTE: usize = 8;
+
+pub(crate) struct Document {
+    pub id: String,
+    pub title: String,
+    pub group: &'static str,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Hit {
+    id: String,
+    title: String,
+    group: &'static str,
+    line: usize,
+    column: usize,
+    snippet: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Results {
+    hits: Vec<Hit>,
+    truncated: bool,
+}
+
+pub(crate) fn matches(query: &str, documents: impl IntoIterator<Item = Document>) -> Results {
+    let query = query.trim();
+    if query.is_empty() || query.len() > 1024 {
+        return Results::default();
+    }
+    let Ok(regex) = RegexBuilder::new(&regex::escape(query))
+        .case_insensitive(true)
+        .build()
+    else {
+        return Results::default();
+    };
+    let mut titles = Vec::new();
+    let mut body = Vec::new();
+    let mut truncated = false;
+    for doc in documents {
+        let hit = |line, column, snippet| Hit {
+            id: doc.id.clone(),
+            title: doc.title.clone(),
+            group: doc.group,
+            line,
+            column,
+            snippet,
+        };
+        let title_match = regex.is_match(&doc.title);
+        let title_line = title_match
+            .then(|| {
+                doc.text.lines().enumerate().find(|(_, line)| {
+                    let line = line.trim();
+                    line == doc.title || line.strip_prefix("# ") == Some(doc.title.as_str())
+                })
+            })
+            .flatten();
+        if title_match {
+            if titles.len() == MAX_HITS {
+                truncated = true;
+                break;
+            }
+            let (line, column) = title_line.map_or((1, 0), |(index, line)| {
+                let column = regex
+                    .find(line)
+                    .map_or(0, |found| line[..found.start()].encode_utf16().count());
+                (index + 1, column)
+            });
+            titles.push(hit(line, column, String::new()));
+        }
+        if titles.len() + body.len() >= MAX_HITS {
+            truncated = true;
+            continue;
+        }
+        let mut count = 0;
+        for (index, line) in doc.text.lines().enumerate() {
+            if title_line.is_some_and(|(title_index, _)| title_index == index) {
+                continue;
+            }
+            let Some(found) = regex.find(line) else {
+                continue;
+            };
+            if count == MAX_PER_NOTE || titles.len() + body.len() >= MAX_HITS {
+                truncated = true;
+                break;
+            }
+            let before = &line[..found.start()];
+            let start = before
+                .char_indices()
+                .rev()
+                .nth(48)
+                .map_or(0, |(at, c)| at + c.len_utf8());
+            let tail = &line[start..];
+            let end = tail
+                .char_indices()
+                .nth(176)
+                .map_or(tail.len(), |(at, _)| at);
+            let snippet = format!(
+                "{}{}{}",
+                if start > 0 { "…" } else { "" },
+                tail[..end].trim(),
+                if end < tail.len() { "…" } else { "" },
+            );
+            body.push(hit(index + 1, before.encode_utf16().count(), snippet));
+            count += 1;
+        }
+    }
+    truncated |= titles.len() + body.len() > MAX_HITS;
+    titles.extend(body.into_iter().take(MAX_HITS - titles.len()));
+    Results {
+        hits: titles,
+        truncated,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(id: &str, title: &str, text: &str) -> Document {
+        Document {
+            id: id.into(),
+            title: title.into(),
+            group: "Workspace",
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn searches_literal_unicode_and_reports_utf16_columns() {
+        let results = matches(
+            "É[1]",
+            [
+                doc("a", "First", "ignored\r\n🪴 é[1]"),
+                doc("b", "É[1] title", ""),
+            ],
+        );
+        assert_eq!(results.hits.len(), 2);
+        assert_eq!(results.hits[0].id, "b");
+        let hit = &results.hits[1];
+        assert_eq!(
+            (hit.line, hit.column, hit.snippet.as_str()),
+            (2, 3, "🪴 é[1]")
+        );
+    }
+
+    #[test]
+    fn searches_captures_opened_files_and_drafts_without_crawling_disk() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut workspace = crate::workspace::Workspace::open(temp.path().join("preview")).unwrap();
+        workspace.capture("synthetic needle capture").unwrap();
+        let opened = temp.path().join("open.md");
+        std::fs::write(&opened, "synthetic needle opened").unwrap();
+        workspace.open_file(&opened).unwrap();
+        std::fs::write(temp.path().join("unopened.md"), "synthetic needle hidden").unwrap();
+        let drafts = [("welcome".into(), "synthetic needle draft".into())].into();
+        let hits = workspace.search("synthetic needle", &drafts).unwrap().hits;
+        assert_eq!(hits.len(), 3);
+        assert!(hits.iter().any(|hit| hit.group == "Capture"));
+        assert!(hits.iter().any(|hit| hit.group == "Files"));
+        assert!(hits.iter().any(|hit| hit.id == "welcome"));
+    }
+
+    #[test]
+    fn limits_matches_per_note_and_does_not_duplicate_a_title_heading() {
+        let text = format!("# Match\n{}", "match\n".repeat(30));
+        let results = matches("match", [doc("a", "Match", &text)]);
+        assert_eq!(results.hits.len(), MAX_PER_NOTE + 1);
+        assert_eq!(results.hits[1].line, 2);
+        assert!(results.truncated);
+    }
+}

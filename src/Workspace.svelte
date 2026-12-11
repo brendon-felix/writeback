@@ -4,12 +4,17 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import WindowControls from './WindowControls.svelte';
   import { EditorView } from '@codemirror/view';
+  import { foldedRanges, unfoldEffect } from '@codemirror/language';
+  import { findNext, findPrevious, openSearchPanel } from '@codemirror/search';
   import type { ViewUpdate } from '@codemirror/view';
   import type { EditorState } from '@codemirror/state';
   import { desktop } from './native';
-  import type { Note, NoteSummary } from './native';
+  import type { Note, NoteHit, NoteSummary } from './native';
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
+  import NoteSearch from './NoteSearch.svelte';
+  import { workspaceShortcut } from './shortcuts';
+  import type { WorkspaceShortcut } from './shortcuts';
   import EditorWidthHandle from './EditorWidthHandle.svelte';
   import { defaultEditorWidth, readEditorWidth } from './editor-width';
   import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimMode } from './editor';
@@ -61,6 +66,11 @@
   let drawerTimer: ReturnType<typeof setTimeout> | undefined;
   let expanded = $state({ Workspace: true, Capture: true, Files: true });
   let filesVisible = $state(false);
+  let focusMode = $state(false);
+  const railDocked = $derived(rail && !focusMode);
+  let searchInitial = $state<string>();
+  let settings = $state<HTMLDialogElement>();
+  let settingsOpen = $state(false);
   let browsing = false;
   let readyForFiles = false;
   let picker = $state<'' | 'open' | 'link'>('');
@@ -172,14 +182,19 @@
     if (id === active && (update.docChanged || update.selectionSet)) rememberPosition();
   }
 
-  async function openNote(id: string, heading?: string, focus = true) {
+  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean }) {
     if (!id) return;
     const ordinal = ++openOrdinal;
     try {
       let session = sessions.get(id);
-      if (!session) {
+      if (!session || options?.reload) {
+        const previousText = session?.text;
         const note = await desktop.read(id);
         if (ordinal !== openOrdinal) return;
+        if (options?.reload && session) {
+          if (session.text !== previousText || session.text !== session.saved) return;
+          if (note.revision === session.revision) { replaceSummary(note.summary); return; }
+        }
         const state = newEditorState(note.text, positions[id] ?? { anchor: 0, head: 0 }, live, modal, {
           onUpdate: update => editorUpdate(id, update),
           follow: (target, section) => { void openNote(target, section); },
@@ -191,7 +206,7 @@
       }
       if (ordinal !== openOrdinal) return;
       if (active && active !== id) { rememberPosition(); void flush(active); }
-      const switching = active !== id || !editor;
+      const switching = active !== id || !editor || options?.reload;
       const scroll = positions[id]?.scroll ?? 0;
       active = id;
       if (!tabs.includes(id)) tabs = [...tabs, id];
@@ -211,7 +226,13 @@
       cancelAnimationFrame(restoreRaf);
       const hasHeading = heading ? gotoHeading(view, heading) : false;
       if (heading && !hasHeading) message = `Heading not found: ${heading}`;
-      if (switching && !hasHeading) {
+      if (options?.hit) {
+        const line = view.state.doc.line(Math.min(view.state.doc.lines, options.hit.line));
+        const anchor = Math.min(line.to, line.from + options.hit.column);
+        const folds: ReturnType<typeof unfoldEffect.of>[] = [];
+        foldedRanges(view.state).between(anchor, anchor, (from, to) => { if (anchor > from && anchor <= to) folds.push(unfoldEffect.of({ from, to })); });
+        view.dispatch({ selection: { anchor }, effects: [...folds, EditorView.scrollIntoView(anchor, { y: 'center' })] });
+      } else if (switching && !hasHeading) {
         view.scrollDOM.scrollTop = scroll;
         restoreRaf = requestAnimationFrame(() => {
           if (active === id) { view.scrollDOM.scrollTop = scroll; rememberPosition(); }
@@ -261,6 +282,10 @@
     if (cm) {
       const unbindPrompt = bindVimPrompt(cm, [
         { id: 'quick-open', label: 'Quick Open', run: () => { void showPicker('open'); } },
+        { id: 'search-all', label: 'Search All Notes', run: showSearch },
+        { id: 'find', label: 'Find in Current Note', run: () => runShortcut('find') },
+        { id: 'settings', label: 'Settings', run: () => { void showSettings(); } },
+        { id: 'focus-mode', label: 'Toggle Focus Mode', run: toggleFocusMode },
         { id: 'open-file', label: 'Open File', run: showFiles },
         { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
         { id: 'capture', label: 'Catch a Thought', run: openCapture },
@@ -289,7 +314,18 @@
 
   function openCapture() { void desktop.openCapture().catch(e => { error = String(e); }); }
 
+  function toggleFocusMode() {
+    clearTimeout(drawerTimer);
+    drawerTimer = undefined;
+    drawer = false;
+    focusMode = !focusMode;
+  }
+
   function toggleRail() {
+    if (focusMode) {
+      focusMode = false;
+      if (rail) return;
+    }
     clearTimeout(drawerTimer);
     drawerTimer = undefined;
     rail = !rail;
@@ -299,7 +335,7 @@
 
   function trackPointer(event: PointerEvent) {
     if (resizing) { railWidth = clampRail(event.clientX); return; }
-    if (rail || picker || filesVisible || noteMenu || event.pointerType !== 'mouse') return;
+    if (rail || focusMode || picker || filesVisible || noteMenu || event.pointerType !== 'mouse') return;
     if (!drawer && event.clientX <= 16 && event.clientY >= 54) {
       if (!drawerTimer) drawerTimer = setTimeout(() => { drawer = true; drawerTimer = undefined; }, 145);
     } else if (drawer && event.clientX > railWidth + 24) {
@@ -453,36 +489,108 @@
     else if (event.key === 'Escape') { event.preventDefault(); dismissPicker(); }
   }
 
+  function dismissSearch() {
+    searchInitial = undefined;
+    void tick().then(() => editor?.focus());
+  }
+
+  function showSearch() {
+    if (searchInitial !== undefined) {
+      document.querySelector<HTMLInputElement>('.note-search input')?.focus();
+      return;
+    }
+    if (browsing) return;
+    if (noteMenu) dismissNoteMenu();
+    if (picker) dismissPicker();
+    if (filesVisible) closeFiles();
+    if (settingsOpen) dismissSettings();
+    const range = editor?.state.selection.main;
+    const selected = range && !range.empty ? editor?.state.sliceDoc(range.from, Math.min(range.to, range.from + 240)) ?? '' : '';
+    searchInitial = !selected.includes('\n') ? selected.slice(0, 240) : '';
+  }
+
+  function chooseSearchHit(hit: NoteHit) {
+    searchInitial = undefined;
+    void tick().then(() => openNote(hit.id, undefined, true, { hit }));
+  }
+
+  function searchDrafts() {
+    return Object.fromEntries([...sessions].filter(([, session]) => session.text !== session.saved).map(([id, session]) => [id, session.text]));
+  }
+
+  async function showSettings() {
+    if (settingsOpen) { dismissSettings(); return; }
+    if (browsing) return;
+    if (noteMenu) dismissNoteMenu();
+    if (picker) dismissPicker();
+    if (filesVisible) closeFiles();
+    searchInitial = undefined;
+    settingsOpen = true;
+    await tick();
+    if (settingsOpen && !settings?.open) settings?.showModal();
+  }
+
+  function dismissSettings() {
+    settings?.close();
+    settingsOpen = false;
+    editor?.focus();
+  }
+
+  async function refreshCurrent() {
+    const id = active;
+    if (!id) return;
+    rememberPosition();
+    if (await flush(id) && active === id) await openNote(id, undefined, true, { reload: true });
+  }
+
+  function runShortcut(command: WorkspaceShortcut): boolean {
+    if (quitting) return false;
+    switch (command) {
+      case 'quit': void quitAfterSaving(); return true;
+      case 'close-window': void nativeWindow.close().catch(() => {}); return true;
+      case 'minimize': void nativeWindow.minimize().catch(() => {}); return true;
+      case 'fullscreen': void nativeWindow.isFullscreen().then(value => nativeWindow.setFullscreen(!value)).catch(() => {}); return true;
+      case 'settings': void showSettings(); return true;
+      case 'search-all': showSearch(); return true;
+    }
+    if (noteMenu || settingsOpen || searchInitial !== undefined || browsing) return false;
+    if (filesVisible && command !== 'open-file' && command !== 'browse-file') return false;
+    switch (command) {
+      case 'next-tab': case 'previous-tab': {
+        if (picker || tabs.length < 2) return false;
+        const index = tabs.indexOf(active);
+        const next = index < 0 ? 0 : (index + (command === 'next-tab' ? 1 : -1) + tabs.length) % tabs.length;
+        void openNote(tabs[next]);
+        return true;
+      }
+      case 'find': case 'find-next': case 'find-previous': {
+        if (!editor || picker) return false;
+        if (command === 'find' && !editor.dom.contains(document.activeElement)) editor.focus();
+        (command === 'find' ? openSearchPanel : command === 'find-next' ? findNext : findPrevious)(editor);
+        return true;
+      }
+      case 'open-file': showFiles(); break;
+      case 'browse-file': void browseDirect(); break;
+      case 'quick-open': void showPicker('open'); break;
+      case 'link': void showPicker('link'); break;
+      case 'save': if (active) void flush(active); break;
+      case 'refresh': if (!picker) void refreshCurrent(); break;
+      case 'sidebar': toggleRail(); break;
+      case 'focus-mode': toggleFocusMode(); break;
+      case 'capture': openCapture(); break;
+      case 'capture-fallback': if (!hasShortcut) openCapture(); break;
+    }
+    return true;
+  }
+
   function bridgeKeys(event: KeyboardEvent) {
-    if (event.isComposing || noteMenu || quitting) return;
-    const mac = mod === '⌘';
-    const cycle = !event.metaKey && (mac ? event.altKey && !event.ctrlKey : event.ctrlKey && !event.altKey);
-    if (event.key === 'Tab' && cycle && !picker && !filesVisible && !browsing && tabs.length > 1) {
-      event.preventDefault();
-      event.stopPropagation();
-      const index = tabs.indexOf(active);
-      const next = index < 0 ? 0 : (index + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length;
-      void openNote(tabs[next]);
-      return;
-    }
-    if (!(mac ? event.metaKey : event.ctrlKey) || event.altKey) return;
-    const code = event.key.toLowerCase();
-    if (code === 'o') {
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.shiftKey) void browseDirect();
-      else showFiles();
-      return;
-    }
-    if (filesVisible || browsing) return;
-    if (!['p', 'k', 's', 'b'].includes(code) && !(code === 'n' && !event.shiftKey) && !(event.shiftKey && event.code === 'Space')) return;
+    const command = workspaceShortcut(event, mod === '⌘');
+    const help = event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
+      && !(event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))
+      && !picker && !filesVisible && !noteMenu && searchInitial === undefined;
+    if (!(command ? runShortcut(command) : help && runShortcut('settings'))) return;
     event.preventDefault();
     event.stopPropagation();
-    if (code === 'p') void showPicker('open');
-    else if (code === 'k') void showPicker('link');
-    else if (code === 's') { if (active) void flush(active); }
-    else if (code === 'b') toggleRail();
-    else if (code === 'n' || !hasShortcut) openCapture();
   }
 
   function railKeys(event: KeyboardEvent, id?: string) {
@@ -514,7 +622,7 @@
         const exitUnsub = await desktop.onExitRequested(() => { void quitAfterSaving(); });
         if (!mounted) { exitUnsub(); return; }
         listeners.push(exitUnsub);
-        for (const register of [() => desktop.onFilesOpened(receiveFiles), () => desktop.onBrowseRequested(browseDirect)]) {
+        for (const register of [() => desktop.onFilesOpened(receiveFiles), () => desktop.onBrowseRequested(browseDirect), () => desktop.onShortcut(runShortcut)]) {
           const stop = await register();
           if (!mounted) { stop(); return; }
           listeners.push(stop);
@@ -554,6 +662,7 @@
         <button class="icon-button" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>
       </div>
       <button class="open-file-action" title={`Open File (${mod} O)`} onclick={showFiles}><FolderOpen size={15} /> Open File…</button>
+      <button class="open-file-action" title={`Search All Notes (${mod} Shift F)`} onclick={showSearch}><Search size={15} /> Search All Notes…</button>
       <div class="rail-inner">
         <div class="rail-heading">Open notes</div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs">
@@ -590,20 +699,20 @@
 
 <svelte:window onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
 
-<div class="workspace" class:rail-collapsed={!rail} class:resizing inert={quitting} style:--rail-width={`${railWidth}px`}>
+<div class="workspace" class:rail-collapsed={!railDocked} class:focus-mode={focusMode} class:resizing inert={quitting} style:--rail-width={`${railWidth}px`}>
   {#if isWindows}<WindowControls />{/if}
-  <aside class="rail-dock" id="notes-sidebar" aria-label="Notes sidebar" inert={!rail} aria-hidden={!rail}>
+  <aside class="rail-dock" id="notes-sidebar" aria-label="Notes sidebar" inert={!railDocked} aria-hidden={!railDocked}>
     <div class="rail dock-panel frosted">{@render sidebar(false)}</div>
   </aside>
-  <aside class="rail drawer frosted" class:visible={!rail && drawer} aria-label="Notes drawer" inert={rail || !drawer} aria-hidden={rail || !drawer}>
+  <aside class="rail drawer frosted" class:visible={!railDocked && drawer && !focusMode} aria-label="Notes drawer" inert={railDocked || !drawer || focusMode} aria-hidden={railDocked || !drawer || focusMode}>
     {@render sidebar(true)}
   </aside>
-  {#if !rail && !drawer}<div class="rail-edge" aria-hidden="true"></div>{/if}
-  <button class="icon-button sidebar-toggle" aria-controls="notes-sidebar" aria-expanded={rail}
-    title={`${rail ? 'Hide' : 'Show'} sidebar (${mod} B)`} aria-label={rail ? 'Hide sidebar' : 'Show sidebar'} onclick={toggleRail}>
-    {#if rail}<PanelLeftClose size={17} />{:else}<PanelLeftOpen size={17} />{/if}
+  {#if !railDocked && !drawer && !focusMode}<div class="rail-edge" aria-hidden="true"></div>{/if}
+  <button class="icon-button sidebar-toggle" aria-controls="notes-sidebar" aria-expanded={railDocked}
+    title={`${railDocked ? 'Hide' : 'Show'} sidebar (${mod} B)`} aria-label={railDocked ? 'Hide sidebar' : 'Show sidebar'} onclick={toggleRail}>
+    {#if railDocked}<PanelLeftClose size={17} />{:else}<PanelLeftOpen size={17} />{/if}
   </button>
-  {#if rail}
+  {#if railDocked}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex (a focusable adjustable separator is the accessible splitter pattern) -->
     <div class="rail-grip" role="separator" tabindex="0" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin="190" aria-valuemax="310" aria-valuenow={railWidth}
       onpointerdown={(event) => { if (event.button === 0) { event.preventDefault(); resizing = true; } }}
@@ -643,6 +752,37 @@
     <div class="toast glass" role="status"><span class="toast-icon"><ArrowDownToLine size={15} /></span><div><strong>Capture saved</strong><p>{latest.title}</p></div><button class="icon-button" title="Open capture" aria-label="Open saved capture" onclick={() => { const id = latest?.id; latest = undefined; if (id) void openNote(id); }}><ArrowUpRight size={16} /></button><button class="icon-button" aria-label="Dismiss capture notification" onclick={() => latest = undefined}><X size={15} /></button></div>
   {/if}
 </div>
+
+{#if searchInitial !== undefined}
+  <NoteSearch initial={searchInitial} drafts={searchDrafts} choose={chooseSearchHit} dismiss={dismissSearch} />
+{/if}
+
+{#if settingsOpen}
+  <dialog class="picker workspace-settings glass" bind:this={settings} aria-label="Writeback settings"
+    oncancel={(event) => { event.preventDefault(); dismissSettings(); }}>
+    <header><h2>Settings</h2><button class="icon-button" aria-label="Close settings" onclick={dismissSettings}><X size={15} /></button></header>
+    <div class="workspace-settings-body">
+      <label><input type="checkbox" checked={live} onchange={() => switchLive(!live)} /> Live Preview</label>
+      <label><input type="checkbox" checked={modal} onchange={toggleVim} /> Vim editing</label>
+      <label><input type="checkbox" checked={lineNumbers} onchange={toggleLineNumbers} /> Line numbers</label>
+      <label><input type="checkbox" checked={focusMode} onchange={toggleFocusMode} /> Focus mode</label>
+      <button class="settings-reset" onclick={() => { editorWidth = defaultEditorWidth; persistLayout(); }}>Reset editor width</button>
+      <h3>Keyboard shortcuts</h3>
+      <dl>
+        <dt>Search all notes</dt><dd><kbd>{mod} Shift F</kbd></dd>
+        <dt>Find in note</dt><dd><kbd>{mod} F</kbd></dd>
+        <dt>Find next / previous</dt><dd><kbd>{mod} G</kbd> / <kbd>{mod} Shift G</kbd></dd>
+        <dt>Cycle tabs</dt><dd><kbd>Ctrl Tab</kbd> / <kbd>Ctrl Shift Tab</kbd></dd>
+        <dt>Quick Open / Open File</dt><dd><kbd>{mod} P</kbd> / <kbd>{mod} O</kbd></dd>
+        <dt>Focus mode / Sidebar</dt><dd><kbd>{mod} {mod === '⌘' ? '⌥' : 'Alt'} F</kbd> / <kbd>{mod} B</kbd></dd>
+        <dt>Refresh note</dt><dd><kbd>{mod} R</kbd></dd>
+        <dt>Full screen</dt><dd><kbd>{mod === '⌘' ? '⌃ ⌘ F' : 'F11'}</kbd></dd>
+        {#if mod === '⌘'}<dt>Minimize / Hide</dt><dd><kbd>⌘ M</kbd> / <kbd>⌘ H</kbd></dd>{/if}
+        <dt>Close window / Quit</dt><dd><kbd>{mod} W</kbd> / <kbd>{mod} Q</kbd></dd>
+      </dl>
+    </div>
+  </dialog>
+{/if}
 
 {#if noteMenu}
   {@const { id, heading } = noteMenu}

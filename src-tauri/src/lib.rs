@@ -2,14 +2,15 @@
 mod chrome;
 mod focus;
 mod local_files;
+mod search;
 mod workspace;
 
 use focus::ExternalFocus;
-use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
+use std::{collections::HashMap, path::PathBuf};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -46,6 +47,23 @@ fn with_workspace<T>(
 #[tauri::command]
 async fn list_notes(desktop: State<'_, Desktop>) -> Result<Vec<Summary>> {
     with_workspace(desktop, Workspace::list)
+}
+
+#[tauri::command]
+async fn search_notes(
+    query: String,
+    drafts: HashMap<String, String>,
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<search::Results> {
+    main_window(&window)?;
+    if query.trim().is_empty() || query.len() > 1024 {
+        return Ok(search::Results::default());
+    }
+    let workspace = with_workspace(desktop, |workspace| Ok(workspace.clone()))?;
+    tauri::async_runtime::spawn_blocking(move || workspace.search(&query, &drafts))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -219,12 +237,19 @@ fn receive_files(app: &AppHandle, paths: Vec<PathBuf>) {
             pending.extend(paths);
         }
     }
+    show_workspace(app);
+    let _ = app.emit_to("main", "local-files-opened", ());
+}
+
+fn show_workspace(app: &AppHandle) {
     if let Some(main) = app.get_webview_window("main") {
+        if main.is_focused().unwrap_or(false) {
+            return;
+        }
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();
     }
-    let _ = app.emit_to("main", "local-files-opened", ());
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -260,12 +285,23 @@ const OPEN_MENU_ITEM: &str = "writeback-open-file";
 
 #[cfg(target_os = "macos")]
 fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+    use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 
     // The platform's predefined Quit can terminate outside the Tauri exit
     // callback (notably AppKit's terminate:). Keep the other stock items.
     let menu = Menu::default(app)?;
-    if let Some(MenuItemKind::Submenu(submenu)) = menu.items()?.first() {
+    let menus = menu.items()?;
+    let action = |id: &str, title: &str, key: &str| {
+        MenuItem::with_id(
+            app,
+            format!("writeback-action-{id}"),
+            title,
+            true,
+            Some(key),
+        )
+    };
+    if let Some(MenuItemKind::Submenu(submenu)) = menus.first() {
+        submenu.insert(&action("settings", "Settings…", "CmdOrCtrl+Comma")?, 1)?;
         let items = submenu.items()?;
         if let Some(predefined_quit) = items.last() {
             submenu.remove(predefined_quit)?;
@@ -279,7 +315,7 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
         )?;
         submenu.append(&quit)?;
     }
-    if let Some(MenuItemKind::Submenu(file)) = menu.items()?.get(1) {
+    if let Some(MenuItemKind::Submenu(file)) = menus.get(1) {
         let open = MenuItem::with_id(
             app,
             OPEN_MENU_ITEM,
@@ -287,7 +323,34 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
             true,
             Some("CmdOrCtrl+Shift+O"),
         )?;
-        file.insert(&open, 0)?;
+        file.insert(&action("open-file", "Find File…", "CmdOrCtrl+O")?, 0)?;
+        file.insert(&open, 1)?;
+        file.insert(&action("quick-open", "Quick Open…", "CmdOrCtrl+P")?, 2)?;
+        file.insert(&action("save", "Save Note", "CmdOrCtrl+S")?, 3)?;
+        file.insert(&action("refresh", "Refresh Note", "CmdOrCtrl+R")?, 4)?;
+    }
+    if let Some(MenuItemKind::Submenu(edit)) = menus.get(2) {
+        edit.append(&PredefinedMenuItem::separator(app)?)?;
+        edit.append(&action("find", "Find in Note…", "CmdOrCtrl+F")?)?;
+        edit.append(&action(
+            "search-all",
+            "Search All Notes…",
+            "CmdOrCtrl+Shift+F",
+        )?)?;
+        edit.append(&action("find-next", "Find Next", "CmdOrCtrl+G")?)?;
+        edit.append(&action(
+            "find-previous",
+            "Find Previous",
+            "CmdOrCtrl+Shift+G",
+        )?)?;
+    }
+    if let Some(MenuItemKind::Submenu(view)) = menus.get(3) {
+        view.append(&action("sidebar", "Toggle Sidebar", "CmdOrCtrl+B")?)?;
+        view.append(&action(
+            "focus-mode",
+            "Toggle Focus Mode",
+            "CmdOrCtrl+Alt+F",
+        )?)?;
     }
     Ok(menu)
 }
@@ -402,8 +465,11 @@ pub fn run() {
             if event.id() == QUIT_MENU_ITEM && !request_workspace_exit(app) {
                 app.exit(0);
             } else if event.id() == OPEN_MENU_ITEM {
-                receive_files(app, Vec::new());
+                show_workspace(app);
                 let _ = app.emit_to("main", "browse-file-requested", ());
+            } else if let Some(command) = event.id().as_ref().strip_prefix("writeback-action-") {
+                show_workspace(app);
+                let _ = app.emit_to("main", "workspace-shortcut", command);
             }
         })
         .setup(move |app| {
@@ -487,6 +553,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_notes,
+            search_notes,
             read_note,
             save_note,
             open_local_file,

@@ -1,0 +1,33 @@
+import { expect, it } from 'vitest';
+import { workspaceShortcut } from './shortcuts';
+
+type Key = Parameters<typeof workspaceShortcut>[0];
+const key = (overrides: Partial<Key> = {}): Key => ({ key: '', code: '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, isComposing: false, ...overrides });
+
+it('separates in-note find, workspace search, focus mode, and fullscreen', () => {
+  const f = { code: 'KeyF', key: 'f', metaKey: true };
+  expect(workspaceShortcut(key(f), true)).toBe('find');
+  expect(workspaceShortcut(key({ ...f, key: 'ƒ', shiftKey: true }), true)).toBe('search-all');
+  expect(workspaceShortcut(key({ ...f, key: 'ƒ', altKey: true }), true)).toBe('focus-mode');
+  expect(workspaceShortcut(key({ ...f, ctrlKey: true }), true)).toBe('fullscreen');
+  expect(workspaceShortcut(key({ ...f, isComposing: true }), true)).toBeUndefined();
+  expect(workspaceShortcut(key({ key: 'F', code: 'KeyF', ctrlKey: true, shiftKey: true }), false)).toBe('search-all');
+});
+
+it('cycles tabs without taking over system window cycling or optional editing chords', () => {
+  expect(workspaceShortcut(key({ key: 'Tab', ctrlKey: true }), true)).toBe('next-tab');
+  expect(workspaceShortcut(key({ key: 'Tab', ctrlKey: true, shiftKey: true }), false)).toBe('previous-tab');
+  expect(workspaceShortcut(key({ key: 'Tab', altKey: true }), true)).toBe('next-tab');
+  expect(workspaceShortcut(key({ key: 'Tab', altKey: true }), false)).toBeUndefined();
+  expect(workspaceShortcut(key({ key: 'Tab', metaKey: true }), true)).toBeUndefined();
+  expect(workspaceShortcut(key({ key: 'z', metaKey: true }), true)).toBeUndefined();
+});
+
+it('supports platform window chords and keeps native OS shortcuts unclaimed', () => {
+  expect(workspaceShortcut(key({ key: 'm', metaKey: true }), true)).toBe('minimize');
+  expect(workspaceShortcut(key({ key: 'w', ctrlKey: true }), false)).toBe('close-window');
+  expect(workspaceShortcut(key({ key: 'q', ctrlKey: true }), false)).toBe('quit');
+  expect(workspaceShortcut(key({ key: 'F11' }), false)).toBe('fullscreen');
+  expect(workspaceShortcut(key({ key: 'F4', altKey: true }), false)).toBeUndefined();
+  expect(workspaceShortcut(key({ key: 'h', metaKey: true }), true)).toBeUndefined();
+});

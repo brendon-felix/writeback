@@ -20,6 +20,12 @@ The preview provisions an isolated **Preview workspace** under Writeback’s app
 - Switch between **Live Preview** and **Source** without switching documents. The floating toolbar at the bottom holds both display modes and a small Vim mode indicator; click the indicator to toggle Vim. In Vim Normal mode, press `:` to find Vim or Writeback commands; choose a suggestion with the arrow keys and press Enter, or type an Ex command directly. Use **#** to toggle line numbers in either mode. They’re off by default, and Writeback remembers your choice. While editing, `Tab` indents one level relative to the line above; press `Esc` then `Tab` to move focus out of the editor. Cycle open tabs with `Option+Tab` / `Option+Shift+Tab` on macOS or `Ctrl+Tab` / `Ctrl+Shift+Tab` elsewhere. On a focused sidebar item, use `j`/`k` to move focus. Writeback remembers active tab, caret, and scroll context locally.
 - Hover near either edge of the editor column and drag the handle to adjust its width. Double-click either handle to restore the default readable width. With the handle focused, use the arrow keys to resize or Enter to reset.
 
+### Keyboard shortcuts
+
+- **Search all notes:** `⌘⇧F` / `Ctrl+Shift+F` searches workspace notes, captures, and files opened in Writeback, including unsaved edits. Choose a result to jump to the matching line. It does not scan other folders. `⌘F` / `Ctrl+F` finds in the current note; `⌘G` / `Ctrl+G` and their Shift variants move between matches.
+- **Workspace:** `⌘,` / `Ctrl+,` opens settings and the shortcut list. `Ctrl+Tab` and `Ctrl+Shift+Tab` cycle tabs, with `Option+Tab` aliases on macOS. `⌘⌥F` / `Ctrl+Alt+F` toggles Focus Mode; `⌘B` / `Ctrl+B` toggles the sidebar. `⌘R` / `Ctrl+R` refreshes the current note from disk without discarding unsaved changes.
+- **Windows:** On macOS, `⌘M` minimizes, `⌘H` hides, and `⌃⌘F` toggles full screen. On Windows/Linux, `F11` toggles full screen and `Alt+F4` is handled by the window manager. `⌘W` / `Ctrl+W` closes the workspace window; `⌘Q` / `Ctrl+Q` saves and quits.
+
 ### Open files from disk
 
 - **Open File…** in the sidebar (`⌘O` / `Ctrl+O`) fuzzy-finds names and paths. Search starts in Documents (or the current file’s folder). Use **Choose Search Folder…** to search another folder without indexing the whole machine.

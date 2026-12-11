@@ -132,6 +132,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .breadcrumbs svg { flex: none; }
 /* Floating actions, like Subthread's thread view rather than a status strip. */
 .note-actions { position: absolute; z-index: 4; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; }
+.focus-mode .note-actions { display: none; }
 .mode-switch { gap: 2px; }
 .mode-switch button { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px; border-radius: 999px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .mode-switch button:hover, .editor-mode:hover { background: var(--teal-wash); }
@@ -206,6 +207,11 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   .wb-selection path { fill: Highlight; stroke: none; forced-color-adjust: none; opacity: .55; }
 }
 .editor-host .cm-panels { background: var(--inset); color: var(--ink); border-color: var(--line); }
+.editor-host .cm-panels-top:has(> .cm-search) { position: absolute; inset: 62px 14px auto auto; max-width: calc(100% - 28px); border: 1px solid var(--line); border-radius: 9px; background: var(--raised); box-shadow: 0 8px 24px var(--shadow); }
+.editor-host .cm-panel.cm-search { padding: 6px 24px 6px 6px; }
+.editor-host .cm-search .cm-textfield { max-width: 100%; background: var(--inset); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
+.editor-host .cm-search .cm-button { background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; }
+.editor-host .cm-search .cm-button:hover { background: var(--teal-wash); }
 /* Keep the adapter's real command/search input, but take its panel out of the editor layout. */
 .editor-host .cm-panels-bottom:has(> .cm-vim-panel):not(:has(> :not(.cm-vim-panel))) { border: 0; }
 .editor-host .cm-panels-bottom > .cm-vim-panel {
@@ -281,6 +287,26 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 }
 .picker { position: fixed; inset: min(16vh, 145px) 0 auto; margin: 0 auto; width: min(510px, 88vw); padding: 0; color: var(--ink); border-radius: 13px; overflow: hidden; }
 .picker::backdrop { background: #0005; }
+.note-search { width: min(590px, 88vw); }
+.note-search-hits { max-height: min(420px, 56vh); overflow: auto; padding: 0 7px; }
+.note-search-hits button { width: 100%; padding: 7px 8px; border-radius: 7px; display: flex; align-items: center; gap: 10px; text-align: start; }
+.note-search-hits button:hover, .note-search-hits button[aria-selected='true'] { background: var(--teal-wash); }
+.note-search-hits button > span { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.note-search-hits strong, .note-search-hits small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-search-hits strong { font-size: 13px; }
+.note-search-hits small, .note-search-hits samp { color: var(--muted); font-size: 11px; }
+.note-search-hits svg { flex: none; color: var(--faint); }
+.note-search-status { margin: 0; border-top: 1px solid var(--line); padding: 9px 13px; color: var(--muted); font-size: 11px; }
+.workspace-settings header { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.workspace-settings h2 { margin: 0; font-size: 15px; }
+.workspace-settings-body { max-height: 65vh; overflow: auto; padding: 13px 15px 16px; }
+.workspace-settings label { display: block; margin-block-end: 8px; }
+.workspace-settings input { accent-color: var(--teal); }
+.settings-reset { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.settings-reset:hover { background: var(--teal-wash); }
+.workspace-settings h3 { margin: 16px 0 7px; font-size: 13px; }
+.workspace-settings dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; margin: 0; font-size: 12px; }
+.workspace-settings dd { margin: 0; text-align: end; }
 .file-picker-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--line); padding: 7px; color: var(--faint); font-size: 11px; }
 .file-picker-actions button { display: flex; align-items: center; gap: 6px; padding: 6px 8px; color: var(--ink); border-radius: 6px; }
 .file-picker-actions button:hover { background: var(--teal-wash); }
