@@ -177,7 +177,36 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 @media (forced-colors: active) {
   .wb-selection path { fill: Highlight; stroke: none; forced-color-adjust: none; opacity: .55; }
 }
-.editor-host .cm-vim-panel, .editor-host .cm-panels { background: var(--inset); color: var(--ink); border-color: var(--line); }
+.editor-host .cm-panels { background: var(--inset); color: var(--ink); border-color: var(--line); }
+/* Keep the adapter's real command/search input, but take its panel out of the editor layout. */
+.editor-host .cm-panels-bottom:has(> .cm-vim-panel):not(:has(> :not(.cm-vim-panel))) { border: 0; }
+.editor-host .cm-panels-bottom > .cm-vim-panel {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-end: 62px;
+  transform: translateX(-50%);
+  inline-size: max-content;
+  max-inline-size: min(440px, calc(100% - 24px));
+  min-block-size: 0;
+  max-block-size: 40vh;
+  overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: 0 8px 24px var(--shadow);
+  color: var(--ink);
+  font: 12px/1.45 var(--mono);
+  overflow-wrap: anywhere;
+}
+.editor-host .cm-vim-panel:has(input) { inline-size: min(360px, calc(100% - 24px)); border-color: var(--ring); }
+.editor-host .cm-vim-panel > div { min-inline-size: 0; }
+.editor-host .cm-vim-panel label { display: flex; gap: .5em; align-items: baseline; }
+.editor-host .cm-vim-panel input { flex: 1; min-inline-size: 0; max-inline-size: 100%; color: inherit; font: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  .editor-host .cm-vim-panel { animation: wb-vim-toast-in 120ms var(--ease-out); }
+  @keyframes wb-vim-toast-in { from { opacity: 0; translate: 0 4px; } }
+}
 .wb-heading { color: var(--ink); font-weight: 680; }
 .wb-h1 { font-size: 2.12em; letter-spacing: -.045em; line-height: 1.23; padding-bottom: 6px !important; }
 .wb-h2 { font-size: 1.44em; letter-spacing: -.027em; padding-top: 3px !important; }
