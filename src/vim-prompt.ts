@@ -10,7 +10,33 @@ const exEntries: Entry[] = [
   ['normal', 'Run Normal mode keys', 'norm'], ['global', 'Run a command on matching lines', 'g'],
   ['registers', 'Show registers', 'reg'], ['marks', 'Show marks', 'marks'],
 ].map(([command, label, alias]) => ({ label, command, kind: 'Vim', aliases: [alias] }));
-const bindings = new WeakMap<object, { commands: readonly AppCommand[]; save: () => void }>();
+type Quit = (all: boolean, discard: boolean) => void;
+const bindings = new WeakMap<object, { commands: readonly AppCommand[]; save: () => void; quit?: Quit }>();
+const quitEntries: Entry[] = [
+  { command: 'q', label: 'Close tab', kind: 'Vim', aliases: ['quit'] },
+  { command: 'q!', label: 'Discard unsaved changes and close tab', kind: 'Vim', aliases: ['quit!'] },
+  { command: 'qa', label: 'Save and quit Writeback', kind: 'Vim', aliases: ['qall', 'quitall'] },
+  { command: 'qa!', label: 'Discard unsaved changes and quit Writeback', kind: 'Vim', aliases: ['qall!', 'quitall!'] },
+  { command: 'wq', label: 'Save and close tab', kind: 'Vim', aliases: ['x', 'xit'] },
+  { command: 'wqa', label: 'Save all and quit Writeback', kind: 'Vim', aliases: ['wqall', 'xa', 'xall'] },
+];
+function defineQuit(name: string, prefix: string, all: boolean, canDiscard: boolean) {
+  Vim.defineEx(name, prefix, (cm, params) => {
+    const binding = bindings.get(cm);
+    const suffix = params.argString?.trim() ?? '';
+    if (!binding?.quit || (suffix !== '' && suffix !== '!')) return;
+    queueMicrotask(() => {
+      if (bindings.get(cm) === binding) binding.quit?.(all, canDiscard && suffix === '!');
+    });
+  });
+}
+defineQuit('quit', 'q', false, true);
+defineQuit('qall', 'qa', true, true);
+defineQuit('quitall', 'quita', true, true);
+defineQuit('wq', 'wq', false, false);
+defineQuit('xit', 'x', false, false);
+defineQuit('wqall', 'wqa', true, false);
+defineQuit('xall', 'xa', true, false);
 const previousSave = CodeMirror.commands.save;
 CodeMirror.commands.save = (cm: CodeMirror) => {
   const binding = bindings.get(cm);
@@ -35,10 +61,10 @@ function score(entry: Entry, input: string) {
 }
 
 let promptId = 0;
-export function bindVimPrompt(cm: CodeMirror, commands: readonly AppCommand[], save: () => void) {
-  bindings.set(cm, { commands, save });
+export function bindVimPrompt(cm: CodeMirror, commands: readonly AppCommand[], save: () => void, quit?: Quit) {
+  bindings.set(cm, { commands, save, quit });
   const openDialog = cm.openDialog;
-  const entries: Entry[] = [exEntries[0], ...commands.map(item => ({
+  const entries: Entry[] = [exEntries[0], ...(quit ? quitEntries : []), ...commands.map(item => ({
     label: item.label, command: `writeback ${item.id}`, kind: 'Writeback' as const,
   })), ...exEntries.slice(1)];
   cm.openDialog = function (template, callback, options) {
@@ -77,7 +103,7 @@ export function bindVimPrompt(cm: CodeMirror, commands: readonly AppCommand[], s
       previous = input!.value;
       const query = previous.trim().toLowerCase();
       // Range expressions, substitutions and Ex arguments remain free-form Vim input.
-      matches = /^[a-z ]*$/.test(query) ? entries.map(entry => ({ entry, rank: score(entry, query) }))
+      matches = /^[a-z ]*!?$/.test(query) ? entries.map(entry => ({ entry, rank: score(entry, query) }))
         .filter(match => Number.isFinite(match.rank)).sort((a, b) => a.rank - b.rank).map(match => match.entry) : [];
       list.replaceChildren();
       list.hidden = !matches.length;

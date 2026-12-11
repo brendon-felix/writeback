@@ -288,7 +288,8 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
     use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 
     // The platform's predefined Quit can terminate outside the Tauri exit
-    // callback (notably AppKit's terminate:). Keep the other stock items.
+    // callback (notably AppKit's terminate:). Replace stock Close Window too,
+    // so Cmd+W routes through the workspace before AppKit can close it.
     let menu = Menu::default(app)?;
     let menus = menu.items()?;
     let action = |id: &str, title: &str, key: &str| {
@@ -316,6 +317,10 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
         submenu.append(&quit)?;
     }
     if let Some(MenuItemKind::Submenu(file)) = menus.get(1) {
+        if let Some(close) = file.items()?.first() {
+            file.remove(close)?;
+        }
+        file.append(&action("new-tab", "New Tab", "CmdOrCtrl+T")?)?;
         let open = MenuItem::with_id(
             app,
             OPEN_MENU_ITEM,
@@ -323,11 +328,13 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
             true,
             Some("CmdOrCtrl+Shift+O"),
         )?;
-        file.insert(&action("open-file", "Find File…", "CmdOrCtrl+O")?, 0)?;
-        file.insert(&open, 1)?;
-        file.insert(&action("quick-open", "Quick Open…", "CmdOrCtrl+P")?, 2)?;
-        file.insert(&action("save", "Save Note", "CmdOrCtrl+S")?, 3)?;
-        file.insert(&action("refresh", "Refresh Note", "CmdOrCtrl+R")?, 4)?;
+        file.append(&action("open-file", "Find File…", "CmdOrCtrl+O")?)?;
+        file.append(&open)?;
+        file.append(&action("quick-open", "Quick Open…", "CmdOrCtrl+P")?)?;
+        file.append(&action("save", "Save Note", "CmdOrCtrl+S")?)?;
+        file.append(&action("refresh", "Refresh Note", "CmdOrCtrl+R")?)?;
+        file.append(&PredefinedMenuItem::separator(app)?)?;
+        file.append(&action("close-tab", "Close Tab or Window", "CmdOrCtrl+W")?)?;
     }
     if let Some(MenuItemKind::Submenu(edit)) = menus.get(2) {
         edit.append(&PredefinedMenuItem::separator(app)?)?;
@@ -351,6 +358,13 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
             "Toggle Focus Mode",
             "CmdOrCtrl+Alt+F",
         )?)?;
+    }
+    if let Some(MenuItemKind::Submenu(window)) = menus.get(4) {
+        let items = window.items()?;
+        // Tauri's default Window menu also ends in a separator and Close Window.
+        for item in items.iter().rev().take(2) {
+            window.remove(item)?;
+        }
     }
     Ok(menu)
 }
@@ -468,8 +482,16 @@ pub fn run() {
                 show_workspace(app);
                 let _ = app.emit_to("main", "browse-file-requested", ());
             } else if let Some(command) = event.id().as_ref().strip_prefix("writeback-action-") {
-                show_workspace(app);
-                let _ = app.emit_to("main", "workspace-shortcut", command);
+                if command == "close-tab"
+                    && app
+                        .get_webview_window("capture")
+                        .is_some_and(|window| window.is_focused().unwrap_or(false))
+                {
+                    let _ = dismiss_capture(app);
+                } else {
+                    show_workspace(app);
+                    let _ = app.emit_to("main", "workspace-shortcut", command);
+                }
             }
         })
         .setup(move |app| {

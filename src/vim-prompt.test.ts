@@ -9,11 +9,11 @@ let view: EditorView | undefined;
 let unbind: (() => void) | undefined;
 afterEach(() => { unbind?.(); view?.destroy(); });
 function start() {
-  const save = vi.fn(), open = vi.fn();
+  const save = vi.fn(), open = vi.fn(), quit = vi.fn();
   view = new EditorView({ parent: document.body, state: newEditorState('alpha\nbeta\ngamma', { head: 0, anchor: 0 }, false, true, { onUpdate() {}, follow() {} }) });
   const cm = getCM(view)!;
-  unbind = bindVimPrompt(cm, [{ id: 'quick-open', label: 'Quick Open', run: open }], save);
-  return { view, cm, save, open };
+  unbind = bindVimPrompt(cm, [{ id: 'quick-open', label: 'Quick Open', run: open }], save, quit);
+  return { view, cm, save, open, quit };
 }
 function prompt(view: EditorView, key: string, value: string) {
   const input = view.dom.querySelector<HTMLInputElement>('.cm-vim-panel input')!;
@@ -35,6 +35,19 @@ it('offers both kinds of command and runs the selected app action', async () => 
   expect(open).toHaveBeenCalledOnce();
   expect(view.dom.querySelector('.cm-vim-panel')).toBeNull();
   expect(view.state.sliceDoc()).toBe('alpha\nbeta\ngamma');
+});
+
+it.each([
+  ['q', false, false], ['quit', false, false], ['q!', false, true],
+  ['qa', true, false], ['qa!', true, true], ['quitall!', true, true],
+  ['wq', false, false], ['x', false, false], ['wqa', true, false], ['xa', true, false],
+] as const)('routes :%s through the editor-scoped quit handler', async (command, all, discard) => {
+  const { view, cm, quit } = start();
+  Vim.handleKey(cm, ':', 'user');
+  prompt(view, 'Enter', command);
+  await Promise.resolve();
+  expect(quit).toHaveBeenCalledExactlyOnceWith(all, discard);
+  expect(view.dom.querySelector('.cm-vim-panel')).toBeNull();
 });
 
 it('preserves raw Ex commands with ranges and connects :w to the workspace save', () => {

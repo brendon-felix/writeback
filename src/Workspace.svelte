@@ -13,6 +13,7 @@
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
+  import NewTab from './NewTab.svelte';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
@@ -26,9 +27,9 @@
   type Position = { anchor: number; head: number; scroll: number };
   type NoteMenu = { id: string; heading?: string; x: number; y: number; returnTo?: HTMLElement };
   type Session = { state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
-  type Layout = { active: string; tabs: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
+  type Layout = { active: string; tabs: string[]; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
   const defaultRailWidth = 242;
-  const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
+  const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
   const readLayout = () => {
     try { return { ...defaults, ...JSON.parse(localStorage.getItem(key) ?? '{}') } as Layout; }
@@ -42,6 +43,11 @@
   const captureMod = mod === '⌘' ? '⌘ ⇧ Space' : 'Ctrl Shift Space';
   const clampRail = (width: number) => Number.isFinite(width) ? Math.min(310, Math.max(190, width)) : defaultRailWidth;
   const sessions = new Map<string, Session>();
+  const closingTabs = new Set<string>();
+  const discarding = new Set<string>();
+  // Note IDs are non-empty. An empty ID in the tab list is a real New Tab;
+  // an empty list shows the same launcher without leaving a tab open.
+  const newTab = '';
   const positions = initial.positions;
   let editorHost: HTMLDivElement;
   let editorFrame = $state<HTMLDivElement>();
@@ -55,7 +61,10 @@
   let openOrdinal = 0;
   let summaries = $state<NoteSummary[]>([]);
   let tabs = $state([...initial.tabs]);
-  let active = $state('');
+  let active = $state(newTab);
+  let recent = $state(initial.recent);
+  let loaded = $state(false);
+  let launcher = $state<HTMLDivElement>();
   let live = $state(initial.live);
   let modal = $state(initial.modal);
   let lineNumbers = $state(initial.lineNumbers === true);
@@ -89,6 +98,7 @@
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
 
   const card = (id: string) => summaries.find(note => note.id === id);
+  const recentNotes = $derived(recent.map(card).filter((note): note is NoteSummary => !!note).slice(0, 6));
   const results = $derived(summaries.filter(note => (picker !== 'link' || (note.id !== active && note.group !== 'Files')) && `${note.title} ${note.group}`.toLowerCase().includes(query.trim().toLowerCase())));
 
   function wikiText(id: string, heading?: string) {
@@ -97,7 +107,7 @@
   }
 
   function persistLayout() {
-    try { localStorage.setItem(key, JSON.stringify({ active, tabs, positions, live, modal, lineNumbers, rail, railWidth, editorWidth })); }
+    try { localStorage.setItem(key, JSON.stringify({ active, tabs, recent, positions, live, modal, lineNumbers, rail, railWidth, editorWidth })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
@@ -122,6 +132,7 @@
   }
 
   async function flush(id: string): Promise<boolean> {
+    if (discarding.has(id)) return true;
     const session = sessions.get(id);
     if (!session) return true;
     clearTimeout(session.timer);
@@ -149,7 +160,7 @@
     return saved;
   }
 
-  async function quitAfterSaving() {
+  async function quitAfterSaving(discard = false) {
     if (quitting) return;
     quitting = true;
     // Stop input before taking the final save snapshot. A failed save leaves
@@ -159,7 +170,15 @@
     persistLayout();
     try {
       const ids = [...sessions.keys()];
-      const saved = await Promise.all(ids.map(flush));
+      if (discard) {
+        // Do not start new writes; let writes already handed to the OS finish.
+        for (const [id, session] of sessions) {
+          discarding.add(id);
+          clearTimeout(session.timer);
+        }
+        await Promise.all([...sessions.values()].map(session => session.pending));
+      }
+      const saved = discard ? [] : await Promise.all(ids.map(flush));
       const failed = ids[saved.indexOf(false)];
       if (failed) {
         quitting = false;
@@ -168,7 +187,10 @@
         error = `Writeback stayed open because this note could not be saved. ${error}`;
       } else await desktop.finishWorkspaceExit();
     } catch (e) { error = `Could not quit Writeback: ${e}`; }
-    finally { quitting = false; }
+    finally {
+      if (discard) discarding.clear();
+      quitting = false;
+    }
   }
 
   function editorUpdate(id: string, update: ViewUpdate) {
@@ -208,8 +230,11 @@
       if (active && active !== id) { rememberPosition(); void flush(active); }
       const switching = active !== id || !editor || options?.reload;
       const scroll = positions[id]?.scroll ?? 0;
+      if (!tabs.includes(id)) {
+        tabs = active === newTab && tabs.includes(newTab) ? tabs.map(tab => tab === newTab ? id : tab) : [...tabs, id];
+      }
       active = id;
-      if (!tabs.includes(id)) tabs = [...tabs, id];
+      recent = [id, ...recent.filter(note => note !== id)].slice(0, 24);
       error = session.error ?? '';
       status = session.error ? 'Not saved' : session.text === session.saved ? 'Saved locally' : 'Unsaved changes';
       if (!editor) {
@@ -239,23 +264,86 @@
         });
       }
       cursorLine = view.state.doc.lineAt(view.state.selection.main.head).number;
-      if (focus) view.focus();
       persistLayout();
+      if (focus) {
+        await tick();
+        if (ordinal === openOrdinal && active === id) view.focus();
+      }
     } catch (e) { if (ordinal === openOrdinal) error = String(e); }
   }
 
-  async function closeTab(id: string) {
-    if (!await flush(id)) return;
-    if (tabs.length === 1 && active === id) {
-      if (id !== 'welcome') await openNote('welcome');
-      else return;
-    } else if (active === id) {
-      const index = tabs.indexOf(id);
-      await openNote(tabs[index + 1] ?? tabs[index - 1]);
-      if (active === id) return;
-    }
-    tabs = tabs.filter(tab => tab !== id);
+  function leaveEditor() {
+    ++openOrdinal;
+    rememberPosition();
+    cancelAnimationFrame(restoreRaf);
+    unbindVimMode?.();
+    unbindVimMode = undefined;
+    editor?.destroy();
+    editor = undefined;
+    active = newTab;
+    status = '';
+    error = '';
+    message = '';
+  }
+
+  function focusLauncher() {
+    void tick().then(() => { if (!active) launcher?.focus(); });
+  }
+
+  function showNewTab(create = false) {
+    if (!loaded || quitting) return;
+    const previous = active;
+    leaveEditor();
+    if (previous) void flush(previous);
+    if (create && !tabs.includes(newTab)) tabs = [...tabs, newTab];
     persistLayout();
+    focusLauncher();
+  }
+
+  function activateTab(id: string) {
+    if (id === newTab) showNewTab();
+    else void openNote(id);
+  }
+
+  async function closeTab(id: string, discard = false) {
+    if (quitting || closingTabs.has(id) || !tabs.includes(id)) return;
+    closingTabs.add(id);
+    try {
+      const session = sessions.get(id);
+      if (discard && session) {
+        discarding.add(id);
+        clearTimeout(session.timer);
+        await session.pending;
+        clearTimeout(session.timer);
+      } else if (session) {
+        do {
+          if (!await flush(id)) {
+            error = `Could not close ${card(id)?.title ?? 'the tab'}: ${session.error ?? 'save failed'}`;
+            return;
+          }
+        } while (session.text !== session.saved && !discarding.has(id));
+      }
+      const index = tabs.indexOf(id);
+      const next = tabs[index + 1] ?? tabs[index - 1];
+      const wasActive = active === id || (!active && !tabs.includes(newTab));
+      if (wasActive) leaveEditor();
+      if (discard) sessions.delete(id);
+      tabs = tabs.filter(tab => tab !== id);
+      persistLayout();
+      if (wasActive) {
+        if (next !== undefined) activateTab(next);
+        else focusLauncher();
+      }
+    } finally {
+      closingTabs.delete(id);
+      if (discard && !quitting) discarding.delete(id);
+    }
+  }
+
+  function closeTabOrWindow() {
+    if (!loaded) return;
+    if (tabs.length) void closeTab(tabs.includes(active) ? active : tabs[0]);
+    else void nativeWindow.close().catch(e => { error = String(e); });
   }
 
   function switchLive(value: boolean) {
@@ -294,8 +382,12 @@
         { id: 'source', label: 'Source Mode', run: () => switchLive(false) },
         { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
         { id: 'sidebar', label: 'Toggle Sidebar', run: toggleRail },
-        { id: 'close-tab', label: 'Close Tab', run: () => { if (active) void closeTab(active); } },
-      ], () => { if (active) void flush(active); });
+        { id: 'new-tab', label: 'New Tab', run: () => showNewTab(true) },
+        { id: 'close-tab', label: 'Close Tab', run: closeTabOrWindow },
+      ], () => { if (active) void flush(active); }, (all, discard) => {
+        if (all) void quitAfterSaving(discard);
+        else if (active) void closeTab(active, discard);
+      });
       CodeMirror.on(cm, 'vim-mode-change', sync);
       unbindVimMode = () => {
         unbindPrompt();
@@ -547,7 +639,15 @@
     if (quitting) return false;
     switch (command) {
       case 'quit': void quitAfterSaving(); return true;
-      case 'close-window': void nativeWindow.close().catch(() => {}); return true;
+      case 'close-tab':
+        if (browsing) return true;
+        if (settingsOpen) dismissSettings();
+        else if (noteMenu) dismissNoteMenu();
+        else if (searchInitial !== undefined) dismissSearch();
+        else if (filesVisible) closeFiles();
+        else if (picker) dismissPicker();
+        else closeTabOrWindow();
+        return true;
       case 'minimize': void nativeWindow.minimize().catch(() => {}); return true;
       case 'fullscreen': void nativeWindow.isFullscreen().then(value => nativeWindow.setFullscreen(!value)).catch(() => {}); return true;
       case 'settings': void showSettings(); return true;
@@ -556,11 +656,12 @@
     if (noteMenu || settingsOpen || searchInitial !== undefined || browsing) return false;
     if (filesVisible && command !== 'open-file' && command !== 'browse-file') return false;
     switch (command) {
+      case 'new-tab': if (!picker) showNewTab(true); return true;
       case 'next-tab': case 'previous-tab': {
         if (picker || tabs.length < 2) return false;
         const index = tabs.indexOf(active);
         const next = index < 0 ? 0 : (index + (command === 'next-tab' ? 1 : -1) + tabs.length) % tabs.length;
-        void openNote(tabs[next]);
+        activateTab(tabs[next]);
         return true;
       }
       case 'find': case 'find-next': case 'find-previous': {
@@ -585,6 +686,11 @@
 
   function bridgeKeys(event: KeyboardEvent) {
     const command = workspaceShortcut(event, mod === '⌘');
+    if (event.repeat && (command === 'close-tab' || command === 'new-tab')) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const help = event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
       && !(event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))
       && !picker && !filesVisible && !noteMenu && searchInitial === undefined;
@@ -632,8 +738,10 @@
         if (!mounted) return;
         summaries = notes;
         hasShortcut = shortcut;
-        tabs = tabs.filter(id => notes.some(n => n.id === id));
-        await openNote(notes.some(n => n.id === initial.active) ? initial.active : 'welcome', undefined, false);
+        tabs = tabs.filter(id => id === newTab || notes.some(n => n.id === id));
+        loaded = true;
+        const restored = tabs.includes(initial.active) ? initial.active : tabs[0];
+        if (restored) await openNote(restored, undefined, false);
         if (!mounted) return;
         readyForFiles = true;
         await receiveFiles();
@@ -663,12 +771,12 @@
       <button class="open-file-action" title={`Open File (${mod} O)`} onclick={showFiles}><FolderOpen size={15} /> Open File…</button>
       <button class="open-file-action" title={`Search All Notes (${mod} Shift F)`} onclick={showSearch}><Search size={15} /> Search All Notes…</button>
       <div class="rail-inner">
-        <div class="rail-heading">Open notes</div>
+        <div class="rail-tabs-heading"><div class="rail-heading">Tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={() => showNewTab(true)}><Plus size={14} /></button></div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs">
           {#each tabs as id (id)}
             <div class="tab-row" class:active={active === id}>
-              <button class="tab-main" aria-current={active === id ? 'page' : undefined} data-nav onkeydown={(event) => railKeys(event, id)} oncontextmenu={(event) => showNoteMenu(event, id)} onclick={() => openNote(id)}><FileText size={15} /><span>{card(id)?.title ?? id}</span></button>
-              <button class="tab-close" title="Close tab" aria-label={`Close ${card(id)?.title ?? id}`} onclick={() => closeTab(id)}><X size={13} /></button>
+              <button class="tab-main" aria-current={active === id ? 'page' : undefined} data-nav onkeydown={(event) => railKeys(event, id)} oncontextmenu={(event) => { if (id) void showNoteMenu(event, id); }} onclick={() => activateTab(id)}><FileText size={15} /><span>{id ? card(id)?.title ?? id : 'New tab'}</span></button>
+              <button class="tab-close" title="Close tab" aria-label={`Close ${id ? card(id)?.title ?? id : 'new tab'}`} onclick={() => closeTab(id)}><X size={13} /></button>
             </div>
           {/each}
         </nav>
@@ -722,7 +830,7 @@
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
-      <div class="breadcrumbs"><span>{card(active)?.group ?? 'Workspace'}</span><ChevronRight size={13} /><strong title={card(active)?.path}>{card(active)?.title ?? 'Writeback'}</strong></div>
+      <div class="breadcrumbs"><span>{card(active)?.group ?? 'Workspace'}</span><ChevronRight size={13} /><strong title={card(active)?.path}>{card(active)?.title ?? (loaded ? 'New tab' : 'Writeback')}</strong></div>
       {#if !focusMode}
         <div class="header-tools" role="group" aria-label="Workspace tools">
           <button class="icon-button glass" title={`Search All Notes (${mod} Shift F)`} aria-label="Search all notes" onclick={showSearch}><Search size={16} /></button>
@@ -732,13 +840,18 @@
     </header>
     {#if error}<div class="status-banner error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onclick={() => error = ''}><X size={14} /></button></div>{/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
-    <div class="editor-frame" bind:this={editorFrame}>
+    <div class="editor-frame" hidden={!active} bind:this={editorFrame}>
       <div id="note-editor" class="editor-host" bind:this={editorHost} bind:clientWidth={editorPaneWidth}></div>
       {#if active && editorPaneWidth && editorFrame}
         <EditorWidthHandle bind:width={editorWidth} available={editorPaneWidth} frame={editorFrame} oncommit={persistLayout} />
       {/if}
     </div>
-    <div class="note-actions glass" role="group" aria-label="Note tools">
+    {#if !active && loaded}
+      <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
+        <NewTab notes={recentNotes} {mod} onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={showFiles} onSearch={showSearch} onCapture={openCapture} />
+      </div>
+    {/if}
+    {#if active}<div class="note-actions glass" role="group" aria-label="Note tools">
       <div class="mode-switch" role="group" aria-label="Markdown display">
         <button class:chosen={live} aria-pressed={live} onclick={() => switchLive(true)}><BookOpen size={14} />Live Preview</button>
         <button class:chosen={!live} aria-pressed={!live} onclick={() => switchLive(false)}><Braces size={14} />Source</button>
@@ -750,7 +863,7 @@
       <button class="editor-mode" data-mode={modal ? editorMode : 'Off'} aria-label={`Vim ${modal ? 'on' : 'off'}`} aria-pressed={modal}
         title={modal ? `Vim · ${editorMode} — click to disable` : 'Enable Vim'} onclick={toggleVim}>{modal ? editorMode : 'Vim off'}</button>
     </div>
-    <div class="sr-only" role="status">{status}</div><span class="sr-only">Ln {cursorLine}</span>
+    <div class="sr-only" role="status">{status}</div><span class="sr-only">Ln {cursorLine}</span>{/if}
   </main>
 
   {#if latest}
@@ -777,13 +890,14 @@
         <dt>Search all notes</dt><dd><kbd>{mod} Shift F</kbd></dd>
         <dt>Find in note</dt><dd><kbd>{mod} F</kbd></dd>
         <dt>Find next / previous</dt><dd><kbd>{mod} G</kbd> / <kbd>{mod} Shift G</kbd></dd>
+        <dt>New tab / Close tab</dt><dd><kbd>{mod} T</kbd> / <kbd>{mod} W</kbd></dd>
         <dt>Cycle tabs</dt><dd><kbd>Ctrl Tab</kbd> / <kbd>Ctrl Shift Tab</kbd></dd>
         <dt>Quick Open / Open File</dt><dd><kbd>{mod} P</kbd> / <kbd>{mod} O</kbd></dd>
         <dt>Focus mode / Sidebar</dt><dd><kbd>{mod} {mod === '⌘' ? '⌥' : 'Alt'} F</kbd> / <kbd>{mod} B</kbd></dd>
         <dt>Refresh note</dt><dd><kbd>{mod} R</kbd></dd>
         <dt>Full screen</dt><dd><kbd>{mod === '⌘' ? '⌃ ⌘ F' : 'F11'}</kbd></dd>
         {#if mod === '⌘'}<dt>Minimize / Hide</dt><dd><kbd>⌘ M</kbd> / <kbd>⌘ H</kbd></dd>{/if}
-        <dt>Close window / Quit</dt><dd><kbd>{mod} W</kbd> / <kbd>{mod} Q</kbd></dd>
+        <dt>Close window (no tabs) / Quit</dt><dd><kbd>{mod} W</kbd> / <kbd>{mod} Q</kbd></dd>
       </dl>
     </div>
   </dialog>

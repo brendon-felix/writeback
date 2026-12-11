@@ -25,7 +25,11 @@ it('cycles tabs without taking over system window cycling or optional editing ch
 
 it('supports platform window chords and keeps native OS shortcuts unclaimed', () => {
   expect(workspaceShortcut(key({ key: 'm', metaKey: true }), true)).toBe('minimize');
-  expect(workspaceShortcut(key({ key: 'w', ctrlKey: true }), false)).toBe('close-window');
+  for (const mac of [true, false]) {
+    const mod = mac ? { metaKey: true } : { ctrlKey: true };
+    expect(workspaceShortcut(key({ ...mod, key: 'w' }), mac)).toBe('close-tab');
+    expect(workspaceShortcut(key({ ...mod, key: 't' }), mac)).toBe('new-tab');
+  }
   expect(workspaceShortcut(key({ key: 'q', ctrlKey: true }), false)).toBe('quit');
   expect(workspaceShortcut(key({ key: 'F11' }), false)).toBe('fullscreen');
   expect(workspaceShortcut(key({ key: 'F4', altKey: true }), false)).toBeUndefined();

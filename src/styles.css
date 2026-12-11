@@ -113,6 +113,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail-grip { position: absolute; z-index: 9; inset: 10px auto 10px calc(var(--rail-width) - 4px); width: 9px; display: grid; place-items: center; cursor: col-resize; touch-action: none; }
 .rail-grip span { width: 3px; height: 42px; border-radius: 2px; }
 .rail-grip:hover span, .rail-grip:focus-visible span, .resizing .rail-grip span { background: var(--faint); }
+.rail-tabs-heading { display: flex; align-items: center; justify-content: space-between; padding-right: 4px; }
+.rail-tabs-heading .icon-button { min-width: 24px; height: 24px; }
 .rail-inner { flex: 1; min-height: 0; overflow: auto; padding: 2px 8px 12px; }
 .rail-heading { color: var(--faint); font-size: 11px; font-weight: 540; padding: 0 9px 6px; letter-spacing: .025em; }
 .vertical-tabs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
@@ -178,6 +180,9 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .status-banner { position: relative; top: 57px; z-index: 3; display: flex; justify-content: space-between; gap: 9px; align-items: center; margin: 0 15px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--inset); }
 .status-banner.error { color: var(--danger); }
 .editor-frame { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; --wb-editor-edge: min(calc(50% - 14px), calc(var(--wb-editor-width, 798px) / 2)); }
+.editor-frame[hidden] { display: none; }
+.launcher-frame { display: flex; flex: 1; min-height: 0; }
+.launcher-frame:focus { outline: none; }
 .editor-width-guide, .editor-width-grip { position: absolute; left: calc(50% + var(--wb-editor-edge)); }
 .editor-width-guide.left, .editor-width-grip.left { left: calc(50% - var(--wb-editor-edge)); }
 .editor-width-guide { z-index: 2; inset-block: 0; width: 1px; transform: translateX(-50%); background: var(--line); pointer-events: none; opacity: 0; transition: opacity .16s; }

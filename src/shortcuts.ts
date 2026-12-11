@@ -1,6 +1,6 @@
 export type WorkspaceShortcut = 'search-all' | 'find' | 'find-next' | 'find-previous' | 'settings' | 'focus-mode'
-  | 'next-tab' | 'previous-tab' | 'open-file' | 'browse-file' | 'quick-open' | 'link' | 'save' | 'refresh'
-  | 'sidebar' | 'capture' | 'capture-fallback' | 'fullscreen' | 'minimize' | 'close-window' | 'quit';
+  | 'new-tab' | 'next-tab' | 'previous-tab' | 'open-file' | 'browse-file' | 'quick-open' | 'link' | 'save' | 'refresh'
+  | 'sidebar' | 'capture' | 'capture-fallback' | 'fullscreen' | 'minimize' | 'close-tab' | 'quit';
 
 type Key = Pick<KeyboardEvent, 'key' | 'code' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'isComposing'>
   & Partial<Pick<KeyboardEvent, 'getModifierState'>>;
@@ -29,7 +29,8 @@ export function workspaceShortcut(event: Key, mac: boolean): WorkspaceShortcut |
     case 'b': return 'sidebar';
     case 'n': return 'capture';
     case 'm': return mac ? 'minimize' : undefined;
-    case 'w': return 'close-window';
+    case 't': return 'new-tab';
+    case 'w': return 'close-tab';
     case 'q': return 'quit';
   }
 }
