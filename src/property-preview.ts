@@ -4,6 +4,7 @@ import { isolateHistory } from '@codemirror/commands';
 import { changeProperty, readProperties } from './properties';
 import type { Property, PropertyInput, PropertyTypes } from './properties';
 import { webLink } from './html-preview';
+import { isTagName } from './markdown-extras';
 
 export type PropertyDisplay = 'visible' | 'hidden' | 'source';
 export const propertyEdit = Transaction.userEvent.of('input.property');
@@ -79,8 +80,13 @@ export class PropertiesWidget extends WidgetType {
           const text = String(item);
           const link = /^\[\[([^\[\]|#]*)(?:#([^\[\]|]+))?(?:\|([^\[\]]+))?\]\]$/.exec(text);
           const url = webLink(text);
-          if (row.type === 'tags' && text.trim()) value.append(button(`#${text.replace(/^#/, '')}`, `Find tag ${text}`, () => this.actions.searchTag(text.replace(/^#/, ''))));
-          else if (link && (link[1] || link[2])) value.append(button(link[3] ?? (link[1] || link[2]), `Open ${text}`, event => this.actions.follow(view, link[1], link[2], event.metaKey || event.ctrlKey)));
+          const tag = row.type === 'tags' ? text.trim().replace(/^#/, '') : '';
+          if (isTagName(tag)) {
+            const control = button(`#${tag}`, `Find notes tagged #${tag}`, () => this.actions.searchTag(tag));
+            control.className = 'wb-tag';
+            control.setAttribute('role', 'link');
+            value.append(control);
+          } else if (link && (link[1] || link[2])) value.append(button(link[3] ?? (link[1] || link[2]), `Open ${text}`, event => this.actions.follow(view, link[1], link[2], event.metaKey || event.ctrlKey)));
           else if (url) value.append(button(text, `Open ${text} in browser`, () => this.actions.openWeb(url)));
           else value.append(text);
         });

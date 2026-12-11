@@ -1,6 +1,6 @@
 <script lang="ts">
   import { dismissBackdrop } from './dismiss-backdrop';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { FileText, Search, X } from 'lucide-svelte';
   import { desktop } from './native';
   import type { NoteHit, NoteSearchResults } from './native';
@@ -65,8 +65,13 @@
   onMount(() => {
     query = initial;
     dialog.showModal();
-    input.focus();
-    input.select();
+    void tick().then(() => {
+      if (!input.isConnected || !dialog.open) return;
+      input.focus();
+      // A chosen tag is the filter, not text to replace on the next keypress.
+      if (/^tag:#\S+$/i.test(initial)) input.setSelectionRange(query.length, query.length);
+      else input.select();
+    });
     queue();
     return () => { request++; clearTimeout(timer); };
   });

@@ -12,7 +12,7 @@ import { styleTags, Tag, tags } from '@lezer/highlight';
 import { Autolink, Strikethrough, Table } from '@lezer/markdown';
 import type { MarkdownConfig } from '@lezer/markdown';
 import { getCM, vim } from '@replit/codemirror-vim';
-import { livePreview, selectionAt, wikiAt, wikiMarkdown, wikiSourcePreview } from './preview';
+import { livePreview, selectionAt, sourceLinkPreview, wikiAt, wikiMarkdown } from './preview';
 import { wikiCatalog, wikiContext, type WikiContext } from './wiki-links';
 import { textSelection } from './selection';
 import { listEditing } from './lists';
@@ -155,7 +155,7 @@ const sourceMarkdown = HighlightStyle.define([
   { tag: tags.strikethrough, class: 'wb-syntax-strike' },
 ], { scope: markdownLanguage.language });
 
-export const sourceDisplay = [EditorView.editorAttributes.of({ class: 'wb-source' }), syntaxHighlighting(sourceMarkdown), wikiSourcePreview];
+export const sourceDisplay = [EditorView.editorAttributes.of({ class: 'wb-source' }), syntaxHighlighting(sourceMarkdown), sourceLinkPreview];
 
 const folding = codeFolding({
   placeholderDOM(view, unfold) {
@@ -292,6 +292,13 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
       } },
       ...searchKeymap, ...defaultKeymap, ...historyKeymap,
     ]),
+    Prec.highest(EditorView.domEventHandlers({
+      keydown(event) {
+        // A focused tag or link owns Enter/Space; the editor proper still
+        // passes those keys to Vim (or ordinary text editing).
+        return (event.key === 'Enter' || event.key === ' ') && !event.isComposing && activateLink(event, hooks);
+      },
+    })),
     Prec.high(EditorView.domEventHandlers({
       mousedown(event) {
         // Let click activate the existing rendered label before a caret can reveal its source.
@@ -301,9 +308,6 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
       },
       click(event) {
         return event.button === 0 && !event.shiftKey && !event.altKey && activateLink(event, hooks);
-      },
-      keydown(event) {
-        return (event.key === 'Enter' || event.key === ' ') && !event.isComposing && activateLink(event, hooks);
       },
       contextmenu(event) {
         const hit = renderedLink(event);

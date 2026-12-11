@@ -6,12 +6,12 @@ import { gotoHeading, newEditorState, previewMode, sourceDisplay } from './edito
 import { renderSafeHtml } from './html-preview';
 import { htmlSnippet } from './html-style';
 
-function mount(markdown: string, live = true) {
+function mount(markdown: string, live = true, modal = false) {
   const parent = document.body.appendChild(document.createElement('div'));
   const follow = vi.fn();
   const openWeb = vi.fn();
   const searchTag = vi.fn();
-  const view = new EditorView({ parent, state: newEditorState(markdown, { anchor: 0, head: 0 }, live, false, { onUpdate() {}, follow, openWeb, searchTag }) });
+  const view = new EditorView({ parent, state: newEditorState(markdown, { anchor: 0, head: 0 }, live, modal, { onUpdate() {}, follow, openWeb, searchTag }) });
   return { view, parent, follow, openWeb, searchTag, destroy() { view.destroy(); parent.remove(); } };
 }
 
@@ -34,10 +34,11 @@ const sample = [
 ].join('\n');
 
 describe('rich Markdown Live Preview', () => {
-  it('activates valid inline tags by click and keyboard without rewriting Markdown', () => {
+  it.each([true, false])('activates valid tags with Live Preview %s, even at the caret', (live) => {
     const source = '# Title\n\n#Inbox/To-read #📚 #1984 #bad//path `#code` %% #comment %% [[Note#anchor]] [#label](#target) \\#escape https://example.test/#no';
-    const { parent, view, searchTag, destroy } = mount(source);
+    const { parent, view, searchTag, destroy } = mount(source, live, true);
     try {
+      view.dispatch({ selection: { anchor: source.indexOf('#Inbox') + 2 } });
       const links = [...parent.querySelectorAll<HTMLElement>('[data-tag]')];
       expect(links.map(link => link.dataset.tag)).toEqual(['Inbox/To-read', '📚']);
       links[0].click();

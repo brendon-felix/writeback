@@ -60,10 +60,14 @@ export function wikiAt(state: EditorState, position: number) {
 
 const unresolvedSource = Decoration.mark({ class: 'wb-wiki-source wb-wiki-unresolved' });
 
-function wikiSourceDecorations(state: EditorState) {
+function sourceDecorations(state: EditorState) {
   const context = state.facet(wikiContext);
+  const propertiesEnd = frontmatterEnd(state.doc);
   const result: Range<Decoration>[] = [];
-  syntaxTree(state).iterate({ enter({ name, from, to }) {
+  syntaxTree(state).iterate({ enter({ name, from, to, node }) {
+    if (name === 'ObsidianTag' && from >= propertiesEnd && !inMarkdownLink(node)) {
+      result.push(Decoration.mark({ class: 'wb-tag', attributes: tagAttributes(state.doc.sliceString(from + 1, to)) }).range(from, to));
+    }
     if (name === 'IncompleteWikiLink') result.push(unresolvedSource.range(from, to));
     if (name === 'WikiLink') {
       const link = wikiParts(state, from, to);
@@ -77,11 +81,11 @@ function wikiContextChanged(start: EditorState, state: EditorState) {
   return start.facet(wikiContext) !== state.facet(wikiContext);
 }
 
-export const wikiSourcePreview = StateField.define<DecorationSet>({
-  create: wikiSourceDecorations,
+export const sourceLinkPreview = StateField.define<DecorationSet>({
+  create: sourceDecorations,
   update(value, tr) {
     return tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state) || wikiContextChanged(tr.startState, tr.state)
-      ? wikiSourceDecorations(tr.state) : value;
+      ? sourceDecorations(tr.state) : value;
   },
   provide: field => EditorView.decorations.from(field),
 });
@@ -319,7 +323,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
     }
     if (name === 'ObsidianTag') {
       if (!inMarkdownLink(node.node)) {
-        mark(from, to, 'wb-tag', touched(from, to) ? undefined : tagAttributes(text(from + 1, to)));
+        mark(from, to, 'wb-tag', tagAttributes(text(from + 1, to)));
       }
       return false;
     }

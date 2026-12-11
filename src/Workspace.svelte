@@ -161,7 +161,7 @@
       if (entry) followLink(target, heading, entry.note, inNewTab);
     },
     openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
-    searchTag: name => { void showSearch(`tag:#${name}`); },
+    searchTag: searchForTag,
   };
   let snippetSource = $state('');
   let snippetDraft = $state('');
@@ -455,7 +455,7 @@
             follow: (source, target, heading, inNewTab) => followLink(target, heading, source, inNewTab),
             image: desktop.vaultImage,
           },
-          searchTag: name => { void showSearch(`tag:#${name}`); },
+          searchTag: searchForTag,
           openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
           loadImage: id.startsWith('vault-') ? (path, wiki) => desktop.vaultImage(identity.id, path, wiki) : undefined,
           linkMenu: (event, target, section, _relative, source) => {
@@ -1454,6 +1454,10 @@
     void tick().then(() => editor?.focus());
   }
 
+  function searchForTag(name: string) {
+    void showSearch(`tag:#${name}`);
+  }
+
   async function showSearch(initial?: string) {
     tagsOpen = false;
     attachmentPicker = undefined;
@@ -2065,7 +2069,7 @@
 {/if}
 
 {#if tagsOpen}
-  <TagBrowser drafts={searchDrafts} choose={name => { void showSearch(`tag:#${name}`); }} dismiss={dismissTags} />
+  <TagBrowser drafts={searchDrafts} choose={searchForTag} dismiss={dismissTags} />
 {/if}
 
 {#if aliasMentionTarget}

@@ -416,9 +416,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-web-post blockquote { margin: 0; }
 .wb-web-embed iframe { display: block; inline-size: 100%; min-inline-size: 0; border: none; border-radius: 4px; background: var(--paper); }
 .editor-host [data-web-link] { color: var(--teal); text-decoration: underline; text-underline-offset: .18em; cursor: pointer; }
-.wb-tag { color: var(--teal); background: var(--teal-wash); border-radius: 4px; }
-.wb-tag[data-tag] { cursor: pointer; }
-.wb-tag[data-tag]:is(:hover, :focus-visible) { text-decoration: underline; }
+.wb-tag[data-tag], .wb-properties button.wb-tag { cursor: pointer; color: var(--teal); text-decoration: underline; text-decoration-color: var(--ring); text-underline-offset: .19em; }
+.wb-tag[data-tag]:is(:hover, :focus-visible), .wb-properties button.wb-tag:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
 .wb-highlight, .wb-rendered mark { --wb-highlight-color: #e6b442; color: inherit; background: color-mix(in srgb, var(--wb-highlight-color) 29%, transparent); border-radius: 2px; }
 .wb-highlight-red { --wb-highlight-color: #f66c6c !important; }
 .wb-highlight-orange { --wb-highlight-color: #f6934b !important; }

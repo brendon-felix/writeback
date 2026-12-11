@@ -4,7 +4,7 @@ async (page) => page.evaluate(async () => {
   const { EditorView, mount, unmount } = await import('/scripts/editor-smoke.ts');
   mockWindows('main');
   const vault = { kind: 'folder', root: '/Synthetic test/Tags', name: 'Tags' };
-  const note = { summary: { id: 'index', title: 'Index', path: 'Index.md', group: 'Workspace', modifiedMs: 0 }, text: '# Index\n\nWorking through #Inbox/To-read.', revision: '1' };
+  const note = { summary: { id: 'index', title: 'Index', path: 'Index.md', group: 'Workspace', modifiedMs: 0 }, text: '---\ntags: [reading]\n---\n\n# Index\n\nWorking through #Inbox/To-read.', revision: '1' };
   let requested = '';
   mockIPC((command, args) => {
     if (command === 'get_workspace') return vault;
@@ -15,7 +15,7 @@ async (page) => page.evaluate(async () => {
     if (command === 'list_tags') return [{ name: 'Inbox', count: 1 }, { name: 'Inbox/To-read', count: 1 }];
     if (command === 'search_notes') {
       requested = args.query;
-      return { hits: [{ id: 'index', title: 'Index', group: 'Workspace', line: 3, column: 16, snippet: '#Inbox/To-read' }], truncated: false };
+      return { hits: [{ id: 'index', title: 'Index', group: 'Workspace', line: 7, column: 16, snippet: '#Inbox/To-read' }], truncated: false };
     }
   }, { shouldMockEvents: true });
   await import('/src/styles.css');
@@ -25,28 +25,48 @@ async (page) => page.evaluate(async () => {
   localStorage.removeItem(key);
   const app = mount(Workspace, { target: document.getElementById('app') });
   const find = (selector) => document.querySelector(selector);
+  const button = (label) => [...document.querySelectorAll('button')].find(item => item.textContent.trim() === label);
   const wait = async (test, message) => {
     for (let i = 0; i < 120; i++) { const result = test(); if (result) return result; await new Promise(resolve => requestAnimationFrame(resolve)); }
     throw new Error(message);
   };
+  const filteredSearch = (tag) => wait(() => {
+    const input = find('.note-search[open] input');
+    const query = `tag:#${tag}`;
+    return input?.value === query && document.activeElement === input && input.selectionStart === query.length
+      && input.selectionEnd === query.length && requested === query && find('.note-search[open] [role=option]');
+  }, `Search did not focus with the #${tag} filter and a caret after it`);
   try {
-    (await wait(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Index.md'), 'Missing note')).click();
+    (await wait(() => button('Index.md'), 'Missing note')).click();
     const tag = await wait(() => find('[data-tag="Inbox/To-read"]'), 'Missing rendered tag');
+    if (tag.getAttribute('role') !== 'link' || !getComputedStyle(tag).textDecorationLine.includes('underline')) throw new Error('Inline tag did not look and behave like a link');
     tag.click();
-    const childHit = await wait(() => find('.note-search[open] [role=option]'), 'Inline tag did not open search');
-    if (requested !== 'tag:#Inbox/To-read') throw new Error(`Unexpected query: ${requested}`);
+    const childHit = await filteredSearch('Inbox/To-read');
     childHit.click();
     const view = EditorView.findFromDOM(find('.current-pane .cm-editor'));
     await wait(() => view.state.selection.main.head === note.text.indexOf('#Inbox'), 'Result did not navigate to the tag');
+    find('[data-tag="Inbox/To-read"]').click();
+    await filteredSearch('Inbox/To-read');
+    find('[aria-label="Close search"]').click();
+    const property = await wait(() => find('.wb-properties [aria-label="Find notes tagged #reading"]'), 'Missing clickable tag property');
+    property.click();
+    await filteredSearch('reading');
+    find('[aria-label="Close search"]').click();
+    button('Source').click();
+    const sourceTag = await wait(() => find('.wb-source [data-tag="Inbox/To-read"]'), 'Tag lost its link in Source');
+    sourceTag.focus();
+    sourceTag.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await filteredSearch('Inbox/To-read');
+    find('[aria-label="Close search"]').click();
     find('button[aria-label="Browse tags"]').click();
     (await wait(() => find('.tag-browser[open] button[aria-label="Collapse #Inbox"]'), 'Tag browser did not show a parent')).click();
     await wait(() => !find('button[aria-label="Find #Inbox/To-read"]'), 'Collapsing a parent did not hide its child');
     find('button[aria-label="Expand #Inbox"]').click();
     await wait(() => find('button[aria-label="Find #Inbox/To-read"]'), 'The child did not reappear');
     find('button[aria-label="Find #Inbox"]').click();
-    await wait(() => requested === 'tag:#Inbox' && find('.note-search[open] [role=option]'), 'Parent did not search its subtree');
+    await filteredSearch('Inbox');
     if (view.state.sliceDoc() !== note.text) throw new Error('Tag navigation changed the note');
-    return { inline: true, nested: true, search: true, source: true };
+    return { inline: true, nested: true, atCaret: true, property: true, sourceLink: true, searchFocus: true, sourcePreserved: true };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key); else localStorage.setItem(key, backup);
