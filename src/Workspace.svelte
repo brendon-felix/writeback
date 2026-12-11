@@ -156,9 +156,9 @@
   const propertyActions: PropertyControls = {
     edit: (view, initial) => { if (!view.state.readOnly) propertyDialog = { view, initial }; },
     source: () => switchLive(false),
-    follow: (view, target, heading) => {
+    follow: (view, target, heading, inNewTab) => {
       const entry = [...paneEditors.values()].find(entry => entry.view === view);
-      if (entry) followLink(target, heading, entry.note);
+      if (entry) followLink(target, heading, entry.note, inNewTab);
     },
     openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
     searchTag: name => { void showSearch(`tag:#${name}`); },
@@ -237,9 +237,13 @@
     return workspaceInfo.kind === 'folder' && note?.group === 'Workspace' ? note.path : undefined;
   }
 
-  function followLink(target: string, heading: string | undefined, sourceId: string) {
+  function navigateNote(id: string, heading?: string, inNewTab = false) {
+    void openNote(id, heading, true, { replaceTab: !inNewTab });
+  }
+
+  function followLink(target: string, heading: string | undefined, sourceId: string, inNewTab?: boolean) {
     const id = resolveWiki(target, sourceId);
-    if (id || workspaceInfo.kind !== 'folder') void openNote(id ?? target, heading);
+    if (id || workspaceInfo.kind !== 'folder') navigateNote(id ?? target, heading, inNewTab);
     else message = `No unique vault note found for “${target}”.`;
   }
 
@@ -410,11 +414,13 @@
     if ((update.docChanged || update.selectionSet) && [...paneEditors.values()].some(entry => entry.note === id && entry.view === update.view)) rememberView(id, update.view);
   }
 
-  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; pane?: string; zone?: Zone; background?: boolean }) {
+  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; pane?: string; zone?: Zone; background?: boolean; replaceTab?: boolean }) {
     if (!id) return;
     const ordinal = ++openOrdinal;
     const shown = leaves(panes).find(pane => pane.note === id);
     const target = shown?.id ?? options?.pane ?? activePane;
+    const from = active;
+    const replacing = options?.replaceTab && from && from !== id && tabs.includes(from) && !tabs.includes(id);
     try {
       let session = sessions.get(id);
       if (!session || options?.reload) {
@@ -430,7 +436,7 @@
         const identity = session?.identity ?? { id };
         const state = newEditorState(note.text, positions[id] ?? { anchor: 0, head: 0 }, live, modal, {
           onUpdate: update => editorUpdate(identity.id, update),
-          follow: (target, section) => followLink(target, section, identity.id),
+          follow: (target, section, _relative, inNewTab) => followLink(target, section, identity.id, inNewTab),
           wiki: { resolve: resolveWiki, source: id },
           linkCompletion: wikilinkCompletion(async query => {
             if (query.trim()) await loadAliasCatalog();
@@ -445,15 +451,15 @@
               const draft = sessions.get(target);
               return draft && draft.text !== draft.saved ? draft.text : (await desktop.read(target)).text;
             },
-            open: (target, heading) => { void openNote(target, heading); },
-            follow: (source, target, heading) => followLink(target, heading, source),
+            open: navigateNote,
+            follow: (source, target, heading, inNewTab) => followLink(target, heading, source, inNewTab),
             image: desktop.vaultImage,
           },
           searchTag: name => { void showSearch(`tag:#${name}`); },
           openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
           loadImage: id.startsWith('vault-') ? (path, wiki) => desktop.vaultImage(identity.id, path, wiki) : undefined,
-          linkMenu: (event, target, section) => {
-            const resolved = resolveWiki(target, identity.id);
+          linkMenu: (event, target, section, _relative, source) => {
+            const resolved = resolveWiki(target, source ?? identity.id);
             if (resolved || workspaceInfo.kind !== 'folder') void showNoteMenu(event, resolved ?? target, section);
             else { event.preventDefault(); message = `No unique vault note found for “${target}”.`; }
           },
@@ -462,6 +468,17 @@
         sessions.set(id, session);
         draftAliases = new Map([...draftAliases, [id, aliasesIn(note.text)]]);
         replaceSummary(note.summary);
+      }
+      if (replacing) {
+        const previous = sessions.get(from);
+        while (previous && previous.text !== previous.saved) {
+          const saved = await flush(from);
+          if (ordinal !== openOrdinal) return;
+          if (!saved) {
+            error = `Could not open the note in this tab because the current note could not be saved. ${previous.error ?? ''}`;
+            return;
+          }
+        }
       }
       if (ordinal !== openOrdinal) return;
       if (active && active !== id) { rememberPosition(); void flush(active); }
@@ -477,7 +494,9 @@
       }
       const scroll = positions[id]?.scroll ?? 0;
       if (!tabs.includes(id)) {
-        tabs = !options?.created && active === newTab && tabs.includes(newTab) ? tabs.map(tab => tab === newTab ? id : tab) : [...tabs, id];
+        if (replacing && tabs.includes(from)) tabs = tabs.map(tab => tab === from ? id : tab);
+        else if (!options?.created && active === newTab && tabs.includes(newTab)) tabs = tabs.map(tab => tab === newTab ? id : tab);
+        else tabs = [...tabs, id];
       }
       if (!options?.background) { activePane = dest; active = id; revealInTree(vaultPath(card(id))); }
       recent = [id, ...recent.filter(note => note !== id)].slice(0, 24);
@@ -1109,6 +1128,12 @@
     noteMenu = undefined;
     if (target?.isConnected) target.focus();
     else editor?.focus();
+  }
+
+  function openFromNoteMenu(inNewTab = false) {
+    const selection = noteMenu;
+    dismissNoteMenu();
+    if (selection) navigateNote(selection.id, selection.heading, inNewTab);
   }
 
   function noteMenuKeys(event: KeyboardEvent) {
@@ -1871,7 +1896,7 @@
         <div class="rail-rule"></div>
         {#if workspaceInfo.kind === 'folder'}
           <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} expanded={vaultExpanded}
-            busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id) => void openNote(id)}
+            busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id, inNewTab) => navigateNote(id, undefined, inNewTab)}
             onAction={requestVaultAction} onNoteDrag={(event, id) => startTabDrag(event, id, floating, false)}
             onDragEnd={finishTabDrag} onNavigate={railKeys} onRefresh={() => void refreshCatalog()}
             onCopyLink={(path) => { const note = summaries.find(note => vaultPath(note) === path); if (note) void copyNoteLink(note.id); }} />
@@ -1888,7 +1913,7 @@
             <div id={`rail-${floating ? 'drawer' : 'dock'}-${group}`} class="rail-accordion" class:open={expanded[group]} inert={!expanded[group]} aria-hidden={!expanded[group]}>
               <div class="rail-accordion-body">
                 {#each items.slice(0, sidebarLimit) as note (note.id)}
-                  <button class="file-row" class:current={active === note.id} draggable="true" ondragstart={(event) => startTabDrag(event, note.id, floating, false)} ondragend={finishTabDrag} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={() => openNote(note.id)}><FileText size={14} /><span>{note.title}</span></button>
+                  <button class="file-row" class:current={active === note.id} draggable="true" ondragstart={(event) => startTabDrag(event, note.id, floating, false)} ondragend={finishTabDrag} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={(event) => navigateNote(note.id, undefined, event.metaKey || event.ctrlKey)}><FileText size={14} /><span>{note.title}</span></button>
                 {/each}
                 {#if items.length > sidebarLimit}<button class="file-row" data-nav onclick={() => showPicker('open')}><Search size={14} /><span>Find more in Quick Open…</span></button>{/if}
               </div>
@@ -2108,9 +2133,10 @@
   <dialog class="note-menu frosted" bind:this={noteMenuDialog} use:dismissBackdrop={dismissNoteMenu} aria-label="Note actions"
     oncancel={(event) => { event.preventDefault(); dismissNoteMenu(); }}
     onkeydown={noteMenuKeys}>
-    <button onclick={() => { dismissNoteMenu(); void openNote(id, heading); }}>Open note</button>
+    <button onclick={() => openFromNoteMenu()}>Open note</button>
+    <button onclick={() => openFromNoteMenu(true)}>Open in new tab</button>
     {#if card(id)?.group !== 'Files'}<button onclick={() => { void copyNoteLink(id, heading); dismissNoteMenu(); }}>Copy wikilink</button>{/if}
-    {#if tabs.includes(id)}<button onclick={() => { dismissNoteMenu(); void closeTab(id); }}>Close tab</button>{/if}
+    {#if tabs.includes(id)}<button onclick={() => { const closing = id; dismissNoteMenu(); void closeTab(closing); }}>Close tab</button>{/if}
   </dialog>
 {/if}
 

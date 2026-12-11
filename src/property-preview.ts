@@ -10,7 +10,7 @@ export const propertyEdit = Transaction.userEvent.of('input.property');
 export type PropertyControls = {
   edit: (view: EditorView, property?: Property) => void;
   source: () => void;
-  follow: (view: EditorView, target: string, heading?: string) => void;
+  follow: (view: EditorView, target: string, heading?: string, inNewTab?: boolean) => void;
   openWeb: (url: string) => void;
   searchTag: (name: string) => void;
 };
@@ -45,7 +45,7 @@ export class PropertiesWidget extends WidgetType {
     const section = doc.createElement('section');
     section.className = 'wb-properties';
     section.setAttribute('aria-label', 'Note properties');
-    const button = (text: string, label: string, action: () => void) => {
+    const button = (text: string, label: string, action: (event: MouseEvent) => void) => {
       const element = doc.createElement('button');
       element.type = 'button';
       element.textContent = text;
@@ -80,7 +80,7 @@ export class PropertiesWidget extends WidgetType {
           const link = /^\[\[([^\[\]|#]*)(?:#([^\[\]|]+))?(?:\|([^\[\]]+))?\]\]$/.exec(text);
           const url = webLink(text);
           if (row.type === 'tags' && text.trim()) value.append(button(`#${text.replace(/^#/, '')}`, `Find tag ${text}`, () => this.actions.searchTag(text.replace(/^#/, ''))));
-          else if (link && (link[1] || link[2])) value.append(button(link[3] ?? (link[1] || link[2]), `Open ${text}`, () => this.actions.follow(view, link[1], link[2])));
+          else if (link && (link[1] || link[2])) value.append(button(link[3] ?? (link[1] || link[2]), `Open ${text}`, event => this.actions.follow(view, link[1], link[2], event.metaKey || event.ctrlKey)));
           else if (url) value.append(button(text, `Open ${text} in browser`, () => this.actions.openWeb(url)));
           else value.append(text);
         });

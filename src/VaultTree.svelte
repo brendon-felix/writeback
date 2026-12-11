@@ -6,7 +6,7 @@
 
   let { folders, notes, name, active, expanded, busy, onToggle, onOpen, onAction, onNoteDrag, onDragEnd, onNavigate, onRefresh, onCopyLink }: {
     folders: string[]; notes: NoteSummary[]; name: string; active: string; expanded: ReadonlySet<string>; busy: boolean;
-    onToggle: (path: string) => void; onOpen: (id: string) => void; onAction: (action: VaultTreeAction) => void;
+    onToggle: (path: string) => void; onOpen: (id: string, newTab?: boolean) => void; onAction: (action: VaultTreeAction) => void;
     onNoteDrag: (event: DragEvent, id: string) => void; onDragEnd: () => void;
     onNavigate: (event: KeyboardEvent) => void; onRefresh: () => void; onCopyLink: (path: string) => void;
   } = $props();
@@ -75,7 +75,7 @@
     aria-expanded={menu?.path === path} disabled={busy} onclick={(event) => toggleMenu(event, path, entry)}><Ellipsis size={15} /></button>
 {/snippet}
 
-{#snippet menuFor(path: string)}
+{#snippet menuFor(path: string, noteId?: string)}
   {#if menu?.path === path}
     {@const entry = menu.entry}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (delegate Escape and keep focus on pointer activation) -->
@@ -88,7 +88,10 @@
         <button onclick={() => action({ kind: 'new-folder', parent: path })}>New folder…</button>
       {/if}
       {#if !path}<button onclick={() => { closeMenu(); onRefresh(); }}>Refresh files</button>{/if}
-      {#if entry === 'note'}<button onclick={() => { closeMenu(); onCopyLink(path); }}>Copy wikilink</button>{/if}
+      {#if noteId}
+        <button onclick={() => { closeMenu(); onOpen(noteId, true); }}>Open in new tab</button>
+        <button onclick={() => { closeMenu(); onCopyLink(path); }}>Copy wikilink</button>
+      {/if}
       {#if path}
         <button onclick={() => action({ kind: 'rename', path, entry })}>Rename…</button>
         <button onclick={() => action({ kind: 'move', path, entry })}>Move to folder…</button>
@@ -127,10 +130,10 @@
           <button class="tree-main tree-note file-row" data-nav type="button" title={path} draggable={!busy}
             aria-current={active === note.id ? 'page' : undefined} onkeydown={(event) => keys(event, path, 'note')}
             oncontextmenu={(event) => toggleMenu(event, path, 'note')} ondragstart={(event) => start(event, path, 'note', note.id)}
-            ondragend={finish} onclick={() => onOpen(note.id)}><FileText size={14} /><span class="tree-label">{label}</span></button>
+            ondragend={finish} onclick={(event) => onOpen(note.id, event.metaKey || event.ctrlKey)}><FileText size={14} /><span class="tree-label">{label}</span></button>
           {@render actions(path, 'note', label)}
         </div>
-        {@render menuFor(path)}
+        {@render menuFor(path, note.id)}
       </li>
     {/each}
     {#if !node.folders.length && !node.notes.length}<li class="tree-empty">{node.path ? 'Empty folder' : 'No notes or folders yet'}</li>{/if}

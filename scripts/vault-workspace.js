@@ -7,6 +7,7 @@ async (page) => page.evaluate(async () => {
   let next = null;
   let chosen = 0;
   let failSave = false;
+  let revision = 1;
   const alpha = { kind: 'folder', root: '/Synthetic test/Alpha', name: 'Alpha' };
   const beta = { kind: 'folder', root: '/Synthetic test/Beta', name: 'Beta' };
   const note = (id, title, path, text) => ({ summary: { id, title, path, group: 'Workspace', modifiedMs: 0 }, text, revision: '1' });
@@ -77,7 +78,8 @@ async (page) => page.evaluate(async () => {
       const match = notes.find(row => row.summary.id === args.id);
       if (!match) throw new Error('The active vault changed before saving');
       match.text = args.text;
-      return { ...match, revision: '2' };
+      match.revision = String(++revision);
+      return { ...match };
     }
   }, { shouldMockEvents: true });
   await import('/src/styles.css');
@@ -111,6 +113,8 @@ async (page) => page.evaluate(async () => {
     dialog.querySelector('[type=submit]').click();
   };
   const clickFolder = label => button(label, tree()).click();
+  const tabCount = () => rail().querySelectorAll('.tab-row').length;
+  const modifierClick = (element, modifier) => element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, [modifier]: true }));
   const currentText = () => editor() && EditorView.findFromDOM(editor()).state.sliceDoc();
   let app = mount(Workspace, { target });
   try {
@@ -141,6 +145,7 @@ async (page) => page.evaluate(async () => {
     assert(button('Topic.md', tree()), 'Quick Open did not reveal the active note’s ancestors');
     button('Index.md', rail()).click();
     let link = await wait(() => editor()?.querySelector('[data-note="Topics/Topic"]'), 'Existing vault wikilink did not render');
+    await wait(() => tabCount() === 1 && !rail().querySelector('[aria-label="Close Topic"]'), 'Plain tree click did not replace the current tab');
     const missing = editor().querySelector('[data-note="Missing note"]');
     const draftLink = editor().querySelector('.wb-wiki-source.wb-wiki-unresolved');
     assert(missing && getComputedStyle(missing).color === getComputedStyle(link).color && +getComputedStyle(missing).opacity < +getComputedStyle(link).opacity, 'Missing links should use a faded version of the normal link color');
@@ -149,8 +154,37 @@ async (page) => page.evaluate(async () => {
     assert(embed.querySelector('.wb-strong')?.textContent === 'embedded' && !embed.textContent.includes('Outside this excerpt.'), 'The embedded block lost formatting or included content outside its range');
     const caption = embed.closest('.wb-note-embed').querySelector('.wb-note-embed-bar .wb-wiki');
     assert(getComputedStyle(caption).color === getComputedStyle(link).color, 'Embed caption and normal wikilinks should share link color');
+    const indexView = EditorView.findFromDOM(editor());
+    failSave = true;
+    indexView.dispatch({ changes: { from: indexView.state.doc.length, insert: '\n\nNavigation draft' } });
+    link = await wait(() => editor()?.querySelector('[data-note="Topics/Topic"]'), 'Wikilink disappeared after editing');
+    link.click();
+    await wait(() => document.body.textContent.includes('current note could not be saved'), 'Plain link did not wait for the save');
+    assert(currentText().endsWith('Navigation draft') && tabCount() === 1, 'Failed save lost the draft or changed tabs');
+    failSave = false;
     link.click();
     await wait(() => currentText() === 'Synthetic topic text', 'Existing vault wikilink did not resolve');
+    await wait(() => tabCount() === 1 && !rail().querySelector('[aria-label="Close Index"]'), 'Plain wikilink did not replace the current tab');
+    assert(folders.Alpha[0].text.endsWith('Navigation draft'), 'Replacing the tab did not save its text');
+    tree().querySelector('[aria-label="Actions for Index.md"]').click();
+    const newTreeTab = await wait(() => button('Open in new tab', tree()), 'Tree context menu did not open');
+    newTreeTab.click();
+    await wait(() => currentText()?.endsWith('Navigation draft') && tabCount() === 2, 'Tree menu did not open a new tab');
+    modifierClick(button('Embedded.md', tree()), 'ctrlKey');
+    await wait(() => currentText()?.startsWith('An **embedded** paragraph') && tabCount() === 3, 'Ctrl-clicking a tree row did not open a new tab');
+    rail().querySelector('[aria-label="Close Embedded"]').click();
+    await wait(() => currentText()?.endsWith('Navigation draft') && tabCount() === 2, 'Closing a tab did not return to Index');
+    rail().querySelector('[aria-label="Close Topic"]').click();
+    await wait(() => tabCount() === 1, 'Topic tab did not close');
+    link = editor().querySelector('[data-note="Topics/Topic"]');
+    link.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const linkMenu = await wait(() => document.querySelector('.note-menu[open]'), 'Link context menu did not open');
+    button('Open in new tab', linkMenu).click();
+    await wait(() => currentText() === 'Synthetic topic text' && tabCount() === 2, 'Link menu did not open a new tab');
+    rail().querySelector('[aria-label="Close Topic"]').click();
+    link = await wait(() => editor()?.querySelector('[data-note="Topics/Topic"]'), 'Closing Topic did not return to Index');
+    modifierClick(link, 'metaKey');
+    await wait(() => currentText() === 'Synthetic topic text' && tabCount() === 2, 'Cmd-clicking a link did not open a new tab');
     const topicView = EditorView.findFromDOM(editor());
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
     const renameTopic = await wait(() => document.querySelector('.vault-dialog[open]'), 'F2 did not open Rename');
@@ -223,7 +257,7 @@ async (page) => page.evaluate(async () => {
     app = mount(Workspace, { target });
     await wait(() => currentText() === '# Exact Markdown\n', 'Relaunch did not reopen the selected vault and tab');
     assert(button('Renamed topics', tree())?.getAttribute('aria-expanded') === 'true', 'Folder expansion did not survive relaunch');
-    return { onboarding: true, folders: true, quickOpen: true, wiki: true, namedNote: true, move: true, folderRename: true, noteRename: true, linkUpdate: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, restore: true };
+    return { onboarding: true, folders: true, quickOpen: true, wiki: true, replaceTab: true, openInNewTab: true, namedNote: true, move: true, folderRename: true, noteRename: true, linkUpdate: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, restore: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);

@@ -72,7 +72,9 @@ describe('Obsidian properties', () => {
       expect(view.dom.querySelector('.wb-properties')?.textContent).toContain('A New Hope');
       expect(view.dom.classList.contains('wb-note-property-special')).toBe(true);
       view.dom.querySelector<HTMLButtonElement>('[aria-label="Open [[Episode IV]]"]')!.click();
-      expect(follow).toHaveBeenCalledWith(view, 'Episode IV', undefined);
+      expect(follow).toHaveBeenCalledWith(view, 'Episode IV', undefined, false);
+      view.dom.querySelector('[aria-label="Open [[Episode IV]]"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      expect(follow).toHaveBeenLastCalledWith(view, 'Episode IV', undefined, true);
       view.dom.querySelector<HTMLInputElement>('input[aria-label="last"]')!.click();
       expect(view.state.sliceDoc()).toBe(crlf.replace('last: # unset', 'last: true # unset'));
       expect(undo(view)).toBe(true);

@@ -24,9 +24,10 @@ export const embedRevisions = StateField.define<ReadonlyMap<string, number>>({
 });
 
 const lifetimes = new WeakMap<HTMLElement, AbortController>();
+type OpenNote = (id: string, heading?: string, inNewTab?: boolean) => void;
 
 export class NoteEmbedWidget extends WidgetType {
-  constructor(readonly spec: EmbedSpec, readonly open: (id: string, heading?: string) => void) { super(); }
+  constructor(readonly spec: EmbedSpec, readonly open: OpenNote) { super(); }
 
   eq(other: NoteEmbedWidget) {
     const a = this.spec, b = other.spec;
@@ -47,7 +48,7 @@ export class NoteEmbedWidget extends WidgetType {
     if (title instanceof HTMLButtonElement) {
       title.type = 'button';
       title.title = 'Open embedded note';
-      title.onclick = () => this.open(this.spec.id!, this.spec.heading);
+      title.onclick = (event) => this.open(this.spec.id!, this.spec.heading, event.metaKey || event.ctrlKey);
     }
     const edit = doc.createElement('button');
     edit.type = 'button';
@@ -91,4 +92,4 @@ export class NoteEmbedWidget extends WidgetType {
   }
 }
 
-export const openNoteEmbed = Facet.define<(id: string, heading?: string) => void, ((id: string, heading?: string) => void) | undefined>({ combine: values => values[0] });
+export const openNoteEmbed = Facet.define<OpenNote, OpenNote | undefined>({ combine: values => values[0] });
