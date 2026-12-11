@@ -17,6 +17,30 @@ function setup(text = fixture, anchor = 0, live = true) {
 }
 
 describe('one-document Live Preview', () => {
+  it.each(['\n', '\r\n'])('hides properties in Live Preview without changing their bytes (%j)', separator => {
+    const text = ['---', 'aliases:', '  - Test alias', '---', '# Visible heading', '', 'Visible paragraph'].join(separator);
+    const view = setup(text);
+    expect(view.contentDOM.textContent).not.toContain('Test alias');
+    expect(view.contentDOM.querySelector('.wb-heading')?.textContent).toContain('Visible heading');
+    const body = view.state.doc.line(5).from;
+    expect(view.state.selection.main.head).toBe(body);
+    view.dispatch({ changes: { from: body - 1, to: body }, userEvent: 'delete.backward' });
+    expect(view.state.sliceDoc()).toBe(text);
+    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+    expect(view.state.selection.main.from).toBe(body);
+    view.dispatch({ effects: previewMode.reconfigure([]) });
+    expect(view.contentDOM.textContent).toContain('Test alias');
+    view.dispatch({ selection: { anchor: view.state.doc.line(2).from } });
+    view.dispatch({ effects: previewMode.reconfigure(livePreview) });
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(5).from);
+    expect(view.state.sliceDoc()).toBe(text);
+  });
+
+  it.each(['---\nOrdinary text\n---\n', '---\ntags: unfinished\n', 'Text\n\n---\ntags: body\n---'])('leaves non-frontmatter text visible (%j)', text => {
+    const view = setup(text);
+    expect(view.contentDOM.textContent).toContain(text.split('\n').find(line => /Ordinary|tags:/.test(line)));
+  });
+
   it('reveals the touched bold or link independently, without changing the document', () => {
     const view = setup();
     expect(view.contentDOM.textContent).toContain('Keep bold, and shown alias follows.');

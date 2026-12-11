@@ -1,6 +1,7 @@
 import { foldable, foldEffect, syntaxTree, unfoldEffect } from '@codemirror/language';
 import { decorateList, foldToggle } from './lists';
 import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
+import { frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
 import type { Range } from '@codemirror/state';
@@ -89,6 +90,8 @@ const inline: Record<string, { className: string; marker: string }> = {
 
 export function previewDecorations(state: EditorState): DecorationSet {
   const decorations: Range<Decoration>[] = [];
+  const propertiesEnd = state.facet(hiddenFrontmatter);
+  if (propertiesEnd) decorations.push(frontmatterReplacement.range(0, propertiesEnd));
   const touched = (from: number, to: number) => state.selection.ranges.some((range) => range.from <= to && range.to >= from);
   const hide = (from: number, to: number) => { if (to > from) decorations.push(Decoration.replace({}).range(from, to)); };
   const mark = (from: number, to: number, cls: string, attributes?: Record<string, string>) => {
@@ -98,6 +101,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
 
   syntaxTree(state).iterate({ enter(node) {
     const { from, to, name } = node;
+    if (name !== 'Document' && from < propertiesEnd) return false;
     if (name === 'ListItem') decorateList(state, node.node, decorations);
     if (/^(?:ATX|Setext)Heading[1-6]$/.test(name)) {
       const section = foldable(state, state.doc.lineAt(from).from, state.doc.lineAt(to).to);
@@ -152,7 +156,7 @@ const previewField = StateField.define<DecorationSet>({
   provide: field => EditorView.decorations.from(field),
 });
 
-export const livePreview: Extension = [codeHover, previewField, codeHoverEvents];
+export const livePreview: Extension = [frontmatterPreview, codeHover, previewField, codeHoverEvents];
 
 export function insertAtSelection(view: EditorView, text: string) {
   view.dispatch(view.state.replaceSelection(text), { userEvent: 'input' });

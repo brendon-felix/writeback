@@ -14,6 +14,7 @@ import { textSelection } from './selection';
 import { listEditing } from './lists';
 import { tabIndentation } from './indentation';
 import { foldSlide } from './fold-slide';
+import { keepCaretOutsideFrontmatter } from './frontmatter';
 
 export const previewMode = new Compartment();
 export const sourceDisplay = EditorView.editorAttributes.of({ class: 'wb-source' });
@@ -95,6 +96,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
   const state = EditorState.create({ doc, extensions: [
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     previewMode.of(live ? livePreview : sourceDisplay),
+    keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),
     markdownLanguage, search({ top: true }), codeFolding(), foldSlide, listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
