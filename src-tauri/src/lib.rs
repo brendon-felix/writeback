@@ -195,7 +195,7 @@ pub fn run() {
             let workspace = Workspace::open(root).map_err(std::io::Error::other)?;
             let window =
                 WebviewWindowBuilder::new(app, "capture", WebviewUrl::App("index.html".into()))
-                    .title("Quick Capture — Writeback")
+                    .title("Catch a thought — Writeback")
                     .inner_size(520.0, 318.0)
                     .min_inner_size(420.0, 270.0)
                     .center()

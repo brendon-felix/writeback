@@ -15,9 +15,9 @@ The preview provisions an isolated **Preview workspace** under Writeback’s app
 
 ## Try the preview
 
-- Open **Quick Capture** with `⌘N` / `Ctrl+N` in Writeback, or use `⌘⇧Space` on macOS / `Ctrl+Shift+Space` on Windows or X11 if the global shortcut is available. Save with `⌘Enter` / `Ctrl+Enter`. The in-app action also works without a global shortcut, including on Wayland. Returning to an external app depends on the OS focus policy.
+- Choose **Catch a thought** in the sidebar, press `⌘N` / `Ctrl+N` in Writeback, or use `⌘⇧Space` on macOS / `Ctrl+Shift+Space` on Windows or X11 if the global shortcut is available. Save with `⌘Enter` / `Ctrl+Enter`. The in-app action also works without a global shortcut, including on Wayland. Returning to an external app depends on the OS focus policy.
 - Open the new file under **Capture** or with Quick Open (`⌘P` / `Ctrl+P`). In **Desk Lamp** or **Systems Design**, choose **Insert wikilink** (`⌘K` / `Ctrl+K`), then choose the capture. Click a rendered wikilink to follow it, or put the caret inside the markup and press `⌘Enter` / `Ctrl+Enter`. Right-click a sidebar note, tab, or rendered link for note actions.
-- Switch between **Live Preview** and **Source** without switching documents. The Vim toggle is at the bottom. Cycle open tabs with `Option+Tab` / `Option+Shift+Tab` on macOS or `Ctrl+Tab` / `Ctrl+Shift+Tab` elsewhere. On a focused sidebar item, use `j`/`k` to move focus. Writeback remembers active tab, caret, and scroll context locally.
+- Switch between **Live Preview** and **Source** without switching documents. The floating toolbar at the bottom holds both display modes and a small Vim mode indicator; click the indicator to toggle Vim. Cycle open tabs with `Option+Tab` / `Option+Shift+Tab` on macOS or `Ctrl+Tab` / `Ctrl+Shift+Tab` elsewhere. On a focused sidebar item, use `j`/`k` to move focus. Writeback remembers active tab, caret, and scroll context locally.
 
 ### Desktop smoke test
 

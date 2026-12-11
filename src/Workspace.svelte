@@ -10,7 +10,7 @@
   import type { NoteSummary } from './native';
   import { gotoHeading, newEditorState, previewMode, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
-  import { vim } from '@replit/codemirror-vim';
+  import { CodeMirror, getCM, vim } from '@replit/codemirror-vim';
   import { Prec } from '@codemirror/state';
 
   type Position = { anchor: number; head: number; scroll: number };
@@ -61,6 +61,8 @@
   let message = $state('');
   let error = $state('');
   let cursorLine = $state(1);
+  let editorMode = $state('Normal');
+  let unbindVimMode: (() => void) | undefined;
   let restoreRaf = 0;
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -192,6 +194,7 @@
       if ((previewMode.get(view.state) === livePreview) !== live) effects.push(previewMode.reconfigure(live ? livePreview : []));
       if ((!Array.isArray(vimMode.get(view.state))) !== modal) effects.push(vimMode.reconfigure(modal ? Prec.high(vim()) : []));
       if (effects.length) view.dispatch({ effects });
+      if (switching || effects.length) bindVimMode();
       cancelAnimationFrame(restoreRaf);
       const hasHeading = heading ? gotoHeading(view, heading) : false;
       if (heading && !hasHeading) message = `Heading not found: ${heading}`;
@@ -228,9 +231,24 @@
     editor?.focus();
   }
 
+  function bindVimMode() {
+    unbindVimMode?.();
+    const cm = editor && getCM(editor);
+    const sync = () => {
+      const mode = cm?.state.vim?.mode;
+      editorMode = mode ? mode[0].toUpperCase() + mode.slice(1) : 'Normal';
+    };
+    sync();
+    if (cm) {
+      CodeMirror.on(cm, 'vim-mode-change', sync);
+      unbindVimMode = () => CodeMirror.off(cm, 'vim-mode-change', sync);
+    } else unbindVimMode = undefined;
+  }
+
   function toggleVim() {
     modal = !modal;
     editor?.dispatch({ effects: vimMode.reconfigure(modal ? Prec.high(vim()) : []) });
+    bindVimMode();
     persistLayout();
     editor?.focus();
   }
@@ -429,6 +447,7 @@
       clearTimeout(positionTimer);
       clearTimeout(drawerTimer);
       cancelAnimationFrame(restoreRaf);
+      unbindVimMode?.();
       editor?.destroy();
     };
   });
@@ -437,6 +456,10 @@
 {#snippet sidebar(floating: boolean)}
       <div class="rail-titlebar" data-tauri-drag-region></div>
       <div class="identity"><span class="logo-mark"><ArrowDownToLine size={15} strokeWidth={2.5} /></span><div><strong>Writeback</strong><small>Local workspace</small></div></div>
+      <div class="rail-actions">
+        <button class="catch-thought" title={`Catch a thought (${mod} N${hasShortcut ? ` or ${captureMod}` : ''})`} onclick={openCapture}><Plus size={15} />Catch a thought</button>
+        <button class="icon-button" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>
+      </div>
       <div class="rail-inner">
         <div class="rail-heading">Open notes</div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs">
@@ -495,22 +518,22 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
       <div class="breadcrumbs"><span>{card(active)?.group ?? 'Workspace'}</span><ChevronRight size={13} /><strong>{card(active)?.title ?? 'Writeback'}</strong></div>
-      <div class="top-actions">
-        <button class="pill glass quick-open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /><span>Quick open</span></button>
-        <div class="editor-tools glass">
-          <button class="icon-button compose-link" title={`Insert wikilink (${mod} K)`} aria-label="Insert wikilink" onclick={() => showPicker('link')}><Link2 size={16} /></button>
-          <div class="mode-switch" aria-label="Markdown display">
-            <button class:chosen={live} aria-pressed={live} onclick={() => switchLive(true)}>Live Preview</button>
-            <button class:chosen={!live} aria-pressed={!live} title="Source" onclick={() => switchLive(false)}><Braces size={13} /><span>Source</span></button>
-          </div>
-        </div>
-        <button class="pill glass add-capture" title={`Quick Capture (${mod} N${hasShortcut ? ` or ${captureMod}` : ''})`} onclick={openCapture}><Plus size={16} /><span>Quick Capture</span></button>
-      </div>
     </header>
     {#if error}<div class="status-banner error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onclick={() => error = ''}><X size={14} /></button></div>{/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
     <div class="editor-host" bind:this={editorHost}></div>
-    <footer class="note-footer"><span class="status" aria-live="polite">{status}</span><span class="line-status">Ln {cursorLine}</span><button class="quiet" aria-pressed={modal} onclick={toggleVim}>Vim {modal ? 'on' : 'off'}</button></footer>
+    <div class="note-actions glass" role="group" aria-label="Note tools">
+      <div class="mode-switch" role="group" aria-label="Markdown display">
+        <button class:chosen={live} aria-pressed={live} onclick={() => switchLive(true)}><BookOpen size={14} />Live Preview</button>
+        <button class:chosen={!live} aria-pressed={!live} onclick={() => switchLive(false)}><Braces size={14} />Source</button>
+      </div>
+      <span class="tool-divider" aria-hidden="true"></span>
+      <button class="icon-button" title={`Insert wikilink (${mod} K)`} aria-label="Insert wikilink" onclick={() => showPicker('link')}><Link2 size={16} /></button>
+      <span class="tool-divider" aria-hidden="true"></span>
+      <button class="editor-mode" data-mode={modal ? editorMode : 'Off'} aria-label={`Vim ${modal ? 'on' : 'off'}`} aria-pressed={modal}
+        title={modal ? `Vim · ${editorMode} — click to disable` : 'Enable Vim'} onclick={toggleVim}>{modal ? editorMode : 'Vim off'}</button>
+    </div>
+    <div class="sr-only" role="status">{status}</div><span class="sr-only">Ln {cursorLine}</span>
   </main>
 
   {#if latest}

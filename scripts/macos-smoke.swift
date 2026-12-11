@@ -125,7 +125,7 @@ func paste(_ text: String) {
 }
 
 func focusedCapture() -> AXUIElement? {
-    guard inFront(smokeID), let w = window(), label(w, "AXTitle") == "Quick Capture — Writeback" else { return nil }
+    guard inFront(smokeID), let w = window(), label(w, "AXTitle") == "Catch a thought — Writeback" else { return nil }
     return lookup("Thought to capture", role: "AXTextArea")
 }
 
@@ -133,8 +133,7 @@ func quickOpen(_ title: String, group: String = "Workspace") {
     key(35, .maskCommand) // P
     waitFor("Quick Open was not visible") { lookup("Find a note", role: "AXTextField") }
     paste(title)
-    waitFor("Quick Open did not find \(title)") { lookup("\(title) \(group)", role: "AXButton") }
-    key(36) // Return
+    click("\(title) \(group)")
     waitFor("Quick Open did not dismiss") { lookup("Find a note", role: "AXTextField") == nil ? true : nil }
 }
 

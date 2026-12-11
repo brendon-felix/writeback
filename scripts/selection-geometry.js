@@ -14,19 +14,22 @@ async (page) => page.evaluate(async () => {
   const text = 'One\nA much wider second line\n\nLast';
   const makeState = (doc, modal) => newEditorState(doc, { anchor: 0, head: 0 }, true, modal, { onUpdate() {}, follow() {} });
   const view = new EditorView({ state: makeState(text, true), parent: host });
-  const markers = () => [...host.querySelectorAll('.wb-selection')];
-  const rects = () => markers().map(marker => marker.getBoundingClientRect());
+  const markers = () => [...host.querySelectorAll('.wb-selection path')];
+  const path = () => markers()[0];
+  const inside = (x, y) => path().isPointInFill(new DOMPoint(x, y));
   try {
     view.focus();
     const cm = getCM(view);
     for (const key of ['V', 'j', 'j', 'j']) Vim.handleKey(cm, key, 'user');
     await measure();
-    const selected = rects();
-    expect(selected.length === 4, `Expected one highlight per line including the blank, got ${selected.length}`);
-    expect(selected.every(row => Math.abs(row.left - selected[0].left) <= 1), 'Full lines should share a left edge');
-    expect(selected[1].width > selected[0].width * 3 && selected[2].width < selected[0].width,
-      'Each full line should hug its text, not fill the editor width');
-    expect(getComputedStyle(markers()[0]).borderRadius === '4px', 'Expected rounded highlight corners');
+    const shape = path().getAttribute('d');
+    const selected = path().getBBox();
+    expect(markers().length === 1 && shape.split('M ').length === 2, 'Expected one continuous outline across the blank line');
+    expect(shape.includes(' Q '), 'The outline should have rounded corners');
+    const y = selected.y + 12;
+    expect(inside(selected.x + 5, y) && !inside(selected.x + 70, y), 'First line should hug its short text');
+    expect(inside(selected.x + 70, y + view.defaultLineHeight), 'Second line should be wider');
+    expect(inside(selected.x + 5, y + view.defaultLineHeight / 2), 'Adjacent rows should not have a seam');
     expect(getComputedStyle(host.querySelector('.cm-selectionBackground')).visibility === 'hidden', 'Stock gutter fill is still visible');
     expect(view.state.sliceDoc() === text, 'Highlighting must not change the document');
 
@@ -36,25 +39,25 @@ async (page) => page.evaluate(async () => {
     view.setState(makeState(text, false));
     view.dispatch({ selection: { anchor: view.state.doc.line(4).from + 2, head: 1 } });
     await measure();
-    const partial = rects();
-    expect(partial.length === 4 && partial[0].left > selected[0].left + 3 && partial[3].width < selected[3].width,
-      'Character selections should retain their partial start and end');
+    expect(!inside(selected.x + 3, y) && inside(selected.x + 15, y),
+      'Character selections should retain their partial start');
+    expect(!inside(selected.x + 25, y + 3 * view.defaultLineHeight), 'Character selections should retain their partial end');
 
     view.setState(makeState('Keep **bold** and `code` together', false));
     view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
     await measure();
-    expect(rects().length === 1, 'Adjacent Markdown syntax spans should share one highlight');
+    expect(path().getAttribute('d').split('M ').length === 2, 'Adjacent Markdown syntax spans should share one highlight');
 
     host.style.width = '280px';
     const wrapped = 'Wide text that will wrap over several rows at this width. ' + 'Some more words to wrap.';
     view.setState(makeState(wrapped, false));
     view.dispatch({ selection: { anchor: 0, head: wrapped.length } });
     await measure();
-    const rows = rects();
-    expect(rows.length > 2 && new Set(rows.map(row => Math.round(row.top))).size === rows.length,
-      'Soft-wrapped text should produce a separate highlight per visual row');
-    expect(rows.every(row => row.width < 250), 'Wrapped highlights should not extend into the gutter');
-    return { visualLineWidths: selected.map(row => Math.round(row.width)), wrappedRows: rows.length };
+    const wrappedBox = path().getBBox();
+    expect(wrappedBox.height > 2 * view.defaultLineHeight, 'Expected to cover multiple soft-wrapped rows');
+    expect(path().getAttribute('d').split('M ').length === 2, 'Soft-wrapped rows should share a continuous outline');
+    expect(wrappedBox.width < 250, 'Wrapped highlights should not extend into the gutter');
+    return { joinedSelection: true, partialSelection: true, joinedWraps: true };
   } finally {
     view.destroy();
     host.remove();

@@ -67,20 +67,17 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail-collapsed .window-bar { padding-left: 53px; }
 .mac .rail-collapsed .window-bar { padding-left: 128px; }
 .windows .window-bar { padding-right: 149px; }
-.identity, .top-actions, .pill, .breadcrumbs, .mode-switch, .section-heading, .rail-foot, .capture-heading, .editor-tools { display: flex; align-items: center; }
+.identity, .breadcrumbs, .mode-switch, .section-heading, .rail-foot, .capture-heading, .rail-actions { display: flex; align-items: center; }
 .identity { gap: 9px; margin: 2px 14px 17px; pointer-events: none; user-select: none; }
 .identity strong { display: block; font-size: 14px; letter-spacing: -.02em; }
 .identity small { display: block; color: var(--faint); font-size: 11px; }
 .logo-mark, .toast-icon { display: grid; place-items: center; color: var(--accent); background: var(--accent-wash); border-radius: 9px; width: 29px; height: 29px; }
-.top-actions { gap: 8px; }
 .icon-button { display: grid; place-items: center; height: 30px; min-width: 30px; border-radius: 999px; color: var(--muted); }
-.icon-button:hover, .pill:hover, .quiet:hover, .tab-close:hover { background: var(--teal-wash); color: var(--ink); }
-.pill { gap: 7px; height: 32px; padding: 0 10px; border-radius: 999px; white-space: nowrap; }
-.add-capture { color: var(--accent); }
-.add-capture:hover { background: var(--accent-wash); color: var(--accent); }
-.editor-tools { gap: 2px; min-height: 32px; padding: 0 3px; border-radius: 999px; }
-@media (max-width: 930px) { .quick-open span, .windows .add-capture span, .breadcrumbs > span, .breadcrumbs > svg { display: none; } .quick-open { padding: 0 8px; } }
-@media (max-width: 780px) { .top-actions { gap: 4px; } .mode-switch button:last-child span { display: none; } }
+.icon-button:hover, .tab-close:hover { background: var(--teal-wash); color: var(--ink); }
+.rail-actions { flex: none; gap: 4px; margin: 0 12px 14px; }
+.catch-thought { display: flex; align-items: center; flex: 1; gap: 6px; min-height: 31px; padding: 0 8px; border-radius: 8px; color: var(--accent); background: var(--accent-wash); white-space: nowrap; font-size: 12px; }
+.catch-thought:hover { background: color-mix(in srgb, var(--accent) 21%, transparent); }
+@media (max-width: 780px) { .breadcrumbs > span, .breadcrumbs > svg { display: none; } }
 .rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border: 1px solid var(--rail-border); border-radius: 19px; background: var(--rail); box-shadow: 0 1px 2px #0004; user-select: none; }
 .dock-panel { position: absolute; top: 8px; bottom: 8px; right: 0; width: calc(var(--rail-width) - 8px); }
 @supports (backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px)) {
@@ -124,10 +121,16 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .breadcrumbs { flex: 1; min-width: 0; gap: 7px; color: var(--faint); font-size: 12px; }
 .breadcrumbs strong { color: var(--ink); font-size: 14px; font-weight: 650; }
 .breadcrumbs svg { flex: none; }
+/* Floating actions, like Subthread's thread view rather than a status strip. */
+.note-actions { position: absolute; z-index: 4; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; }
 .mode-switch { gap: 2px; }
-.mode-switch button { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 999px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.mode-switch button { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px; border-radius: 999px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.mode-switch button:hover, .editor-mode:hover { background: var(--teal-wash); }
 .mode-switch button.chosen { background: var(--teal-wash); color: var(--teal); }
-.note-footer { position: absolute; z-index: 4; inset: auto 0 0; display: flex; gap: 12px; align-items: center; height: 35px; padding: 0 15px; background: var(--paper); border-top: 1px solid var(--line); color: var(--faint); font-size: 11px; }
+.tool-divider { width: 1px; height: 17px; margin: 0 3px; background: var(--line); }
+.editor-mode { height: 30px; min-width: 72px; padding: 0 9px; border-radius: 999px; color: var(--faint); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.editor-mode[data-mode='Insert'], .editor-mode[data-mode='Replace'] { color: var(--accent); }
+.editor-mode[data-mode^='Visual'] { color: var(--teal); }
 .caption-controls { position: absolute; z-index: 10; top: 0; right: 0; display: flex; height: 32px; }
 .caption-controls button { display: grid; place-items: center; width: 46px; }
 .caption-controls button:hover { background: var(--teal-wash); }
@@ -138,9 +141,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .windows .top-edge::before { display: none; }
 @media (prefers-reduced-transparency: reduce) { .rail.frosted, .rail.drawer { background: var(--rail); backdrop-filter: none; -webkit-backdrop-filter: none; } .top-edge::before { display: none; } }
 @media (prefers-reduced-motion: reduce) { .rail.drawer, .rail-dock, .window-bar, .sidebar-toggle { transition: none; } }
-.note-footer .status { flex: 1; }
-.line-status { font-family: var(--mono); }
-.quiet { color: var(--muted); padding: 3px 6px; border-radius: 5px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .status-banner { position: relative; top: 57px; z-index: 3; display: flex; justify-content: space-between; gap: 9px; align-items: center; margin: 0 15px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--inset); }
 .status-banner.error { color: var(--danger); }
 .editor-host { flex: 1; min-height: 0; min-width: 0; }
@@ -152,10 +153,11 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .cm-cursor { border-color: var(--ink); }
 /* Keep CodeMirror's cursor layer, but paint the selection around the text. */
 .editor-host .cm-selectionBackground { visibility: hidden; }
-.wb-selection { position: absolute; border-radius: 4px; background: var(--selection-fill); box-shadow: inset 0 0 0 1px var(--selection-rim); }
+.wb-selection, .wb-selection svg { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; overflow: visible; }
+.wb-selection path { fill: var(--selection-fill); stroke: var(--selection-rim); stroke-width: 1; }
 .cm-editor:not(.cm-focused) .wb-selection-layer { opacity: .65; }
 @media (forced-colors: active) {
-  .wb-selection { background: Highlight; forced-color-adjust: none; opacity: .55; }
+  .wb-selection path { fill: Highlight; stroke: none; forced-color-adjust: none; opacity: .55; }
 }
 .editor-host .cm-vim-panel, .editor-host .cm-panels { background: var(--inset); color: var(--ink); border-color: var(--line); }
 .wb-heading { color: var(--ink); font-weight: 680; }

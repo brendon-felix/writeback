@@ -58,7 +58,7 @@
 <main class="capture-pane">
   <header class="capture-heading">
     <span class="capture-emblem"><ArrowDownToLine size={17} /></span>
-    <div><h1>Quick Capture</h1><p>No title or folder needed.</p></div>
+    <div><h1>Catch a thought</h1><p>No title or folder needed.</p></div>
   </header>
   <textarea bind:this={input} bind:value={text} oninput={(event) => persistDraft(event.currentTarget.value)} readonly={saving} aria-label="Thought to capture" placeholder="What’s on your mind?" spellcheck="true"></textarea>
   {#if error}<p class="capture-error" role="alert">{error}</p>{/if}
