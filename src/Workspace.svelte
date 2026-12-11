@@ -23,6 +23,7 @@
   import { insertAtSelection, livePreview } from './preview';
   import { CodeMirror, getCM } from '@replit/codemirror-vim';
   import { bindVimPrompt } from './vim-prompt';
+  import { scrollEditorHeader } from './smooth-scroll';
 
   type Position = { anchor: number; head: number; scroll: number };
   type NoteMenu = { id: string; heading?: string; x: number; y: number; returnTo?: HTMLElement };
@@ -457,9 +458,7 @@
   }
 
   function scrollUnderHeader(event: WheelEvent) {
-    if (!editor) return;
-    event.preventDefault();
-    editor.scrollDOM.scrollBy({ top: event.deltaY, left: event.deltaX });
+    if (editor) scrollEditorHeader(editor, event);
   }
 
   async function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string) {
