@@ -6,6 +6,36 @@
   } = $props();
   let drag = $state<{ pointer: number; x: number; start: number; original: number; side: EditorEdge }>();
   let near = $state<EditorEdge>();
+  let edges = $state<{ left: number; right: number }>();
+  const guideGap = 9;
+
+  function measureEdges() {
+    const content = frame.querySelector<HTMLElement>('.cm-content');
+    if (!content) return;
+    const bounds = frame.getBoundingClientRect();
+    const column = content.getBoundingClientRect();
+    const padding = getComputedStyle(content);
+    // Use the actual wrapping column, including gutter and scrollbar layout.
+    edges = {
+      left: Math.max(9, column.left - bounds.left + parseFloat(padding.paddingLeft) - guideGap),
+      right: Math.min(bounds.width - 9, column.right - bounds.left - parseFloat(padding.paddingRight) + guideGap),
+    };
+  }
+
+  $effect(() => {
+    // Padding can change without a resize of the content's border box.
+    void width;
+    void available;
+    measureEdges();
+  });
+
+  $effect(() => {
+    const content = frame.querySelector('.cm-content');
+    const observer = new ResizeObserver(measureEdges);
+    observer.observe(frame);
+    if (content) observer.observe(content);
+    return () => observer.disconnect();
+  });
   const minimum = $derived(Math.min(minimumEditorWidth, available));
   const actual = $derived(clampEditorWidth(width, available));
   const hint = 'Drag to resize. Double-click or press Enter to reset.';
@@ -17,10 +47,9 @@
       near = undefined;
       return;
     }
-    const x = event.clientX - (bounds.left + bounds.width / 2);
-    // Match the divider inset at full width so the grip stays clear of the scrollbar.
-    const edge = Math.min(width / 2, bounds.width / 2 - 14);
-    near = Math.abs(Math.abs(x) - edge) <= 23 ? (x < 0 ? 'left' : 'right') : undefined;
+    const x = event.clientX - bounds.left;
+    near = edges && Math.abs(x - edges.left) <= 16 ? 'left'
+      : edges && Math.abs(x - edges.right) <= 16 ? 'right' : undefined;
   }
 
   $effect(() => {
@@ -83,9 +112,10 @@
 </script>
 
 {#each editorEdges as edge (edge)}
-  <div class="editor-width-guide" class:left={edge === 'left'} class:visible={!!(near || drag)} aria-hidden="true"></div>
+  <div class="editor-width-guide" class:left={edge === 'left'} class:visible={!!(near || drag)} style:left={edges ? `${edges[edge]}px` : undefined} aria-hidden="true"></div>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex (keyboard-adjustable separator) -->
   <div class="editor-width-grip" class:left={edge === 'left'} class:near={!drag && near === edge} class:dragging={drag?.side === edge}
+    style:left={edges ? `${edges[edge]}px` : undefined}
     role="separator" tabindex="0" aria-orientation="vertical" aria-label={`Editor width, ${edge} edge`} aria-controls="note-editor"
     aria-valuemin={minimum} aria-valuemax={available} aria-valuenow={actual} aria-valuetext={`${actual} pixels`}
     aria-describedby="editor-width-hint" title={hint}
