@@ -4,8 +4,8 @@ Writeback helps you get a thought out of your head, find it again, and pick up w
 
 ## Try the loop
 
-1. Open **Quick Capture** and jot down a thought without a title.
-2. Open it from **Capture**. In a hub, choose **Insert wikilink** and select the capture.
+1. Choose **New note** and start writing in the new tab.
+2. In a hub, choose **Insert wikilink** and select the new note.
 3. Switch away, then reopen the hub. Writeback restores the last caret and scroll position.
 
 ## Jump back in

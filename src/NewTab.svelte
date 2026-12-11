@@ -2,22 +2,22 @@
   import { Clock3, FileText, FolderOpen, Search, SquarePen } from 'lucide-svelte';
   import type { NoteSummary } from './native';
 
-  let { notes, mod, onOpenNote, onQuickOpen, onOpenFile, onSearch, onCapture }: {
+  let { notes, mod, onOpenNote, onQuickOpen, onOpenFile, onSearch, onNewNote }: {
     notes: NoteSummary[]; mod: string; onOpenNote: (id: string) => void;
-    onQuickOpen: () => void; onOpenFile: () => void; onSearch: () => void; onCapture: () => void;
+    onQuickOpen: () => void; onOpenFile: () => void; onSearch: () => void; onNewNote: () => void;
   } = $props();
   const actions = $derived([
+    { label: 'New note', shortcut: 'N', icon: SquarePen, run: onNewNote },
     { label: 'Quick open', shortcut: 'P', icon: FileText, run: onQuickOpen },
     { label: 'Open file', shortcut: 'O', icon: FolderOpen, run: onOpenFile },
     { label: 'Search all notes', shortcut: 'Shift F', icon: Search, run: onSearch },
-    { label: 'Catch a thought', shortcut: 'N', icon: SquarePen, run: onCapture },
   ]);
 </script>
 
 <section class="new-tab" aria-label="New tab">
   <div class="launcher">
     <h1>New tab</h1>
-    <div class="actions" role="group" aria-label="Open or capture">
+    <div class="actions" role="group" aria-label="Create or open a note">
       {#each actions as action (action.label)}
         <button onclick={action.run}><action.icon size={16} /><span>{action.label}</span><kbd>{mod} {action.shortcut}</kbd></button>
       {/each}

@@ -4,7 +4,6 @@ import AppKit
 import ApplicationServices
 
 let smokeID = "dev.felixb.writeback.smoke"
-let finderID = "com.apple.finder"
 let files = FileManager.default
 
 func fail(_ message: String) -> Never {
@@ -124,11 +123,6 @@ func paste(_ text: String) {
     }
 }
 
-func focusedCapture() -> AXUIElement? {
-    guard inFront(smokeID), let w = window(), label(w, "AXTitle") == "Catch a thought — Writeback" else { return nil }
-    return lookup("Thought to capture", role: "AXTextArea")
-}
-
 func quickOpen(_ title: String, group: String = "Workspace") {
     key(35, .maskCommand) // P
     waitFor("Quick Open was not visible") { lookup("Find a note", role: "AXTextField") }
@@ -145,12 +139,11 @@ func currentLine() -> Int? {
     }.first
 }
 
-require(CommandLine.arguments.count == 2, "Usage: swift scripts/macos-smoke.swift '/path/to/Writeback Smoke.app'")
+let noteOnly = CommandLine.arguments.dropFirst(2).elementsEqual(["--new-note-only"])
+require(CommandLine.arguments.count == 2 || noteOnly, "Usage: swift scripts/macos-smoke.swift '/path/to/Writeback Smoke.app' [--new-note-only]")
 require(AXIsProcessTrusted(), "Grant the terminal Accessibility permission, then run again")
 let bundleURL = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 require(Bundle(url: bundleURL)?.bundleIdentifier == smokeID, "Use the isolated \(smokeID) bundle, not your normal app")
-require(running("dev.felixb.writeback") == nil && running("dev.felixb.writeback.acceptance") == nil,
-        "Quit other Writeback copies first so the test can register the global shortcut")
 require(running(smokeID) == nil, "Quit the smoke bundle before starting a new run")
 
 func launch() {
@@ -203,31 +196,41 @@ let token = String(UUID().uuidString.prefix(8))
 let title = "Smoke \(token)"
 let thought = "\(title)\nCompare brass and nylon before drilling."
 let root = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(smokeID)/Preview workspace")
-let captureDirectory = root.appendingPathComponent("Capture")
+let noteDirectory = root.appendingPathComponent("Workspace")
 let hub = root.appendingPathComponent("Workspace/project.md")
 
 launch()
 checkTrafficLights()
-activate(finderID)
-key(49, [.maskCommand, .maskShift], front: finderID) // Space
-waitFor("Global shortcut did not show Capture") { focusedCapture() }
+let mainPosition = window().flatMap(position)
+func tabCount() -> Int {
+    guard let tabs = lookup("Vertical note tabs") else { return 0 }
+    return elements(tabs).filter { label($0, "AXDescription").hasPrefix("Close ") }.count
+}
+let beforeTabs = tabCount()
+key(45, .maskCommand) // N
+waitFor("New note did not open a fresh tab in the current window") {
+    guard let current = window(), label(current, "AXTitle") == "Writeback", position(current) == mainPosition,
+          tabCount() == beforeTabs + 1,
+          let editor = lookup("Markdown note", role: "AXTextArea"), label(editor, "AXValue").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil as Bool? }
+    return true
+}
 paste(thought)
-waitFor("Capture did not receive typing without a click") { focusedCapture().flatMap { label($0, "AXValue") == thought ? true : nil } }
-key(53) // Escape
-waitFor("Escape did not return focus to Finder") { inFront(finderID) ? true : nil }
-key(49, [.maskCommand, .maskShift], front: finderID)
-waitFor("The dismissed draft was not restored verbatim") { focusedCapture().flatMap { label($0, "AXValue") == thought ? true : nil } }
-key(36, .maskCommand)
-waitFor("Saving did not return focus to Finder") { inFront(finderID) ? true : nil }
-let matching = ((try? files.contentsOfDirectory(at: captureDirectory, includingPropertiesForKeys: nil)) ?? [])
-    .filter { $0.pathExtension == "md" && (try? Data(contentsOf: $0)) == Data(thought.utf8) }
-require(matching.count == 1, "Expected exactly one Markdown file with the exact captured bytes")
-let captureID = matching[0].deletingPathExtension().lastPathComponent
-print("PASS capture focus, Escape/reopen draft, return to Finder, exact Markdown (\(matching[0].lastPathComponent))")
+let noteFile = waitFor("New note did not receive and save the exact Markdown") {
+    ((try? files.contentsOfDirectory(at: noteDirectory, includingPropertiesForKeys: nil)) ?? [])
+        .first { $0.lastPathComponent.hasPrefix("note-") && (try? Data(contentsOf: $0)) == Data(thought.utf8) }
+}
+let noteID = noteFile.deletingPathExtension().lastPathComponent
+print("PASS New Note opens in the existing window, focuses editing, and saves exact Markdown")
 
-activate(smokeID)
-quickOpen(title, group: "Capture")
-waitFor("Quick Open did not load the saved capture text") { lookup("Compare brass and nylon before drilling.", role: "AXStaticText") }
+key(13, .maskCommand) // W
+waitFor("Closing the note must leave the other tabs open") { tabCount() == beforeTabs ? true : nil }
+quickOpen(title)
+waitFor("Quick Open did not load the saved note text") { lookup("Compare brass and nylon before drilling.", role: "AXStaticText") }
+if noteOnly {
+    quit()
+    print("PASS New Note, tab close, and Quick Open")
+    exit(0)
+}
 quickOpen("Desk Lamp")
 if lookup("Vim off", role: "AXCheckBox") != nil { click("Vim off", role: "AXCheckBox") }
 click("Source", role: "AXCheckBox")
@@ -238,9 +241,9 @@ key(53)
 key(40, .maskCommand) // K
 waitFor("Insert wikilink did not open") { lookup("Find a note", role: "AXTextField") }
 paste(title)
-waitFor("Link picker did not find the capture") { lookup("\(title) Capture", role: "AXButton") }
+waitFor("Link picker did not find the note") { lookup("\(title) Workspace", role: "AXButton") }
 key(36)
-let wiki = "[[\(captureID)|\(title)]]"
+let wiki = "[[\(noteID)|\(title)]]"
 let hubBytes = waitFor("Vim edit and inserted wikilink were not saved to Desk Lamp") { () -> Data? in
     guard let bytes = try? Data(contentsOf: hub),
           let string = String(data: bytes, encoding: .utf8), string.contains(lines), string.contains(wiki) else { return nil }
@@ -248,13 +251,15 @@ let hubBytes = waitFor("Vim edit and inserted wikilink were not saved to Desk La
 }
 click("Live Preview", role: "AXCheckBox")
 key(29) // Vim 0 moves away from the link to render its alias.
+// Sample the final viewport, not a frame of the keyboard scroll animation.
+RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
 let linkPosition = waitFor("Live Preview did not render the linked alias") { lookup(title, role: "AXLink").flatMap(position) }
 require((try? Data(contentsOf: hub)) == hubBytes, "Changing display modes mutated the Markdown bytes")
 let beforeLine = waitFor("The hub should be scrolled to the appended progress") { currentLine().flatMap { $0 > 58 ? $0 : nil } }
 click(title, role: "AXLink")
-waitFor("Clicking the alias did not reopen the capture body") { lookup("Compare brass and nylon before drilling.", role: "AXStaticText") }
+waitFor("Clicking the alias did not reopen the note body") { lookup("Compare brass and nylon before drilling.", role: "AXStaticText") }
 quickOpen("Desk Lamp")
-let returnPosition = waitFor("Switching back did not return to the same caret and viewport") { () -> CGPoint? in
+let returnPosition = waitFor("Switching back did not return to the same caret and viewport (expected line \(beforeLine), y=\(linkPosition.y))") { () -> CGPoint? in
     guard currentLine() == beforeLine, let point = lookup(title, role: "AXLink").flatMap(position),
           abs(point.y - linkPosition.y) <= 2 else { return nil }
     return point
@@ -278,4 +283,4 @@ quit()
 require((try? String(contentsOf: hub, encoding: .utf8))?.contains(lastEdit) == true,
         "The last Markdown edit was lost on immediate quit")
 print("PASS immediate quit flushed the last edit before process exit")
-print("PASS native capture → return → resume (\(token))")
+print("PASS native create note → return → resume (\(token))")

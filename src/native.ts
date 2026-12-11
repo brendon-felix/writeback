@@ -20,12 +20,8 @@ export const desktop = {
   search: (query: string, drafts: Record<string, string>) => invoke<NoteSearchResults>('search_notes', { query, drafts }),
   read: (id: string) => invoke<Note>('read_note', { id }),
   save: (id: string, text: string, revision: string) => invoke<Note>('save_note', { id, text, revision }),
-  capture: (text: string) => invoke<Note>('save_capture', { text }),
-  openCapture: () => invoke<void>('open_capture'),
-  closeCapture: () => invoke<void>('close_capture'),
-  hasShortcut: () => invoke<boolean>('has_capture_shortcut'),
+  createNote: (text: string | null = null) => invoke<Note>('create_note', { text }),
   workspaceReady: () => invoke<void>('workspace_ready'),
   finishWorkspaceExit: () => invoke<void>('finish_workspace_exit'),
   onExitRequested: (receive: () => void) => listen('workspace-exit-requested', receive),
-  onCapture: (receive: (summary: NoteSummary) => void) => listen<NoteSummary>('capture-saved', ({ payload }) => receive(payload)),
 };

@@ -49,6 +49,16 @@ fn io(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+fn canonical_uuid(token: &str) -> bool {
+    Uuid::parse_str(token).is_ok_and(|uuid| uuid.hyphenated().to_string() == token)
+}
+
+fn note_number(id: &str) -> Option<u64> {
+    let (number, token) = id.strip_prefix("note-")?.split_once('-')?;
+    let parsed: u64 = number.parse().ok()?;
+    (parsed > 0 && parsed.to_string() == number && canonical_uuid(token)).then_some(parsed)
+}
+
 impl Workspace {
     pub fn open(root: PathBuf) -> Result<Self> {
         fs::create_dir_all(root.join("Capture")).map_err(io)?;
@@ -71,20 +81,20 @@ impl Workspace {
         if let Some(path) = self.external.get(id) {
             return Ok(path.clone());
         }
-        if FIXTURES.iter().any(|(name, _)| *name == id) {
+        if FIXTURES.iter().any(|(name, _)| *name == id) || note_number(id).is_some() {
             return Ok(self.root.join("Workspace").join(format!("{id}.md")));
         }
         if let Some(token) = id.strip_prefix("capture-") {
-            if Uuid::parse_str(token).is_ok_and(|u| u.hyphenated().to_string() == token) {
+            if canonical_uuid(token) {
                 return Ok(self.root.join("Capture").join(format!("{id}.md")));
             }
         }
         Err("Unknown note ID.".into())
     }
 
-    fn capture_ids(&self) -> Result<Vec<String>> {
+    fn managed_ids(&self, directory: &str, accept: impl Fn(&str) -> bool) -> Result<Vec<String>> {
         let mut ids = Vec::new();
-        for entry in fs::read_dir(self.root.join("Capture")).map_err(io)? {
+        for entry in fs::read_dir(self.root.join(directory)).map_err(io)? {
             let entry = entry.map_err(io)?;
             if !entry.file_type().map_err(io)?.is_file()
                 || entry.path().extension().is_none_or(|e| e != "md")
@@ -92,7 +102,7 @@ impl Workspace {
                 continue;
             }
             if let Some(id) = entry.path().file_stem().and_then(|name| name.to_str()) {
-                if id.starts_with("capture-") && self.path(id).is_ok() {
+                if accept(id) {
                     ids.push(id.to_owned());
                 }
             }
@@ -100,18 +110,29 @@ impl Workspace {
         Ok(ids)
     }
 
+    fn note_ids(&self) -> Result<Vec<String>> {
+        self.managed_ids("Workspace", |id| note_number(id).is_some())
+    }
+
+    fn capture_ids(&self) -> Result<Vec<String>> {
+        self.managed_ids("Capture", |id| {
+            id.strip_prefix("capture-").is_some_and(canonical_uuid)
+        })
+    }
+
     pub fn list(&self) -> Result<Vec<Summary>> {
         let mut cards = Vec::new();
         for &(id, _) in FIXTURES {
             cards.push(self.read(id)?.summary);
         }
-        let mut captures = self
-            .capture_ids()?
+        let mut new_notes = self.note_ids()?;
+        new_notes.extend(self.capture_ids()?);
+        let mut notes = new_notes
             .iter()
             .map(|id| self.read(id).map(|note| note.summary))
             .collect::<Result<Vec<_>>>()?;
-        captures.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
-        cards.extend(captures);
+        notes.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
+        cards.extend(notes);
         cards.extend(
             self.external
                 .keys()
@@ -126,9 +147,10 @@ impl Workspace {
         drafts: &HashMap<String, String>,
     ) -> Result<crate::search::Results> {
         let mut ids: Vec<_> = FIXTURES.iter().map(|(id, _)| id.to_string()).collect();
-        let mut captures = self.capture_ids()?;
-        captures.sort();
-        ids.extend(captures);
+        let mut managed = self.note_ids()?;
+        managed.extend(self.capture_ids()?);
+        managed.sort();
+        ids.extend(managed);
         let mut external: Vec<_> = self.external.keys().cloned().collect();
         external.sort();
         ids.extend(external);
@@ -207,18 +229,31 @@ impl Workspace {
         }
         let external = self.external.contains_key(id);
         let capture = id.starts_with("capture-");
-        let title = text
-            .lines()
-            .find_map(|line| {
-                let line = line.trim();
-                if capture {
-                    let line = line.trim_start_matches('#').trim_start();
-                    (!line.is_empty()).then_some(line)
-                } else {
-                    line.strip_prefix("# ").filter(|s| !s.is_empty())
-                }
-            })
-            .unwrap_or(if capture { "Untitled capture" } else { id });
+        let number = note_number(id);
+        let heading = || {
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix("# ").filter(|s| !s.is_empty()))
+        };
+        let first_line = || {
+            text.lines()
+                .map(|line| line.trim().trim_start_matches('#').trim_start())
+                .find(|line| !line.is_empty())
+        };
+        let title: String = if capture {
+            first_line()
+                .unwrap_or("Untitled capture")
+                .chars()
+                .take(82)
+                .collect()
+        } else if let Some(title) = heading().or_else(|| number.and_then(|_| first_line())) {
+            title.chars().take(82).collect()
+        } else {
+            match number {
+                Some(1) => "Untitled".into(),
+                Some(number) => format!("Untitled {number}"),
+                None => id.into(),
+            }
+        };
         let modified_ms = metadata
             .modified()
             .ok()
@@ -233,7 +268,7 @@ impl Workspace {
                         .to_string_lossy()
                         .into_owned()
                 } else {
-                    title.chars().take(82).collect()
+                    title
                 },
                 group: if external {
                     "Files"
@@ -268,11 +303,19 @@ impl Workspace {
         self.read(id)
     }
 
-    pub fn capture(&self, text: &str) -> Result<Note> {
-        if text.trim().is_empty() {
-            return Err("Write something to capture first.".into());
+    pub fn create_note(&self, text: &str) -> Result<Note> {
+        if text.contains('\0') {
+            return Err("A note cannot contain NUL characters.".into());
         }
-        let id = format!("capture-{}", Uuid::new_v4());
+        let number = self
+            .note_ids()?
+            .iter()
+            .filter_map(|id| note_number(id))
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or("No more note numbers are available.")?;
+        let id = format!("note-{number}-{}", Uuid::new_v4());
         write_file(&self.path(&id)?, text, false)?;
         self.read(&id)
     }
@@ -315,19 +358,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capture_persists_exact_bytes_and_reopens() {
+    fn legacy_captures_remain_readable_without_the_capture_feature() {
         let root = tempfile::tempdir().unwrap();
         let ws = Workspace::open(root.path().into()).unwrap();
         let content = "Quick thought 👋\r\n\r\n**keep bytes**  ";
-        let note = ws.capture(content).unwrap();
-        let id = note.summary.id;
+        let id = format!("capture-{}", Uuid::new_v4());
+        fs::write(ws.path(&id).unwrap(), content).unwrap();
         let reopened = Workspace::open(root.path().into()).unwrap();
         assert_eq!(reopened.read(&id).unwrap().text, content);
         assert_eq!(
             reopened.list().unwrap().last().unwrap().title,
             "Quick thought 👋"
         );
-        assert!(reopened.capture(" \n").is_err());
+    }
+
+    #[test]
+    fn creates_distinct_blank_notes_and_reopens_their_saved_markdown() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = Workspace::open(root.path().into()).unwrap();
+        let first = ws.create_note("").unwrap();
+        let second = ws.create_note("").unwrap();
+        assert_eq!(first.summary.title, "Untitled");
+        assert_eq!(second.summary.title, "Untitled 2");
+        assert_eq!(first.summary.group, "Workspace");
+        assert_eq!(fs::read(ws.path(&first.summary.id).unwrap()).unwrap(), b"");
+        assert_ne!(first.summary.id, second.summary.id);
+        let body = "# A new note\n\nSome work.\n";
+        ws.save(&first.summary.id, body, &first.revision).unwrap();
+        let reopened = Workspace::open(root.path().into()).unwrap();
+        assert_eq!(reopened.read(&first.summary.id).unwrap().text, body);
+        let notes = reopened.list().unwrap();
+        assert!(notes
+            .iter()
+            .any(|note| note.id == first.summary.id && note.title == "A new note"));
+        assert!(notes.iter().any(|note| note.id == second.summary.id));
     }
 
     #[test]

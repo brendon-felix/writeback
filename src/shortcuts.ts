@@ -1,6 +1,6 @@
 export type WorkspaceShortcut = 'search-all' | 'find' | 'find-next' | 'find-previous' | 'settings' | 'focus-mode'
   | 'new-tab' | 'next-tab' | 'previous-tab' | 'open-file' | 'browse-file' | 'quick-open' | 'link' | 'save' | 'refresh'
-  | 'sidebar' | 'capture' | 'capture-fallback' | 'fullscreen' | 'minimize' | 'close-tab' | 'quit';
+  | 'sidebar' | 'new-note' | 'fullscreen' | 'minimize' | 'close-tab' | 'quit';
 
 type Key = Pick<KeyboardEvent, 'key' | 'code' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'isComposing'>
   & Partial<Pick<KeyboardEvent, 'getModifierState'>>;
@@ -18,7 +18,6 @@ export function workspaceShortcut(event: Key, mac: boolean): WorkspaceShortcut |
   if (letter === 'f') return shift ? 'search-all' : 'find';
   if (letter === 'g') return shift ? 'find-previous' : 'find-next';
   if (letter === 'o') return shift ? 'browse-file' : 'open-file';
-  if (shift && (code === 'Space' || key === ' ')) return 'capture-fallback';
   if (shift) return;
   switch (letter) {
     case ',': return 'settings';
@@ -27,7 +26,7 @@ export function workspaceShortcut(event: Key, mac: boolean): WorkspaceShortcut |
     case 's': return 'save';
     case 'r': return 'refresh';
     case 'b': return 'sidebar';
-    case 'n': return 'capture';
+    case 'n': return 'new-note';
     case 'm': return mac ? 'minimize' : undefined;
     case 't': return 'new-tab';
     case 'w': return 'close-tab';

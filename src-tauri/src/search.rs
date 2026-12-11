@@ -151,17 +151,25 @@ mod tests {
     }
 
     #[test]
-    fn searches_captures_opened_files_and_drafts_without_crawling_disk() {
+    fn searches_managed_notes_opened_files_and_drafts_without_crawling_disk() {
         let temp = tempfile::tempdir().unwrap();
         let mut workspace = crate::workspace::Workspace::open(temp.path().join("preview")).unwrap();
-        workspace.capture("synthetic needle capture").unwrap();
+        let note = workspace.create_note("synthetic needle note").unwrap();
+        let capture = format!("capture-{}", uuid::Uuid::new_v4());
+        std::fs::write(
+            workspace.path(&capture).unwrap(),
+            "synthetic needle capture",
+        )
+        .unwrap();
         let opened = temp.path().join("open.md");
         std::fs::write(&opened, "synthetic needle opened").unwrap();
         workspace.open_file(&opened).unwrap();
         std::fs::write(temp.path().join("unopened.md"), "synthetic needle hidden").unwrap();
         let drafts = [("welcome".into(), "synthetic needle draft".into())].into();
         let hits = workspace.search("synthetic needle", &drafts).unwrap().hits;
-        assert_eq!(hits.len(), 3);
+        assert_eq!(hits.len(), 4);
+        assert!(hits.iter().any(|hit| hit.id.starts_with("note-")));
+        assert_eq!(note.text, "synthetic needle note");
         assert!(hits.iter().any(|hit| hit.group == "Capture"));
         assert!(hits.iter().any(|hit| hit.group == "Files"));
         assert!(hits.iter().any(|hit| hit.id == "welcome"));

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { ArrowDownToLine, ArrowUpRight, BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-svelte';
+  import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import WindowControls from './WindowControls.svelte';
   import { EditorView } from '@codemirror/view';
@@ -21,7 +21,7 @@
   import { defaultEditorWidth, readEditorWidth } from './editor-width';
   import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimEditing, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
-  import { CodeMirror, getCM } from '@replit/codemirror-vim';
+  import { CodeMirror, getCM, Vim } from '@replit/codemirror-vim';
   import { bindVimPrompt } from './vim-prompt';
   import { scrollEditorHeader } from './smooth-scroll';
 
@@ -41,7 +41,6 @@
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
   const isWindows = /Windows/i.test(navigator.userAgent);
   const nativeWindow = getCurrentWindow();
-  const captureMod = mod === '⌘' ? '⌘ ⇧ Space' : 'Ctrl Shift Space';
   const clampRail = (width: number) => Number.isFinite(width) ? Math.min(310, Math.max(190, width)) : defaultRailWidth;
   const sessions = new Map<string, Session>();
   const closingTabs = new Set<string>();
@@ -86,8 +85,7 @@
   let picker = $state<'' | 'open' | 'link'>('');
   let query = $state('');
   let choice = $state(0);
-  let latest = $state<NoteSummary | undefined>();
-  let hasShortcut = $state(false);
+  let creatingNote = $state(false);
   let quitting = $state(false);
   let status = $state('Opening workspace…');
   let message = $state('');
@@ -104,7 +102,7 @@
 
   function wikiText(id: string, heading?: string) {
     const label = (card(id)?.title ?? id).replace(/[\[\]|\r\n]/g, '').trim();
-    return `[[${id}${heading ? `#${heading}` : ''}|${label || 'Capture'}]]`;
+    return `[[${id}${heading ? `#${heading}` : ''}|${label || 'Note'}]]`;
   }
 
   function persistLayout() {
@@ -205,14 +203,14 @@
     if (id === active && (update.docChanged || update.selectionSet)) rememberPosition();
   }
 
-  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean }) {
+  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note }) {
     if (!id) return;
     const ordinal = ++openOrdinal;
     try {
       let session = sessions.get(id);
       if (!session || options?.reload) {
         const previousText = session?.text;
-        const note = await desktop.read(id);
+        const note = options?.created ?? await desktop.read(id);
         if (ordinal !== openOrdinal) return;
         if (options?.reload && session) {
           if (session.text !== previousText || session.text !== session.saved) return;
@@ -232,7 +230,7 @@
       const switching = active !== id || !editor || options?.reload;
       const scroll = positions[id]?.scroll ?? 0;
       if (!tabs.includes(id)) {
-        tabs = active === newTab && tabs.includes(newTab) ? tabs.map(tab => tab === newTab ? id : tab) : [...tabs, id];
+        tabs = !options?.created && active === newTab && tabs.includes(newTab) ? tabs.map(tab => tab === newTab ? id : tab) : [...tabs, id];
       }
       active = id;
       recent = [id, ...recent.filter(note => note !== id)].slice(0, 24);
@@ -268,7 +266,11 @@
       persistLayout();
       if (focus) {
         await tick();
-        if (ordinal === openOrdinal && active === id) view.focus();
+        if (ordinal === openOrdinal && active === id) {
+          view.focus();
+          const cm = options?.created && modal ? getCM(view) : null;
+          if (cm && !cm.state.vim?.insertMode) Vim.handleKey(cm, 'i', 'user');
+        }
       }
     } catch (e) { if (ordinal === openOrdinal) error = String(e); }
   }
@@ -377,7 +379,7 @@
         { id: 'focus-mode', label: 'Toggle Focus Mode', run: toggleFocusMode },
         { id: 'open-file', label: 'Open File', run: showFiles },
         { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
-        { id: 'capture', label: 'Catch a Thought', run: openCapture },
+        { id: 'new-note', label: 'New Note', run: createNote },
         { id: 'insert-wikilink', label: 'Insert Wikilink', run: () => { void showPicker('link'); } },
         { id: 'live-preview', label: 'Live Preview', run: () => switchLive(true) },
         { id: 'source', label: 'Source Mode', run: () => switchLive(false) },
@@ -405,7 +407,33 @@
     editor?.focus();
   }
 
-  function openCapture() { void desktop.openCapture().catch(e => { error = String(e); }); }
+  async function createNote() {
+    if (!loaded || quitting || creatingNote) return;
+    creatingNote = true;
+    try {
+      const note = await desktop.createNote();
+      replaceSummary(note.summary);
+      if (!quitting) {
+        expanded.Workspace = true;
+        await openNote(note.summary.id, undefined, true, { created: note });
+      }
+    } catch (e) { error = `Could not create a note: ${e}`; }
+    finally { creatingNote = false; }
+  }
+
+  async function recoverLegacyDraft() {
+    // Capture used localStorage for its unfinished draft; keep it only until
+    // its original bytes are safely written to a regular note.
+    const draftKey = 'writeback.capture.draft.1';
+    let draft: string | null;
+    try { draft = localStorage.getItem(draftKey); } catch { return; }
+    if (!draft?.trim()) return;
+    try {
+      const note = await desktop.createNote(draft);
+      replaceSummary(note.summary);
+      localStorage.removeItem(draftKey);
+    } catch (e) { error = `Could not recover the old capture draft: ${e}`; }
+  }
 
   function toggleFocusMode() {
     clearTimeout(drawerTimer);
@@ -679,15 +707,14 @@
       case 'refresh': if (!picker) void refreshCurrent(); break;
       case 'sidebar': toggleRail(); break;
       case 'focus-mode': toggleFocusMode(); break;
-      case 'capture': openCapture(); break;
-      case 'capture-fallback': if (!hasShortcut) openCapture(); break;
+      case 'new-note': if (!picker) void createNote(); break;
     }
     return true;
   }
 
   function bridgeKeys(event: KeyboardEvent) {
     const command = workspaceShortcut(event, mod === '⌘');
-    if (event.repeat && (command === 'close-tab' || command === 'new-tab')) {
+    if (event.repeat && (command === 'close-tab' || command === 'new-tab' || command === 'new-note')) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -723,9 +750,6 @@
     window.addEventListener('pagehide', persistLayout);
     void (async () => {
       try {
-        const unsub = await desktop.onCapture(note => { replaceSummary(note); latest = note; expanded.Capture = true; });
-        if (!mounted) { unsub(); return; }
-        listeners.push(unsub);
         const exitUnsub = await desktop.onExitRequested(() => { void quitAfterSaving(); });
         if (!mounted) { exitUnsub(); return; }
         listeners.push(exitUnsub);
@@ -735,10 +759,9 @@
           listeners.push(stop);
         }
         await desktop.workspaceReady();
-        const [notes, shortcut] = await Promise.all([desktop.list(), desktop.hasShortcut()]);
+        const notes = await desktop.list();
         if (!mounted) return;
         summaries = notes;
-        hasShortcut = shortcut;
         tabs = tabs.filter(id => id === newTab || notes.some(n => n.id === id));
         loaded = true;
         const restored = tabs.includes(initial.active) ? initial.active : tabs[0];
@@ -746,6 +769,7 @@
         if (!mounted) return;
         readyForFiles = true;
         await receiveFiles();
+        if (mounted) await recoverLegacyDraft();
       } catch (e) { if (mounted) error = String(e); }
     })();
     return () => {
@@ -766,7 +790,7 @@
 {#snippet sidebar(floating: boolean)}
       <div class="rail-titlebar" data-tauri-drag-region></div>
       <div class="rail-actions">
-        <button class="catch-thought" title={`Catch a thought (${mod} N${hasShortcut ? ` or ${captureMod}` : ''})`} onclick={openCapture}><Plus size={15} />Catch a thought</button>
+        <button class="new-note" title={`New note (${mod} N)`} disabled={creatingNote} onclick={createNote}><Plus size={15} />New note</button>
         <button class="icon-button" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>
       </div>
       <button class="open-file-action" title={`Open File (${mod} O)`} onclick={showFiles}><FolderOpen size={15} /> Open File…</button>
@@ -782,7 +806,7 @@
           {/each}
         </nav>
         <div class="rail-rule"></div>
-        {#each groups.filter(group => group !== 'Files' || summaries.some(note => note.group === 'Files')) as group (group)}
+        {#each groups.filter(group => group === 'Workspace' || summaries.some(note => note.group === group)) as group (group)}
           <div class="file-section">
             <button class="section-heading" data-nav onkeydown={(event) => railKeys(event)} aria-expanded={expanded[group]}
               aria-controls={`rail-${floating ? 'drawer' : 'dock'}-${group}`} onclick={() => expanded[group] = !expanded[group]}>
@@ -794,8 +818,6 @@
               <div class="rail-accordion-body">
                 {#each summaries.filter(note => note.group === group) as note (note.id)}
                   <button class="file-row" class:current={active === note.id} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={() => openNote(note.id)}><FileText size={14} /><span>{note.title}</span></button>
-                {:else}
-                  {#if group === 'Capture'}<p class="empty-rail">Untitled thoughts land here.</p>{/if}
                 {/each}
               </div>
             </div>
@@ -835,7 +857,7 @@
       {#if !focusMode}
         <div class="header-tools" role="group" aria-label="Workspace tools">
           <button class="icon-button glass" title={`Search All Notes (${mod} Shift F)`} aria-label="Search all notes" onclick={showSearch}><Search size={16} /></button>
-          <button class="icon-button glass" title={`Catch a thought (${mod} N)`} aria-label="Catch a thought" onclick={openCapture}><Plus size={17} /></button>
+          <button class="icon-button glass" title={`New note (${mod} N)`} aria-label="New note" disabled={creatingNote} onclick={createNote}><Plus size={17} /></button>
         </div>
       {/if}
     </header>
@@ -849,7 +871,7 @@
     </div>
     {#if !active && loaded}
       <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
-        <NewTab notes={recentNotes} {mod} onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={showFiles} onSearch={showSearch} onCapture={openCapture} />
+        <NewTab notes={recentNotes} {mod} onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={showFiles} onSearch={showSearch} onNewNote={createNote} />
       </div>
     {/if}
     {#if active}<div class="note-actions glass" role="group" aria-label="Note tools">
@@ -867,9 +889,6 @@
     <div class="sr-only" role="status">{status}</div><span class="sr-only">Ln {cursorLine}</span>{/if}
   </main>
 
-  {#if latest}
-    <div class="toast glass" role="status"><span class="toast-icon"><ArrowDownToLine size={15} /></span><div><strong>Capture saved</strong><p>{latest.title}</p></div><button class="icon-button" title="Open capture" aria-label="Open saved capture" onclick={() => { const id = latest?.id; latest = undefined; if (id) void openNote(id); }}><ArrowUpRight size={16} /></button><button class="icon-button" aria-label="Dismiss capture notification" onclick={() => latest = undefined}><X size={15} /></button></div>
-  {/if}
 </div>
 
 {#if searchInitial !== undefined}
@@ -891,6 +910,7 @@
         <dt>Search all notes</dt><dd><kbd>{mod} Shift F</kbd></dd>
         <dt>Find in note</dt><dd><kbd>{mod} F</kbd></dd>
         <dt>Find next / previous</dt><dd><kbd>{mod} G</kbd> / <kbd>{mod} Shift G</kbd></dd>
+        <dt>New note</dt><dd><kbd>{mod} N</kbd></dd>
         <dt>New tab / Close tab</dt><dd><kbd>{mod} T</kbd> / <kbd>{mod} W</kbd></dd>
         <dt>Cycle tabs</dt><dd><kbd>Ctrl Tab</kbd> / <kbd>Ctrl Shift Tab</kbd></dd>
         <dt>Quick Open / Open File</dt><dd><kbd>{mod} P</kbd> / <kbd>{mod} O</kbd></dd>

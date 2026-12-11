@@ -1,6 +1,6 @@
 # Writeback
 
-A cross-platform notes workspace for putting a thought somewhere reliable and picking it up again later. The first preview focuses on quick capture, course/project context, and Vim-friendly Markdown Live Preview.
+A cross-platform notes workspace for putting a thought somewhere reliable and picking it up again later. The first preview focuses on quick note creation, course/project context, and Vim-friendly Markdown Live Preview.
 
 ## Run locally
 
@@ -15,8 +15,8 @@ The preview provisions an isolated **Preview workspace** under Writeback’s app
 
 ## Try the preview
 
-- Choose **Catch a thought** in the sidebar, press `⌘N` / `Ctrl+N` in Writeback, or use `⌘⇧Space` on macOS / `Ctrl+Shift+Space` on Windows or X11 if the global shortcut is available. Save with `⌘Enter` / `Ctrl+Enter`. The in-app action also works without a global shortcut, including on Wayland. Returning to an external app depends on the OS focus policy.
-- Open the new file under **Capture** or with Quick Open (`⌘P` / `Ctrl+P`). In **Desk Lamp** or **Systems Design**, choose **Insert wikilink** (`⌘K` / `Ctrl+K`), then choose the capture. Click a rendered wikilink to follow it, or put the caret inside the markup and press `⌘Enter` / `Ctrl+Enter`. Right-click a sidebar note, tab, or rendered link for note actions.
+- Choose **New note** or press `⌘N` / `Ctrl+N` to open a blank Markdown note in a new tab in the current window. Start typing right away; edits autosave under **Workspace**. The first heading, or first nonblank line, becomes the tab title. Existing files in **Capture** remain available.
+- Reopen a note with Quick Open (`⌘P` / `Ctrl+P`). In **Desk Lamp** or **Systems Design**, choose **Insert wikilink** (`⌘K` / `Ctrl+K`), then choose the note to link. Click a rendered wikilink to follow it, or put the caret inside the markup and press `⌘Enter` / `Ctrl+Enter`. Right-click a sidebar note, tab, or rendered link for note actions.
 - Switch between **Live Preview** and **Source** without switching documents. The floating toolbar at the bottom holds both display modes and a small Vim mode indicator; click the indicator to toggle Vim. In Vim Normal mode, press `:` to find Vim or Writeback commands; choose a suggestion with the arrow keys and press Enter, or type an Ex command directly. Use **#** to toggle line numbers in either mode. They’re off by default, and Writeback remembers your choice. While editing, `Tab` indents one level relative to the line above; press `Esc` then `Tab` to move focus out of the editor. Cycle open tabs with `Option+Tab` / `Option+Shift+Tab` on macOS or `Ctrl+Tab` / `Ctrl+Shift+Tab` elsewhere. On a focused sidebar item, use `j`/`k` to move focus. Writeback remembers active tab, caret, and scroll context locally.
 - Hover near either edge of the editor column and drag the handle to adjust its width. Double-click either handle to restore the default readable width. With the handle focused, use the arrow keys to resize or Enter to reset.
 
@@ -47,7 +47,7 @@ These are Markdown markers, not scheduling actions. Unknown markers remain plain
 
 ### Desktop smoke test
 
-On a logged-in macOS desktop, quit other Writeback copies so the global shortcut is free, grant your terminal Accessibility permission, and leave the desktop idle while the test runs:
+On a logged-in macOS desktop, grant your terminal Accessibility permission and leave the desktop idle while the test runs:
 
 ```sh
 APPLE_SIGNING_IDENTITY=- npm run tauri -- build --bundles app \
@@ -57,8 +57,8 @@ swift scripts/macos-smoke.swift "src-tauri/target/release/bundle/macos/Writeback
 
 The script drives native keyboard and mouse input, reads the accessibility tree, and checks the actual Markdown bytes. It writes only synthetic notes in the smoke app's separate application-data directory; each run uses unique note text. The same checks can be performed manually:
 
-1. From another app, open global Capture and type a unique synthetic thought. Dismiss with `Esc`, reopen, and check that the draft is unchanged. Save and check that focus returns to the prior app where supported.
-2. In Writeback, find the capture via Quick Open. Inspect the `.md` file in `Capture` and confirm it contains your exact text. Insert a link to it in a hub, verify that the link is written to disk, then click the rendered alias to reopen the capture.
+1. Create a new note with `⌘N`. Confirm it opens in a new tab of the same window and receives typing without a click.
+2. Find the new note via Quick Open. Inspect its `.md` file in `Workspace` for the expected bytes. Insert a link to it in a hub, verify the saved link, then click it to reopen the note.
 3. Put the caret near the end of a scrollable hub, switch tabs, and return. Quit and relaunch; check the active hub, caret line, and viewport. Toggle Source/Live Preview and confirm the source is unchanged. With Vim on, make an edit with `o` and leave insert mode with `Esc`.
 4. On macOS, make another edit and press `⌘Q` immediately, without waiting for “Saved locally.” Confirm the last edit is on disk before relaunching. On Windows/Linux, repeat with the window close control.
 

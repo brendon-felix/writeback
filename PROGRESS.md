@@ -16,8 +16,10 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Matched the companion apps’ shared keyboard shortcuts, including Search All (`⌘⇧F` / `Ctrl+Shift+F`), in-note find, settings, tab cycling, and Focus Mode. Workspace search covers managed notes, captures, opened files, and unsaved buffers; it does not scan arbitrary folders. Verified search-to-line navigation, settings, undo/redo, and native fullscreen, minimize, and close on macOS.
 
+- Replaced the separate capture window and global shortcut with New Note in the existing window. Legacy captures remain readable. The focused macOS smoke test passes create → type → save → close tab → reopen; the full smoke still intermittently reports a viewport mismatch on tab return or relaunch.
+
 ## Next
-- Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux capture, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
+- Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Expand from the synthetic workspace to user-created workspaces. Add Today, templates, a Resume surface, full file/search/backlink flows and the Arrowhead-inspired Vim preset.
 - Add rendered tables, TeX, Mermaid, local media and attachment behaviors; add stable suite deep links and finish file conflict/recovery checks.
 

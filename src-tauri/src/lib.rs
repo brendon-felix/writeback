@@ -1,35 +1,24 @@
 #[cfg(target_os = "macos")]
 mod chrome;
-mod focus;
 mod local_files;
 mod search;
 mod workspace;
 
-use focus::ExternalFocus;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
 use std::{collections::HashMap, path::PathBuf};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use workspace::{Note, Summary, Workspace};
 
 struct Desktop {
     workspace: Mutex<Workspace>,
-    capture_return: Mutex<FocusReturn>,
-    shortcut_registered: AtomicBool,
     workspace_ready: AtomicBool,
 }
 
 struct PendingFiles(Mutex<Vec<PathBuf>>);
-
-#[derive(Default)]
-struct FocusReturn {
-    main: bool,
-    external: ExternalFocus,
-}
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -320,6 +309,7 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
         if let Some(close) = file.items()?.first() {
             file.remove(close)?;
         }
+        file.append(&action("new-note", "New Note", "CmdOrCtrl+N")?)?;
         file.append(&action("new-tab", "New Tab", "CmdOrCtrl+T")?)?;
         let open = MenuItem::with_id(
             app,
@@ -384,77 +374,13 @@ fn finish_workspace_exit(window: tauri::WebviewWindow) {
 }
 
 #[tauri::command]
-fn has_capture_shortcut(desktop: State<'_, Desktop>) -> bool {
-    desktop.shortcut_registered.load(Ordering::Relaxed)
-}
-
-fn show_capture(app: &AppHandle) -> Result<()> {
-    let window = app
-        .get_webview_window("capture")
-        .ok_or_else(|| "Capture window is unavailable.".to_string())?;
-    if !window.is_visible().unwrap_or(false) {
-        let desktop = app.state::<Desktop>();
-        let mut restore = desktop.capture_return.lock().map_err(|e| e.to_string())?;
-        *restore = FocusReturn {
-            main: app
-                .get_webview_window("main")
-                .is_some_and(|w| w.is_focused().unwrap_or(false)),
-            external: ExternalFocus::remember(),
-        };
-    }
-    window.show().map_err(|e| e.to_string())?;
-    window.set_focus().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-#[tauri::command]
-fn open_capture(app: AppHandle) -> Result<()> {
-    show_capture(&app)
-}
-
-fn dismiss_capture(app: &AppHandle) -> Result<()> {
-    let window = app
-        .get_webview_window("capture")
-        .ok_or_else(|| "Capture window is unavailable.".to_string())?;
-    let desktop = app.state::<Desktop>();
-    let restore = {
-        let mut restore = desktop.capture_return.lock().map_err(|e| e.to_string())?;
-        std::mem::take(&mut *restore)
-    };
-    let was_focused = window.is_focused().unwrap_or(false);
-    window.hide().map_err(|e| e.to_string())?;
-    if was_focused {
-        if restore.main {
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.set_focus();
-            }
-        } else {
-            restore.external.restore();
-        }
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn close_capture(app: AppHandle) -> Result<()> {
-    dismiss_capture(&app)
-}
-
-#[tauri::command]
-async fn save_capture(text: String, desktop: State<'_, Desktop>, app: AppHandle) -> Result<Note> {
-    let note = with_workspace(desktop, |ws| ws.capture(&text))?;
-    // Saving succeeded; a UI refresh failure must not prompt a duplicate capture.
-    let _ = app.emit_to("main", "capture-saved", &note.summary);
-    Ok(note)
+async fn create_note(text: Option<String>, desktop: State<'_, Desktop>) -> Result<Note> {
+    with_workspace(desktop, |ws| {
+        ws.create_note(text.as_deref().unwrap_or_default())
+    })
 }
 
 pub fn run() {
-    let modifiers = if cfg!(target_os = "macos") {
-        Modifiers::SUPER
-    } else {
-        Modifiers::CONTROL
-    };
-    let capture_shortcut = Shortcut::new(Some(modifiers | Modifiers::SHIFT), Code::Space);
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     let startup_files = argument_paths(
         std::env::args_os(),
@@ -482,16 +408,8 @@ pub fn run() {
                 show_workspace(app);
                 let _ = app.emit_to("main", "browse-file-requested", ());
             } else if let Some(command) = event.id().as_ref().strip_prefix("writeback-action-") {
-                if command == "close-tab"
-                    && app
-                        .get_webview_window("capture")
-                        .is_some_and(|window| window.is_focused().unwrap_or(false))
-                {
-                    let _ = dismiss_capture(app);
-                } else {
-                    show_workspace(app);
-                    let _ = app.emit_to("main", "workspace-shortcut", command);
-                }
+                show_workspace(app);
+                let _ = app.emit_to("main", "workspace-shortcut", command);
             }
         })
         .setup(move |app| {
@@ -501,54 +419,9 @@ pub fn run() {
             }
             let root = app.path().app_local_data_dir()?.join("Preview workspace");
             let workspace = Workspace::open(root).map_err(std::io::Error::other)?;
-            let window =
-                WebviewWindowBuilder::new(app, "capture", WebviewUrl::App("index.html".into()))
-                    .title("Catch a thought — Writeback")
-                    .inner_size(520.0, 318.0)
-                    .min_inner_size(420.0, 270.0)
-                    .center()
-                    .visible(false)
-                    .focused(false)
-                    .always_on_top(true)
-                    .skip_taskbar(true)
-                    .build()?;
             app.manage(Desktop {
                 workspace: Mutex::new(workspace),
-                capture_return: Mutex::new(FocusReturn::default()),
-                shortcut_registered: AtomicBool::new(false),
                 workspace_ready: AtomicBool::new(false),
-            });
-            let x11_or_other = !cfg!(target_os = "linux")
-                || (std::env::var_os("DISPLAY").is_some()
-                    && std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland")
-                    && std::env::var_os("WAYLAND_DISPLAY").is_none());
-            if x11_or_other
-                && app
-                    .handle()
-                    .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-                    .is_ok()
-            {
-                let registered = app
-                    .global_shortcut()
-                    .on_shortcut(capture_shortcut, |app, _, event| {
-                        if event.state() == ShortcutState::Pressed {
-                            let on_main = app.clone();
-                            let _ = app.run_on_main_thread(move || {
-                                let _ = show_capture(&on_main);
-                            });
-                        }
-                    })
-                    .is_ok();
-                app.state::<Desktop>()
-                    .shortcut_registered
-                    .store(registered, Ordering::Relaxed);
-            }
-            let app = app.handle().clone();
-            window.on_window_event(move |event| {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = dismiss_capture(&app);
-                }
             });
             Ok(())
         })
@@ -584,10 +457,7 @@ pub fn run() {
             pending_local_files,
             workspace_ready,
             finish_workspace_exit,
-            has_capture_shortcut,
-            open_capture,
-            close_capture,
-            save_capture
+            create_note
         ])
         .build(tauri::generate_context!())
         .expect("failed to launch Writeback")

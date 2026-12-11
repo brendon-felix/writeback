@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop",
-  "description": "Local workspace and its capture window; no frontend filesystem permissions",
-  "windows": ["main", "capture"],
+  "description": "Local workspace; no frontend filesystem permissions",
+  "windows": ["main"],
   "permissions": [
     "core:event:default",
     "core:window:allow-start-dragging",
