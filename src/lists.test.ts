@@ -40,6 +40,34 @@ it('renumbers siblings across child lists in one undoable edit', () => {
   expect(view.state.sliceDoc()).toBe(original);
 });
 
+it.each(['\n\n\n', '\nLoose text\nMore loose text\n'])('does not renumber across a disconnected gap %j', gap => {
+  const first = '1. First\n8. Next';
+  const second = '7. Separate\n12. Still separate';
+  const view = editor(first + gap + second, '1. First'.length);
+  expect(press(view, 'Enter')).toBe(true);
+  expect(view.state.sliceDoc()).toBe('1. First\n2. \n3. Next' + gap + second);
+  expect(undo(view)).toBe(true);
+  expect(view.state.sliceDoc()).toBe(first + gap + second);
+  const head = first.length + gap.length + '7. Separate'.length;
+  view.dispatch({ selection: { anchor: head } });
+  expect(press(view, 'Enter')).toBe(true);
+  expect(view.state.sliceDoc()).toBe(first + gap + '7. Separate\n8. \n9. Still separate');
+});
+
+it('does not renumber the run after deleting the last item above a gap', () => {
+  const view = editor('1. First\n2. Remove\n\n\n7. Separate\n12. Still separate');
+  const { doc } = view.state;
+  view.dispatch({ changes: { from: doc.line(2).from, to: doc.line(3).from }, userEvent: 'delete' });
+  expect(view.state.sliceDoc()).toBe('1. First\n\n\n7. Separate\n12. Still separate');
+});
+
+it('keeps one blank line and indented child lines in the same numbering run', () => {
+  const original = '4. First\n   - child\n   - another child\n\n9. Next';
+  const view = editor(original, '4. First'.length);
+  expect(press(view, 'Enter')).toBe(true);
+  expect(view.state.sliceDoc()).toBe('4. First\n\n5. \n   - child\n   - another child\n\n6. Next');
+});
+
 it('handles digit-width changes without detaching child items', () => {
   const original = '8. First\n9. Next\n   - child\n10. Last';
   const view = editor(original, 8);
@@ -48,10 +76,10 @@ it('handles digit-width changes without detaching child items', () => {
 });
 
 it('renumbers after deleting a sibling without touching its parent or neighboring lists', () => {
-  const text = '1. Parent\n   1. First\n   2. Remove me\n   3. Third\n2. Next\n\nBreak\n\n7. Separate\n9. Unchanged';
+  const text = '1. Parent\n   1. First\n   2. Remove me\n   3. Third\n9. Next\n\nBreak\n\n7. Separate\n9. Unchanged';
   const view = editor(text);
   view.dispatch({ changes: { from: view.state.doc.line(3).from, to: view.state.doc.line(4).from }, userEvent: 'delete' });
-  expect(view.state.sliceDoc()).toBe('1. Parent\n   1. First\n   2. Third\n2. Next\n\nBreak\n\n7. Separate\n9. Unchanged');
+  expect(view.state.sliceDoc()).toBe('1. Parent\n   1. First\n   2. Third\n9. Next\n\nBreak\n\n7. Separate\n9. Unchanged');
 });
 
 it('does not continue a list lookalike in fenced code', () => {

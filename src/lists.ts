@@ -1,6 +1,6 @@
 import { ensureSyntaxTree, foldEffect, foldedRanges, unfoldEffect } from '@codemirror/language';
 import { insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
-import { EditorState, Prec, Transaction } from '@codemirror/state';
+import { countColumn, EditorState, Prec, Transaction } from '@codemirror/state';
 import type { ChangeSpec, EditorState as State } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view';
 import type { Range } from '@codemirror/state';
@@ -8,6 +8,30 @@ import type { SyntaxNode } from '@lezer/common';
 
 const isList = (node: SyntaxNode | null) => node?.name === 'BulletList' || node?.name === 'OrderedList';
 const numberOf = (state: State, mark: SyntaxNode) => /^(\d+)[.)]$/.exec(state.sliceDoc(mark.from, mark.to))?.[1];
+
+function listIndent(text: string) {
+  // Markdown uses four-column tab stops. Measure within the quote container.
+  const inner = text.replace(/^(?:[\t ]*>[\t ]?)+/, '');
+  return countColumn(/^[\t ]*/.exec(inner)![0], 4);
+}
+
+function connected(state: State, left: SyntaxNode, right: SyntaxNode) {
+  const first = state.doc.lineAt(left.from);
+  const last = state.doc.lineAt(right.from);
+  const indent = listIndent(first.text);
+  if (listIndent(last.text) !== indent) return false;
+  let gap = 0;
+  for (let n = first.number + 1; n < last.number; n++) {
+    const text = state.doc.line(n).text.replace(/^(?:[\t ]*>[\t ]?)+/, '');
+    const whitespace = /^[\t ]*/.exec(text)![0];
+    const column = countColumn(whitespace, 4);
+    const marker = /^(?:[-+*]|\d{1,9}[.)])(?:[\t ]|$)/.test(text.slice(whitespace.length));
+    if (marker && column < indent) return false;
+    if (text.trim() && (column > indent || marker && column === indent)) gap = 0;
+    else if (++gap > 1) return false;
+  }
+  return true;
+}
 
 const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false });
 
@@ -40,7 +64,7 @@ export const listEditing = [
   Prec.high(keymap.of([{ key: 'Enter', run: continueList }])),
   EditorState.transactionFilter.of(tr => {
     if (preparingContinuation || !tr.docChanged || (!tr.isUserEvent('input') && !tr.isUserEvent('delete'))) return tr;
-    const changed: { from: number; to: number }[] = [];
+    const changed: { from: number; to: number; nextFrom: number; nextTo: number }[] = [];
     tr.changes.iterChanges((from, to, nextFrom, nextTo, inserted) => {
       const before = tr.startState.doc.lineAt(from);
       const after = tr.newDoc.lineAt(nextFrom);
@@ -50,39 +74,87 @@ export const listEditing = [
             const marker = prefix.exec(line.text);
             return marker && (i ? nextFrom : from) - line.from < marker[0].length;
           })) {
-        changed.push({ from: nextFrom, to: nextTo });
+        changed.push({ from, to, nextFrom, nextTo });
       }
     });
     if (!changed.length) return tr;
     const state = tr.state;
     const tree = ensureSyntaxTree(state, state.doc.length, 20);
     if (!tree) return tr;
-    const lists = new Map<string, SyntaxNode>();
-    for (const { from, to } of changed) {
-      tree.iterate({ from: Math.max(0, state.doc.lineAt(from).from - 1), to: Math.min(state.doc.length, state.doc.lineAt(to).to + 2), enter(node) {
-        if (node.name === 'OrderedList') lists.set(`${node.from}:${node.to}`, node.node);
+    const orderedMark = (node: SyntaxNode) => node.name === 'ListMark' && node.parent?.parent?.name === 'OrderedList';
+    const markAt = (pos: number) => {
+      const mark = tree.resolve(pos, 1);
+      return mark.from === pos && orderedMark(mark) ? mark : undefined;
+    };
+    const lists = new Map<number, SyntaxNode>();
+    const touched = new Set<number>();
+    const touch = (mark: SyntaxNode) => {
+      touched.add(mark.from);
+      const list = mark.parent!.parent!;
+      lists.set(list.from, list);
+    };
+    const old = tr.startState;
+    const oldTree = ensureSyntaxTree(old, changed.reduce((end, change) => Math.max(end, old.doc.lineAt(change.to).to), 0), 20);
+    for (const { from, to, nextFrom, nextTo } of changed) {
+      const first = state.doc.lineAt(nextFrom);
+      const last = state.doc.lineAt(nextTo);
+      // A whole-line insertion ends at the start of the untouched next line.
+      const end = last.number !== first.number && nextTo === last.from ? last.from - 1 : last.to;
+      // A whole-line deletion can leave the next list at the same offset
+      // without changing its marker. Only check it via old connected siblings.
+      const wholeLineDeletion = nextFrom === nextTo && to > from
+        && from === old.doc.lineAt(from).from && to === old.doc.lineAt(to).from;
+      if (!wholeLineDeletion) tree.iterate({ from: first.from, to: end, enter(node) {
+        if (orderedMark(node.node)) touch(node.node);
+      } });
+      // When a marker moves to another depth or is removed, also update its
+      // old run using a surviving sibling. Don't mark every ancestor as edited.
+      oldTree?.iterate({ from: old.doc.lineAt(from).from, to: old.doc.lineAt(to).to, enter(node) {
+        if (from > node.to || !orderedMark(node.node)) return;
+        const item = node.node.parent!;
+        const mapped = markAt(tr.changes.mapPos(node.from, 1));
+        if (mapped && !(wholeLineDeletion && node.from < to)
+          && listIndent(state.doc.lineAt(mapped.from).text) === listIndent(old.doc.lineAt(node.from).text)) return;
+        for (const sibling of [item.prevSibling, item.nextSibling]) {
+          const neighbor = sibling?.getChild('ListMark');
+          if (!neighbor || (neighbor.from >= from && neighbor.from < to)) continue;
+          const pair = neighbor.from < node.from ? [neighbor, node.node] : [node.node, neighbor];
+          if (!connected(old, pair[0], pair[1])) continue;
+          const surviving = markAt(tr.changes.mapPos(neighbor.from, 1));
+          if (surviving) touch(surviving);
+        }
       } });
     }
     const edits: { from: number; to: number; insert: string }[] = [];
     const padding = new Map<number, number>();
     for (const list of lists.values()) {
-      let expected: number | undefined;
+      const runs: SyntaxNode[][] = [];
       for (let item = list.firstChild; item; item = item.nextSibling) {
         const mark = item.getChild('ListMark');
-        const number = mark && numberOf(state, mark);
-        if (!mark || !number) continue;
-        expected ??= Number(number);
-        if (expected > 999_999_999) break;
-        const value = String(expected++);
-        if (Number(number) === Number(value)) continue;
-        edits.push({ from: mark.from, to: mark.to - 1, insert: value });
-        const delta = value.length - number.length;
-        if (!delta) continue;
-        // A wider marker raises CommonMark's continuation indent. Shift its
-        // own continuation/children, never the indentation of sibling items.
-        for (let n = state.doc.lineAt(mark.from).number + 1; n <= state.doc.lineAt(item.to).number; n++) {
-          const line = state.doc.line(n);
-          if (/^[\t ]+\S/.test(line.text)) padding.set(line.from, (padding.get(line.from) ?? 0) + delta);
+        if (!mark) continue;
+        const run = runs.at(-1);
+        if (run && connected(state, run.at(-1)!, mark)) run.push(mark);
+        else runs.push([mark]);
+      }
+      for (const run of runs) {
+        if (!run.some(mark => touched.has(mark.from))) continue;
+        let expected = Number(numberOf(state, run[0]));
+        for (const mark of run) {
+          const number = numberOf(state, mark);
+          if (!number) continue;
+          const item = mark.parent!;
+          if (expected > 999_999_999) break;
+          const value = String(expected++);
+          if (Number(number) === Number(value)) continue;
+          edits.push({ from: mark.from, to: mark.to - 1, insert: value });
+          const delta = value.length - number.length;
+          if (!delta) continue;
+          // A wider marker raises CommonMark's continuation indent. Shift its
+          // own continuation/children, never the indentation of sibling items.
+          for (let n = state.doc.lineAt(mark.from).number + 1; n <= state.doc.lineAt(item.to).number; n++) {
+            const line = state.doc.line(n);
+            if (/^[\t ]+\S/.test(line.text)) padding.set(line.from, (padding.get(line.from) ?? 0) + delta);
+          }
         }
       }
     }
