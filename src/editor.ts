@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language';
+import { codeFolding, HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language';
 import { searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, ViewPlugin } from '@codemirror/view';
@@ -10,6 +10,7 @@ import { GFM } from '@lezer/markdown';
 import { vim } from '@replit/codemirror-vim';
 import { livePreview, selectionAt, wikiAt, wikiMarkdown } from './preview';
 import { textSelection } from './selection';
+import { listEditing } from './lists';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
@@ -65,7 +66,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     previewMode.of(live ? livePreview : []),
     vimMode.of(modal ? Prec.high(vim()) : []),
-    markdownLanguage, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
+    markdownLanguage, codeFolding(), listEditing, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
     EditorView.scrollMargins.of(() => ({ top: 66, bottom: 64 })),
     EditorView.contentAttributes.of({ 'aria-label': 'Markdown note', spellcheck: 'false' }),
     EditorView.updateListener.of(hooks.onUpdate),

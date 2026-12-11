@@ -152,6 +152,14 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .cm-scroller { height: 100%; font-family: var(--font); line-height: 1.65; }
 .editor-host .cm-content { max-width: 798px; width: 100%; min-height: 100%; margin: 0 auto; padding: 92px clamp(25px, 6.5vw, 80px) 100px; caret-color: var(--ink); }
 .editor-host .cm-line { padding: 0; }
+.editor-host .wb-list-line { --wb-list-step: 1.15em; position: relative; padding-inline-start: calc((var(--wb-list-depth) + 1) * var(--wb-list-step)); }
+.wb-list-line::before { content: ''; pointer-events: none; position: absolute; inset-block: 0; inset-inline-start: calc(var(--wb-list-step) / 2); width: calc(var(--wb-list-depth) * var(--wb-list-step)); background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--wb-list-step)); }
+.wb-list-bullet { display: inline-flex; width: .55em; height: 1em; align-items: center; justify-content: center; vertical-align: -.1em; }
+.wb-list-bullet::before { content: ''; width: .3em; height: .3em; border-radius: 50%; background: var(--faint); }
+.wb-list-fold { display: inline-grid; place-items: center; width: 1em; height: 1em; margin-inline-start: -1em; vertical-align: -.08em; color: var(--faint); border-radius: 4px; cursor: pointer; }
+.wb-list-fold::before { content: ''; width: 5px; height: 5px; border-block-end: 1px solid currentColor; border-inline-end: 1px solid currentColor; transform: translateY(-1px) rotate(45deg); }
+.wb-list-fold[aria-expanded='false']::before { transform: translateX(-1px) rotate(-45deg); }
+.wb-list-fold:hover { color: var(--ink); background: var(--teal-wash); }
 .editor-host .cm-cursor { border-color: var(--ink); }
 /* The Vim adapter sets the block's line-height to its measured height. */
 .editor-host .cm-fat-cursor { border-radius: clamp(0px, calc(0.2lh - 4px), 2px); }

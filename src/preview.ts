@@ -1,4 +1,5 @@
-import { syntaxTree } from '@codemirror/language';
+import { foldEffect, syntaxTree, unfoldEffect } from '@codemirror/language';
+import { decorateList } from './lists';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
 import type { Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
@@ -95,6 +96,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
 
   syntaxTree(state).iterate({ enter(node) {
     const { from, to, name } = node;
+    if (name === 'ListItem') decorateList(state, node.node, decorations);
     if (name === 'WikiLink') {
       if (!touched(from, to)) {
         const { id, heading, labelFrom, labelTo } = wikiParts(state, from, to);
@@ -133,6 +135,7 @@ export const livePreview = StateField.define<DecorationSet>({
   create: previewDecorations,
   update(value, tr) {
     return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state)
+      || tr.effects.some(effect => effect.is(foldEffect) || effect.is(unfoldEffect))
       ? previewDecorations(tr.state) : value;
   },
   provide: field => EditorView.decorations.from(field),
