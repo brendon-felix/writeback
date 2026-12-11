@@ -97,6 +97,21 @@ describe('one-document Live Preview', () => {
     expect(view.state.sliceDoc()).toBe(text);
   });
 
+  it.each(['Body\n', ''])('folds all blank lines before the next peer (%j)', body => {
+    const text = `## First\n${body}\n  \n\t\n## Second\nVisible`;
+    const view = setup(text);
+    const first = view.contentDOM.querySelector<HTMLButtonElement>('.wb-heading-fold')!;
+    first.click();
+    const lines = [...view.contentDOM.querySelectorAll('.cm-line')].map(line => line.textContent?.trim());
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('First');
+    expect(lines[1]).toContain('Second');
+    expect(lines[2]).toBe('Visible');
+    first.click();
+    expect(view.contentDOM.querySelectorAll('.cm-line')).toHaveLength(view.state.doc.lines);
+    expect(view.state.sliceDoc()).toBe(text);
+  });
+
   it('folds Setext headings without hiding the underline or the next peer', () => {
     const text = 'Section\n-------\n\nSection body\n\n## Peer\nPeer body';
     const view = setup(text, text.length);

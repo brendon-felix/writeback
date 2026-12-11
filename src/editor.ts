@@ -14,6 +14,7 @@ import { textSelection } from './selection';
 import { listEditing } from './lists';
 import { tabIndentation } from './indentation';
 import { foldSlide } from './fold-slide';
+import { headingFolding } from './heading-fold';
 import { keepCaretOutsideFrontmatter } from './frontmatter';
 
 export const previewMode = new Compartment();
@@ -99,7 +100,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),
-    markdownLanguage, search({ top: true }), codeFolding(), foldSlide, listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
+    headingFolding, markdownLanguage, search({ top: true }), codeFolding(), foldSlide, listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
     EditorView.scrollMargins.of(() => ({ top: 66, bottom: 64 })),
     EditorView.contentAttributes.of({ 'aria-label': 'Markdown note', spellcheck: 'false' }),
     EditorView.updateListener.of(hooks.onUpdate),
