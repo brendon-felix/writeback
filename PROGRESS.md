@@ -26,10 +26,12 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Replaced the flat vault list with an expandable folder tree, named note and folder creation, rename/move via action menu or drag, and recoverable trash. Path-derived note IDs are remapped without replacing open editors. WebKit and Firefox mock-IPC vault smokes cover navigation, moves, blocked saves, trash, and restoration. Rust tests use temporary folders. The signed, isolated macOS `scripts/macos-smoke.swift --vault-only` run verified the actual folder tree, nested image preview, creation and rename on disk, recoverable folder removal, exact saves, and relaunch.
 
+- Added read-only note, heading, and block embeds with bounded previews, shared link styling, numbered inline footnotes, and Minimal-style dark-mode `#invert` for raster and sanitized SVG images. Tests use synthetic notes and cover source preservation. See `docs/markdown-compatibility.md` for the remaining limits.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, automatic link updates on rename/move and backlink flows, and the Arrowhead-inspired Vim preset.
-- Close the remaining Markdown gaps: Mermaid, note/block transclusion, more attachment types, table editing controls, and richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
+- Close the remaining Markdown gaps: Mermaid, recursive note/block embeds, more attachment types, table editing controls, and richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
 
 ## Decisions
 - Arrowhead is read-only reference; no personal notes in fixtures. No native glass bridge, migrations, plugins, sync or mobile client.

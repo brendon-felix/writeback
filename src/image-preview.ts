@@ -2,6 +2,7 @@ import { Facet } from '@codemirror/state';
 import { WidgetType } from '@codemirror/view';
 import type { EditorView } from '@codemirror/view';
 import { setWebLink, webLink } from './html-preview';
+import { sanitizedSvg } from './svg-preview';
 
 export type VaultImageLoader = (path: string, wiki: boolean) => Promise<ArrayBuffer>;
 
@@ -10,7 +11,7 @@ export const loadVaultImage = Facet.define<VaultImageLoader, VaultImageLoader | 
 });
 
 const mimeTypes: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
 };
 
 export function imageSpec(rawPath: string, rawLabel: string, wiki = false) {
@@ -18,8 +19,10 @@ export function imageSpec(rawPath: string, rawLabel: string, wiki = false) {
   const pipe = rawLabel.lastIndexOf('|');
   const size = /^([1-9]\d{0,3})(?:x([1-9]\d{0,3}))?$/i.exec(rawLabel.slice(pipe + 1).trim());
   const label = (size ? (pipe < 0 ? '' : rawLabel.slice(0, pipe)) : rawLabel).trim();
-  const path = (wiki ? rawPath.split('#', 1)[0] : rawPath).trim();
-  const remote = !wiki && webLink(path);
+  const source = rawPath.trim();
+  const invert = source.endsWith('#invert');
+  const path = (wiki ? source.split('#', 1)[0] : invert ? source.slice(0, -7) : source).trim();
+  const remote = !wiki && webLink(source);
   if (remote) return { label: label || 'Open image', remote };
   if (!path || /^(?:[a-z][a-z\d+.-]*:|\/\/|\\)/i.test(path)) return;
   let decoded = path;
@@ -28,26 +31,26 @@ export function imageSpec(rawPath: string, rawLabel: string, wiki = false) {
   if (!Object.hasOwn(mimeTypes, extension)) return;
   const mime = mimeTypes[extension];
   return {
-    label: label || decoded.split('/').at(-1) || 'Image', path: decoded, mime, wiki,
+    label: label || decoded.split('/').at(-1) || 'Image', path: decoded, mime, wiki, invert,
     width: size ? Math.min(Number(size[1]), 1920) : undefined,
     height: size?.[2] ? Math.min(Number(size[2]), 1440) : undefined,
   };
 }
 
-type LocalImage = { label: string; path: string; mime: string; wiki: boolean; width?: number; height?: number };
+type LocalImage = { label: string; path: string; mime: string; wiki: boolean; invert: boolean; width?: number; height?: number };
 const linkedImages = new WeakMap<HTMLElement, { url?: string; cancelled: boolean }>();
 
 export class VaultImageWidget extends WidgetType {
   constructor(readonly spec: LocalImage, readonly from: number) { super(); }
   eq(other: VaultImageWidget) {
-    const { path, label, width, height, wiki } = other.spec;
+    const { path, label, width, height, wiki, invert } = other.spec;
     return this.from === other.from && this.spec.path === path && this.spec.label === label
-      && this.spec.width === width && this.spec.height === height && this.spec.wiki === wiki;
+      && this.spec.width === width && this.spec.height === height && this.spec.wiki === wiki && this.spec.invert === invert;
   }
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument;
     const span = doc.createElement('span');
-    span.className = 'wb-image';
+    span.className = this.spec.invert ? 'wb-image wb-wiki-source wb-image-invert' : 'wb-image wb-wiki-source';
     const preview = doc.createElement('img');
     preview.alt = this.spec.label;
     preview.decoding = 'async';
@@ -65,7 +68,7 @@ export class VaultImageWidget extends WidgetType {
     linkedImages.set(span, pending);
     const error = (reason: unknown) => {
       if (pending.cancelled) return;
-      span.classList.add('wb-image-missing');
+      span.classList.add('wb-image-missing', 'wb-wiki-unresolved');
       span.textContent = this.spec.label;
       span.title = `Could not preview image: ${String(reason)}`;
       view.requestMeasure();
@@ -75,7 +78,8 @@ export class VaultImageWidget extends WidgetType {
     const load = view.state.facet(loadVaultImage);
     void load?.(this.spec.path, this.spec.wiki).then(bytes => {
       if (pending.cancelled) return;
-      pending.url = URL.createObjectURL(new Blob([bytes], { type: this.spec.mime }));
+      const contents = this.spec.mime === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes;
+      pending.url = URL.createObjectURL(new Blob([contents], { type: this.spec.mime }));
       preview.src = pending.url;
       span.replaceChildren(preview);
       view.requestMeasure();

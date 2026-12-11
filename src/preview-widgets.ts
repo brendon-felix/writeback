@@ -89,7 +89,7 @@ export class RenderedWidget extends WidgetType {
     const host = doc.createElement(this.block ? 'div' : 'span');
     host.className = `wb-rendered wb-rendered-${this.kind}`;
     host.append(this.render(doc, view));
-    if (this.block) {
+    if (this.block && !view.state.readOnly) {
       const edit = doc.createElement('button');
       edit.type = 'button';
       edit.className = 'wb-rendered-edit';
@@ -98,7 +98,7 @@ export class RenderedWidget extends WidgetType {
       edit.addEventListener('mousedown', event => { if (event.button === 0) event.preventDefault(); });
       edit.addEventListener('click', () => this.reveal(view));
       host.append(edit);
-    } else {
+    } else if (!view.state.readOnly) {
       host.addEventListener('dblclick', event => {
         if (!(event.target as Element).closest('[data-note], [data-web-link]')) this.reveal(view);
       });
@@ -191,6 +191,27 @@ function appendInline(doc: Document, output: Node, node: SyntaxNode, text: Sourc
     output.appendChild(doc.createTextNode(source.replace(/\\\|/g, '|')));
   }
   if (to > pos) output.appendChild(doc.createTextNode(text(pos, to).replace(/\\\|/g, '|')));
+}
+
+export function inlineFootnoteElement(doc: Document, node: SyntaxNode, text: Source, references: ReadonlyMap<string, string>, number: number, context?: WikiContext) {
+  const span = doc.createElement('span');
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'wb-inline-footnote-toggle';
+  button.textContent = String(number);
+  button.setAttribute('aria-label', `Inline footnote ${number}`);
+  button.setAttribute('aria-expanded', 'false');
+  const body = doc.createElement('span');
+  body.className = 'wb-inline-footnote-body';
+  body.hidden = true;
+  appendInline(doc, body, node, text, references, context, node.from + 2, node.to - 1);
+  button.onmousedown = event => { if (event.button === 0) event.preventDefault(); };
+  button.onclick = () => {
+    body.hidden = !body.hidden;
+    button.setAttribute('aria-expanded', String(!body.hidden));
+  };
+  span.append(button, body);
+  return span;
 }
 
 export function tableElement(doc: Document, node: SyntaxNode, text: Source, references: ReadonlyMap<string, string>, context?: WikiContext) {

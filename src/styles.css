@@ -423,7 +423,18 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-math-display .katex-display { margin: .55em 0; }
 .wb-image { display: inline-block; max-width: 100%; vertical-align: middle; }
 .wb-image img { display: block; height: auto; max-width: 100%; max-height: 65vh; object-fit: contain; border-radius: 6px; }
-.wb-image-missing { color: var(--faint); font-style: italic; }
+.wb-image-missing { font-style: italic; }
+@media (prefers-color-scheme: dark) {
+  .wb-image-invert img { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
+}
+.wb-note-embed { display: block; min-width: 0; max-width: 100%; margin-block: .45em; border: 1px solid var(--line); border-inline-start: 2px solid var(--teal); border-radius: 7px; }
+.wb-note-embed-bar { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; padding: 4px 10px; border-bottom: 1px solid var(--line); }
+.wb-note-embed-bar button { color: var(--teal); font-size: .85em; }
+.wb-note-embed-body { padding: .3rem .6rem; }
+.wb-note-embed-unavailable { color: var(--muted); font-size: .9em; margin: .25em 0; }
+.editor-host .wb-note-embed .cm-editor, .editor-host .wb-note-embed .cm-scroller { height: auto; }
+.editor-host .wb-note-embed .cm-scroller { max-height: 28rem; overflow: auto; }
+.editor-host .wb-note-embed .cm-scroller > .cm-content { min-height: 0; max-width: none; padding: 0; }
 .wb-math-error { color: var(--danger); font-family: var(--mono); white-space: pre-wrap; }
 .wb-rendered-table { overflow-x: auto; padding: .3em 0; }
 .wb-rendered-table table, .wb-rendered-html table { border-collapse: collapse; width: max-content; min-width: min(100%, 22rem); max-width: 100%; }
@@ -439,6 +450,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-rendered-footnote button { padding: 0 .18em; color: inherit; cursor: pointer; }
 .wb-rendered-footnote-label { color: var(--teal); font-weight: 650; }
 .wb-footnote-definition { color: var(--muted); }
+.wb-inline-footnote-toggle { color: var(--teal); font-size: .75em; vertical-align: super; }
+.wb-inline-footnote-body { margin-inline: .35em; padding: .12em .4em; border-radius: 4px; background: var(--teal-wash); }
 .editor-host .wb-callout { --wb-callout-color: var(--task-blue); background: color-mix(in srgb, var(--wb-callout-color) 12%, transparent); border-inline-start: 2px solid color-mix(in srgb, var(--wb-callout-color) 68%, transparent); padding-inline: 10px; }
 .editor-host .wb-callout.wb-list-line { padding-inline-start: calc(10px + var(--wb-list-padding)); }
 .editor-host .wb-callout-green { --wb-callout-color: var(--teal); }

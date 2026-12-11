@@ -7,8 +7,9 @@ import { calloutState, decorateCallout } from './callouts';
 import { decodeEntity, renderSafeHtml, webLink } from './html-preview';
 import { highlightColor } from './markdown-extras';
 import { externalImageLink, imageSpec, loadVaultImage, VaultImageWidget } from './image-preview';
-import { linkParts, mathElement, previewLimit, referenceKey, relativeLink, RenderedWidget, tableElement, wikiTarget } from './preview-widgets';
+import { inlineFootnoteElement, linkParts, mathElement, previewLimit, referenceKey, relativeLink, RenderedWidget, tableElement, wikiTarget } from './preview-widgets';
 import { unresolvedWiki, wikiContext } from './wiki-links';
+import { embedRevisions, NoteEmbedWidget, openNoteEmbed, renderNoteEmbed } from './note-embed';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
 import type { Range } from '@codemirror/state';
@@ -24,7 +25,7 @@ export const wikiMarkdown: MarkdownConfig = {
       const embed = next === 33;
       const start = from + (embed ? 1 : 0);
       if (cx.char(start) !== 91 || cx.char(start + 1) !== 91 || (!embed && cx.char(from - 1) === 33)) return -1;
-      const incomplete = (to: number) => embed ? -1 : cx.addElement(cx.elt('IncompleteWikiLink', from, to));
+      const incomplete = (to: number) => cx.addElement(cx.elt('IncompleteWikiLink', from, to));
       for (let pos = start + 2; pos < cx.end; pos++) {
         const char = cx.char(pos);
         if (char === 10 || char === 13 || char === 91) return incomplete(pos);
@@ -81,7 +82,7 @@ export const wikiSourcePreview = StateField.define<DecorationSet>({
   provide: field => EditorView.decorations.from(field),
 });
 
-type NoteMetadata = { footnotes: Map<string, { at: number; number: number }>; linkReferences: Map<string, string> };
+type NoteMetadata = { footnotes: Map<string, { at: number; number: number }>; inlineFootnotes: Map<number, number>; linkReferences: Map<string, string> };
 const metadataCache = new WeakMap<ReturnType<typeof syntaxTree>, NoteMetadata>();
 const label = (source: string) => /^\[\^([^\]]+)\]/.exec(source)?.[1]?.toLowerCase() ?? '';
 
@@ -90,7 +91,8 @@ function noteMetadata(state: EditorState): NoteMetadata {
   const cached = metadataCache.get(tree);
   if (cached) return cached;
   const footnotes = new Map<string, { at: number; number: number }>();
-  const refs = new Set<string>();
+  const refs: (string | number)[] = [];
+  const inlineFootnotes = new Map<number, number>();
   const linkReferences = new Map<string, string>();
   const propertiesEnd = state.facet(hiddenFrontmatter);
   const text = (from: number, to: number) => state.doc.sliceString(from, to);
@@ -100,7 +102,8 @@ function noteMetadata(state: EditorState): NoteMetadata {
       const marker = node.node.getChild('FootnoteMark')!;
       const id = label(text(marker.from, marker.to));
       if (!footnotes.has(id)) footnotes.set(id, { at: marker.from, number: 0 });
-    } else if (node.name === 'FootnoteReference') refs.add(label(text(node.from, node.to)));
+    } else if (node.name === 'FootnoteReference') refs.push(label(text(node.from, node.to)));
+    else if (node.name === 'InlineFootnote') { refs.push(node.from); return false; }
     else if (node.name === 'LinkReference') {
       const marker = node.node.getChild('LinkLabel');
       const url = node.node.getChild('URL');
@@ -112,11 +115,14 @@ function noteMetadata(state: EditorState): NoteMetadata {
   } });
   let number = 1;
   for (const id of refs) {
-    const note = footnotes.get(id);
-    if (note) note.number = number++;
+    if (typeof id === 'number') inlineFootnotes.set(id, number++);
+    else {
+      const note = footnotes.get(id);
+      if (note && !note.number) note.number = number++;
+    }
   }
   for (const note of footnotes.values()) if (!note.number) note.number = number++;
-  const result = { footnotes, linkReferences };
+  const result = { footnotes, inlineFootnotes, linkReferences };
   metadataCache.set(tree, result);
   return result;
 }
@@ -132,7 +138,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
   const decorations: Range<Decoration>[] = [];
   const propertiesEnd = state.facet(hiddenFrontmatter);
   if (propertiesEnd) decorations.push(frontmatterReplacement.range(0, propertiesEnd));
-  const touched = (from: number, to: number) => state.selection.ranges.some((range) => range.from <= to && range.to >= from);
+  const touched = (from: number, to: number) => !state.readOnly && state.selection.ranges.some((range) => range.from <= to && range.to >= from);
   const hide = (from: number, to: number) => { if (to > from) decorations.push(Decoration.replace({}).range(from, to)); };
   const mark = (from: number, to: number, cls: string, attributes?: Record<string, string>) => {
     if (to > from) decorations.push(Decoration.mark({ class: cls, attributes }).range(from, to));
@@ -142,7 +148,9 @@ export function previewDecorations(state: EditorState): DecorationSet {
   const widget = (from: number, to: number, kind: string, render: RenderedWidget['render'], block = false, source = text(from, to), renderKey?: readonly unknown[]) =>
     decorations.push(Decoration.replace({ widget: new RenderedWidget(kind, from, source, render, block, renderKey), block, inclusive: false }).range(from, to));
   const tree = syntaxTree(state);
-  const { footnotes, linkReferences } = noteMetadata(state);
+  const { footnotes, inlineFootnotes, linkReferences } = noteMetadata(state);
+  let embeds = 0;
+  const revisions = state.field(embedRevisions, false);
   const context = state.facet(wikiContext);
   const calloutPrefixes: { from: number; to: number }[] = [];
   const collapsedCallouts: { from: number; to: number }[] = [];
@@ -185,13 +193,27 @@ export function previewDecorations(state: EditorState): DecorationSet {
         const info = parts ? text(parts.labelFrom, parts.labelTo) : pipe < 0 ? '' : raw.slice(pipe + 1);
         const image = imageSpec(rawPath, info, name === 'WikiEmbed');
         if (image?.path && image.mime && state.facet(loadVaultImage)) {
-          const { path, mime, width, height, label, wiki } = image;
-          decorations.push(Decoration.replace({ widget: new VaultImageWidget({ path, mime, width, height, label, wiki }, from) }).range(from, to));
+          decorations.push(Decoration.replace({ widget: new VaultImageWidget(image, from) }).range(from, to));
+          return false;
         } else if (image?.remote) {
           const { remote, label } = image;
           widget(from, to, 'external-image', doc => externalImageLink(doc, remote, label));
+        } else if (!image && name === 'WikiEmbed' && context && state.facet(renderNoteEmbed) && embeds < 24) {
+          const { id: target, heading, incomplete } = wikiTarget(raw);
+          const id = context.resolve(target, context.source);
+          const open = state.facet(openNoteEmbed);
+          // Unsupported file embeds stay as source rather than pretending to be notes.
+          if (open && !incomplete && (id || !/\.(?!md$|markdown$)[a-z\d]{2,6}$/i.test(target))) {
+            const caption = pipe < 0 ? raw : raw.slice(pipe + 1).trim();
+            const spec = { id, heading, caption, context, from, revision: id ? revisions?.get(id) : undefined, sameNoteDoc: id === context.source ? state.doc : undefined };
+            const block = state.doc.lineAt(from).text.trim() === text(from, to);
+            decorations.push(Decoration.replace({ widget: new NoteEmbedWidget(spec, open), block }).range(from, to));
+            embeds++;
+            return false;
+          }
         }
       }
+      if (name === 'WikiEmbed') mark(from, to, 'wb-wiki-source');
       return false;
     }
     if (name === 'HTMLBlock' || name === 'InlineHtmlSpan') {
@@ -216,6 +238,14 @@ export function previewDecorations(state: EditorState): DecorationSet {
         else decorations.push(Decoration.replace({ block: true, inclusive: false }).range(from, to));
       } else mark(from, to, 'wb-comment-source');
       return false;
+    }
+    if (name === 'InlineFootnote') {
+      const number = inlineFootnotes.get(from);
+      if (number && !touched(from, to)) {
+        const rendered = node.node;
+        widget(from, to, 'inline-footnote', doc => inlineFootnoteElement(doc, rendered, text, linkReferences, number, context), false, text(from, to), [number, linkReferences, context]);
+        return false;
+      }
     }
     if (name === 'FootnoteReference') {
       const note = footnotes.get(label(text(from, to)));
@@ -323,6 +353,7 @@ const previewField = StateField.define<DecorationSet>({
   create: previewDecorations,
   update(value, tr) {
     return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) || wikiContextChanged(tr.startState, tr.state)
+      || tr.startState.field(embedRevisions, false) !== tr.state.field(embedRevisions, false)
       || tr.startState.field(calloutState, false) !== tr.state.field(calloutState, false)
       || tr.startState.field(codeHover, false) !== tr.state.field(codeHover, false)
       || tr.effects.some(effect => effect.is(foldEffect) || effect.is(unfoldEffect))

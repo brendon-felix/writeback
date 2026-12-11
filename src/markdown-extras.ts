@@ -101,7 +101,7 @@ export const markdownExtras: MarkdownConfig = {
     'ObsidianHighlight', 'HighlightMark',
     { name: 'ObsidianComment', style: tags.comment },
     { name: 'ObsidianCommentBlock', block: true, style: tags.comment },
-    { name: 'FootnoteDefinition', block: true }, 'FootnoteMark', 'FootnoteReference',
+    { name: 'FootnoteDefinition', block: true }, 'FootnoteMark', 'FootnoteReference', 'InlineFootnote', 'InlineFootnoteMark',
     { name: 'ObsidianTag', style: tags.labelName }, 'InlineHtmlSpan', 'BlockId',
   ],
   parseBlock: [footnoteBlock, mathBlock, commentBlock],
@@ -125,6 +125,26 @@ export const markdownExtras: MarkdownConfig = {
       if (next !== 91 || cx.char(from + 1) !== 94) return -1;
       const match = /^\[\^[^\]\s]+\]/.exec(cx.slice(from, Math.min(from + 256, cx.end)));
       return match ? cx.addElement(cx.elt('FootnoteReference', from, from + match[0].length)) : -1;
+    } },
+    { name: 'InlineFootnote', after: 'Escape', parse(cx, next, from) {
+      if (next !== 94 || cx.char(from + 1) !== 91) return -1;
+      let depth = 1;
+      for (let at = from + 2; at < Math.min(cx.end, from + 2048); at++) {
+        const char = cx.char(at);
+        if (newLine(char)) return -1;
+        if (char === 92) at++;
+        else if (char === 91) depth++;
+        else if (char === 93 && --depth === 0) {
+          const body = cx.slice(from + 2, at);
+          if (!body.trim()) return -1;
+          // Do not recursively parse footnotes inside footnotes.
+          const inline = body.includes('^[') ? [] : cx.parser.parseInline(body, from + 2);
+          return cx.addElement(cx.elt('InlineFootnote', from, at + 1, [
+            cx.elt('InlineFootnoteMark', from, from + 2), ...inline, cx.elt('InlineFootnoteMark', at, at + 1),
+          ]));
+        }
+      }
+      return -1;
     } },
     { name: 'BlockId', after: 'Escape', parse(cx, next, from) {
       if (next !== 94 || (from !== cx.offset && !space(cx.char(from - 1)))) return -1;

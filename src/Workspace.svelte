@@ -32,6 +32,7 @@
   import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimEditing, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
   import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
+  import { refreshEmbeddedNote } from './note-embed';
   import { CodeMirror, getCM, Vim } from '@replit/codemirror-vim';
   import { bindVimPrompt } from './vim-prompt';
   import { scrollEditorHeader } from './smooth-scroll';
@@ -263,6 +264,9 @@
       session.revision = note.revision;
       session.error = undefined;
       replaceSummary(note.summary);
+      for (const { view, note: visible } of paneEditors.values()) {
+        if (visible !== id) view.dispatch({ effects: refreshEmbeddedNote.of(id) });
+      }
       if (id === active) { status = text === session.text ? 'Saved locally' : 'Unsaved changes'; error = ''; }
       return true;
     }).catch(e => {
@@ -341,6 +345,15 @@
           onUpdate: update => editorUpdate(identity.id, update),
           follow: (target, section) => followLink(target, section, identity.id),
           wiki: { resolve: resolveWiki, source: id },
+          embeds: {
+            read: async (target) => {
+              const draft = sessions.get(target);
+              return draft && draft.text !== draft.saved ? draft.text : (await desktop.read(target)).text;
+            },
+            open: (target, heading) => { void openNote(target, heading); },
+            follow: (source, target, heading) => followLink(target, heading, source),
+            image: desktop.vaultImage,
+          },
           openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
           loadImage: id.startsWith('vault-') ? (path, wiki) => desktop.vaultImage(identity.id, path, wiki) : undefined,
           linkMenu: (event, target, section) => {

@@ -212,10 +212,13 @@ func exerciseVault() throws {
     defer { try? files.removeItem(at: folder) }
     let body = "A synthetic note in a nested folder."
     let existing = folder.appendingPathComponent("Untitled.md")
-    let note = body + "\n\n![[Diagram.png|48]]\n\n![[Attachments/Diagram.png|Fixed image|40x28]]\n\nAn equation: $x^2$."
+    let note = body + "\n\n![[Diagram.png#invert|48]]\n\n![[Attachments/Diagram.png|Fixed image|40x28]]\n\nAn equation: $x^2$.\n\n![[Excerpt#^passage]]\n\n![[Vector.svg#invert|40]]"
     try Data(note.utf8).write(to: nested.appendingPathComponent("Field notes.md"))
+    try Data("A passage from another note. ^passage\n\nThis is outside the block.".utf8).write(to: nested.appendingPathComponent("Excerpt.md"))
     let raster = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLrtAAAAABJRU5ErkJggg==")!
     try raster.write(to: attachments.appendingPathComponent("Diagram.png"))
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"2\"><rect width=\"4\" height=\"2\" fill=\"#b23b3b\"/></svg>"
+    try Data(svg.utf8).write(to: attachments.appendingPathComponent("Vector.svg"))
     try Data("Keep this file".utf8).write(to: existing)
 
     launch()
@@ -242,6 +245,9 @@ func exerciseVault() throws {
     waitFor("Quick Open did not load the nested note") { lookup(body, role: "AXStaticText") }
     waitFor("The sized wikilink did not find the image in Attachments") { lookup("Diagram.png", role: "AXImage") }
     waitFor("The explicit attachment path did not render with its alt text") { lookup("Fixed image", role: "AXImage") }
+    waitFor("The wiki block embed did not render from the other note") { lookup("A passage from another note.", role: "AXStaticText") }
+    require(lookup("This is outside the block.", role: "AXStaticText") == nil, "The block embed showed unrelated note content")
+    waitFor("The SVG #invert embed did not render from Attachments") { lookup("Vector.svg", role: "AXImage") }
 
     click("Actions for Nested")
     click("New folder…")

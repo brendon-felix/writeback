@@ -86,7 +86,11 @@ pub enum ImageMatch {
 
 fn image_extension(path: &Path) -> Option<String> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp").then_some(extension)
+    matches!(
+        extension.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
+    )
+    .then_some(extension)
 }
 
 pub fn read_image(
@@ -106,7 +110,7 @@ pub fn read_image(
         return Err("Choose an image inside this vault.".into());
     }
     let extension = image_extension(Path::new(requested))
-        .ok_or("Preview supports PNG, JPEG, GIF, and WebP images.")?;
+        .ok_or("Preview supports PNG, JPEG, GIF, WebP, and SVG images.")?;
     let mut resolved = None;
     for base in [current, root] {
         let mut path = if requested.starts_with('/') {
@@ -149,7 +153,7 @@ pub fn read_image(
     };
     let metadata = exact_entry(&path)?;
     if !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
-        return Err("Choose a raster image no larger than 8 MiB.".into());
+        return Err("Choose an image no larger than 8 MiB.".into());
     }
     let mut bytes = Vec::new();
     fs::File::open(&path)
@@ -162,6 +166,14 @@ pub fn read_image(
         "jpg" | "jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
         "gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
         "webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+        // SVGs are parsed and sanitized in the WebView before making an img blob.
+        "svg" => std::str::from_utf8(&bytes).is_ok_and(|text| {
+            text.trim_start_matches('\u{feff}')
+                .trim_start()
+                .starts_with('<')
+                && !text.contains("<!DOCTYPE")
+                && !text.contains("<!ENTITY")
+        }),
         _ => false,
     };
     if !signature || bytes.len() as u64 > MAX_IMAGE_BYTES {
@@ -518,6 +530,19 @@ mod tests {
         std::os::unix::fs::symlink(root.join("Other/Plan.png"), attachments.join("Plan.png"))
             .unwrap();
         assert!(read_image(&root, &notes, "Plan.png", stale).is_err());
+    }
+
+    #[test]
+    fn svg_attachments_are_indexed_and_document_types_are_rejected() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().canonicalize().unwrap();
+        fs::create_dir(root.join("Assets")).unwrap();
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#;
+        fs::write(root.join("Assets/Chart.svg"), svg).unwrap();
+        let indexed = index(&root, 1024).images.remove("Chart.svg");
+        assert_eq!(read_image(&root, &root, "Chart.svg", indexed).unwrap(), svg);
+        fs::write(root.join("Unsafe.svg"), b"<!DOCTYPE svg><svg/>").unwrap();
+        assert!(read_image(&root, &root, "Unsafe.svg", None).is_err());
     }
 
     #[test]

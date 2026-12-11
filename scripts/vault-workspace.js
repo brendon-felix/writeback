@@ -11,7 +11,11 @@ async (page) => page.evaluate(async () => {
   const beta = { kind: 'folder', root: '/Synthetic test/Beta', name: 'Beta' };
   const note = (id, title, path, text) => ({ summary: { id, title, path, group: 'Workspace', modifiedMs: 0 }, text, revision: '1' });
   const folders = {
-    Alpha: [note('index', 'Index', 'Index.md', 'Start here\n\n[[Topics/Topic|Go to topic]] [[Missing note]]\n\n[[still typing'), note('topic', 'Topic', 'Topics/Topic.md', 'Synthetic topic text')],
+    Alpha: [
+      note('index', 'Index', 'Index.md', 'Start here\n\n[[Topics/Topic|Go to topic]] [[Missing note]]\n\n[[still typing\n\n![[Topics/Embedded#^summary]]'),
+      note('topic', 'Topic', 'Topics/Topic.md', 'Synthetic topic text'),
+      note('embedded', 'Embedded', 'Topics/Embedded.md', 'An **embedded** paragraph. ^summary\n\nOutside this excerpt.'),
+    ],
     Beta: [note('other', 'Other note', 'Other note.md', 'Unrelated vault')],
   };
   const paths = { Alpha: ['Topics', 'Empty'], Beta: [] };
@@ -127,6 +131,10 @@ async (page) => page.evaluate(async () => {
     const draftLink = editor().querySelector('.wb-wiki-source.wb-wiki-unresolved');
     assert(missing && getComputedStyle(missing).color === getComputedStyle(link).color && +getComputedStyle(missing).opacity < +getComputedStyle(link).opacity, 'Missing links should use a faded version of the normal link color');
     assert(draftLink?.textContent === '[[still typing' && +getComputedStyle(draftLink).opacity < 1, 'Unfinished links should remain visible but faded');
+    const embed = await wait(() => editor()?.querySelector('.wb-note-embed-body .cm-editor'), 'Block embed did not render from the vault catalog');
+    assert(embed.querySelector('.wb-strong')?.textContent === 'embedded' && !embed.textContent.includes('Outside this excerpt.'), 'The embedded block lost formatting or included content outside its range');
+    const caption = embed.closest('.wb-note-embed').querySelector('.wb-note-embed-bar .wb-wiki');
+    assert(getComputedStyle(caption).color === getComputedStyle(link).color, 'Embed caption and normal wikilinks should share link color');
     link.click();
     await wait(() => currentText() === 'Synthetic topic text', 'Existing vault wikilink did not resolve');
     enterName(await action('Empty', 'New folder…'), 'Subfolder');

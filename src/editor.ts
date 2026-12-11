@@ -2,7 +2,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { codeFolding, ensureSyntaxTree, HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { search, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorSelection, EditorState, findClusterBreak, Prec } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, findClusterBreak, Prec, Text } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, lineNumbers, ViewPlugin } from '@codemirror/view';
 import type { ViewUpdate } from '@codemirror/view';
@@ -17,7 +17,9 @@ import { listEditing } from './lists';
 import { tabIndentation } from './indentation';
 import { foldSlide } from './fold-slide';
 import { headingFolding } from './heading-fold';
-import { keepCaretOutsideFrontmatter } from './frontmatter';
+import { frontmatterEnd, keepCaretOutsideFrontmatter } from './frontmatter';
+import { noteTarget } from './note-target';
+import { embedRevisions, openNoteEmbed, renderNoteEmbed, type EmbedRenderer } from './note-embed';
 import { editorScrollMargins, smoothScroll } from './smooth-scroll';
 import { alternateTasks } from './tasks';
 import { markdownExtras } from './markdown-extras';
@@ -108,6 +110,7 @@ const markdownTokens: MarkdownConfig = { props: [styleTags({
   QuoteMark: quoteMark,
   LinkMark: linkMark,
   WikiLink: tags.link,
+  WikiEmbed: tags.link,
   CodeMark: codeMark,
 })] };
 export const markdownLanguage = markdown({ codeLanguages: fenceLanguages, extensions: [Table, alternateTasks, Strikethrough, Autolink, wikiMarkdown, markdownExtras, markdownTokens], addKeymap: false });
@@ -162,6 +165,13 @@ export type EditorHooks = {
   onUpdate(update: ViewUpdate): void; follow: NoteLink; openWeb?(url: string): void;
   loadImage?: VaultImageLoader;
   wiki?: WikiContext;
+  readOnly?: boolean;
+  embeds?: {
+    read: (id: string) => Promise<string>;
+    open: (id: string, heading?: string) => void;
+    follow: (source: string, target: string, heading?: string) => void;
+    image?: (source: string, path: string, wiki: boolean) => Promise<ArrayBuffer>;
+  };
   linkMenu?(event: MouseEvent, id: string, heading?: string, relative?: boolean): void;
 };
 
@@ -182,19 +192,52 @@ function activateLink(event: Event, hooks: EditorHooks) {
   return true;
 }
 
+function embedRenderer(hooks: EditorHooks, embeds: NonNullable<EditorHooks['embeds']>): EmbedRenderer {
+  return async (parent, content, spec, signal) => {
+    const id = spec.id!;
+    const source = id === spec.context?.source ? parent.state.doc.toString() : await embeds.read(id);
+    if (signal.aborted) return;
+    const scanLimit = 256_000;
+    const displayLimit = 24_000;
+    const doc = Text.of(source.slice(0, scanLimit).split(/\r\n|\n|\r/));
+    const start = frontmatterEnd(doc);
+    const range = spec.heading ? noteTarget(doc, markdownLanguage.language.parser.parse(doc.toString()), spec.heading, start) : { from: start, to: doc.length };
+    if (!range) throw new Error(source.length > scanLimit ? 'Target not found within the preview limit.' : 'Heading or block not found.');
+    const truncated = range.to - range.from > displayLimit || (range.to === doc.length && source.length > scanLimit);
+    const snippet = doc.sliceString(range.from, Math.min(range.to, range.from + displayLimit)).trimEnd();
+    content.replaceChildren();
+    if (!snippet.trim()) { content.textContent = 'This note has no content.'; return; }
+    const nested = new EditorView({ parent: content, state: newEditorState(snippet, { anchor: 0, head: 0 }, true, false, {
+      readOnly: true, onUpdate() {}, openWeb: hooks.openWeb,
+      wiki: spec.context && { ...spec.context, source: id },
+      follow: (target, heading) => embeds.follow(id, target, heading),
+      loadImage: embeds.image && id.startsWith('vault-') ? (path, wiki) => embeds.image!(id, path, wiki) : undefined,
+    }) });
+    signal.addEventListener('abort', () => nested.destroy(), { once: true });
+    if (truncated) {
+      const limit = content.ownerDocument.createElement('p');
+      limit.className = 'wb-note-embed-unavailable';
+      limit.textContent = 'Preview truncated. Open the source note to read the rest.';
+      content.append(limit);
+    }
+  };
+}
+
 export function newEditorState(doc: string, start: { anchor: number; head: number }, live: boolean, modal: boolean, hooks: EditorHooks) {
   const crlf = doc.includes('\r\n') && !/(?<!\r)\n/.test(doc);
   const state = EditorState.create({ doc, extensions: [
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     ...(hooks.loadImage ? [loadVaultImage.of(hooks.loadImage)] : []),
+    ...(hooks.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
+    ...(hooks.embeds ? [renderNoteEmbed.of(embedRenderer(hooks, hooks.embeds)), openNoteEmbed.of(hooks.embeds.open), embedRevisions] : []),
     wikiCatalog.of(hooks.wiki ? wikiContext.of(hooks.wiki) : []),
     previewMode.of(live ? livePreview : sourceDisplay),
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),
-    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
+    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, ...(hooks.readOnly ? [] : [drawSelection(), textSelection, history()]), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
     EditorView.scrollMargins.of(() => editorScrollMargins),
-    EditorView.contentAttributes.of({ 'aria-label': 'Markdown note', spellcheck: 'false' }),
+    EditorView.contentAttributes.of({ 'aria-label': hooks.readOnly ? 'Embedded Markdown' : 'Markdown note', spellcheck: 'false' }),
     EditorView.updateListener.of(hooks.onUpdate),
     keymap.of([
       { key: 'Mod-Enter', run(view) {
@@ -232,21 +275,9 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
 }
 
 export function gotoHeading(view: EditorView, wanted: string) {
-  const normalize = (s: string) => s.trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
-  const target = normalize(wanted);
   const { state } = view;
   const tree = ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
-  let at: number | undefined;
-  tree.iterate({ enter(node) {
-    if (at !== undefined) return false;
-    if (wanted.startsWith('^')) {
-      if (node.name === 'BlockId' && state.sliceDoc(node.from, node.to) === wanted) at = node.from;
-    } else if (/^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) {
-      const line = state.doc.lineAt(node.from);
-      const label = state.sliceDoc(node.from, line.to).replace(/^#{1,6}[\t ]+|[\t ]+#+[\t ]*$/g, '');
-      if (normalize(label) === target) at = line.from;
-    }
-  } });
+  const at = noteTarget(state.doc, tree, wanted, frontmatterEnd(state.doc))?.anchor;
   if (at === undefined) return false;
   view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: 20 }) });
   return true;
