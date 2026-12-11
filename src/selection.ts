@@ -108,12 +108,14 @@ function selectionMarkers(view: EditorView): LayerMarker[] {
         const line = state.doc.lineAt(pos);
         const end = Math.min(to, line.to);
         let boxes: Box[] = [];
+        const start = view.domAtPos(pos, 1);
         if (end > pos) {
-          const start = view.domAtPos(pos, 1), finish = view.domAtPos(end, -1);
+          const finish = view.domAtPos(end, -1);
           range.setStart(start.node, start.offset);
           range.setEnd(finish.node, finish.offset);
           boxes = mergeRowBoxes(range.getClientRects());
         }
+        let newlineOnly = false;
         if (to > line.to) {
           // Show the selected newline as a short tail on the last wrapped row.
           const at = view.coordsAtPos(line.to, -1);
@@ -127,12 +129,28 @@ function selectionMarkers(view: EditorView): LayerMarker[] {
               // Align with the padded text edge, but don't add that padding to
               // the width of a newline-only mark: it should match the tail.
               const left = at.left - (rtl ? width - 2 * scaleX : 2 * scaleX);
-              add({ left, right: left + width, top: at.top, bottom: at.bottom }, 0);
+              newlineOnly = true;
+              boxes.push({ left, right: left + width, top: at.top, bottom: at.bottom });
             } else boxes.push({ left: rtl ? at.left - width : at.left, right: rtl ? at.left : at.left + width,
               top: at.top, bottom: at.bottom });
           }
         }
-        for (const box of boxes) add(box);
+        // A selection starting at the logical line's beginning includes its
+        // visual indent. Keep mid-line starts exact, and extend only the
+        // first wrap's leading box so bidi fragments stay separate.
+        if (pos === line.from && boxes.length) {
+          const element = start.node.nodeType === 1 ? start.node as Element : start.node.parentElement;
+          const row = element?.closest('.cm-line');
+          if (row?.matches('.wb-list-line, .wb-code-line')) {
+            const first = boxes[0];
+            const leading = boxes.filter(box => box.top < first.bottom && box.bottom > first.top)
+              .reduce((a, b) => (rtl ? b.right > a.right : b.left < a.left) ? b : a);
+            const rect = row.getBoundingClientRect();
+            if (rtl) leading.right = Math.max(leading.right, rect.right + (newlineOnly ? 2 * scaleX : 0));
+            else leading.left = Math.min(leading.left, rect.left - (newlineOnly ? 2 * scaleX : 0));
+          }
+        }
+        for (const box of boxes) add(box, newlineOnly ? 0 : undefined);
         pos = line.to + 1;
       }
     }

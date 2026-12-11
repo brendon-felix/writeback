@@ -69,7 +69,35 @@ async (page) => page.evaluate(async () => {
     expect(wrappedBox.height > 2 * view.defaultLineHeight, 'Expected to cover multiple soft-wrapped rows');
     expect(path().getAttribute('d').split('M ').length === 2, 'Soft-wrapped rows should share a continuous outline');
     expect(wrappedBox.width < 250, 'Wrapped highlights should not extend into the gutter');
-    return { joinedSelection: true, partialSelection: true, joinedWraps: true };
+    host.style.width = '700px';
+    const mixed = 'Before\n\n```js\nconst x = 1;\n\nconsole.log(x);\n```\n\n- Parent\n  - Child\nLast';
+    view.setState(makeState(mixed, true));
+    for (const key of ['V', ...Array(9).fill('j')]) Vim.handleKey(getCM(view), key, 'user');
+    await measure();
+    expect(path().getAttribute('d').split('M ').length === 2, 'Vim selection split around a code block or nested list');
+    const scroller = view.scrollDOM.getBoundingClientRect();
+    const inRow = (row, offset) => {
+      const rect = row.getBoundingClientRect();
+      return inside(rect.left - scroller.left + offset + view.scrollDOM.scrollLeft,
+        rect.top - scroller.top + rect.height / 2 + view.scrollDOM.scrollTop);
+    };
+    const code = [...view.contentDOM.querySelectorAll('.wb-code-line')];
+    const list = [...view.contentDOM.querySelectorAll('.wb-list-line')];
+    expect(code.every(row => inRow(row, 2)), 'The selection must include code padding, including on empty lines');
+    expect(list.every(row => inRow(row, 2)), 'The selection must include the visual list indent');
+    const backplate = getComputedStyle(code[0], '::after');
+    const layer = getComputedStyle(host.querySelector('.wb-selection-layer'));
+    expect(getComputedStyle(code[0]).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      Number(backplate.zIndex) < Number(layer.zIndex) && Number(layer.zIndex) < 0,
+      'Code background should paint beneath the selection, with text above both');
+
+    view.setState(makeState(mixed, false));
+    const start = mixed.indexOf('x =');
+    view.dispatch({ selection: { anchor: start, head: mixed.indexOf('Child') + 2 } });
+    await measure();
+    expect(!inRow([...view.contentDOM.querySelectorAll('.wb-code-line')][1], 2), 'A mid-line start must not select code padding');
+    expect([...view.contentDOM.querySelectorAll('.wb-list-line')].every(row => inRow(row, 2)), 'A selection crossing lists must include their indents');
+    return { joinedSelection: true, partialSelection: true, joinedWraps: true, codeBlocks: true, listIndents: true };
   } finally {
     view.destroy();
     host.remove();

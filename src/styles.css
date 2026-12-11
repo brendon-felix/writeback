@@ -202,6 +202,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .cm-fat-cursor { border-radius: clamp(0px, calc(0.2lh - 4px), 2px); }
 /* Keep CodeMirror's cursor layer, but paint the selection around the text. */
 .editor-host .cm-selectionBackground { visibility: hidden; }
+/* Keep the highlight behind text but above the code-block backplates. */
+.editor-host .wb-selection-layer { z-index: -1 !important; }
 .wb-selection, .wb-selection svg { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; overflow: visible; }
 .wb-selection path { fill: var(--selection-fill); stroke: var(--selection-rim); stroke-width: 1; }
 .cm-editor:not(.cm-focused) .wb-selection-layer { opacity: .65; }
@@ -258,7 +260,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-emphasis { font-style: italic; }
 .wb-strike { text-decoration: line-through; }
 .wb-inline-code { background: var(--inset); border-radius: 4px; color: var(--teal); font: .84em/1.3 var(--mono); }
-.editor-host .wb-code-line { background: var(--inset); font: .9em/1.65 var(--mono); padding-inline: 12px; }
+.editor-host .wb-code-line { position: relative; font: .9em/1.65 var(--mono); padding-inline: 12px; }
+.editor-host .wb-code-line::after { content: ''; position: absolute; z-index: -2; inset: 0; border-radius: inherit; background: var(--inset); pointer-events: none; }
 .editor-host .wb-code-line.wb-list-line { padding-inline-start: var(--wb-list-padding); }
 .editor-host .wb-code-first { position: relative; border-radius: 8px 8px 0 0; padding-block-start: 4px; padding-inline-end: 6rem; }
 .editor-host .wb-code-last { border-end-start-radius: 8px; border-end-end-radius: 8px; padding-block-end: 4px; }
