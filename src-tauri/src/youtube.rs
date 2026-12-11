@@ -2,7 +2,10 @@ use serde::Deserialize;
 use tauri::{Manager, WebviewWindow};
 
 #[derive(Clone, Copy, Deserialize)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "linux", target_os = "windows")),
+    allow(dead_code)
+)]
 pub(crate) struct Bounds {
     x: f64,
     y: f64,
@@ -26,7 +29,11 @@ fn player_url(video: &str, start: u32) -> Option<String> {
 
 #[tauri::command]
 pub(crate) fn youtube_available(window: WebviewWindow) -> bool {
-    cfg!(target_os = "macos") && window.label() == "main"
+    cfg!(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows"
+    )) && window.label() == "main"
 }
 
 #[tauri::command]
@@ -55,7 +62,23 @@ pub(crate) async fn show_youtube(
             .await
             .ok_or_else(|| "Could not open the YouTube player.".to_owned())?
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    {
+        let (send, mut receive) = tauri::async_runtime::channel(1);
+        let parent = window.clone();
+        window
+            .with_webview(move |webview| {
+                let _ = send.try_send(desktop::show(
+                    &parent, webview, token, bounds, &url, &identity,
+                ));
+            })
+            .map_err(|error| error.to_string())?;
+        receive
+            .recv()
+            .await
+            .ok_or_else(|| "Could not open the YouTube player.".to_owned())?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = (token, bounds, url, identity);
         Err("Inline YouTube is unavailable on this platform.".into())
@@ -75,7 +98,14 @@ pub(crate) fn position_youtube(
     window
         .with_webview(move |webview| mac::position(webview.inner(), token, bounds))
         .map_err(|error| error.to_string())?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    {
+        let parent = window.clone();
+        window
+            .with_webview(move |webview| desktop::position(&parent, webview, token, bounds))
+            .map_err(|error| error.to_string())?;
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     let _ = (token, bounds);
     Ok(())
 }
@@ -89,7 +119,11 @@ pub(crate) fn close_youtube(window: WebviewWindow, token: u32) -> Result<(), Str
     window
         .with_webview(move |_| mac::close(Some(token)))
         .map_err(|error| error.to_string())?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    window
+        .with_webview(move |_| desktop::close(Some(token)))
+        .map_err(|error| error.to_string())?;
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     let _ = token;
     Ok(())
 }
@@ -98,6 +132,10 @@ pub(crate) fn close_youtube(window: WebviewWindow, token: u32) -> Result<(), Str
 pub(crate) fn close_on_hide(window: &tauri::Window) {
     let _ = window.run_on_main_thread(|| mac::close(None));
 }
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[path = "youtube_desktop.rs"]
+mod desktop;
 
 #[cfg(target_os = "macos")]
 mod mac {
