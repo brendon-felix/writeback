@@ -7,14 +7,15 @@ async (page) => page.evaluate(async () => {
   const host = Object.assign(document.createElement('div'), { className: 'editor-host' });
   host.style.cssText = 'position:fixed;inset:0 auto auto 0;height:500px;width:850px';
   document.body.append(host);
-  const text = '# Chapter\n\nBody line one\n\nBody line two\n\n# Peer\n\nOutside paragraph';
-  const view = new EditorView({ parent: host, state: newEditorState(text, { anchor: 0, head: 0 }, true, false, { onUpdate() {}, follow() {} }) });
+  const text = '# Chapter [[long-source-destination|Short]]\n\nBody line one\n\nBody line two\n\n# Peer\n\nOutside paragraph';
+  const view = new EditorView({ parent: host, state: newEditorState(text, { anchor: text.length, head: text.length }, true, true, { onUpdate() {}, follow() {} }) });
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   const peer = () => [...view.contentDOM.querySelectorAll('.cm-line')].find(row => row.textContent === 'Peer');
   const overlay = () => view.scrollDOM.querySelector('.wb-fold-slide');
   const settle = async node => { await Promise.all(node.getAnimations().map(anim => anim.finished)); await frame(); };
   try {
     await frame(); await frame();
+    view.focus();
     const expandedY = peer().getBoundingClientRect().top;
     host.querySelector('.wb-heading-fold').click();
     await frame(); await frame();
@@ -31,8 +32,16 @@ async (page) => page.evaluate(async () => {
     assert(peer().getBoundingClientRect().top < expandedY, 'Peer did not move up');
 
     const placeholder = host.querySelector('.cm-foldPlaceholder');
+    assert(placeholder instanceof HTMLButtonElement, 'Fold ellipsis must be an actionable button');
     const appearance = getComputedStyle(placeholder);
     assert(appearance.backgroundColor === 'rgba(0, 0, 0, 0)' && appearance.borderWidth === '0px', 'Fold ellipsis has a visible pill or border');
+    // A real click starts with mousedown. If CodeMirror moves the caret onto
+    // the heading here, Live Preview reveals the link markup under the pointer.
+    const rect = placeholder.getBoundingClientRect();
+    const clientX = rect.x + rect.width / 2, clientY = rect.y + rect.height / 2;
+    placeholder.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 1, buttons: 1, clientX, clientY }));
+    assert(view.state.selection.main.head === text.length, 'Pressing the ellipsis moved the editor caret');
+    assert(document.elementFromPoint(clientX, clientY) === placeholder, 'The ellipsis moved out from under the pointer');
     placeholder.click();
     await frame(); await frame();
     const opening = overlay();

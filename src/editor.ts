@@ -108,6 +108,25 @@ const sourceMarkdown = HighlightStyle.define([
 
 export const sourceDisplay = [EditorView.editorAttributes.of({ class: 'wb-source' }), syntaxHighlighting(sourceMarkdown)];
 
+const folding = codeFolding({
+  placeholderDOM(view, unfold) {
+    const button = view.dom.ownerDocument.createElement('button');
+    button.type = 'button';
+    button.className = 'cm-foldPlaceholder';
+    button.textContent = '…';
+    button.title = view.state.phrase('unfold');
+    button.setAttribute('aria-label', view.state.phrase('Unfold section'));
+    // Selecting the fold boundary on press can reveal Markdown and move the
+    // button before mouseup, swallowing the click or opening without a slide.
+    button.addEventListener('mousedown', event => { if (event.button === 0) event.preventDefault(); });
+    button.addEventListener('click', event => {
+      if (button.matches(':focus')) view.focus();
+      unfold(event);
+    });
+    return button;
+  },
+});
+
 const highlighting = HighlightStyle.define([
   { tag: [tags.processingInstruction, tags.comment], color: 'var(--faint)' },
   { tag: [tags.keyword, tags.operatorKeyword, tags.bool], color: 'var(--accent)' },
@@ -132,7 +151,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),
-    headingFolding, markdownLanguage, search({ top: true }), codeFolding(), foldSlide, listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
+    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
     EditorView.scrollMargins.of(() => ({ top: 66, bottom: 64 })),
     EditorView.contentAttributes.of({ 'aria-label': 'Markdown note', spellcheck: 'false' }),
     EditorView.updateListener.of(hooks.onUpdate),
