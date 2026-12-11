@@ -13,6 +13,7 @@
   import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
   import { CodeMirror, getCM, vim } from '@replit/codemirror-vim';
+  import { bindVimPrompt } from './vim-prompt';
   import { Prec } from '@codemirror/state';
 
   type Position = { anchor: number; head: number; scroll: number };
@@ -253,8 +254,23 @@
     };
     sync();
     if (cm) {
+      const unbindPrompt = bindVimPrompt(cm, [
+        { id: 'quick-open', label: 'Quick Open', run: () => { void showPicker('open'); } },
+        { id: 'open-file', label: 'Open File', run: showFiles },
+        { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
+        { id: 'capture', label: 'Catch a Thought', run: openCapture },
+        { id: 'insert-wikilink', label: 'Insert Wikilink', run: () => { void showPicker('link'); } },
+        { id: 'live-preview', label: 'Live Preview', run: () => switchLive(true) },
+        { id: 'source', label: 'Source Mode', run: () => switchLive(false) },
+        { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
+        { id: 'sidebar', label: 'Toggle Sidebar', run: toggleRail },
+        { id: 'close-tab', label: 'Close Tab', run: () => { if (active) void closeTab(active); } },
+      ], () => { if (active) void flush(active); });
       CodeMirror.on(cm, 'vim-mode-change', sync);
-      unbindVimMode = () => CodeMirror.off(cm, 'vim-mode-change', sync);
+      unbindVimMode = () => {
+        unbindPrompt();
+        CodeMirror.off(cm, 'vim-mode-change', sync);
+      };
     } else unbindVimMode = undefined;
   }
 

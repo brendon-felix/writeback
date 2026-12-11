@@ -1,0 +1,131 @@
+import { CodeMirror, Vim } from '@replit/codemirror-vim';
+
+export type AppCommand = { id: string; label: string; run: () => void };
+type Entry = { label: string; command: string; kind: 'Vim' | 'Writeback'; aliases?: string[] };
+const exEntries: Entry[] = [
+  ['write', 'Save current note', 'w'], ['undo', 'Undo', 'u'], ['redo', 'Redo', 'red'],
+  ['nohlsearch', 'Clear search highlighting', 'noh'], ['substitute', 'Replace text', 's'],
+  ['set', 'Set Vim options', 'se'], ['delete', 'Delete lines', 'd'], ['yank', 'Yank lines', 'y'],
+  ['put', 'Put register contents', 'pu'], ['join', 'Join lines', 'j'], ['sort', 'Sort lines', 'sor'],
+  ['normal', 'Run Normal mode keys', 'norm'], ['global', 'Run a command on matching lines', 'g'],
+  ['registers', 'Show registers', 'reg'], ['marks', 'Show marks', 'marks'],
+].map(([command, label, alias]) => ({ label, command, kind: 'Vim', aliases: [alias] }));
+const bindings = new WeakMap<object, { commands: readonly AppCommand[]; save: () => void }>();
+const previousSave = CodeMirror.commands.save;
+CodeMirror.commands.save = (cm: CodeMirror) => {
+  const binding = bindings.get(cm);
+  if (binding) binding.save();
+  else previousSave?.(cm);
+};
+Vim.defineEx('writeback', 'writeback', (cm, params) => {
+  const binding = bindings.get(cm);
+  const command = binding?.commands.find(item => item.id === params.argString?.trim());
+  // Let the adapter finish cleaning up the Ex prompt before opening another UI.
+  if (command) queueMicrotask(() => { if (bindings.get(cm) === binding) command.run(); });
+});
+
+function score(entry: Entry, input: string) {
+  const name = entry.command.toLowerCase();
+  const label = entry.label.toLowerCase();
+  if (name === input || entry.aliases?.includes(input)) return 0;
+  if (label === input) return 1;
+  if (name.startsWith(input) || label.startsWith(input)) return 2;
+  if (label.includes(input)) return 3;
+  return Infinity;
+}
+
+let promptId = 0;
+export function bindVimPrompt(cm: CodeMirror, commands: readonly AppCommand[], save: () => void) {
+  bindings.set(cm, { commands, save });
+  const openDialog = cm.openDialog;
+  const entries: Entry[] = [exEntries[0], ...commands.map(item => ({
+    label: item.label, command: `writeback ${item.id}`, kind: 'Writeback' as const,
+  })), ...exEntries.slice(1)];
+  cm.openDialog = function (template, callback, options) {
+    // Enhance only the adapter's colon dialog. Searches and confirmations still use the stock path.
+    const input = template.querySelector('input');
+    if (!input || input.previousSibling?.textContent !== ':' || !callback) {
+      return openDialog.call(this, template, callback, options);
+    }
+    const runEx = callback;
+    const doc = template.ownerDocument;
+    const list = doc.createElement('div');
+    list.id = `wb-vim-commands-${++promptId}`;
+    list.className = 'wb-vim-command-list';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Available commands');
+    template.classList.add('wb-vim-command-prompt');
+    template.append(list);
+    input.setAttribute('aria-label', 'Vim and Writeback commands');
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-controls', list.id);
+    input.setAttribute('aria-autocomplete', 'list');
+    let matches: Entry[] = [];
+    let active = -1;
+    let previous = '';
+    let close: () => void;
+    function select(index: number) {
+      active = index;
+      for (let i = 0; i < list.children.length; i++) list.children[i].setAttribute('aria-selected', String(i === active));
+      const item = list.children[active];
+      if (item) {
+        input!.setAttribute('aria-activedescendant', item.id);
+        item.scrollIntoView?.({ block: 'nearest' });
+      } else input!.removeAttribute('aria-activedescendant');
+    }
+    function render() {
+      previous = input!.value;
+      const query = previous.trim().toLowerCase();
+      // Range expressions, substitutions and Ex arguments remain free-form Vim input.
+      matches = /^[a-z ]*$/.test(query) ? entries.map(entry => ({ entry, rank: score(entry, query) }))
+        .filter(match => Number.isFinite(match.rank)).sort((a, b) => a.rank - b.rank).map(match => match.entry) : [];
+      list.replaceChildren();
+      list.hidden = !matches.length;
+      input!.setAttribute('aria-expanded', String(!!matches.length));
+      matches.forEach((entry, i) => {
+        const row = doc.createElement('div');
+        row.id = `${list.id}-${i}`;
+        row.setAttribute('role', 'option');
+        const name = doc.createElement('span');
+        name.textContent = entry.kind === 'Vim' ? `:${entry.command}` : entry.label;
+        const detail = doc.createElement('small');
+        detail.textContent = entry.kind === 'Vim' ? entry.label : entry.kind;
+        row.append(name, detail);
+        row.addEventListener('mousedown', event => event.preventDefault());
+        row.addEventListener('click', () => { close(); runEx(entry.command); });
+        list.append(row);
+      });
+      select(-1);
+    }
+    function submit(raw: string) {
+      const exact = matches.find(entry => entry.kind === 'Writeback' && entry.label.toLowerCase() === raw.trim().toLowerCase());
+      runEx(matches[active]?.command ?? exact?.command ?? raw);
+    }
+    close = openDialog.call(this, template, submit, {
+      ...options,
+      onInput(event: Event, value: string, setValue: Function) {
+        options?.onInput?.(event, value, setValue);
+        render();
+      },
+      onKeyDown(event: KeyboardEvent, value: string, setValue: Function) {
+        if (event.isComposing && event.key === 'Enter') return true;
+        if (!event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey && matches.length
+          && ['ArrowDown', 'ArrowUp', 'Tab'].includes(event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+          const step = event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey) ? -1 : 1;
+          select(active < 0 ? (step > 0 ? 0 : matches.length - 1) : (active + step + matches.length) % matches.length);
+          return true;
+        }
+        return options?.onKeyDown?.(event, value, setValue);
+      },
+      onKeyUp(event: KeyboardEvent, value: string, setValue: Function) {
+        options?.onKeyUp?.(event, value, setValue);
+        if (input.value !== previous) render();
+      },
+    });
+    render();
+    return close;
+  };
+  return () => { cm.openDialog = openDialog; bindings.delete(cm); };
+}
