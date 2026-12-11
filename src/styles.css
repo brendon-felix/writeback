@@ -422,7 +422,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-math-display { overflow-x: auto; padding-inline: 8px; }
 .wb-math-display .katex-display { margin: .55em 0; }
 .wb-image { display: inline-block; max-width: 100%; vertical-align: middle; }
-.wb-image img { display: block; max-width: 100%; max-height: 65vh; object-fit: contain; border-radius: 6px; }
+.wb-image img { display: block; height: auto; max-width: 100%; max-height: 65vh; object-fit: contain; border-radius: 6px; }
 .wb-image-missing { color: var(--faint); font-style: italic; }
 .wb-math-error { color: var(--danger); font-family: var(--mono); white-space: pre-wrap; }
 .wb-rendered-table { overflow-x: auto; padding: .3em 0; }

@@ -146,9 +146,10 @@ async fn read_vault_image(
     desktop: State<'_, Desktop>,
     note_id: String,
     path: String,
+    wiki: Option<bool>,
 ) -> Result<tauri::ipc::Response> {
     main_window(&window)?;
-    let (root, current) = with_workspace(desktop, |workspace| {
+    let (root, current, indexed_match) = with_workspace(desktop, |workspace| {
         let root = workspace
             .folder()
             .ok_or("Open a vault to preview attachments.")?;
@@ -156,10 +157,19 @@ async fn read_vault_image(
         if !note_id.starts_with("vault-") || !note.starts_with(root) {
             return Err("Open this note from the vault to preview its attachments.".into());
         }
-        Ok((root.to_owned(), note.parent().unwrap_or(root).to_owned()))
+        let indexed_match = if wiki.unwrap_or(false) && !path.contains('/') {
+            workspace.vault_image_match(&path)
+        } else {
+            None
+        };
+        Ok((
+            root.to_owned(),
+            note.parent().unwrap_or(root).to_owned(),
+            indexed_match,
+        ))
     })?;
     tauri::async_runtime::spawn_blocking(move || {
-        vault::read_image(&root, &current, &path).map(tauri::ipc::Response::new)
+        vault::read_image(&root, &current, &path, indexed_match).map(tauri::ipc::Response::new)
     })
     .await
     .map_err(|error| error.to_string())?

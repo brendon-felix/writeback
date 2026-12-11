@@ -342,7 +342,7 @@
           follow: (target, section) => followLink(target, section, identity.id),
           wiki: { resolve: resolveWiki, source: id },
           openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
-          loadImage: id.startsWith('vault-') ? path => desktop.vaultImage(identity.id, path) : undefined,
+          loadImage: id.startsWith('vault-') ? (path, wiki) => desktop.vaultImage(identity.id, path, wiki) : undefined,
           linkMenu: (event, target, section) => {
             const resolved = resolveWiki(target, identity.id);
             if (resolved || workspaceInfo.kind !== 'folder') void showNoteMenu(event, resolved ?? target, section);

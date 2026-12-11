@@ -206,14 +206,16 @@ func quit() {
 func exerciseVault() throws {
     let folder = files.temporaryDirectory.appendingPathComponent("Writeback Vault \(UUID().uuidString)")
     let nested = folder.appendingPathComponent("Nested")
+    let attachments = folder.appendingPathComponent("Attachments")
     try files.createDirectory(at: nested, withIntermediateDirectories: true)
+    try files.createDirectory(at: attachments, withIntermediateDirectories: true)
     defer { try? files.removeItem(at: folder) }
     let body = "A synthetic note in a nested folder."
     let existing = folder.appendingPathComponent("Untitled.md")
-    let note = body + "\n\n![[Diagram.png|48]]\n\nAn equation: $x^2$."
+    let note = body + "\n\n![[Diagram.png|48]]\n\n![[Attachments/Diagram.png|Fixed image|40x28]]\n\nAn equation: $x^2$."
     try Data(note.utf8).write(to: nested.appendingPathComponent("Field notes.md"))
     let raster = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLrtAAAAABJRU5ErkJggg==")!
-    try raster.write(to: nested.appendingPathComponent("Diagram.png"))
+    try raster.write(to: attachments.appendingPathComponent("Diagram.png"))
     try Data("Keep this file".utf8).write(to: existing)
 
     launch()
@@ -238,7 +240,8 @@ func exerciseVault() throws {
     waitFor("The expanded folder did not show its note") { lookup("Field notes.md", role: "AXButton") }
     quickOpen("Field notes", group: "Nested/Field notes.md")
     waitFor("Quick Open did not load the nested note") { lookup(body, role: "AXStaticText") }
-    waitFor("The local Markdown image did not render") { lookup("Diagram.png", role: "AXImage") }
+    waitFor("The sized wikilink did not find the image in Attachments") { lookup("Diagram.png", role: "AXImage") }
+    waitFor("The explicit attachment path did not render with its alt text") { lookup("Fixed image", role: "AXImage") }
 
     click("Actions for Nested")
     click("New folder…")

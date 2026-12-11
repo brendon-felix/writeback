@@ -1,0 +1,57 @@
+// With Vite running: swift scripts/webkit-smoke.swift scripts/image-embeds.js
+async (page) => page.evaluate(async () => {
+  await import('/src/styles.css');
+  const { EditorView } = await import('/scripts/editor-smoke.ts');
+  const { newEditorState, previewMode, sourceDisplay } = await import('/src/editor.ts');
+  const parent = document.createElement('div');
+  parent.className = 'editor-host';
+  parent.style.cssText = 'position:fixed;inset:0 auto auto 0;height:640px;width:700px';
+  document.body.append(parent);
+  const source = [
+    '# Image embeds', 'Inline ![[Diagram.png]] image.', '![[Diagram.png|60]]',
+    '![[Attachments/Diagram.png|Floor plan|50x40]]', '![30](Attachments/Diagram.png)',
+    '![250](https://example.invalid/Remote.png)', '`![[No load.png]]`', '[[Ordinary link.png]]',
+    '![[Missing.png|30]]',
+  ].join('\n\n');
+  const raster = document.createElement('canvas');
+  raster.width = 4;
+  raster.height = 2;
+  raster.getContext('2d').fillRect(0, 0, raster.width, raster.height);
+  const bytes = Uint8Array.from(atob(raster.toDataURL('image/png').split(',')[1]), char => char.charCodeAt(0)).buffer;
+  const requests = [];
+  const view = new EditorView({ parent, state: newEditorState(source, { anchor: 0, head: 0 }, true, false, {
+    onUpdate() {}, follow() {}, async loadImage(path, wiki) {
+      requests.push([path, wiki]);
+      if (path === 'Missing.png') throw new Error('Synthetic missing attachment');
+      return bytes;
+    },
+  }) });
+  const wait = async (check) => {
+    for (let i = 0; i < 80; i++) { const result = check(); if (result) return result; await new Promise(resolve => setTimeout(resolve, 16)); }
+    throw new Error('Images did not finish loading');
+  };
+  const assert = (result, message) => { if (!result) throw new Error(message); };
+  const bySize = (img, width, height) => {
+    const rect = img.getBoundingClientRect();
+    return Math.abs(rect.width - width) < .1 && Math.abs(rect.height - height) < .1;
+  };
+  try {
+    const [natural, scaled, fixed, markdown] = await wait(() => {
+      const images = [...parent.querySelectorAll('.wb-image img')];
+      return images.length === 4 && images.every(img => img.naturalWidth === 4) && images;
+    });
+    assert(bySize(natural, 4, 2), 'Plain ![[image]] did not preserve the natural size');
+    assert(bySize(scaled, 60, 30) && !scaled.hasAttribute('height'), 'Width-only resizing did not preserve the 2:1 aspect ratio');
+    assert(bySize(fixed, 50, 40) && fixed.alt === 'Floor plan', 'Width × height or alt text was not applied');
+    assert(bySize(markdown, 30, 15), 'Sized local Markdown image did not scale proportionally');
+    assert(requests.length === 5 && requests.filter(([, wiki]) => wiki).length === 4 && requests.some(([path, wiki]) => path === 'Attachments/Diagram.png' && wiki), 'Only actual embeds should request attachments, and only wiki embeds use wiki lookup');
+    assert(parent.querySelector('.wb-image-missing')?.title.includes('Synthetic missing attachment'), 'Missing attachment state was lost');
+    assert(parent.querySelector('[data-web-link]') && !parent.querySelector('img[src^="http"]'), 'Remote image should stay click-to-open');
+    const at = source.indexOf('![[Diagram.png|60]]');
+    view.dispatch({ selection: { anchor: at + 2 } });
+    assert(!parent.contains(scaled) && parent.textContent.includes('![[Diagram.png|60]]'), 'Caret did not reveal the original embed syntax');
+    view.dispatch({ effects: previewMode.reconfigure(sourceDisplay) });
+    assert(!parent.querySelector('.wb-image') && view.state.sliceDoc() === source, 'Source mode lost original Markdown');
+    return { natural: true, width: true, explicitSize: true, alt: true, vaultLookup: true, source: true };
+  } finally { view.destroy(); parent.remove(); }
+})

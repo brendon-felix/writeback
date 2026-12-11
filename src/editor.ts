@@ -21,7 +21,7 @@ import { keepCaretOutsideFrontmatter } from './frontmatter';
 import { editorScrollMargins, smoothScroll } from './smooth-scroll';
 import { alternateTasks } from './tasks';
 import { markdownExtras } from './markdown-extras';
-import { loadVaultImage } from './image-preview';
+import { loadVaultImage, type VaultImageLoader } from './image-preview';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
@@ -160,7 +160,7 @@ const highlighting = HighlightStyle.define([
 export type NoteLink = (id: string, heading?: string, relative?: boolean) => void;
 export type EditorHooks = {
   onUpdate(update: ViewUpdate): void; follow: NoteLink; openWeb?(url: string): void;
-  loadImage?(path: string): Promise<ArrayBuffer>;
+  loadImage?: VaultImageLoader;
   wiki?: WikiContext;
   linkMenu?(event: MouseEvent, id: string, heading?: string, relative?: boolean): void;
 };

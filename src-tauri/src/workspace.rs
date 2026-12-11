@@ -45,6 +45,7 @@ pub struct Workspace {
     settings: Option<PathBuf>,
     selection: Selection,
     vault_files: HashMap<String, PathBuf>,
+    vault_images: std::sync::Arc<HashMap<String, vault::ImageMatch>>,
     external: HashMap<String, PathBuf>,
     pub search_folder: Option<PathBuf>,
 }
@@ -72,6 +73,7 @@ impl Workspace {
             settings,
             selection: Selection::None,
             vault_files: HashMap::new(),
+            vault_images: Default::default(),
             external: HashMap::new(),
             search_folder: None,
         }
@@ -116,6 +118,7 @@ impl Workspace {
             }
             self.selection = selection;
             self.vault_files.clear();
+            self.vault_images = Default::default();
             self.external.clear();
             self.search_folder = None;
         }
@@ -148,7 +151,12 @@ impl Workspace {
         };
         let index = vault::index(root, MAX_BYTES as u64);
         self.vault_files = index.notes;
+        self.vault_images = index.images.into();
         index.folders
+    }
+
+    pub fn vault_image_match(&self, name: &str) -> Option<vault::ImageMatch> {
+        self.vault_images.get(name).cloned()
     }
 
     pub fn path(&self, id: &str) -> Result<PathBuf> {

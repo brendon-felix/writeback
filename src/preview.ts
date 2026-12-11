@@ -182,11 +182,11 @@ export function previewDecorations(state: EditorState): DecorationSet {
         const raw = name === 'WikiEmbed' ? text(from + 3, to - 2).replace(/\\\|/g, '|') : '';
         const pipe = raw.indexOf('|');
         const rawPath = parts?.target ?? (pipe < 0 ? raw : raw.slice(0, pipe));
-        const info = parts ? text(parts.labelFrom, parts.labelTo) : pipe < 0 ? '' : raw.slice(pipe);
+        const info = parts ? text(parts.labelFrom, parts.labelTo) : pipe < 0 ? '' : raw.slice(pipe + 1);
         const image = imageSpec(rawPath, info, name === 'WikiEmbed');
         if (image?.path && image.mime && state.facet(loadVaultImage)) {
-          const { path, mime, width, height, label } = image;
-          decorations.push(Decoration.replace({ widget: new VaultImageWidget({ path, mime, width, height, label }, from) }).range(from, to));
+          const { path, mime, width, height, label, wiki } = image;
+          decorations.push(Decoration.replace({ widget: new VaultImageWidget({ path, mime, width, height, label, wiki }, from) }).range(from, to));
         } else if (image?.remote) {
           const { remote, label } = image;
           widget(from, to, 'external-image', doc => externalImageLink(doc, remote, label));

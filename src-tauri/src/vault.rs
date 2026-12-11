@@ -78,16 +78,35 @@ pub fn id(path: &Path) -> String {
 
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 
-pub fn read_image(root: &Path, current: &Path, requested: &str) -> Result<Vec<u8>, String> {
+#[derive(Clone, Debug)]
+pub enum ImageMatch {
+    Unique(PathBuf),
+    Ambiguous,
+}
+
+fn image_extension(path: &Path) -> Option<String> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp").then_some(extension)
+}
+
+pub fn read_image(
+    root: &Path,
+    current: &Path,
+    requested: &str,
+    indexed_match: Option<ImageMatch>,
+) -> Result<Vec<u8>, String> {
     if !current.starts_with(root) || root.canonicalize().ok().as_deref() != Some(root) {
         return Err("The vault folder is no longer available.".into());
     }
     if requested.len() > 4096
-        || requested.contains(['\\', ':', '\0'])
+        || requested.contains(['\\', ':'])
+        || requested.chars().any(char::is_control)
         || requested.starts_with("//")
     {
         return Err("Choose an image inside this vault.".into());
     }
+    let extension = image_extension(Path::new(requested))
+        .ok_or("Preview supports PNG, JPEG, GIF, and WebP images.")?;
     let mut resolved = None;
     for base in [current, root] {
         let mut path = if requested.starts_with('/') {
@@ -105,23 +124,32 @@ pub fn read_image(root: &Path, current: &Path, requested: &str) -> Result<Vec<u8
                 _ => return Err("Choose an image inside this vault.".into()),
             }
         }
-        if path.starts_with(root) && path.canonicalize().ok().as_deref() == Some(path.as_path()) {
+        if path.starts_with(root) && exact_entry(&path).is_ok_and(|entry| entry.is_file()) {
             resolved = Some(path);
             break;
         }
     }
-    let path = resolved.ok_or("This image was not found inside the vault.")?;
-    let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+    let path = match (resolved, indexed_match) {
+        (Some(path), _) => path,
+        (None, Some(ImageMatch::Unique(path)))
+            if !requested.contains('/')
+                && path.file_name().and_then(|name| name.to_str()) == Some(requested) =>
+        {
+            // Revalidate this snapshot: the attachment or an ancestor might
+            // have changed since scanning the vault.
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|_| "Choose an image inside this vault.")?;
+            entry(root, &relative_path(relative))?.0
+        }
+        (None, Some(ImageMatch::Ambiguous)) if !requested.contains('/') => {
+            return Err("More than one image has this name; use its vault-relative path.".into());
+        }
+        _ => return Err("This image was not found inside the vault.".into()),
+    };
+    let metadata = exact_entry(&path)?;
     if !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
-        return Err("Choose a raster image smaller than 8 MiB.".into());
-    }
-    let extension = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
-        return Err("Preview supports PNG, JPEG, GIF, and WebP images.".into());
+        return Err("Choose a raster image no larger than 8 MiB.".into());
     }
     let mut bytes = Vec::new();
     fs::File::open(&path)
@@ -323,12 +351,14 @@ fn rename_new(source: &Path, destination: &Path) -> Result<(), String> {
 pub struct Index {
     pub notes: HashMap<String, PathBuf>,
     pub folders: Vec<String>,
+    pub images: HashMap<String, ImageMatch>,
 }
 
 pub fn index(root: &Path, max_bytes: u64) -> Index {
     let mut index = Index {
         notes: HashMap::new(),
         folders: Vec::new(),
+        images: HashMap::new(),
     };
     if directory(root, "").is_err() {
         return index;
@@ -357,6 +387,14 @@ pub fn index(root: &Path, max_bytes: u64) -> Index {
             && entry.metadata().is_ok_and(|meta| meta.len() <= max_bytes)
         {
             index.notes.insert(id(entry.path()), entry.into_path());
+        } else if entry.file_type().is_file() && image_extension(entry.path()).is_some() {
+            if let Some(name) = entry.file_name().to_str() {
+                index
+                    .images
+                    .entry(name.to_owned())
+                    .and_modify(|previous| *previous = ImageMatch::Ambiguous)
+                    .or_insert_with(|| ImageMatch::Unique(entry.into_path()));
+            }
         }
     }
     index
@@ -433,6 +471,56 @@ mod tests {
     }
 
     #[test]
+    fn wiki_images_use_nearby_files_then_a_unique_visible_attachment() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().canonicalize().unwrap();
+        let notes = root.join("Notes");
+        let attachments = root.join("Attachments");
+        fs::create_dir(&notes).unwrap();
+        fs::create_dir(&attachments).unwrap();
+        fs::create_dir(root.join(".hidden")).unwrap();
+        let distant = b"\x89PNG\r\n\x1a\nattachment";
+        let local = b"\x89PNG\r\n\x1a\nlocal";
+        let top = b"\x89PNG\r\n\x1a\nroot";
+        fs::write(attachments.join("Plan.png"), distant).unwrap();
+        fs::write(root.join(".hidden/Plan.png"), local).unwrap();
+        let lookup = || index(&root, 1024).images.get("Plan.png").cloned();
+        assert_eq!(
+            read_image(&root, &notes, "Plan.png", lookup()).unwrap(),
+            distant
+        );
+        assert!(read_image(&root, &notes, "Plan.png", None).is_err());
+        assert_eq!(
+            read_image(&root, &notes, "Attachments/Plan.png", None).unwrap(),
+            distant
+        );
+        assert!(read_image(&root, &notes, "Wrong path/Plan.png", lookup()).is_err());
+        fs::write(root.join("Plan.png"), top).unwrap();
+        assert_eq!(
+            read_image(&root, &notes, "Plan.png", lookup()).unwrap(),
+            top
+        );
+        fs::write(notes.join("Plan.png"), local).unwrap();
+        assert_eq!(
+            read_image(&root, &notes, "Plan.png", lookup()).unwrap(),
+            local
+        );
+        fs::remove_file(root.join("Plan.png")).unwrap();
+        fs::remove_file(notes.join("Plan.png")).unwrap();
+        fs::create_dir(root.join("Other")).unwrap();
+        fs::write(root.join("Other/Plan.png"), top).unwrap();
+        assert!(read_image(&root, &notes, "Plan.png", lookup())
+            .unwrap_err()
+            .contains("More than one image"));
+        let stale = Some(ImageMatch::Unique(attachments.join("Plan.png")));
+        fs::remove_file(attachments.join("Plan.png")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("Other/Plan.png"), attachments.join("Plan.png"))
+            .unwrap();
+        assert!(read_image(&root, &notes, "Plan.png", stale).is_err());
+    }
+
+    #[test]
     fn only_reads_recognized_raster_attachments_under_the_vault_root() {
         let parent = tempfile::tempdir().unwrap();
         let root = parent.path().canonicalize().unwrap().join("vault");
@@ -443,7 +531,7 @@ mod tests {
         fs::write(root.join("bad.png"), b"Not an image").unwrap();
         fs::write(parent.path().join("outside.png"), image).unwrap();
         for path in ["art.png", "../art.png", "/art.png"] {
-            assert_eq!(read_image(&root, &notes, path).unwrap(), image);
+            assert_eq!(read_image(&root, &notes, path, None).unwrap(), image);
         }
         for path in [
             "../../outside.png",
@@ -452,13 +540,13 @@ mod tests {
             "//host/share.png",
             "C:/outside.png",
         ] {
-            assert!(read_image(&root, &notes, path).is_err());
+            assert!(read_image(&root, &notes, path, None).is_err());
         }
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(parent.path().join("outside.png"), root.join("link.png"))
                 .unwrap();
-            assert!(read_image(&root, &notes, "link.png").is_err());
+            assert!(read_image(&root, &notes, "link.png", None).is_err());
         }
     }
 }

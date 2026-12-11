@@ -3,7 +3,9 @@ import { WidgetType } from '@codemirror/view';
 import type { EditorView } from '@codemirror/view';
 import { setWebLink, webLink } from './html-preview';
 
-export const loadVaultImage = Facet.define<(path: string) => Promise<ArrayBuffer>, ((path: string) => Promise<ArrayBuffer>) | undefined>({
+export type VaultImageLoader = (path: string, wiki: boolean) => Promise<ArrayBuffer>;
+
+export const loadVaultImage = Facet.define<VaultImageLoader, VaultImageLoader | undefined>({
   combine: values => values[0],
 });
 
@@ -12,31 +14,35 @@ const mimeTypes: Record<string, string> = {
 };
 
 export function imageSpec(rawPath: string, rawLabel: string, wiki = false) {
-  const size = /\|([1-9]\d{0,3})(?:x([1-9]\d{0,3}))?$/.exec(rawLabel);
-  const label = (size ? rawLabel.slice(0, size.index) : rawLabel).trim();
-  const path = rawPath.trim();
+  // Accept a size by itself or after alt text, e.g. |300 or |Site plan|640x480.
+  const pipe = rawLabel.lastIndexOf('|');
+  const size = /^([1-9]\d{0,3})(?:x([1-9]\d{0,3}))?$/i.exec(rawLabel.slice(pipe + 1).trim());
+  const label = (size ? (pipe < 0 ? '' : rawLabel.slice(0, pipe)) : rawLabel).trim();
+  const path = (wiki ? rawPath.split('#', 1)[0] : rawPath).trim();
   const remote = !wiki && webLink(path);
   if (remote) return { label: label || 'Open image', remote };
   if (!path || /^(?:[a-z][a-z\d+.-]*:|\/\/|\\)/i.test(path)) return;
   let decoded = path;
   try { if (!wiki) decoded = decodeURIComponent(path); } catch { return; }
-  const mime = mimeTypes[decoded.split('.').at(-1)?.toLowerCase() ?? ''];
-  if (!mime) return;
+  const extension = /\.([a-z]+)$/i.exec(decoded)?.[1].toLowerCase() ?? '';
+  if (!Object.hasOwn(mimeTypes, extension)) return;
+  const mime = mimeTypes[extension];
   return {
-    label: label || decoded.split('/').at(-1) || 'Image', path: decoded, mime,
+    label: label || decoded.split('/').at(-1) || 'Image', path: decoded, mime, wiki,
     width: size ? Math.min(Number(size[1]), 1920) : undefined,
     height: size?.[2] ? Math.min(Number(size[2]), 1440) : undefined,
   };
 }
 
-type LocalImage = { label: string; path: string; mime: string; width?: number; height?: number };
+type LocalImage = { label: string; path: string; mime: string; wiki: boolean; width?: number; height?: number };
 const linkedImages = new WeakMap<HTMLElement, { url?: string; cancelled: boolean }>();
 
 export class VaultImageWidget extends WidgetType {
   constructor(readonly spec: LocalImage, readonly from: number) { super(); }
   eq(other: VaultImageWidget) {
-    const { path, label, width, height } = other.spec;
-    return this.from === other.from && this.spec.path === path && this.spec.label === label && this.spec.width === width && this.spec.height === height;
+    const { path, label, width, height, wiki } = other.spec;
+    return this.from === other.from && this.spec.path === path && this.spec.label === label
+      && this.spec.width === width && this.spec.height === height && this.spec.wiki === wiki;
   }
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument;
@@ -46,7 +52,10 @@ export class VaultImageWidget extends WidgetType {
     preview.alt = this.spec.label;
     preview.decoding = 'async';
     if (this.spec.width) preview.width = this.spec.width;
-    if (this.spec.height) preview.height = this.spec.height;
+    if (this.spec.height && this.spec.width) {
+      preview.height = this.spec.height;
+      preview.style.aspectRatio = `${this.spec.width} / ${this.spec.height}`;
+    }
     span.textContent = this.spec.label;
     span.addEventListener('dblclick', () => {
       view.dispatch({ selection: { anchor: this.from } });
@@ -64,7 +73,7 @@ export class VaultImageWidget extends WidgetType {
     preview.addEventListener('load', () => view.requestMeasure());
     preview.addEventListener('error', () => error('This is not a readable image.'));
     const load = view.state.facet(loadVaultImage);
-    void load?.(this.spec.path).then(bytes => {
+    void load?.(this.spec.path, this.spec.wiki).then(bytes => {
       if (pending.cancelled) return;
       pending.url = URL.createObjectURL(new Blob([bytes], { type: this.spec.mime }));
       preview.src = pending.url;
