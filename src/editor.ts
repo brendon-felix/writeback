@@ -25,11 +25,14 @@ const alignCursorOnResize = ViewPlugin.define(view => {
   const ResizeObserver = view.dom.ownerDocument.defaultView?.ResizeObserver;
   if (!ResizeObserver) return {};
   let width = view.scrollDOM.clientWidth, height = view.scrollDOM.clientHeight;
+  let contentWidth = view.contentDOM.clientWidth;
   const observer = new ResizeObserver(() => {
     const nextWidth = view.scrollDOM.clientWidth, nextHeight = view.scrollDOM.clientHeight;
-    if (width === nextWidth && height === nextHeight) return;
+    const nextContentWidth = view.contentDOM.clientWidth;
+    if (width === nextWidth && height === nextHeight && contentWidth === nextContentWidth) return;
     width = nextWidth;
     height = nextHeight;
+    contentWidth = nextContentWidth;
     if (!width || !height) return;
     view.requestMeasure();
     // ResizeObserver runs before paint, after reflow. A measured block lookup
@@ -37,6 +40,7 @@ const alignCursorOnResize = ViewPlugin.define(view => {
     view.lineBlockAtHeight(view.scrollDOM.scrollTop);
   });
   observer.observe(view.scrollDOM);
+  observer.observe(view.contentDOM);
   return { destroy: () => observer.disconnect() };
 });
 const fenceLanguages = [

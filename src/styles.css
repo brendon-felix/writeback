@@ -146,14 +146,26 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .status-banner { position: relative; top: 57px; z-index: 3; display: flex; justify-content: space-between; gap: 9px; align-items: center; margin: 0 15px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--inset); }
 .status-banner.error { color: var(--danger); }
-.editor-host { flex: 1; min-height: 0; min-width: 0; }
+.editor-frame { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; --wb-editor-edge: min(calc(50% - 14px), calc(var(--wb-editor-width, 798px) / 2)); }
+.editor-width-guide, .editor-width-grip { position: absolute; left: calc(50% + var(--wb-editor-edge)); }
+.editor-width-guide.left, .editor-width-grip.left { left: calc(50% - var(--wb-editor-edge)); }
+.editor-width-guide { z-index: 2; inset-block: 0; width: 1px; transform: translateX(-50%); background: var(--line); pointer-events: none; opacity: 0; transition: opacity .16s; }
+.editor-width-guide.visible, .editor-frame:has(.editor-width-grip:focus-visible) .editor-width-guide { opacity: 1; }
+.editor-width-grip { z-index: 3; inset-block-start: 50%; transform: translate(-50%, -50%); display: grid; place-items: center; width: 18px; height: 56px; border-radius: 6px; cursor: col-resize; touch-action: none; user-select: none; }
+.editor-width-grip span { width: 3px; height: 32px; border-radius: 999px; background: var(--faint); opacity: 0; transition: background .16s, opacity .16s; }
+.editor-width-grip.near span, .editor-width-grip.dragging span, .editor-frame:not(:has(.editor-width-grip:is(.near, .dragging))) .editor-width-grip:focus-visible span { opacity: 1; }
+.editor-width-grip:hover span, .editor-width-grip.dragging span { background: var(--teal); }
+.editor-frame:not(:has(.editor-width-grip:is(.near, .dragging))) .editor-width-grip:focus-visible { outline: 1px solid var(--ring); outline-offset: -2px; }
+@media (hover: none) { .editor-frame:not(:has(.dragging)) .editor-width-grip:not(.left) span { opacity: .65; } }
+@media (prefers-reduced-motion: reduce) { .editor-width-grip span, .editor-width-guide { transition: none; } }
+.editor-host { flex: 1; min-height: 0; min-width: 0; --wb-editor-padding: min(clamp(25px, 6.5vw, 80px), max(25px, calc(var(--wb-editor-width, 798px) / 10))); }
 .editor-host .cm-editor { height: 100%; font-size: 15px; }
 .editor-host .cm-editor.cm-focused { outline: none; }
 .editor-host .cm-scroller { height: 100%; font-family: var(--font); line-height: 1.65; }
 .editor-host .wb-source .cm-scroller { font-family: 'Fira Code', var(--mono); }
-.editor-host .cm-content { max-width: 798px; width: 100%; min-height: 100%; margin: 0 auto; padding: 92px clamp(25px, 6.5vw, 80px) 100px; caret-color: var(--ink); }
+.editor-host .cm-content { max-width: var(--wb-editor-width, 798px); width: 100%; min-height: 100%; margin: 0 auto; padding: 92px var(--wb-editor-padding) 100px; caret-color: var(--ink); }
 .editor-host .cm-line { padding: 0; }
-.editor-host .wb-numbered { --wb-note-inset: calc(max(0px, (100% - 798px) / 2) + clamp(25px, 6.5vw, 80px)); }
+.editor-host .wb-numbered { --wb-note-inset: calc(max(0px, (100% - var(--wb-editor-width, 798px)) / 2) + var(--wb-editor-padding)); }
 .editor-host .wb-numbered .cm-gutters { margin-inline-start: max(0px, calc(var(--wb-note-inset) - 2.4em)); border: 0; background: transparent; color: var(--faint); }
 .editor-host .wb-numbered .cm-lineNumbers { font: .78em/1.65 var(--mono); min-width: 2.4rem; }
 .editor-host .wb-numbered .cm-lineNumbers .cm-gutterElement { padding-block-start: 2px; padding-inline: 2px 14px; }

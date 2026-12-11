@@ -10,6 +10,8 @@
   import type { Note, NoteSummary } from './native';
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
+  import EditorWidthHandle from './EditorWidthHandle.svelte';
+  import { defaultEditorWidth, readEditorWidth } from './editor-width';
   import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
   import { CodeMirror, getCM, vim } from '@replit/codemirror-vim';
@@ -19,9 +21,9 @@
   type Position = { anchor: number; head: number; scroll: number };
   type NoteMenu = { id: string; heading?: string; x: number; y: number; returnTo?: HTMLElement };
   type Session = { state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
-  type Layout = { active: string; tabs: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number };
+  type Layout = { active: string; tabs: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
   const defaultRailWidth = 242;
-  const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth };
+  const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
   const readLayout = () => {
     try { return { ...defaults, ...JSON.parse(localStorage.getItem(key) ?? '{}') } as Layout; }
@@ -37,6 +39,9 @@
   const sessions = new Map<string, Session>();
   const positions = initial.positions;
   let editorHost: HTMLDivElement;
+  let editorFrame = $state<HTMLDivElement>();
+  let editorWidth = $state(readEditorWidth(initial.editorWidth));
+  let editorPaneWidth = $state(0);
   let pickerInput = $state<HTMLInputElement>();
   let pickerDialog = $state<HTMLDialogElement>();
   let noteMenu = $state<NoteMenu>();
@@ -82,7 +87,7 @@
   }
 
   function persistLayout() {
-    try { localStorage.setItem(key, JSON.stringify({ active, tabs, positions, live, modal, lineNumbers, rail, railWidth })); }
+    try { localStorage.setItem(key, JSON.stringify({ active, tabs, positions, live, modal, lineNumbers, rail, railWidth, editorWidth })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
@@ -602,7 +607,7 @@
       ondblclick={() => { railWidth = defaultRailWidth; persistLayout(); }} onkeydown={resizeKeys}><span></span></div>
   {/if}
 
-  <main class="note-pane" aria-label="Note workspace">
+  <main class="note-pane" aria-label="Note workspace" style:--wb-editor-width={`${editorWidth}px`}>
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
@@ -610,7 +615,12 @@
     </header>
     {#if error}<div class="status-banner error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onclick={() => error = ''}><X size={14} /></button></div>{/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
-    <div class="editor-host" bind:this={editorHost}></div>
+    <div class="editor-frame" bind:this={editorFrame}>
+      <div id="note-editor" class="editor-host" bind:this={editorHost} bind:clientWidth={editorPaneWidth}></div>
+      {#if active && editorPaneWidth && editorFrame}
+        <EditorWidthHandle bind:width={editorWidth} available={editorPaneWidth} frame={editorFrame} oncommit={persistLayout} />
+      {/if}
+    </div>
     <div class="note-actions glass" role="group" aria-label="Note tools">
       <div class="mode-switch" role="group" aria-label="Markdown display">
         <button class:chosen={live} aria-pressed={live} onclick={() => switchLive(true)}><BookOpen size={14} />Live Preview</button>
