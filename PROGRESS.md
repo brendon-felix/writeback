@@ -24,7 +24,7 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added offline LaTeX, sanitized HTML, thematic rules, pipe tables, highlights, tags, comments, footnotes, foldable callouts, reference/block links, and vault-local raster attachments to Live Preview. Obsidian’s documented Markdown features are tracked in `docs/markdown-compatibility.md`; rich WebKit smoke and parser/DOM tests cover source preservation and interactions.
 
-- Replaced the flat vault list with an expandable folder tree, named note and folder creation, rename/move via action menu or drag, and recoverable trash. Path-derived note IDs are remapped without replacing open editors. The mock-IPC vault smoke exercises folder expansion, moves, blocked saves, trash, and restoration; Rust tests exercise the same filesystem safety behavior on temporary folders.
+- Replaced the flat vault list with an expandable folder tree, named note and folder creation, rename/move via action menu or drag, and recoverable trash. Path-derived note IDs are remapped without replacing open editors. WebKit and Firefox mock-IPC vault smokes cover navigation, moves, blocked saves, trash, and restoration. Rust tests use temporary folders. The signed, isolated macOS `scripts/macos-smoke.swift --vault-only` run verified the actual folder tree, nested image preview, creation and rename on disk, recoverable folder removal, exact saves, and relaunch.
 
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.

@@ -232,10 +232,45 @@ func exerciseVault() throws {
         lookup("Open", role: "AXButton") ?? lookup("Choose", role: "AXButton")
     }
     require(AXUIElementPerformAction(accept, kAXPressAction as CFString) == .success, "Could not accept the folder chooser")
-    waitFor("The selected folder was not loaded") { lookup("Field notes", role: "AXButton") }
+    waitFor("The selected vault did not show its folder tree") { lookup("Nested", role: "AXButton") }
+    require(lookup("Field notes.md", role: "AXButton") == nil, "A collapsed folder showed its note")
+    click("Nested")
+    waitFor("The expanded folder did not show its note") { lookup("Field notes.md", role: "AXButton") }
     quickOpen("Field notes", group: "Nested/Field notes.md")
     waitFor("Quick Open did not load the nested note") { lookup(body, role: "AXStaticText") }
     waitFor("The local Markdown image did not render") { lookup("Diagram.png", role: "AXImage") }
+
+    click("Actions for Nested")
+    click("New folder…")
+    waitFor("New folder did not offer a name field") { lookup("Name", role: "AXTextField") }
+    paste("Ideas") { lookup("Ideas", role: "AXTextField") != nil }
+    click("Create")
+    let ideas = nested.appendingPathComponent("Ideas")
+    waitFor("New folder was not created on disk") { files.fileExists(atPath: ideas.path) ? true : nil }
+    click("Actions for Ideas")
+    click("New note here…")
+    waitFor("New note did not offer a name field") { lookup("Name", role: "AXTextField") }
+    paste("Draft") { lookup("Draft", role: "AXTextField") != nil }
+    click("Create")
+    let draft = ideas.appendingPathComponent("Draft.md")
+    waitFor("Named note was not created in Ideas") { files.fileExists(atPath: draft.path) ? true : nil }
+    click("Actions for Draft.md")
+    click("Rename…")
+    waitFor("Rename did not offer the original filename") { lookup("Draft.md", role: "AXTextField") }
+    key(0, .maskCommand) // Select filename
+    paste("Updated.md") { lookup("Updated.md", role: "AXTextField") != nil }
+    click("Rename")
+    let updated = ideas.appendingPathComponent("Updated.md")
+    waitFor("Renaming the note did not move it on disk") {
+        !files.fileExists(atPath: draft.path) && files.fileExists(atPath: updated.path) ? true : nil
+    }
+    click("Actions for Ideas")
+    click("Move to Trash…")
+    click("Move to Trash")
+    let trash = folder.appendingPathComponent(".writeback-trash")
+    waitFor("Trashed folder did not leave the original location") { !files.fileExists(atPath: ideas.path) ? true : nil }
+    let slots = try files.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil)
+    require(slots.contains { files.fileExists(atPath: $0.appendingPathComponent("Ideas/Updated.md").path) }, "Trashed folder did not retain the renamed note")
 
     key(45, .maskCommand) // New Note
     waitFor("New note did not open in the selected folder") {
@@ -254,7 +289,7 @@ func exerciseVault() throws {
         lookup("Save this in the selected root.", role: "AXStaticText")
     }
     quit()
-    print("PASS selected a real temporary vault, found nested notes, saved exact bytes without overwriting, and restored the vault")
+    print("PASS opened a temporary vault, expanded folders, created and renamed a nested note, trashed its folder without losing contents, saved exact bytes, and restored the vault")
 }
 
 if vaultOnly {

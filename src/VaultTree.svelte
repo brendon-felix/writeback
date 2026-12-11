@@ -78,8 +78,9 @@
 {#snippet menuFor(path: string)}
   {#if menu?.path === path}
     {@const entry = menu.entry}
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape dismisses the group from any focused action) -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions (delegate Escape and keep focus on pointer activation) -->
     <div class="tree-actions" role="group" aria-label={`${path ? baseName(path) : name} actions`} bind:this={menuPanel}
+      onmousedown={(event) => { if (event.target instanceof HTMLButtonElement) event.preventDefault(); }}
       onfocusout={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) menu = undefined; }}
       onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); menu = undefined; menuTrigger?.focus(); } }}>
       {#if entry === 'folder'}
