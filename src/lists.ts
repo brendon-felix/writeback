@@ -170,7 +170,12 @@ export function decorateList(state: State, item: SyntaxNode, decorations: Range<
     if (prefix && !caretInIndent) decorations.push(Decoration.replace({}).range(line.from, mark.from));
   }
   const touched = state.selection.ranges.some(r => r.from <= mark.to && r.to >= mark.from);
-  const bullet = item.parent?.name === 'BulletList' && !touched;
+  const unordered = item.parent?.name === 'BulletList';
+  const bullet = unordered && !touched;
+  if (unordered && touched) {
+    // Revealing the source marker should not move the marker column or its guide.
+    decorations.push(Decoration.mark({ class: 'wb-list-source-marker' }).range(mark.from, mark.to));
+  }
   if (item.to > line.to + 1 && state.doc.lineAt(item.to).number > line.number) {
     decorations.push(foldToggle(state, { from: line.to, to: item.to }, mark.from, 'list item', bullet ? mark.to : undefined));
   } else if (bullet) decorations.push(Decoration.replace({ widget: new Bullet() }).range(mark.from, mark.to));

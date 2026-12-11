@@ -178,13 +178,16 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .wb-numbered .cm-lineNumbers { font: .78em/1.65 var(--mono); min-width: 2.4rem; }
 .editor-host .wb-numbered .cm-lineNumbers .cm-gutterElement { padding-block-start: 2px; padding-inline: 2px 14px; }
 .editor-host .wb-numbered .cm-content { flex: 1 1 0; width: auto; min-width: 0; max-width: none; margin-inline: 0; padding-inline: 4px var(--wb-note-inset); }
-.editor-host .wb-list-line { --wb-list-step: 1.15em; position: relative; padding-inline-start: calc((var(--wb-list-depth) + 1) * var(--wb-list-step)); }
-.wb-list-line::before { content: ''; pointer-events: none; position: absolute; inset-block: 0; inset-inline-start: calc(var(--wb-list-step) / 2); width: calc(var(--wb-list-depth) * var(--wb-list-step)); background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--wb-list-step)); }
+.editor-host { --wb-list-inset: 1.15em; --wb-list-step: 1.7em; --wb-list-marker: .55em; }
+.editor-host .wb-list-line { --wb-list-padding: calc(var(--wb-list-inset) + var(--wb-list-depth) * var(--wb-list-step)); position: relative; padding-inline-start: var(--wb-list-padding); }
+/* Put each guide on its ancestor's marker center, not on the fold-control column. */
+.wb-list-line::before { content: ''; pointer-events: none; position: absolute; inset-block: 0; inset-inline-start: calc(var(--wb-list-inset) + var(--wb-list-marker) / 2 - .5px); width: calc(var(--wb-list-depth) * var(--wb-list-step)); background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--wb-list-step)); }
 .wb-list-bullet, .wb-list-fold { display: inline-flex; align-items: center; height: 1em; vertical-align: middle; }
-.wb-list-bullet { width: .55em; justify-content: center; }
+.wb-list-bullet { width: var(--wb-list-marker); justify-content: center; }
+.wb-list-source-marker { display: inline-block; width: var(--wb-list-marker); text-align: center; }
 .wb-list-bullet::before { content: ''; width: .3em; height: .3em; border-radius: 50%; background: var(--faint); }
 .wb-list-fold { position: relative; width: 1.45em; margin-inline-start: -1.45em; color: var(--faint); border-radius: 4px; cursor: pointer; }
-.wb-list-fold-bullet { width: 2em; justify-content: flex-end; }
+.wb-list-fold-bullet { width: calc(1.45em + var(--wb-list-marker)); justify-content: flex-end; }
 .wb-heading-fold { font-size: 15px; }
 .wb-list-chevron { position: absolute; inset-inline-start: .1em; inset-block-start: .125em; width: .75em; height: .75em; fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .16s; }
 .wb-list-fold[aria-expanded='false'] .wb-list-chevron { transform: rotate(-90deg); }
@@ -248,7 +251,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-strike { text-decoration: line-through; }
 .wb-inline-code { background: var(--inset); border-radius: 4px; color: var(--teal); font: .84em/1.3 var(--mono); }
 .editor-host .wb-code-line { background: var(--inset); font: .9em/1.65 var(--mono); padding-inline: 12px; }
-.editor-host .wb-code-line.wb-list-line { padding-inline-start: calc((var(--wb-list-depth) + 1) * var(--wb-list-step)); }
+.editor-host .wb-code-line.wb-list-line { padding-inline-start: var(--wb-list-padding); }
 .editor-host .wb-code-first { position: relative; border-radius: 8px 8px 0 0; padding-block-start: 4px; padding-inline-end: 6rem; }
 .editor-host .wb-code-last { border-end-start-radius: 8px; border-end-end-radius: 8px; padding-block-end: 4px; }
 .wb-code-fence { opacity: 0; }
