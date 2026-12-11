@@ -12,6 +12,7 @@ import { livePreview, selectionAt, wikiAt, wikiMarkdown } from './preview';
 import { textSelection } from './selection';
 import { listEditing } from './lists';
 import { tabIndentation } from './indentation';
+import { foldSlide } from './fold-slide';
 
 export const previewMode = new Compartment();
 export const sourceDisplay = EditorView.editorAttributes.of({ class: 'wb-source' });
@@ -75,7 +76,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     previewMode.of(live ? livePreview : sourceDisplay),
     vimMode.of(modal ? Prec.high(vim()) : []),
     lineNumberMode.of([]),
-    markdownLanguage, codeFolding(), listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
+    markdownLanguage, codeFolding(), foldSlide, listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize,
     EditorView.scrollMargins.of(() => ({ top: 66, bottom: 64 })),
     EditorView.contentAttributes.of({ 'aria-label': 'Markdown note', spellcheck: 'false' }),
     EditorView.updateListener.of(hooks.onUpdate),

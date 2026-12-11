@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { ArrowDownToLine, ArrowUpRight, BookOpen, Braces, ChevronDown, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-svelte';
+  import { ArrowDownToLine, ArrowUpRight, BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import WindowControls from './WindowControls.svelte';
   import { EditorView } from '@codemirror/view';
@@ -493,7 +493,7 @@
     if (event.isComposing || !['j', 'k', 'ArrowDown', 'ArrowUp'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) return;
     if (!(event.target instanceof HTMLButtonElement) || !event.target.matches('[data-nav]')) return;
     const panel = event.target.closest('.rail');
-    const buttons = [...(panel?.querySelectorAll<HTMLButtonElement>('[data-nav]') ?? [])];
+    const buttons = [...(panel?.querySelectorAll<HTMLButtonElement>('[data-nav]') ?? [])].filter(item => !item.closest('[inert]'));
     const index = buttons.indexOf(event.target);
     if (index === -1) return;
     event.preventDefault();
@@ -567,18 +567,21 @@
         <div class="rail-rule"></div>
         {#each groups.filter(group => group !== 'Files' || summaries.some(note => note.group === 'Files')) as group (group)}
           <div class="file-section">
-            <button class="section-heading" data-nav onkeydown={(event) => railKeys(event)} aria-expanded={expanded[group]} onclick={() => expanded[group] = !expanded[group]}>
-              {#if expanded[group]}<ChevronDown size={13} />{:else}<ChevronRight size={13} />{/if}
+            <button class="section-heading" data-nav onkeydown={(event) => railKeys(event)} aria-expanded={expanded[group]}
+              aria-controls={`rail-${floating ? 'drawer' : 'dock'}-${group}`} onclick={() => expanded[group] = !expanded[group]}>
+              <ChevronRight class="section-chevron" size={13} />
               {#if group === 'Capture'}<Inbox size={14} />{:else}<BookOpen size={14} />{/if}
               <span>{group}</span>
             </button>
-            {#if expanded[group]}
-              {#each summaries.filter(note => note.group === group) as note (note.id)}
-                <button class="file-row" class:current={active === note.id} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={() => openNote(note.id)}><FileText size={14} /><span>{note.title}</span></button>
-              {:else}
-                {#if group === 'Capture'}<p class="empty-rail">Untitled thoughts land here.</p>{/if}
-              {/each}
-            {/if}
+            <div id={`rail-${floating ? 'drawer' : 'dock'}-${group}`} class="rail-accordion" class:open={expanded[group]} inert={!expanded[group]} aria-hidden={!expanded[group]}>
+              <div class="rail-accordion-body">
+                {#each summaries.filter(note => note.group === group) as note (note.id)}
+                  <button class="file-row" class:current={active === note.id} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={() => openNote(note.id)}><FileText size={14} /><span>{note.title}</span></button>
+                {:else}
+                  {#if group === 'Capture'}<p class="empty-rail">Untitled thoughts land here.</p>{/if}
+                {/each}
+              </div>
+            </div>
           </div>
         {/each}
       </div>

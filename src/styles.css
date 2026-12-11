@@ -111,6 +111,13 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .file-section { padding-bottom: 12px; }
 .section-heading { gap: 6px; padding: 5px 6px; color: var(--muted); font-size: 12px; font-weight: 620; width: 100%; border-radius: 7px; }
 .section-heading:hover { color: var(--ink); }
+.section-chevron { transition: transform .18s var(--ease-out); }
+.section-heading[aria-expanded='true'] .section-chevron { transform: rotate(90deg); }
+.rail-accordion { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .18s var(--ease-out); }
+.rail-accordion.open { grid-template-rows: 1fr; }
+.rail-accordion-body { overflow: hidden; min-height: 0; }
+.rail-accordion-body :focus-visible { outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .rail-accordion, .section-chevron { transition: none; } }
 .file-row { width: 100%; display: flex; align-items: center; text-align: left; gap: 8px; min-height: 29px; padding: 0 5px 0 23px; color: var(--muted); border-radius: 7px; }
 .file-row.current { color: var(--teal); }
 .file-row svg { opacity: .68; }
@@ -165,6 +172,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .wb-source .cm-scroller { font-family: 'Fira Code', var(--mono); }
 .editor-host .cm-content { max-width: var(--wb-editor-width, 798px); width: 100%; min-height: 100%; margin: 0 auto; padding: 92px var(--wb-editor-padding) 100px; caret-color: var(--ink); }
 .editor-host .cm-line { padding: 0; }
+.wb-fold-slide { position: absolute; z-index: 2; left: 0; overflow: hidden; pointer-events: none; }
 .editor-host .wb-numbered { --wb-note-inset: calc(max(0px, (100% - var(--wb-editor-width, 798px)) / 2) + var(--wb-editor-padding)); }
 .editor-host .wb-numbered .cm-gutters { margin-inline-start: max(0px, calc(var(--wb-note-inset) - 2.4em)); border: 0; background: transparent; color: var(--faint); }
 .editor-host .wb-numbered .cm-lineNumbers { font: .78em/1.65 var(--mono); min-width: 2.4rem; }
