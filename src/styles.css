@@ -243,6 +243,15 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .cm-vimCursorLayer { position: absolute; inset: 0 auto auto 0; z-index: 150; }
 /* The Vim adapter sets the block's line-height to its measured height. */
 .editor-host .cm-fat-cursor { border-radius: clamp(0px, calc(0.2lh - 4px), 2px); }
+/* Keep the same measured block when inactive, without Vim's outside outline
+   or blink. A translucent fill lets the underlying character show through. */
+.editor-host .cm-editor:is(:not(.cm-focused), [data-wb-window-inactive]) .cm-cursorLayer { animation: none !important; }
+.editor-host .cm-editor:is(:not(.cm-focused), [data-wb-window-inactive]) .cm-fat-cursor {
+  background: #ff96965c;
+  color: transparent !important;
+  outline: none;
+}
+.editor-host .cm-editor[data-wb-window-inactive] .cm-cursorLayer:not(.cm-vimCursorLayer) { visibility: hidden; }
 /* Keep CodeMirror's cursor layer, but paint the selection around the text. */
 .editor-host .cm-selectionBackground { visibility: hidden; }
 /* Keep the highlight behind text but above the code-block backplates. */

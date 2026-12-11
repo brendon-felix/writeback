@@ -44,6 +44,22 @@ export const vimEditing: Extension = [
 export const lineNumberMode = new Compartment();
 export const numberedGutter = [lineNumbers(), EditorView.editorAttributes.of({ class: 'wb-numbered' })];
 
+// Window activation can change without moving DOM focus out of the editor.
+const trackCaretWindowFocus = ViewPlugin.define(view => {
+  const doc = view.dom.ownerDocument;
+  const win = doc.defaultView;
+  const active = () => view.dom.removeAttribute('data-wb-window-inactive');
+  const inactive = () => view.dom.setAttribute('data-wb-window-inactive', '');
+  if (!doc.hasFocus()) inactive();
+  win?.addEventListener('focus', active);
+  win?.addEventListener('blur', inactive);
+  return { destroy() {
+    win?.removeEventListener('focus', active);
+    win?.removeEventListener('blur', inactive);
+    active();
+  } };
+});
+
 // Both cursor layers use measured coordinates. CodeMirror's normal resize
 // debounce lets the text reflow before those layers catch up during a drag.
 const alignCursorOnResize = ViewPlugin.define(view => {
@@ -152,7 +168,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),
-    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, smoothScroll,
+    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, drawSelection(), textSelection, history(), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
     EditorView.scrollMargins.of(() => editorScrollMargins),
     EditorView.contentAttributes.of({ 'aria-label': 'Markdown note', spellcheck: 'false' }),
     EditorView.updateListener.of(hooks.onUpdate),
