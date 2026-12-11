@@ -30,7 +30,8 @@
     "lucide-svelte": "^0.468.0",
     "mermaid": "12.4.1",
     "pdfjs-dist": "6.5.438",
-    "svelte": "^5"
+    "svelte": "^5",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5",

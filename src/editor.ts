@@ -18,6 +18,7 @@ import { tabIndentation } from './indentation';
 import { foldSlide } from './fold-slide';
 import { headingFolding } from './heading-fold';
 import { frontmatterEnd, keepCaretOutsideFrontmatter } from './frontmatter';
+import { notePropertyClasses, propertyView } from './property-preview';
 import { noteTarget } from './note-target';
 import { embedRevisions, openNoteEmbed, renderNoteEmbed, type EmbedRenderer } from './note-embed';
 import { runEmbeddedQuery } from './fenced-embeds';
@@ -264,6 +265,8 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(hooks.embeds ? [renderNoteEmbed.of(embedRenderer(hooks, hooks.embeds)), openNoteEmbed.of(hooks.embeds.open), embedRevisions] : []),
     wikiCatalog.of(hooks.wiki ? wikiContext.of(hooks.wiki) : []),
     previewMode.of(live ? livePreview : sourceDisplay),
+    propertyView.of([]),
+    notePropertyClasses,
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),

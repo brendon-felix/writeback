@@ -2,7 +2,8 @@ import { foldable, foldEffect, syntaxTree, unfoldEffect } from '@codemirror/lang
 import { decorateList, foldToggle } from './lists';
 import { TaskCheckbox } from './tasks';
 import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
-import { frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
+import { frontmatterEnd, frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
+import { PropertiesWidget, propertyControls, propertyDisplay, propertyTypes } from './property-preview';
 import { calloutState, decorateCallout, type CalloutLine } from './callouts';
 import { completeHtmlBlock, decodeEntity, renderSafeHtml, webLink } from './html-preview';
 import { highlightColor } from './markdown-extras';
@@ -97,7 +98,7 @@ function noteMetadata(state: EditorState): NoteMetadata {
   const refs: (string | number)[] = [];
   const inlineFootnotes = new Map<number, number>();
   const linkReferences = new Map<string, string>();
-  const propertiesEnd = state.facet(hiddenFrontmatter);
+  const propertiesEnd = state.facet(hiddenFrontmatter) || (state.facet(propertyDisplay) === 'source' ? frontmatterEnd(state.doc) : 0);
   const text = (from: number, to: number) => state.doc.sliceString(from, to);
   tree.iterate({ enter(node) {
     if (node.from < propertiesEnd && node.name !== 'Document') return false;
@@ -139,8 +140,15 @@ const inline: Record<string, { className: string; marker: string }> = {
 
 export function previewDecorations(state: EditorState): DecorationSet {
   const decorations: Range<Decoration>[] = [];
-  const propertiesEnd = state.facet(hiddenFrontmatter);
-  if (propertiesEnd) decorations.push(frontmatterReplacement.range(0, propertiesEnd));
+  const hidden = state.facet(hiddenFrontmatter);
+  const propertiesEnd = hidden || (state.facet(propertyDisplay) === 'source' ? frontmatterEnd(state.doc) : 0);
+  if (hidden) {
+    const actions = state.facet(propertyControls);
+    const representation = actions && state.facet(propertyDisplay) === 'visible' && !state.readOnly
+      ? Decoration.replace({ block: true, inclusive: false, widget: new PropertiesWidget(state.doc.sliceString(0, hidden), state.facet(propertyTypes), actions) })
+      : frontmatterReplacement;
+    decorations.push(representation.range(0, hidden));
+  }
   const touched = (from: number, to: number) => !state.readOnly && state.selection.ranges.some((range) => range.from <= to && range.to >= from);
   const hide = (from: number, to: number) => { if (to > from) decorations.push(Decoration.replace({}).range(from, to)); };
   const mark = (from: number, to: number, cls: string, attributes?: Record<string, string>) => {
@@ -402,6 +410,7 @@ const previewField = StateField.define<DecorationSet>({
   create: previewDecorations,
   update(value, tr) {
     return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) || wikiContextChanged(tr.startState, tr.state)
+      || tr.startState.facet(propertyDisplay) !== tr.state.facet(propertyDisplay) || tr.startState.facet(propertyTypes) !== tr.state.facet(propertyTypes)
       || tr.startState.field(embedRevisions, false) !== tr.state.field(embedRevisions, false)
       || tr.startState.field(calloutState, false) !== tr.state.field(calloutState, false)
       || tr.startState.field(codeHover, false) !== tr.state.field(codeHover, false)

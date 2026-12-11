@@ -1,28 +1,17 @@
 import { EditorSelection, EditorState, Facet } from '@codemirror/state';
 import type { Text } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
+import { propertyBlock } from './properties';
+import { propertyDisplay } from './property-preview';
 
 export function frontmatterEnd(doc: Text): number {
   if (!/^\uFEFF?---[\t ]*$/.test(doc.line(1).text)) return 0;
-  let mapping = false;
-  for (let n = 2; n <= doc.lines; n++) {
-    const line = doc.line(n);
-    if (/^(?:---|\.\.\.)[\t ]*$/.test(line.text)) {
-      return mapping ? (n < doc.lines ? doc.line(n + 1).from : line.to) : 0;
-    }
-    if (!mapping && !/^[\t ]*(?:#.*)?$/.test(line.text)) {
-      // Obsidian properties are a top-level YAML mapping. Don't mistake
-      // introductory prose between two Markdown rules for frontmatter.
-      if (!/^(?:[^\s:#][^:]*):(?:[\t ]|$)/.test(line.text)) return 0;
-      mapping = true;
-    }
-  }
-  return 0;
+  return propertyBlock(doc.sliceString(0, 64_001))?.end ?? 0;
 }
 
 export const hiddenFrontmatter = Facet.define<number, number>({ combine: values => values[0] ?? 0 });
 export const frontmatterPreview = [
-  hiddenFrontmatter.compute(['doc'], state => frontmatterEnd(state.doc)),
+  hiddenFrontmatter.compute(['doc', propertyDisplay], state => state.facet(propertyDisplay) === 'source' ? 0 : frontmatterEnd(state.doc)),
   EditorView.atomicRanges.of(view => {
     const end = view.state.facet(hiddenFrontmatter);
     return end ? Decoration.set([frontmatterReplacement.range(0, end)]) : Decoration.none;
@@ -32,7 +21,7 @@ export const frontmatterPreview = [
 export const keepCaretOutsideFrontmatter = EditorState.transactionFilter.of(tr => {
   if (!tr.selection && !tr.docChanged && !tr.effects.length) return tr;
   const previous = tr.startState.facet(hiddenFrontmatter);
-  if (previous && tr.docChanged && !tr.isUserEvent('undo') && !tr.isUserEvent('redo')) {
+  if (previous && tr.docChanged && !tr.isUserEvent('undo') && !tr.isUserEvent('redo') && !tr.isUserEvent('input.property')) {
     // Backspace, an edit spanning the visible body, or a Vim operator must
     // not modify properties the user cannot see. Source has no such guard.
     let editsHidden = false;

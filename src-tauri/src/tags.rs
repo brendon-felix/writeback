@@ -43,12 +43,14 @@ fn yaml(text: &str) -> Option<(&str, usize)> {
         }
         // Same initial mapping check as the editor's frontmatter fold.
         if !mapping && !line.trim().is_empty() && !line.trim_start().starts_with('#') {
-            let (key, value) = line.split_once(':')?;
-            if key.is_empty()
-                || key.starts_with(char::is_whitespace)
-                || !value.starts_with(char::is_whitespace) && !value.is_empty()
-            {
-                return None;
+            if !line.trim_start().starts_with('{') {
+                let (key, value) = line.split_once(':')?;
+                if key.is_empty()
+                    || key.starts_with(char::is_whitespace)
+                    || !value.starts_with(char::is_whitespace) && !value.is_empty()
+                {
+                    return None;
+                }
             }
             mapping = true;
         }
@@ -77,7 +79,16 @@ pub(crate) fn extract(text: &str) -> Vec<Tag> {
         start = end;
         if front.len() <= 64 * 1024 {
             if let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(front) {
-                if let Some(list) = value.get("tags").and_then(|value| value.as_sequence()) {
+                let list = value.as_mapping().and_then(|mapping| {
+                    mapping.iter().find_map(|(key, value)| {
+                        if key.as_str()?.eq_ignore_ascii_case("tags") {
+                            value.as_sequence()
+                        } else {
+                            None
+                        }
+                    })
+                });
+                if let Some(list) = list {
                     for entry in list.iter().take(512) {
                         if let Some(name) = entry.as_str() {
                             push(name.strip_prefix('#').unwrap_or(name), 0);
@@ -176,6 +187,13 @@ pub(crate) fn catalog(documents: impl IntoIterator<Item = crate::search::Documen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indexes_tags_in_json_properties_without_indexing_text_properties() {
+        let text = "---\n{\n  \"Tags\": [\"journal\"],\n  \"title\": \"#literal\"\n}\n---\n\n#body";
+        let tags: Vec<_> = extract(text).into_iter().map(|tag| tag.name).collect();
+        assert_eq!(tags, ["journal", "body"]);
+    }
 
     #[test]
     fn extracts_case_insensitive_yaml_and_visible_markdown_tags() {

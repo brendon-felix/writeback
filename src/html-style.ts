@@ -70,8 +70,8 @@ export function htmlSnippet(doc: Document, source: string) {
     const match = rule.exec(text);
     if (!match || match[1].includes('@')) return '';
     const selectors = match[1].split(',').map(part => {
-      const selector = /^(?:(span|div))?\.([a-zA-Z_][a-zA-Z0-9_-]{0,63})$/.exec(part.trim());
-      return selector && `${selector[1] ?? ''}.${prefix}${selector[2]}`;
+      const selector = /^(?:\.([a-zA-Z_][a-zA-Z0-9_-]{0,63})\s+)?(?:(span|div))?\.([a-zA-Z_][a-zA-Z0-9_-]{0,63})$/.exec(part.trim());
+      return selector && `${selector[1] ? `.wb-note-property-${selector[1]} ` : ''}${selector[2] ?? ''}.${prefix}${selector[3]}`;
     });
     if (selectors.some(selector => !selector)) continue;
     const style = declarations(doc, match[2]);

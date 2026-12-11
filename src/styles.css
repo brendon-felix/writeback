@@ -550,6 +550,16 @@ button.wb-callout-title { cursor: pointer; }
 .note-search-status { margin: 0; border-top: 1px solid var(--line); padding: 9px 13px; color: var(--muted); font-size: 11px; }
 .workspace-settings header { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; border-bottom: 1px solid var(--line); }
 .workspace-settings h2 { margin: 0; font-size: 15px; }
+.wb-properties { color: var(--ink); font: 13px/1.45 system-ui, sans-serif; margin-block: 4px 18px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 9px; white-space: normal; }
+.wb-properties header { display: flex; align-items: center; gap: 7px; color: var(--muted); font-weight: 600; }
+.wb-properties header button:first-child { margin-inline-start: auto; }
+.wb-properties button { padding: 1px 5px; border-radius: 4px; color: var(--teal); }
+.wb-properties button:hover, .wb-properties button:focus-visible { background: var(--teal-wash); }
+.wb-properties dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 4px 12px; margin: 5px 0 0; }
+.wb-properties dt, .wb-properties dd { margin: 0; overflow-wrap: anywhere; }
+.wb-properties dt { color: var(--muted); }
+.wb-properties .wb-property-edit { margin-inline-start: 6px; }
+.wb-properties input { accent-color: var(--teal); }
 .workspace-settings-body { max-height: 65vh; overflow: auto; padding: 13px 15px 16px; }
 .workspace-settings label { display: block; margin-block-end: 8px; }
 .workspace-settings input { accent-color: var(--teal); }

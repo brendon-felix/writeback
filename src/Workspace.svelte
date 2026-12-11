@@ -7,7 +7,7 @@
   import type { DropSide } from './tab-order';
   import { dropZone, leaves, paneBoxes, removePane, replacePane, restorePanes, splitPane, swapPanes } from './panes';
   import type { Branch, Box, Pane, Zone } from './panes';
-  import { Columns2, Rows2 } from 'lucide-svelte';
+  import { Columns2, ListPlus, Rows2 } from 'lucide-svelte';
   import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import WindowControls from './WindowControls.svelte';
@@ -44,6 +44,11 @@
   import { bindVimPrompt } from './vim-prompt';
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet, snippetLimit } from './html-style';
+  import PropertyEditor from './PropertyEditor.svelte';
+  import { propertyTypes as supportedPropertyTypes } from './properties';
+  import type { Property, PropertyInput, PropertyType, PropertyTypes } from './properties';
+  import { propertyControls, propertyDisplay, propertyTypes, propertyView, updateProperty } from './property-preview';
+  import type { PropertyControls, PropertyDisplay } from './property-preview';
 
   type Position = { anchor: number; head: number; scroll: number };
   type NoteMenu = { id: string; heading?: string; x: number; y: number; returnTo?: HTMLElement };
@@ -134,6 +139,19 @@
   const pendingAttachments = new Map<EditorView, InsertRange>();
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
+  let propertiesMode = $state<PropertyDisplay>('visible');
+  let propertySchema = $state.raw<PropertyTypes>({});
+  let propertyDialog = $state.raw<{ view: EditorView; initial?: Property }>();
+  const propertyActions: PropertyControls = {
+    edit: (view, initial) => { if (!view.state.readOnly) propertyDialog = { view, initial }; },
+    source: () => switchLive(false),
+    follow: (view, target, heading) => {
+      const entry = [...paneEditors.values()].find(entry => entry.view === view);
+      if (entry) followLink(target, heading, entry.note);
+    },
+    openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
+    searchTag: name => { void showSearch(`tag:#${name}`); },
+  };
   let snippetSource = $state('');
   let snippetDraft = $state('');
   let snippetMessage = $state('');
@@ -149,7 +167,7 @@
   let readyForFiles = false;
   let picker = $state<'' | 'open' | 'link'>('');
   $effect(() => {
-    if (picker || noteMenu || filesVisible || settingsOpen || tagsOpen || attachmentPicker || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
+    if (picker || noteMenu || filesVisible || settingsOpen || tagsOpen || attachmentPicker || propertyDialog || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
   });
   let query = $state('');
   let choice = $state(0);
@@ -234,6 +252,9 @@
 
   function configureView(view: EditorView) {
     const effects = [];
+    if (view.state.facet(propertyControls) !== propertyActions || view.state.facet(propertyDisplay) !== propertiesMode || view.state.facet(propertyTypes) !== propertySchema) {
+      effects.push(propertyView.reconfigure([propertyControls.of(propertyActions), propertyDisplay.of(propertiesMode), propertyTypes.of(propertySchema)]));
+    }
     if ((previewMode.get(view.state) === livePreview) !== live) effects.push(previewMode.reconfigure(live ? livePreview : sourceDisplay));
     if ((vimMode.get(view.state) === vimEditing) !== modal) effects.push(vimMode.reconfigure(modal ? vimEditing : []));
     if ((lineNumberMode.get(view.state) === numberedGutter) !== lineNumbers) effects.push(lineNumberMode.reconfigure(lineNumbers ? numberedGutter : []));
@@ -583,6 +604,7 @@
         { id: 'open-file', label: 'Open File', run: showFiles },
         { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
         { id: 'new-note', label: 'New Note', run: createNote },
+        { id: 'add-property', label: 'Add File Property', run: () => { if (editor) propertyActions.edit(editor); } },
         { id: 'insert-wikilink', label: 'Insert Wikilink', run: () => { void showPicker('link'); } },
         { id: 'live-preview', label: 'Live Preview', run: () => switchLive(true) },
         { id: 'source', label: 'Source Mode', run: () => switchLive(false) },
@@ -652,6 +674,18 @@
     catch { snippetSource = ''; }
     snippetDraft = snippetSource;
     snippetMessage = '';
+    propertyDialog = undefined;
+    propertiesMode = 'visible';
+    propertySchema = {};
+    try {
+      const saved = localStorage.getItem(`${layoutKey}.properties-mode`);
+      if (saved === 'hidden' || saved === 'source') propertiesMode = saved;
+      const schema: unknown = JSON.parse(localStorage.getItem(`${layoutKey}.property-types`) ?? '{}');
+      if (schema && typeof schema === 'object' && !Array.isArray(schema)) {
+        propertySchema = Object.fromEntries(Object.entries(schema).slice(0, 2048).filter((entry): entry is [string, PropertyType] =>
+          entry[0].length <= 128 && supportedPropertyTypes.includes(entry[1] as PropertyType)));
+      }
+    } catch { /* Per-workspace preferences are optional. */ }
     if (info.kind === 'folder') {
       try {
         const paths: unknown = JSON.parse(localStorage.getItem(`${layoutKey}.expanded`) ?? '[]');
@@ -1280,6 +1314,32 @@
     if (settingsOpen && !settings?.open) settings?.showModal();
   }
 
+  function setPropertiesMode(mode: PropertyDisplay) {
+    propertiesMode = mode;
+    try { localStorage.setItem(`${layoutKey}.properties-mode`, mode); } catch { /* Optional. */ }
+    for (const { view } of paneEditors.values()) configureView(view);
+  }
+
+  function saveProperty(next?: PropertyInput) {
+    if (!propertyDialog || ![...paneEditors.values()].some(entry => entry.view === propertyDialog?.view)) return 'The note is no longer open.';
+    const problem = updateProperty(propertyDialog.view, propertyDialog.initial?.name, next);
+    if (problem) return problem;
+    if (next) {
+      const name = next.name.trim().toLowerCase();
+      if (propertySchema[name] !== next.type) {
+        propertySchema = { ...propertySchema, [name]: next.type };
+        try { localStorage.setItem(`${layoutKey}.property-types`, JSON.stringify(propertySchema)); } catch { /* Optional. */ }
+        for (const { view } of paneEditors.values()) configureView(view);
+      }
+    }
+  }
+
+  function closeProperty() {
+    const view = propertyDialog?.view;
+    propertyDialog = undefined;
+    void tick().then(() => { if (view?.dom.isConnected) view.focus(); });
+  }
+
   function applySnippet() {
     const source = snippetDraft.trim();
     if (source && !htmlSnippet(document, source)) {
@@ -1311,6 +1371,13 @@
   function runShortcut(command: WorkspaceShortcut): boolean {
     if (quitting || switchingWorkspace) return false;
     if (vaultChanging) return true;
+    if (propertyDialog) {
+      if (command === 'close-tab') closeProperty();
+      else if (command === 'quit') void quitAfterSaving();
+      else if (command === 'add-property' || command === 'save') return true;
+      else return false;
+      return true;
+    }
     if (vaultAction) {
       if (command === 'close-tab') dismissVaultAction();
       else if (command === 'quit') void quitAfterSaving();
@@ -1363,6 +1430,7 @@
       case 'sidebar': toggleRail(); break;
       case 'focus-mode': toggleFocusMode(); break;
       case 'new-note': if (!picker) void createNote(); break;
+      case 'add-property': if (!editor || picker) return false; propertyActions.edit(editor); break;
     }
     return true;
   }
@@ -1376,7 +1444,7 @@
     }
     const help = event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
       && !(event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))
-      && !picker && !filesVisible && !noteMenu && searchInitial === undefined && !tagsOpen;
+      && !picker && !filesVisible && !noteMenu && searchInitial === undefined && !tagsOpen && !propertyDialog;
     if (!(command ? runShortcut(command) : help && runShortcut('settings'))) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1778,6 +1846,7 @@
       </div>
       <span class="tool-divider" aria-hidden="true"></span>
       <button class="icon-button" title={`Insert wikilink (${mod} K)`} aria-label="Insert wikilink" onclick={() => showPicker('link')}><Link2 size={16} /></button>
+      <button class="icon-button" title={`Add property (${mod} ;)`} aria-label="Add file property" onclick={() => { if (editor) propertyActions.edit(editor); }}><ListPlus size={16} /></button>
       <button class="icon-button" title="Line numbers" aria-label="Line numbers" aria-pressed={lineNumbers} onclick={toggleLineNumbers}><Hash size={15} /></button>
       <span class="tool-divider" aria-hidden="true"></span>
       <button class="editor-mode" data-mode={modal ? editorMode : 'Off'} aria-label={`Vim ${modal ? 'on' : 'off'}`} aria-pressed={modal}
@@ -1787,6 +1856,10 @@
   </main>
 
 </div>
+
+{#if propertyDialog}
+  <PropertyEditor initial={propertyDialog.initial} schema={propertySchema} onsave={saveProperty} onclose={closeProperty} />
+{/if}
 
 {#if attachmentPicker}
   <AttachmentPicker root={attachmentPicker.root} choose={path => chooseAttachments(async () => ({ paths: [path], errors: [] }))}
@@ -1843,6 +1916,9 @@
     <header><h2>Settings</h2><button class="icon-button" aria-label="Close settings" onclick={dismissSettings}><X size={15} /></button></header>
     <div class="workspace-settings-body">
       <label><input type="checkbox" checked={live} onchange={() => switchLive(!live)} /> Live Preview</label>
+      <label>Properties in document <select value={propertiesMode} onchange={(event) => setPropertiesMode(event.currentTarget.value as PropertyDisplay)}>
+        <option value="visible">Visible</option><option value="hidden">Hidden</option><option value="source">Source</option>
+      </select></label>
       <label><input type="checkbox" checked={modal} onchange={toggleVim} /> Vim editing</label>
       <label><input type="checkbox" checked={lineNumbers} onchange={toggleLineNumbers} /> Line numbers</label>
       <label><input type="checkbox" checked={focusMode} onchange={toggleFocusMode} /> Focus mode</label>
@@ -1861,6 +1937,7 @@
         <dt>Find in note</dt><dd><kbd>{mod} F</kbd></dd>
         <dt>Find next / previous</dt><dd><kbd>{mod} G</kbd> / <kbd>{mod} Shift G</kbd></dd>
         <dt>New note</dt><dd><kbd>{mod} N</kbd></dd>
+        <dt>Add file property</dt><dd><kbd>{mod} ;</kbd></dd>
         <dt>New tab / Close tab</dt><dd><kbd>{mod} T</kbd> / <kbd>{mod} W</kbd></dd>
         <dt>Cycle tabs</dt><dd><kbd>Ctrl Tab</kbd> / <kbd>Ctrl Shift Tab</kbd></dd>
         <dt>Quick Open / Open File</dt><dd><kbd>{mod} P</kbd> / <kbd>{mod} O</kbd></dd>
