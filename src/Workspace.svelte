@@ -17,7 +17,7 @@
   import type { ViewUpdate } from '@codemirror/view';
   import type { EditorState } from '@codemirror/state';
   import { desktop } from './native';
-  import type { Note, NoteHit, NoteSummary } from './native';
+  import type { Note, NoteHit, NoteSummary, WorkspaceInfo } from './native';
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
@@ -40,11 +40,16 @@
   const defaultRailWidth = 242;
   const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
-  const readLayout = () => {
-    try { return { ...defaults, ...JSON.parse(localStorage.getItem(key) ?? '{}') } as Layout; }
-    catch { return defaults; }
+  const readLayout = (storageKey = key) => {
+    const base = storageKey === key ? defaults : { ...defaults, active: '', tabs: [] };
+    try { return { ...base, ...JSON.parse(localStorage.getItem(storageKey) ?? '{}') } as Layout; }
+    catch { return base; }
   };
   const initial = readLayout();
+  let layoutKey = `${key}.local-files`;
+  let workspaceInfo = $state.raw<WorkspaceInfo>({ kind: 'none' });
+  let switchingWorkspace = $state(false);
+  const workspaceName = $derived(workspaceInfo.kind === 'folder' ? workspaceInfo.name : workspaceInfo.kind === 'preview' ? 'Workspace' : 'Writeback');
   const groups = ['Workspace', 'Capture', 'Files'] as const;
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
   const isWindows = /Windows/i.test(navigator.userAgent);
@@ -56,7 +61,7 @@
   // Note IDs are non-empty. An empty ID in the tab list is a real New Tab;
   // an empty list shows the same launcher without leaving a tab open.
   const newTab = '';
-  const positions = initial.positions;
+  let positions = { ...initial.positions };
   const newPaneId = () => `pane-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`;
   const paneHosts = new Map<string, HTMLElement>();
   const paneEditors = new Map<string, { note: string; view: EditorView }>();
@@ -81,7 +86,7 @@
   let editor: EditorView | undefined;
   let openOrdinal = 0;
   let summaries = $state<NoteSummary[]>([]);
-  let tabs = $state([...initial.tabs]);
+  let tabs = $state<string[]>([]);
   let tabDrag = $state<{ id: string; floating: boolean; tab: boolean }>();
   let tabDrop = $state<{ id: string; side: DropSide }>();
   let tabAnnouncement = $state('');
@@ -121,15 +126,44 @@
 
   const card = (id: string) => summaries.find(note => note.id === id);
   const recentNotes = $derived(recent.map(card).filter((note): note is NoteSummary => !!note).slice(0, 6));
-  const results = $derived(summaries.filter(note => (!pendingSplit || !geometry.panes.some(pane => pane.note === note.id)) && (picker !== 'link' || (note.id !== active && note.group !== 'Files')) && `${note.title} ${note.group}`.toLowerCase().includes(query.trim().toLowerCase())));
+  const sidebarLimit = 200;
+  const results = $derived(summaries.filter(note => (!pendingSplit || !geometry.panes.some(pane => pane.note === note.id)) && (picker !== 'link' || (note.id !== active && note.group !== 'Files')) && `${note.title} ${note.group} ${note.path ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 150));
 
   function wikiText(id: string, heading?: string) {
-    const label = (card(id)?.title ?? id).replace(/[\[\]|\r\n]/g, '').trim();
-    return `[[${id}${heading ? `#${heading}` : ''}|${label || 'Note'}]]`;
+    const note = card(id);
+    const label = (note?.title ?? id).replace(/[\[\]|\r\n]/g, '').trim();
+    const path = vaultPath(note);
+    const target = path && !/[#\[\]|\r\n]/.test(path) ? path : id;
+    return `[[${target}${heading ? `#${heading}` : ''}|${label || 'Note'}]]`;
+  }
+
+  function vaultPath(note: NoteSummary | undefined) {
+    return workspaceInfo.kind === 'folder' && note?.group === 'Workspace' ? note.path : undefined;
+  }
+
+  function resolveLink(target: string) {
+    if (card(target)) return target;
+    const path = target.replace(/^\//, '');
+    const exact = summaries.find(note => vaultPath(note) === path);
+    if (exact) return exact.id;
+    const pathWithoutExtension = (value: string) => value.replace(/\.(?:md|markdown)$/i, '');
+    const matches = summaries.filter(note => {
+      const candidate = vaultPath(note);
+      if (!candidate) return false;
+      if (path.includes('/')) return candidate === path || pathWithoutExtension(candidate) === path;
+      return candidate.split('/').at(-1) === path || note.title === path;
+    });
+    return matches.length === 1 ? matches[0].id : undefined;
+  }
+
+  function followLink(target: string, heading?: string) {
+    const id = resolveLink(target);
+    if (id || workspaceInfo.kind !== 'folder') void openNote(id ?? target, heading);
+    else message = `No unique vault note found for “${target}”.`;
   }
 
   function persistLayout() {
-    try { localStorage.setItem(key, JSON.stringify({ active, panes, activePane, tabs, recent, positions, live, modal, lineNumbers, rail, railWidth, editorWidth })); }
+    try { localStorage.setItem(layoutKey, JSON.stringify({ active, panes, activePane, tabs, recent, positions, live, modal, lineNumbers, rail, railWidth, editorWidth })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
@@ -226,7 +260,7 @@
   }
 
   async function quitAfterSaving(discard = false) {
-    if (quitting) return;
+    if (quitting || switchingWorkspace) return;
     quitting = true;
     // Stop input before taking the final save snapshot. A failed save leaves
     // the working buffer available rather than discarding it on quit.
@@ -286,8 +320,12 @@
         }
         const state = newEditorState(note.text, positions[id] ?? { anchor: 0, head: 0 }, live, modal, {
           onUpdate: update => editorUpdate(id, update),
-          follow: (target, section) => { void openNote(target, section); },
-          linkMenu: (event, target, section) => { void showNoteMenu(event, target, section); },
+          follow: followLink,
+          linkMenu: (event, target, section) => {
+            const id = resolveLink(target);
+            if (id || workspaceInfo.kind !== 'folder') void showNoteMenu(event, id ?? target, section);
+            else { event.preventDefault(); message = `No unique vault note found for “${target}”.`; }
+          },
         });
         session = { state, text: note.text, saved: note.text, revision: note.revision };
         sessions.set(id, session);
@@ -499,7 +537,9 @@
   }
 
   async function createNote() {
-    if (!loaded || quitting || creatingNote) return;
+    if (!loaded || quitting || creatingNote || switchingWorkspace) return;
+    if (workspaceInfo.kind === 'none') await openWorkspace();
+    if (workspaceInfo.kind === 'none' || quitting || !loaded) return;
     creatingNote = true;
     try {
       const note = await desktop.createNote();
@@ -512,7 +552,109 @@
     finally { creatingNote = false; }
   }
 
+  async function loadWorkspace(info: WorkspaceInfo, isCurrent = () => true) {
+    readyForFiles = false;
+    loaded = false;
+    ++openOrdinal;
+    finishTabDrag();
+    for (const id of paneEditors.keys()) destroyPaneEditor(id);
+    clearTimeout(positionTimer);
+    sessions.clear();
+    workspaceInfo = info;
+    active = '';
+    activePane = 'main';
+    panes = { id: 'main', note: '' };
+    tabs = [];
+    summaries = [];
+    error = '';
+    message = '';
+    status = '';
+    layoutKey = info.kind === 'folder' ? `${key}.vault:${info.root}` : info.kind === 'preview' ? key : `${key}.local-files`;
+    const layout = readLayout(layoutKey);
+    positions = { ...layout.positions };
+    recent = layout.recent;
+    editorWidth = readEditorWidth(layout.editorWidth);
+    live = layout.live;
+    modal = layout.modal;
+    lineNumbers = layout.lineNumbers === true;
+    rail = layout.rail;
+    railWidth = clampRail(layout.railWidth);
+    try {
+      const notes = await desktop.list();
+      if (!isCurrent()) return;
+      summaries = notes;
+      const known = new Set(notes.map(note => note.id));
+      tabs = layout.tabs.filter(id => id === newTab || known.has(id));
+      const restored = restorePanes(layout.panes, tabs);
+      if (restored) {
+        panes = restored;
+        const leavesToRestore = leaves(restored);
+        const primary = leavesToRestore.find(pane => pane.id === layout.activePane) ?? leavesToRestore[0];
+        activePane = primary.id;
+        for (const pane of leavesToRestore) {
+          if (pane !== primary && isCurrent()) await openNote(pane.note, undefined, false, { pane: pane.id, background: true });
+        }
+        if (isCurrent()) await openNote(primary.note, undefined, false, { pane: primary.id });
+      } else {
+        const id = tabs.includes(layout.active) ? layout.active : tabs[0];
+        if (id) await openNote(id, undefined, false);
+      }
+    } catch (e) {
+      if (isCurrent()) error = `Could not list notes: ${e}`;
+    } finally {
+      if (isCurrent()) { loaded = true; readyForFiles = true; }
+    }
+  }
+
+  async function openWorkspace(preview = false) {
+    if (!loaded || switchingWorkspace || browsing || quitting || creatingNote || closingTabs.size) return;
+    const trigger = document.activeElement;
+    switchingWorkspace = true;
+    if (picker) dismissPicker();
+    if (filesVisible) closeFiles();
+    if (noteMenu) dismissNoteMenu();
+    if (settingsOpen) dismissSettings();
+    searchInitial = undefined;
+    readyForFiles = false;
+    try {
+      await tick();
+      rememberPosition();
+      persistLayout();
+      if ((await Promise.all([...sessions.keys()].map(flush))).includes(false)) {
+        error = 'Save pending edits before opening another vault.';
+        return;
+      }
+      const selected = await (preview ? desktop.previewWorkspace() : desktop.chooseWorkspace());
+      if (!selected || (selected.kind === workspaceInfo.kind && (selected.kind !== 'folder' || (workspaceInfo.kind === 'folder' && selected.root === workspaceInfo.root)))) return;
+      await loadWorkspace(selected);
+      persistLayout();
+      await recoverLegacyDraft();
+    } catch (e) {
+      error = `Could not open the vault: ${e}`;
+    } finally {
+      switchingWorkspace = false;
+      readyForFiles = true;
+      await tick();
+      if (editor) editor.focus();
+      else if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+      else focusLauncher();
+      await receiveFiles();
+    }
+  }
+
+  async function refreshCatalog() {
+    if (workspaceInfo.kind !== 'folder' || !loaded || switchingWorkspace) return;
+    const current = workspaceInfo;
+    try {
+      const notes = await desktop.list();
+      if (workspaceInfo === current && !switchingWorkspace) summaries = notes;
+    } catch (e) {
+      if (workspaceInfo === current && !switchingWorkspace) error = `Could not refresh the vault: ${e}`;
+    }
+  }
+
   async function recoverLegacyDraft() {
+    if (workspaceInfo.kind !== 'preview') return;
     // Capture used localStorage for its unfinished draft; keep it only until
     // its original bytes are safely written to a regular note.
     const draftKey = 'writeback.capture.draft.1';
@@ -665,13 +807,18 @@
   }
 
   async function showPicker(kind: 'open' | 'link') {
-    if (kind === 'link' && !editor) return;
+    if (!loaded || switchingWorkspace || (kind === 'link' && !editor)) return;
+    if (kind === 'open' && workspaceInfo.kind === 'none' && !summaries.length) {
+      await openWorkspace();
+      if (workspaceInfo.kind === 'none') return;
+    }
     picker = kind;
     query = '';
     choice = 0;
     await tick();
     if (pickerDialog && !pickerDialog.open) pickerDialog.showModal();
     pickerInput?.focus();
+    void refreshCatalog();
   }
 
   function dismissPicker() {
@@ -706,7 +853,12 @@
     void tick().then(() => editor?.focus());
   }
 
-  function showSearch() {
+  async function showSearch() {
+    if (!loaded || switchingWorkspace) return;
+    if (workspaceInfo.kind === 'none' && !summaries.length) {
+      await openWorkspace();
+      if (workspaceInfo.kind === 'none') return;
+    }
     if (searchInitial !== undefined) {
       document.querySelector<HTMLInputElement>('.note-search input')?.focus();
       return;
@@ -718,7 +870,9 @@
     if (settingsOpen) dismissSettings();
     const range = editor?.state.selection.main;
     const selected = range && !range.empty ? editor?.state.sliceDoc(range.from, Math.min(range.to, range.from + 240)) ?? '' : '';
-    searchInitial = !selected.includes('\n') ? selected.slice(0, 240) : '';
+    const current = workspaceInfo;
+    await refreshCatalog();
+    if (workspaceInfo === current && !switchingWorkspace) searchInitial = !selected.includes('\n') ? selected.slice(0, 240) : '';
   }
 
   function chooseSearchHit(hit: NoteHit) {
@@ -749,6 +903,7 @@
   }
 
   async function refreshCurrent() {
+    await refreshCatalog();
     const id = active;
     if (!id) return;
     rememberPosition();
@@ -756,7 +911,7 @@
   }
 
   function runShortcut(command: WorkspaceShortcut): boolean {
-    if (quitting) return false;
+    if (quitting || switchingWorkspace) return false;
     switch (command) {
       case 'quit': void quitAfterSaving(); return true;
       case 'close-tab':
@@ -773,7 +928,8 @@
       case 'minimize': void nativeWindow.minimize().catch(() => {}); return true;
       case 'fullscreen': void nativeWindow.isFullscreen().then(value => nativeWindow.setFullscreen(!value)).catch(() => {}); return true;
       case 'settings': void showSettings(); return true;
-      case 'search-all': showSearch(); return true;
+      case 'search-all': void showSearch(); return true;
+      case 'open-vault': void openWorkspace(); return true;
     }
     if (noteMenu || settingsOpen || searchInitial !== undefined || browsing) return false;
     if (filesVisible && command !== 'open-file' && command !== 'browse-file') return false;
@@ -1042,29 +1198,13 @@
           listeners.push(stop);
         }
         await desktop.workspaceReady();
-        const notes = await desktop.list();
+        const selected = await desktop.workspace();
         if (!mounted) return;
-        summaries = notes;
-        tabs = tabs.filter(id => id === newTab || notes.some(n => n.id === id));
-        const restored = restorePanes(initial.panes, tabs);
-        if (restored) {
-          panes = restored;
-          const layout = leaves(restored);
-          const primary = layout.find(pane => pane.id === initial.activePane) ?? layout[0];
-          for (const pane of layout) {
-            if (pane !== primary) await openNote(pane.note, undefined, false, { pane: pane.id, background: true });
-          }
-          await openNote(primary.note, undefined, false, { pane: primary.id });
-        } else {
-          const id = tabs.includes(initial.active) ? initial.active : tabs[0];
-          if (id) await openNote(id, undefined, false);
-        }
+        await loadWorkspace(selected, () => mounted);
         if (!mounted) return;
-        loaded = true;
-        readyForFiles = true;
         await receiveFiles();
         if (mounted) await recoverLegacyDraft();
-      } catch (e) { if (mounted) error = String(e); }
+      } catch (e) { if (mounted) { loaded = true; error = String(e); } }
     })();
     return () => {
       mounted = false;
@@ -1082,10 +1222,13 @@
 
 {#snippet sidebar(floating: boolean)}
       <div class="rail-titlebar" data-tauri-drag-region></div>
-      <div class="rail-actions">
-        <button class="new-note" title={`New note (${mod} N)`} disabled={creatingNote} onclick={createNote}><Plus size={15} />New note</button>
-        <button class="icon-button" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>
-      </div>
+      {#if workspaceInfo.kind !== 'none'}
+        <div class="rail-actions">
+          <button class="new-note" title={`New note (${mod} N)`} disabled={creatingNote} onclick={createNote}><Plus size={15} />New note</button>
+          <button class="icon-button" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>
+        </div>
+      {/if}
+      <button class="open-file-action" title={workspaceInfo.kind === 'folder' ? workspaceInfo.root : 'Choose a folder for your notes'} onclick={() => openWorkspace()}><FolderOpen size={15} /> Open Folder as Vault…</button>
       <button class="open-file-action" title={`Open File (${mod} O)`} onclick={showFiles}><FolderOpen size={15} /> Open File…</button>
       <button class="open-file-action" title={`Search All Notes (${mod} Shift F)`} onclick={showSearch}><Search size={15} /> Search All Notes…</button>
       <div class="rail-inner">
@@ -1106,19 +1249,21 @@
           {/each}
         </nav>
         <div class="rail-rule"></div>
-        {#each groups.filter(group => group === 'Workspace' || summaries.some(note => note.group === group)) as group (group)}
+        {#each groups.filter(group => (group === 'Workspace' && workspaceInfo.kind !== 'none') || summaries.some(note => note.group === group)) as group (group)}
+          {@const items = summaries.filter(note => note.group === group)}
           <div class="file-section">
             <button class="section-heading" data-nav onkeydown={(event) => railKeys(event)} aria-expanded={expanded[group]}
               aria-controls={`rail-${floating ? 'drawer' : 'dock'}-${group}`} onclick={() => expanded[group] = !expanded[group]}>
               <ChevronRight class="section-chevron" size={13} />
               {#if group === 'Capture'}<Inbox size={14} />{:else}<BookOpen size={14} />{/if}
-              <span>{group}</span>
+              <span title={workspaceInfo.kind === 'folder' && group === 'Workspace' ? workspaceInfo.root : undefined}>{group === 'Workspace' ? workspaceName : group}</span>
             </button>
             <div id={`rail-${floating ? 'drawer' : 'dock'}-${group}`} class="rail-accordion" class:open={expanded[group]} inert={!expanded[group]} aria-hidden={!expanded[group]}>
               <div class="rail-accordion-body">
-                {#each summaries.filter(note => note.group === group) as note (note.id)}
+                {#each items.slice(0, sidebarLimit) as note (note.id)}
                   <button class="file-row" class:current={active === note.id} draggable="true" ondragstart={(event) => startTabDrag(event, note.id, floating, false)} ondragend={finishTabDrag} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={() => openNote(note.id)}><FileText size={14} /><span>{note.title}</span></button>
                 {/each}
+                {#if items.length > sidebarLimit}<button class="file-row" data-nav onclick={() => showPicker('open')}><Search size={14} /><span>Find more in Quick Open…</span></button>{/if}
               </div>
             </div>
           </div>
@@ -1129,7 +1274,7 @@
 
 <svelte:window ondragover={clearPreviewOutsidePane} onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
 
-<div class="workspace" class:rail-collapsed={!railDocked} class:focus-mode={focusMode} class:resizing inert={quitting} style:--rail-width={`${railWidth}px`}>
+<div class="workspace" class:rail-collapsed={!railDocked} class:focus-mode={focusMode} class:resizing inert={quitting || switchingWorkspace} style:--rail-width={`${railWidth}px`}>
   {#if isWindows}<WindowControls />{/if}
   <aside class="rail-dock" id="notes-sidebar" aria-label="Notes sidebar" inert={!railDocked} aria-hidden={!railDocked}>
     <div class="rail dock-panel">{@render sidebar(false)}</div>
@@ -1154,7 +1299,7 @@
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
-      <div class="breadcrumbs"><span>{card(active)?.group ?? 'Workspace'}</span><ChevronRight size={13} /><strong title={card(active)?.path}>{card(active)?.title ?? (loaded ? 'New tab' : 'Writeback')}</strong></div>
+      <div class="breadcrumbs"><span>{card(active)?.group === 'Files' ? 'Files' : card(active)?.group === 'Capture' ? 'Capture' : workspaceName}</span><ChevronRight size={13} /><strong title={card(active)?.path}>{card(active)?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong></div>
       {#if !focusMode}
         <div class="header-tools" role="group" aria-label="Workspace tools">
           <button class="icon-button glass" title={`Search All Notes (${mod} Shift F)`} aria-label="Search all notes" onclick={showSearch}><Search size={16} /></button>
@@ -1162,7 +1307,7 @@
             <button class="icon-button glass" title="Split right" aria-label="Split right" disabled={!canSplitRight} onclick={() => chooseSplit('right')}><Columns2 size={15} /></button>
             <button class="icon-button glass" title="Split down" aria-label="Split down" disabled={!canSplitDown} onclick={() => chooseSplit('bottom')}><Rows2 size={15} /></button>
           {/if}
-          <button class="icon-button glass" title={`New note (${mod} N)`} aria-label="New note" disabled={creatingNote} onclick={createNote}><Plus size={17} /></button>
+          {#if workspaceInfo.kind !== 'none'}<button class="icon-button glass" title={`New note (${mod} N)`} aria-label="New note" disabled={creatingNote} onclick={createNote}><Plus size={17} /></button>{/if}
         </div>
       {/if}
     </header>
@@ -1182,7 +1327,8 @@
           {#if !pane.note && loaded}
             {#if activePane === pane.id}
               <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
-                <NewTab notes={recentNotes} {mod} onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={showFiles} onSearch={showSearch} onNewNote={createNote} />
+                <NewTab notes={recentNotes} {mod} needsVault={workspaceInfo.kind === 'none'} onOpenVault={() => openWorkspace()} onPreview={() => openWorkspace(true)}
+                  onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={createNote} />
               </div>
             {:else}
               <button class="pane-empty" onclick={() => { activePane = pane.id; leaveEditor(); void showPicker('open'); }}>Open a note here</button>
@@ -1233,6 +1379,7 @@
       <label><input type="checkbox" checked={lineNumbers} onchange={toggleLineNumbers} /> Line numbers</label>
       <label><input type="checkbox" checked={focusMode} onchange={toggleFocusMode} /> Focus mode</label>
       <button class="settings-reset" onclick={() => { editorWidth = defaultEditorWidth; persistLayout(); }}>Reset editor width</button>
+      {#if workspaceInfo.kind !== 'preview'}<button class="settings-reset" onclick={() => openWorkspace(true)}>Use Preview Workspace</button>{/if}
       <h3>Keyboard shortcuts</h3>
       <dl>
         <dt>Search all notes</dt><dd><kbd>{mod} Shift F</kbd></dd>
@@ -1242,6 +1389,7 @@
         <dt>New tab / Close tab</dt><dd><kbd>{mod} T</kbd> / <kbd>{mod} W</kbd></dd>
         <dt>Cycle tabs</dt><dd><kbd>Ctrl Tab</kbd> / <kbd>Ctrl Shift Tab</kbd></dd>
         <dt>Quick Open / Open File</dt><dd><kbd>{mod} P</kbd> / <kbd>{mod} O</kbd></dd>
+        <dt>Open Folder as Vault</dt><dd><kbd>{mod} {mod === '⌘' ? '⌥' : 'Alt'} O</kbd></dd>
         <dt>Focus mode / Sidebar</dt><dd><kbd>{mod} {mod === '⌘' ? '⌥' : 'Alt'} F</kbd> / <kbd>{mod} B</kbd></dd>
         <dt>Refresh note</dt><dd><kbd>{mod} R</kbd></dd>
         <dt>Full screen</dt><dd><kbd>{mod === '⌘' ? '⌃ ⌘ F' : 'F11'}</kbd></dd>
@@ -1273,7 +1421,7 @@
       <div class="picker-input"><Search size={18} /><input aria-label="Find a note" bind:this={pickerInput} bind:value={query} placeholder={picker === 'link' ? 'Find a note to link…' : 'Find a note…'} oninput={() => choice = 0} onkeydown={pickerKey} aria-controls="picker-items" /><button class="icon-button" aria-label="Close picker" onclick={dismissPicker}><X size={16} /></button></div>
       <div class="picker-items" id="picker-items">
         {#each results as note, i (note.id)}
-          <button id={`choice-${i}`} class:current={i === choice} onclick={() => choose(note)} onfocus={() => choice = i} onkeydown={pickerKey}><FileText size={15} /><span>{note.title}</span><small>{note.group}</small></button>
+          <button id={`choice-${i}`} class:current={i === choice} onclick={() => choose(note)} onfocus={() => choice = i} onkeydown={pickerKey}><FileText size={15} /><span>{note.title}</span><small title={vaultPath(note)}>{vaultPath(note) ?? note.group}</small></button>
         {:else}<p>No matching notes.</p>{/each}
       </div>
   </dialog>

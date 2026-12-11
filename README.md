@@ -11,7 +11,16 @@ npm ci
 npm run tauri -- dev
 ```
 
-The preview provisions an isolated **Preview workspace** under Writeback’s application data directory. Its sample notes are synthetic; it does not open existing vaults. Markdown remains plain text on disk. App chrome uses one shared UI; Tauri provides the system WebView and native desktop integration.
+Markdown remains plain text on disk. App chrome uses one shared UI; Tauri provides the system WebView and native desktop integration.
+
+## Open a folder as a vault
+
+Choose **Open Folder as Vault…** on the welcome screen or in the sidebar (`⌘⌥O` / `Ctrl+Alt+O`). Choose any existing notes folder, including an Obsidian vault. Writeback opens nested `.md` and `.markdown` files in place; it does not copy files, read Obsidian plugins, or change `.obsidian` settings. Hidden folders and symlinks are skipped.
+
+- **New note** creates `Untitled.md` at the vault root, or `Untitled 2.md` and so on without overwriting existing files.
+- **Quick Open** finds notes by name or vault-relative path. **Search All Notes** searches their contents and includes unsaved edits. Open either picker, or use Refresh, to find Markdown files added outside Writeback.
+- The selected vault reopens on launch. Each vault keeps its own open tabs and panes. Opening another vault saves pending edits first; if a save fails, Writeback stays in the current vault.
+- You can still open individual files without a vault. Choose **Use Preview Workspace** on the welcome screen or in Settings to use the synthetic samples or return to notes already saved in the separate Preview workspace. Nothing is migrated automatically.
 
 ## Try the preview
 
@@ -48,10 +57,10 @@ These are Markdown markers, not scheduling actions. Unknown markers remain plain
 
 ### Open files from disk
 
-- **Open File…** in the sidebar (`⌘O` / `Ctrl+O`) fuzzy-finds names and paths. Search starts in Documents (or the current file’s folder). Use **Choose Search Folder…** to search another folder without indexing the whole machine.
+- **Open File…** in the sidebar (`⌘O` / `Ctrl+O`) fuzzy-finds names and paths. Search starts in the selected vault, or Documents/the current file’s folder when no vault is open. Use **Choose Search Folder…** to search another folder without indexing the whole machine.
 - Type or paste an absolute path, `~/…`, or a relative path. `./` and `../` are relative to the active external file’s folder, or the search folder when no external file is active. `Shift+Enter` opens the typed path instead of a fuzzy result.
 - **Browse…** or `⌘⇧O` / `Ctrl+Shift+O` opens the OS file chooser. The macOS **File → Open File…** menu opens the same chooser. Packaged apps register Markdown and plain text for the file manager’s **Open With** action.
-- UTF-8 `.md`, `.markdown`, and `.txt` files (up to 2 MiB) open in place in the **Files** section. Edits save to the original path, and Writeback refuses to save over a changed revision. External tabs and the chosen search folder are session-only in this preview.
+- UTF-8 `.md`, `.markdown`, and `.txt` files (up to 2 MiB) open in place in the **Files** section. Edits save to the original path, and Writeback refuses to save over a changed revision. Tabs for files outside the selected vault and the optional search-folder override are session-only.
 
 ### Desktop smoke test
 
@@ -61,6 +70,8 @@ On a logged-in macOS desktop, grant your terminal Accessibility permission and l
 APPLE_SIGNING_IDENTITY=- npm run tauri -- build --bundles app \
   --config '{"productName":"Writeback Smoke","identifier":"dev.felixb.writeback.smoke"}'
 swift scripts/macos-smoke.swift "src-tauri/target/release/bundle/macos/Writeback Smoke.app"
+# Test the native folder picker, in-place creation, and relaunch with a temporary vault:
+swift scripts/macos-smoke.swift "src-tauri/target/release/bundle/macos/Writeback Smoke.app" --vault-only
 ```
 
 The script drives native keyboard and mouse input, reads the accessibility tree, and checks the actual Markdown bytes. It writes only synthetic notes in the smoke app's separate application-data directory; each run uses unique note text. The same checks can be performed manually:

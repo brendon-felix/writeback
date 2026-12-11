@@ -1,4 +1,4 @@
-// With Vite running, verify the real sidebar in a browser with mock Tauri IPC.
+// With Vite running, navigate to /scripts/webkit-fixture.html, then verify the sidebar with mock Tauri IPC.
 async (page) => page.evaluate(async () => {
   const { mockIPC, mockWindows } = await import('/node_modules/@tauri-apps/api/mocks.js');
   const saved = localStorage.getItem('writeback.layout.1');
@@ -7,12 +7,12 @@ async (page) => page.evaluate(async () => {
     mockWindows('main');
     const notes = ['welcome', 'course', 'project'].map(id => ({ id, title: id, group: 'Workspace', modifiedMs: 0 }));
     mockIPC((command, args) => {
+      if (command === 'get_workspace') return { kind: 'preview' };
       if (command === 'list_notes') return notes;
       if (command === 'read_note') return { summary: notes.find(note => note.id === args.id), text: 'Test note', revision: '1' };
       if (command === 'pending_local_files') return { notes: [], errors: [] };
     }, { shouldMockEvents: true });
-    // A standalone Vite page may have already tried to mount without IPC.
-    await import('/src/main.ts?tab-sidebar-smoke');
+    await import('/src/main.ts');
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
     const wait = async (test, message) => {
       for (let i = 0; i < 50; i++) { if (test()) return; await frame(); }
@@ -23,6 +23,8 @@ async (page) => page.evaluate(async () => {
     const order = () => rows().map(row => row.dataset.tabId).join(',');
     const assert = (condition, message) => { if (!condition) throw new Error(message); };
     await wait(() => dock.querySelector('.tab-row.active'), 'Workspace did not mount');
+    await frame();
+    await Promise.all(rows().flatMap(row => row.getAnimations().map(anim => anim.finished)));
     const from = rows()[0].querySelector('.tab-main');
     const target = rows()[2];
     const transfer = new DataTransfer();

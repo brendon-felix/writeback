@@ -1,4 +1,7 @@
-use crate::local_files;
+use crate::{
+    local_files,
+    vault::{self, Selection},
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -39,6 +42,9 @@ pub struct Note {
 #[derive(Clone)]
 pub struct Workspace {
     root: PathBuf,
+    settings: Option<PathBuf>,
+    selection: Selection,
+    vault_files: HashMap<String, PathBuf>,
     external: HashMap<String, PathBuf>,
     pub search_folder: Option<PathBuf>,
 }
@@ -60,26 +66,100 @@ fn note_number(id: &str) -> Option<u64> {
 }
 
 impl Workspace {
-    pub fn open(root: PathBuf) -> Result<Self> {
-        fs::create_dir_all(root.join("Capture")).map_err(io)?;
-        fs::create_dir_all(root.join("Workspace")).map_err(io)?;
-        let ws = Self {
+    fn empty(root: PathBuf, settings: Option<PathBuf>) -> Self {
+        Self {
             root,
+            settings,
+            selection: Selection::None,
+            vault_files: HashMap::new(),
             external: HashMap::new(),
             search_folder: None,
-        };
-        for &(id, text) in FIXTURES {
-            let path = ws.path(id)?;
-            if !path.exists() {
-                write_file(&path, text, false)?;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn open(root: PathBuf) -> Result<Self> {
+        let mut ws = Self::empty(root, None);
+        ws.select(Selection::Preview)?;
+        Ok(ws)
+    }
+
+    pub fn load(data: &Path) -> Result<Self> {
+        let settings = data.join("workspace.json");
+        let mut ws = Self::empty(data.join("Preview workspace"), Some(settings.clone()));
+        let selection = fs::read(&settings)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Selection>(&bytes).ok())
+            .unwrap_or_default();
+        if matches!(selection, Selection::Preview) {
+            ws.prepare_preview()?;
+            ws.selection = selection;
+        } else if let Some(root) = selection.root() {
+            // Never create a missing vault or silently follow a replacement symlink.
+            if root.is_dir() && root.canonicalize().ok().as_deref() == Some(root) {
+                ws.selection = selection;
             }
         }
         Ok(ws)
     }
 
+    pub fn select(&mut self, selection: Selection) -> Result<vault::Info> {
+        if self.selection != selection {
+            if matches!(selection, Selection::Preview) {
+                self.prepare_preview()?;
+            }
+            if let Some(settings) = &self.settings {
+                fs::create_dir_all(settings.parent().ok_or("Missing settings directory.")?)
+                    .map_err(io)?;
+                let text = serde_json::to_string(&selection).map_err(io)?;
+                write_file(settings, &text, settings.exists())?;
+            }
+            self.selection = selection;
+            self.vault_files.clear();
+            self.external.clear();
+            self.search_folder = None;
+        }
+        Ok(self.info())
+    }
+
+    fn prepare_preview(&self) -> Result<()> {
+        fs::create_dir_all(self.root.join("Capture")).map_err(io)?;
+        fs::create_dir_all(self.root.join("Workspace")).map_err(io)?;
+        for &(id, text) in FIXTURES {
+            let path = self.root.join("Workspace").join(format!("{id}.md"));
+            if !path.exists() {
+                write_file(&path, text, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn info(&self) -> vault::Info {
+        self.selection.info()
+    }
+
+    pub fn folder(&self) -> Option<&Path> {
+        self.selection.root()
+    }
+
+    pub fn refresh_vault(&mut self) {
+        if let Some(root) = self.folder() {
+            self.vault_files = vault::index(root, MAX_BYTES as u64);
+        }
+    }
+
     pub fn path(&self, id: &str) -> Result<PathBuf> {
         if let Some(path) = self.external.get(id) {
             return Ok(path.clone());
+        }
+        if let Some(path) = self.vault_files.get(id) {
+            if path.canonicalize().ok().as_deref() == Some(path.as_path()) {
+                return Ok(path.clone());
+            }
+            return Err("This vault note moved, disappeared, or is now a symbolic link.".into());
+        }
+        if !matches!(self.selection, Selection::Preview) {
+            return Err("Unknown note ID.".into());
         }
         if FIXTURES.iter().any(|(name, _)| *name == id) || note_number(id).is_some() {
             return Ok(self.root.join("Workspace").join(format!("{id}.md")));
@@ -122,17 +202,26 @@ impl Workspace {
 
     pub fn list(&self) -> Result<Vec<Summary>> {
         let mut cards = Vec::new();
-        for &(id, _) in FIXTURES {
-            cards.push(self.read(id)?.summary);
+        if matches!(self.selection, Selection::Preview) {
+            for &(id, _) in FIXTURES {
+                cards.push(self.read(id)?.summary);
+            }
+            let mut new_notes = self.note_ids()?;
+            new_notes.extend(self.capture_ids()?);
+            let mut notes = new_notes
+                .iter()
+                .map(|id| self.read(id).map(|note| note.summary))
+                .collect::<Result<Vec<_>>>()?;
+            notes.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
+            cards.extend(notes);
+        } else if let Some(root) = self.folder() {
+            cards.extend(self.vault_files.iter().filter_map(|(id, path)| {
+                let metadata = fs::symlink_metadata(path).ok()?;
+                (metadata.is_file() && metadata.len() <= MAX_BYTES as u64)
+                    .then(|| vault_summary(root, id, path, &metadata))
+            }));
+            cards.sort_by(|a, b| a.path.cmp(&b.path));
         }
-        let mut new_notes = self.note_ids()?;
-        new_notes.extend(self.capture_ids()?);
-        let mut notes = new_notes
-            .iter()
-            .map(|id| self.read(id).map(|note| note.summary))
-            .collect::<Result<Vec<_>>>()?;
-        notes.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
-        cards.extend(notes);
         cards.extend(
             self.external
                 .keys()
@@ -146,11 +235,17 @@ impl Workspace {
         query: &str,
         drafts: &HashMap<String, String>,
     ) -> Result<crate::search::Results> {
-        let mut ids: Vec<_> = FIXTURES.iter().map(|(id, _)| id.to_string()).collect();
-        let mut managed = self.note_ids()?;
-        managed.extend(self.capture_ids()?);
-        managed.sort();
-        ids.extend(managed);
+        let mut ids: Vec<_> = Vec::new();
+        if matches!(self.selection, Selection::Preview) {
+            ids.extend(FIXTURES.iter().map(|(id, _)| id.to_string()));
+            let mut managed = self.note_ids()?;
+            managed.extend(self.capture_ids()?);
+            managed.sort();
+            ids.extend(managed);
+        } else {
+            ids.extend(self.vault_files.keys().cloned());
+            ids.sort_by_key(|id| self.vault_files.get(id));
+        }
         let mut external: Vec<_> = self.external.keys().cloned().collect();
         external.sort();
         ids.extend(external);
@@ -180,6 +275,18 @@ impl Workspace {
         let path = path.canonicalize().map_err(io)?;
         if !local_files::supported(&path) {
             return Err("Choose a Markdown (.md, .markdown) or plain text (.txt) file.".into());
+        }
+        if self
+            .folder()
+            .is_some_and(|root| vault::markdown_path(root, &path))
+        {
+            let id = vault::id(&path);
+            self.vault_files.insert(id.clone(), path);
+            let note = self.read(&id);
+            if note.is_err() {
+                self.vault_files.remove(&id);
+            }
+            return note;
         }
         if let Some(id) = self
             .external
@@ -226,6 +333,13 @@ impl Workspace {
             .map_err(io)?;
         if text.len() > MAX_BYTES || text.contains('\0') {
             return Err("Choose a UTF-8 text file smaller than 2 MiB.".into());
+        }
+        if let Some(root) = self.folder().filter(|_| self.vault_files.contains_key(id)) {
+            return Ok(Note {
+                summary: vault_summary(root, id, &path, &metadata),
+                revision: revision(&text),
+                text,
+            });
         }
         let external = self.external.contains_key(id);
         let capture = id.starts_with("capture-");
@@ -291,7 +405,7 @@ impl Workspace {
             return Err("This note changed on disk. Your edits have not replaced it.".into());
         }
         if current.text != text {
-            if self.external.contains_key(id) {
+            if self.external.contains_key(id) || self.vault_files.contains_key(id) {
                 // Don't replace a file the user cannot open for writing.
                 fs::OpenOptions::new()
                     .write(true)
@@ -303,9 +417,33 @@ impl Workspace {
         self.read(id)
     }
 
-    pub fn create_note(&self, text: &str) -> Result<Note> {
+    pub fn create_note(&mut self, text: &str) -> Result<Note> {
         if text.contains('\0') {
             return Err("A note cannot contain NUL characters.".into());
+        }
+        if let Some(root) = self.folder() {
+            if root.canonicalize().ok().as_deref() != Some(root) {
+                return Err("The vault folder is no longer available. Open a folder again.".into());
+            }
+            for number in 1..=100_000 {
+                let name = if number == 1 {
+                    "Untitled.md".into()
+                } else {
+                    format!("Untitled {number}.md")
+                };
+                let path = root.join(name);
+                match fs::symlink_metadata(&path) {
+                    Ok(_) => continue,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(io(error)),
+                }
+                write_file(&path, text, false)?;
+                return self.open_file(&path);
+            }
+            return Err("No unused Untitled note name is available.".into());
+        }
+        if !matches!(self.selection, Selection::Preview) {
+            return Err("Open a vault folder before creating a note.".into());
         }
         let number = self
             .note_ids()?
@@ -321,13 +459,38 @@ impl Workspace {
     }
 }
 
+fn vault_summary(root: &Path, id: &str, path: &Path, metadata: &fs::Metadata) -> Summary {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    Summary {
+        id: id.into(),
+        title: path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        group: "Workspace",
+        path: Some(
+            relative
+                .iter()
+                .map(|part| part.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/"),
+        ),
+        modified_ms: metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |duration| duration.as_millis() as u64),
+    }
+}
+
 fn revision(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 fn write_file(path: &Path, text: &str, replace: bool) -> Result<()> {
     if text.len() > MAX_BYTES {
-        return Err("A note cannot exceed 2 MiB in this preview.".into());
+        return Err("A note cannot exceed 2 MiB.".into());
     }
     let dir = path
         .parent()
@@ -358,6 +521,111 @@ mod tests {
     use super::*;
 
     #[test]
+    fn selecting_a_vault_keeps_files_in_place_and_restores_the_catalog() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let nested = folder.path().join("Study");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("Course.md"), "Read about quaternions.").unwrap();
+        fs::write(folder.path().join("Untitled.md"), "Already here").unwrap();
+        fs::write(folder.path().join(".hidden.md"), "quaternions").unwrap();
+        fs::write(folder.path().join("outside.txt"), "quaternions").unwrap();
+        fs::create_dir(folder.path().join(".obsidian")).unwrap();
+        fs::write(folder.path().join(".obsidian/state.md"), "quaternions").unwrap();
+
+        let mut ws = Workspace::load(data.path()).unwrap();
+        assert!(ws.list().unwrap().is_empty());
+        assert!(ws.create_note("").is_err());
+        assert!(!data.path().join("Preview workspace").exists());
+        ws.select(Selection::folder(folder.path()).unwrap())
+            .unwrap();
+        ws.refresh_vault();
+        let cards = ws.list().unwrap();
+        assert_eq!(cards.len(), 2);
+        let course = cards.iter().find(|note| note.title == "Course").unwrap();
+        assert_eq!(course.path.as_deref(), Some("Study/Course.md"));
+        assert_eq!(
+            ws.open_file(&nested.join("Course.md")).unwrap().summary.id,
+            course.id
+        );
+        let results = ws.search("quaternions", &HashMap::new()).unwrap();
+        let results = serde_json::to_value(results).unwrap();
+        let hits = results["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["id"], course.id);
+        let note = ws.create_note("").unwrap();
+        assert_eq!(note.summary.path.as_deref(), Some("Untitled 2.md"));
+        ws.save(&note.summary.id, "# Saved\r\n", &note.revision)
+            .unwrap();
+        assert_eq!(
+            fs::read(folder.path().join("Untitled.md")).unwrap(),
+            b"Already here"
+        );
+        assert_eq!(
+            fs::read(folder.path().join("Untitled 2.md")).unwrap(),
+            b"# Saved\r\n"
+        );
+
+        let mut reopened = Workspace::load(data.path()).unwrap();
+        reopened.refresh_vault();
+        assert_eq!(
+            reopened.read(&course.id).unwrap().text,
+            "Read about quaternions."
+        );
+        assert_eq!(reopened.read(&note.summary.id).unwrap().text, "# Saved\r\n");
+        fs::remove_dir_all(folder.path()).unwrap();
+        let missing = Workspace::load(data.path()).unwrap();
+        assert!(missing.folder().is_none());
+        assert!(missing.list().unwrap().is_empty());
+        assert!(!folder.path().exists());
+    }
+
+    #[test]
+    fn preview_remains_separate_from_a_selected_vault() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::load(data.path()).unwrap();
+        workspace.select(Selection::Preview).unwrap();
+        let private = workspace.create_note("# Preview edits").unwrap();
+        workspace
+            .select(Selection::folder(folder.path()).unwrap())
+            .unwrap();
+        assert!(workspace.read(&private.summary.id).is_err());
+        assert!(workspace.list().unwrap().is_empty());
+        workspace.select(Selection::Preview).unwrap();
+        assert_eq!(
+            workspace.read(&private.summary.id).unwrap().text,
+            "# Preview edits"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn vault_skips_symlinks_and_rejects_replaced_note_paths() {
+        use std::os::unix::fs::symlink;
+        let data = tempfile::tempdir().unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_note = outside.path().join("Outside.md");
+        fs::write(&outside_note, "protected").unwrap();
+        let path = vault.path().join("Inside.md");
+        fs::write(&path, "inside").unwrap();
+        symlink(outside.path(), vault.path().join("Linked folder")).unwrap();
+        symlink(&outside_note, vault.path().join("Linked.md")).unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(vault.path()).unwrap()).unwrap();
+        ws.refresh_vault();
+        let listed = ws.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        let note = ws.read(&listed[0].id).unwrap();
+        fs::remove_file(&path).unwrap();
+        symlink(&outside_note, &path).unwrap();
+        assert!(ws.read(&listed[0].id).is_err());
+        assert!(ws.save(&listed[0].id, "no", &note.revision).is_err());
+        assert_eq!(fs::read_to_string(outside_note).unwrap(), "protected");
+    }
+
+    #[test]
     fn legacy_captures_remain_readable_without_the_capture_feature() {
         let root = tempfile::tempdir().unwrap();
         let ws = Workspace::open(root.path().into()).unwrap();
@@ -375,7 +643,7 @@ mod tests {
     #[test]
     fn creates_distinct_blank_notes_and_reopens_their_saved_markdown() {
         let root = tempfile::tempdir().unwrap();
-        let ws = Workspace::open(root.path().into()).unwrap();
+        let mut ws = Workspace::open(root.path().into()).unwrap();
         let first = ws.create_note("").unwrap();
         let second = ws.create_note("").unwrap();
         assert_eq!(first.summary.title, "Untitled");

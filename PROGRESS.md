@@ -20,9 +20,11 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added up to four split panes, edge/center previews for sidebar drags, split controls, keyboard/pointer resizing, and layout restoration. Each visible note has one mounted editor, retained across layout changes. Checked split geometry, focus, exact Markdown autosave, collapse, swap and restoration in macOS WebKit with mock IPC; 70 frontend and 9 Rust tests pass. Both signed macOS bundles build. Focused native New Note smoke passes; the full native smoke still reports the known viewport mismatch on tab return.
 
+- Added explicit **Open Folder as Vault** onboarding and switching. Nested Markdown stays in place, new notes use non-clobbering Untitled filenames at the root, and Quick Open and search use the selected folder. Vault selection and per-vault layouts survive restarts. Existing Preview workspace data remains opt-in and separate. Verified with synthetic Rust fixtures, mock-IPC WebKit workflows, and `scripts/macos-smoke.swift --vault-only` against an isolated signed bundle and real temporary folder picker.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
-- Expand from the synthetic workspace to user-created workspaces. Add Today, templates, a Resume surface, full file/search/backlink flows and the Arrowhead-inspired Vim preset.
+- Build on folder vaults with Today, templates, a Resume surface, file rename/move and backlink flows, and the Arrowhead-inspired Vim preset.
 - Add rendered tables, TeX, Mermaid, local media and attachment behaviors; add stable suite deep links and finish file conflict/recovery checks.
 
 ## Decisions

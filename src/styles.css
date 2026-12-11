@@ -472,4 +472,4 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .picker-items button { width: 100%; min-height: 34px; padding: 4px 10px; text-align: left; border-radius: 7px; display: flex; align-items: center; gap: 9px; }
 .picker-items button:hover { background: var(--teal-wash); }
 .picker-items button span { flex: 1; }
-.picker-items button small { color: var(--faint); }
+.picker-items button small { max-width: 46%; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

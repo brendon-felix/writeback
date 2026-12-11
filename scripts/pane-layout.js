@@ -9,6 +9,7 @@ async (page) => page.evaluate(async () => {
     let savedText;
     const notes = ['welcome', 'course', 'project', 'extra'].map(id => ({ id, title: id, group: 'Workspace', modifiedMs: 0 }));
     mockIPC((command, args) => {
+      if (command === 'get_workspace') return { kind: 'preview' };
       if (command === 'list_notes') return notes;
       if (command === 'read_note') return { summary: notes.find(note => note.id === args.id), text: args.id === 'welcome' && savedText ? savedText : `Test note ${args.id}`, revision: '1' };
       if (command === 'save_note') {

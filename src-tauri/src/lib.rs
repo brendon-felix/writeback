@@ -2,6 +2,7 @@
 mod chrome;
 mod local_files;
 mod search;
+mod vault;
 mod workspace;
 
 use std::sync::{
@@ -34,8 +35,69 @@ fn with_workspace<T>(
 }
 
 #[tauri::command]
-async fn list_notes(desktop: State<'_, Desktop>) -> Result<Vec<Summary>> {
-    with_workspace(desktop, Workspace::list)
+async fn list_notes(app: AppHandle) -> Result<Vec<Summary>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let desktop = app.state::<Desktop>();
+        let mut workspace = desktop
+            .workspace
+            .lock()
+            .map_err(|error| error.to_string())?;
+        workspace.refresh_vault();
+        workspace.list()
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn get_workspace(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<vault::Info> {
+    main_window(&window)?;
+    with_workspace(desktop, |workspace| Ok(workspace.info()))
+}
+
+#[tauri::command]
+async fn choose_workspace(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<Option<vault::Info>> {
+    main_window(&window)?;
+    let (_, directory, _) = file_roots(window.app_handle(), &desktop, None)?;
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_directory(directory)
+        .set_title("Open Folder as Vault");
+    let choice = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_folder())
+        .await
+        .map_err(|error| error.to_string())?;
+    let Some(choice) = choice else {
+        return Ok(None);
+    };
+    let path = choice.into_path().map_err(|error| error.to_string())?;
+    let selection = vault::Selection::folder(&path)?;
+    desktop
+        .workspace
+        .lock()
+        .map_err(|error| error.to_string())?
+        .select(selection)
+        .map(Some)
+}
+
+#[tauri::command]
+async fn use_preview_workspace(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<vault::Info> {
+    main_window(&window)?;
+    desktop
+        .workspace
+        .lock()
+        .map_err(|error| error.to_string())?
+        .select(vault::Selection::Preview)
 }
 
 #[tauri::command]
@@ -92,12 +154,13 @@ fn file_roots(
         .unwrap_or_else(|| home.clone());
     let ws = desktop.workspace.lock().map_err(|e| e.to_string())?;
     let current = relative_to
-        .filter(|id| id.starts_with("file-"))
+        .filter(|id| id.starts_with("file-") || id.starts_with("vault-"))
         .and_then(|id| ws.path(id).ok())
         .and_then(|path| path.parent().map(PathBuf::from));
     let search = ws
         .search_folder
         .clone()
+        .or_else(|| ws.folder().map(PathBuf::from))
         .or_else(|| current.clone())
         .unwrap_or(documents);
     let base = current.unwrap_or_else(|| search.clone());
@@ -320,6 +383,11 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
         )?;
         file.append(&action("open-file", "Find File…", "CmdOrCtrl+O")?)?;
         file.append(&open)?;
+        file.append(&action(
+            "open-vault",
+            "Open Folder as Vault…",
+            "CmdOrCtrl+Alt+O",
+        )?)?;
         file.append(&action("quick-open", "Quick Open…", "CmdOrCtrl+P")?)?;
         file.append(&action("save", "Save Note", "CmdOrCtrl+S")?)?;
         file.append(&action("refresh", "Refresh Note", "CmdOrCtrl+R")?)?;
@@ -375,9 +443,11 @@ fn finish_workspace_exit(window: tauri::WebviewWindow) {
 
 #[tauri::command]
 async fn create_note(text: Option<String>, desktop: State<'_, Desktop>) -> Result<Note> {
-    with_workspace(desktop, |ws| {
-        ws.create_note(text.as_deref().unwrap_or_default())
-    })
+    desktop
+        .workspace
+        .lock()
+        .map_err(|error| error.to_string())?
+        .create_note(text.as_deref().unwrap_or_default())
 }
 
 pub fn run() {
@@ -417,8 +487,8 @@ pub fn run() {
             if let Some(main) = app.get_webview_window("main") {
                 chrome::apply(&main, 29.0)?;
             }
-            let root = app.path().app_local_data_dir()?.join("Preview workspace");
-            let workspace = Workspace::open(root).map_err(std::io::Error::other)?;
+            let data = app.path().app_local_data_dir()?;
+            let workspace = Workspace::load(&data).map_err(std::io::Error::other)?;
             app.manage(Desktop {
                 workspace: Mutex::new(workspace),
                 workspace_ready: AtomicBool::new(false),
@@ -448,6 +518,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_notes,
+            get_workspace,
+            choose_workspace,
+            use_preview_workspace,
             search_notes,
             read_note,
             save_note,

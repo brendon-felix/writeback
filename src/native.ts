@@ -5,10 +5,15 @@ import type { WorkspaceShortcut } from './shortcuts';
 export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture' | 'Files'; modifiedMs: number; path?: string };
 export type Note = { summary: NoteSummary; text: string; revision: string };
 
+export type WorkspaceInfo = { kind: 'none' | 'preview' } | { kind: 'folder'; root: string; name: string };
+
 export type FileMatch = { path: string; label: string };
 export type NoteHit = { id: string; title: string; group: NoteSummary['group']; line: number; column: number; snippet: string };
 export type NoteSearchResults = { hits: NoteHit[]; truncated: boolean };
 export const desktop = {
+  workspace: () => invoke<WorkspaceInfo>('get_workspace'),
+  chooseWorkspace: () => invoke<WorkspaceInfo | null>('choose_workspace'),
+  previewWorkspace: () => invoke<WorkspaceInfo>('use_preview_workspace'),
   findFiles: (query: string, relativeTo: string | null) => invoke<FileMatch[]>('find_local_files', { query, relativeTo }),
   openFile: (path: string, relativeTo: string | null) => invoke<Note>('open_local_file', { path, relativeTo }),
   browseFile: (folder: boolean, relativeTo: string | null) => invoke<Note | null>('browse_local_file', { folder, relativeTo }),

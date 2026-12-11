@@ -14,6 +14,15 @@ it('separates in-note find, workspace search, focus mode, and fullscreen', () =>
   expect(workspaceShortcut(key({ key: 'F', code: 'KeyF', ctrlKey: true, shiftKey: true }), false)).toBe('search-all');
 });
 
+it('distinguishes selecting a vault from opening an individual file', () => {
+  for (const mac of [true, false]) {
+    const o = { code: 'KeyO', key: 'o', metaKey: mac, ctrlKey: !mac };
+    expect(workspaceShortcut(key(o), mac)).toBe('open-file');
+    expect(workspaceShortcut(key({ ...o, shiftKey: true }), mac)).toBe('browse-file');
+    expect(workspaceShortcut(key({ ...o, altKey: true, key: mac ? 'ø' : 'o' }), mac)).toBe('open-vault');
+  }
+});
+
 it('cycles tabs without taking over system window cycling or optional editing chords', () => {
   expect(workspaceShortcut(key({ key: 'Tab', ctrlKey: true }), true)).toBe('next-tab');
   expect(workspaceShortcut(key({ key: 'Tab', ctrlKey: true, shiftKey: true }), false)).toBe('previous-tab');

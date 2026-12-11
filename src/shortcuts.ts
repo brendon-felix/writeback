@@ -1,5 +1,5 @@
 export type WorkspaceShortcut = 'search-all' | 'find' | 'find-next' | 'find-previous' | 'settings' | 'focus-mode'
-  | 'new-tab' | 'next-tab' | 'previous-tab' | 'open-file' | 'browse-file' | 'quick-open' | 'link' | 'save' | 'refresh'
+  | 'new-tab' | 'next-tab' | 'previous-tab' | 'open-file' | 'browse-file' | 'open-vault' | 'quick-open' | 'link' | 'save' | 'refresh'
   | 'sidebar' | 'new-note' | 'fullscreen' | 'minimize' | 'close-tab' | 'quit';
 
 type Key = Pick<KeyboardEvent, 'key' | 'code' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'isComposing'>
@@ -14,7 +14,12 @@ export function workspaceShortcut(event: Key, mac: boolean): WorkspaceShortcut |
   const letter = /^Key[A-Z]$/.test(code) ? code.at(-1)?.toLowerCase() : key.toLowerCase();
   if (mac && meta && ctrl && !alt && !shift && letter === 'f') return 'fullscreen';
   if (!(mac ? meta && !ctrl : ctrl && !meta)) return;
-  if (alt) return !shift && letter === 'f' ? 'focus-mode' : undefined;
+  if (alt) {
+    if (shift) return;
+    if (letter === 'f') return 'focus-mode';
+    if (letter === 'o') return 'open-vault';
+    return;
+  }
   if (letter === 'f') return shift ? 'search-all' : 'find';
   if (letter === 'g') return shift ? 'find-previous' : 'find-next';
   if (letter === 'o') return shift ? 'browse-file' : 'open-file';

@@ -100,7 +100,7 @@ func key(_ code: CGKeyCode, _ modifiers: CGEventFlags = [], front: String = smok
     Thread.sleep(forTimeInterval: 0.08)
 }
 
-func paste(_ text: String) {
+func paste(_ text: String, confirm: (() -> Bool)? = nil) {
     require(inFront(smokeID), "Writeback lost focus before paste")
     let board = NSPasteboard.general
     let saved = (board.pasteboardItems ?? []).map { item in
@@ -110,7 +110,11 @@ func paste(_ text: String) {
     board.setString(text, forType: .string)
     let change = board.changeCount
     key(9, .maskCommand) // V
-    Thread.sleep(forTimeInterval: 0.06)
+    if let confirm {
+        waitFor("The native dialog did not receive pasted text") { confirm() ? true : nil }
+    } else {
+        Thread.sleep(forTimeInterval: 0.06)
+    }
     if board.changeCount == change {
         board.clearContents()
         if !saved.isEmpty {
@@ -140,7 +144,8 @@ func currentLine() -> Int? {
 }
 
 let noteOnly = CommandLine.arguments.dropFirst(2).elementsEqual(["--new-note-only"])
-require(CommandLine.arguments.count == 2 || noteOnly, "Usage: swift scripts/macos-smoke.swift '/path/to/Writeback Smoke.app' [--new-note-only]")
+let vaultOnly = CommandLine.arguments.dropFirst(2).elementsEqual(["--vault-only"])
+require(CommandLine.arguments.count == 2 || noteOnly || vaultOnly, "Usage: swift scripts/macos-smoke.swift '/path/to/Writeback Smoke.app' [--new-note-only | --vault-only]")
 require(AXIsProcessTrusted(), "Grant the terminal Accessibility permission, then run again")
 let bundleURL = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 require(Bundle(url: bundleURL)?.bundleIdentifier == smokeID, "Use the isolated \(smokeID) bundle, not your normal app")
@@ -154,7 +159,13 @@ func launch() {
     require(open.terminationStatus == 0, "Could not open the smoke bundle")
     waitFor("The smoke bundle did not start") { running(smokeID) }
     activate(smokeID)
-    waitFor("The workspace did not load") { lookup("Quick open", role: "AXButton") }
+    waitFor("The workspace did not load") {
+        lookup("Quick open", role: "AXButton") ?? lookup("Use Preview Workspace", role: "AXButton")
+    }
+    if !vaultOnly, lookup("Use Preview Workspace", role: "AXButton") != nil {
+        click("Use Preview Workspace")
+        waitFor("The preview workspace did not open") { lookup("Quick open", role: "AXButton") }
+    }
 }
 
 func checkTrafficLights() {
@@ -190,6 +201,61 @@ func checkTrafficLights() {
 func quit() {
     key(12, .maskCommand) // Q
     waitFor("The smoke bundle did not quit") { running(smokeID) == nil ? true : nil }
+}
+
+func exerciseVault() throws {
+    let folder = files.temporaryDirectory.appendingPathComponent("Writeback Vault \(UUID().uuidString)")
+    let nested = folder.appendingPathComponent("Nested")
+    try files.createDirectory(at: nested, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: folder) }
+    let body = "A synthetic note in a nested folder."
+    let existing = folder.appendingPathComponent("Untitled.md")
+    try Data(body.utf8).write(to: nested.appendingPathComponent("Field notes.md"))
+    try Data("Keep this file".utf8).write(to: existing)
+
+    launch()
+    key(31, [.maskCommand, .maskAlternate]) // Option-Command-O: Open Folder as Vault
+    waitFor("The native folder chooser did not open") {
+        window().flatMap { root in elements(root).first { label($0, "AXRole") == "AXSheet" || label($0, "AXSubrole") == "AXDialog" } }
+    }
+    key(5, [.maskCommand, .maskShift]) // Go to Folder
+    waitFor("Go to Folder did not open") {
+        window().flatMap { root in elements(root).first { label($0, "AXRole") == "AXTextField" && attribute($0, "AXFocused") as? Bool == true } }
+    }
+    key(0, .maskCommand) // Select old path, if any
+    paste(folder.path) { lookup(folder.path, role: "AXTextField") != nil }
+    key(36)
+    let accept = waitFor("The folder chooser did not return from Go to Folder") {
+        lookup("Open", role: "AXButton") ?? lookup("Choose", role: "AXButton")
+    }
+    require(AXUIElementPerformAction(accept, kAXPressAction as CFString) == .success, "Could not accept the folder chooser")
+    waitFor("The selected folder was not loaded") { lookup("Field notes", role: "AXButton") }
+    quickOpen("Field notes", group: "Nested/Field notes.md")
+    waitFor("Quick Open did not load the nested note") { lookup(body, role: "AXStaticText") }
+
+    key(45, .maskCommand) // New Note
+    waitFor("New note did not open in the selected folder") {
+        lookup("Untitled 2", role: "AXButton")
+    }
+    let content = "Vault test\n\nSave this in the selected root."
+    paste(content)
+    let newFile = folder.appendingPathComponent("Untitled 2.md")
+    waitFor("New note was not saved to the vault root") {
+        (try? Data(contentsOf: newFile)) == Data(content.utf8) ? true : nil
+    }
+    require((try? Data(contentsOf: existing)) == Data("Keep this file".utf8), "An existing file was overwritten")
+    quit()
+    launch()
+    waitFor("Relaunch did not restore the vault and active note") {
+        lookup("Save this in the selected root.", role: "AXStaticText")
+    }
+    quit()
+    print("PASS selected a real temporary vault, found nested notes, saved exact bytes without overwriting, and restored the vault")
+}
+
+if vaultOnly {
+    do { try exerciseVault() } catch { fail(String(describing: error)) }
+    exit(0)
 }
 
 let token = String(UUID().uuidString.prefix(8))
