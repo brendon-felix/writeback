@@ -131,6 +131,69 @@ func pasteContent(confirm: (() -> Bool)? = nil, write: (NSPasteboard) -> Bool) {
     }
 }
 
+final class AttachmentDragSource: NSView, NSDraggingSource {
+    let file: URL
+    private(set) var started = false
+
+    init(file: URL) {
+        self.file = file
+        super.init(frame: NSRect(x: 0, y: 0, width: 120, height: 60))
+    }
+
+    required init?(coder: NSCoder) { fatalError("Not loaded from a storyboard") }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !started else { return }
+        started = true
+        let item = NSDraggingItem(pasteboardWriter: file as NSURL)
+        item.setDraggingFrame(NSRect(x: 45, y: 15, width: 30, height: 30), contents: NSWorkspace.shared.icon(forFile: file.path))
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+}
+
+func dropAttachment(_ file: URL, onto target: AXUIElement, confirm: () -> Bool) {
+    guard let topLeft = position(target), let screen = NSScreen.screens.first else { fail("Could not locate the drag target") }
+    let destination = CGPoint(x: topLeft.x + 10, y: topLeft.y + 7)
+    let start = CGPoint(x: destination.x > screen.frame.midX ? destination.x - 180 : destination.x + 180, y: max(115, destination.y - 100))
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let source = AttachmentDragSource(file: file)
+    let helper = NSWindow(contentRect: NSRect(x: start.x - 60, y: screen.frame.maxY - start.y - 30, width: 120, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+    helper.isReleasedWhenClosed = false
+    helper.level = .floating
+    helper.title = "Attachment smoke fixture"
+    helper.contentView = source
+    helper.orderFrontRegardless()
+    defer { helper.close(); activate(smokeID) }
+
+    DispatchQueue.global().async {
+        func mouse(_ type: CGEventType, _ at: CGPoint) {
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+        }
+        Thread.sleep(forTimeInterval: 0.3)
+        mouse(.mouseMoved, start)
+        mouse(.leftMouseDown, start)
+        for step in 1...25 {
+            let t = Double(step) / 25
+            Thread.sleep(forTimeInterval: 0.035)
+            mouse(.leftMouseDragged, CGPoint(x: start.x + (destination.x - start.x) * t, y: start.y + (destination.y - start.y) * t))
+        }
+        Thread.sleep(forTimeInterval: 0.25)
+        mouse(.leftMouseUp, destination)
+    }
+    let deadline = Date().addingTimeInterval(6)
+    while !confirm(), Date() < deadline {
+        if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) { app.sendEvent(event) }
+    }
+    require(source.started, "The synthetic AppKit drag did not start")
+    require(confirm(), "The native file drop did not embed its attachment")
+}
+
 func quickOpen(_ title: String, group: String = "Workspace") {
     key(35, .maskCommand) // P
     waitFor("Quick Open was not visible") { lookup("Find a note", role: "AXTextField") }
@@ -341,6 +404,15 @@ func exerciseVault() throws {
         return saved.components(separatedBy: "![[/").count == 3 ? true : nil
     }
     print("PASS pasted a Finder file and raw PNG bytes, and embedded a file downloaded to the vault in place")
+    let dropped = files.temporaryDirectory.appendingPathComponent("Writeback Drag \(UUID().uuidString).png")
+    defer { try? files.removeItem(at: dropped) }
+    try raster.write(to: dropped)
+    let target = waitFor("Could not find the text to drop onto") { lookup("Save this in the selected root.", role: "AXStaticText") }
+    dropAttachment(dropped, onto: target) {
+        (try? String(contentsOf: newFile, encoding: .utf8))?.contains("![[/\(dropped.lastPathComponent)]]") == true
+    }
+    require((try? Data(contentsOf: folder.appendingPathComponent(dropped.lastPathComponent))) == raster, "Dropped file bytes changed")
+    print("PASS copied and embedded a file delivered by a native AppKit drag")
     quit()
     print("PASS opened a temporary vault, expanded folders, created and renamed a nested note, trashed its folder without losing contents, saved exact bytes, and restored the vault")
 }

@@ -30,7 +30,7 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added PDF page previews, audio/video playback, JSON Canvas shape previews, query fences, Mermaid diagrams, and depth-bounded nested note embeds. See the compatibility inventory for codec, query, and remote-content limits; the `extended-embeds.js` and native temporary-vault smokes cover the delivered cases.
 
-- Added attachment paste, editor file drops, and an Insert Attachment picker for files saved directly into the active vault. New copies use the vault root, preserve bytes, and never overwrite another file. Existing files are embedded in place; undo edits Markdown without removing disk files.
+- Added attachment paste, editor file drops, and an Insert Attachment picker for files saved directly into the active vault. New copies use the vault root, preserve bytes, and never overwrite another file. Existing files are embedded in place; undo edits Markdown without removing disk files. The signed macOS temporary-vault smoke verified Finder clipboard files, raw image data, a native AppKit drag, and a file added directly on disk. The WebKit attachment smoke also checks DOM drops and undo.
 
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
