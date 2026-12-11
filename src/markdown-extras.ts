@@ -8,6 +8,15 @@ const highlight = { resolve: 'ObsidianHighlight', mark: 'HighlightMark' };
 const inlineHtml = /^(?:<(u|s|del|ins|mark|sub|sup|kbd|span|small|em|strong|b|i|a|abbr|code|q|iframe)\b(?:[^<>"']|"[^"]*"|'[^']*')*>|<(?:br|wbr)\s*\/?>)/i;
 const mathFence = /^\$\$(?!\$)/;
 const matchingFence = /^\$\$[\t ]*$/;
+const attachedMathBoundary = /^(?:\s*$| {0,3}(?:#{1,6}(?:\s|$)|`{3,}|~{3,}))/;
+
+function displayClose(text: string, start = 0) {
+  const end = text.trimEnd().length - 2;
+  if (end < start || text.slice(end, end + 2) !== '$$' || (end > start && text[end - 1] === '$')) return -1;
+  let escapes = 0;
+  for (let at = end - 1; at >= start && text[at] === '\\'; at--) escapes++;
+  return escapes % 2 ? -1 : end;
+}
 
 function findInlineEnd(cx: InlineContext, start: number, char: number, count: number) {
   for (let at = start; at < cx.end; at++) {
@@ -30,21 +39,27 @@ const mathBlock: BlockParser = {
     if (!blockStart(cx, line, mathFence)) return false;
     const from = cx.lineStart + line.pos;
     const first = line.text.slice(line.pos);
-    const last = first.trimEnd();
     const markers = [cx.elt('MathMark', from, from + 2)];
-    if (last.length > 4 && last.endsWith('$$') && /(?:^|[^\\])(?:\\\\)*$/.test(last.slice(0, -2))) {
-      markers.push(cx.elt('MathMark', from + last.length - 2, from + last.length));
+    const end = displayClose(first, 2);
+    if (end > 2) {
+      markers.push(cx.elt('MathMark', from + end, from + end + 2));
       cx.nextLine();
-    } else if (matchingFence.test(first)) {
-      while (cx.nextLine()) {
-        if (line.indent < 4 && matchingFence.test(line.text.slice(line.pos))) {
-          const to = cx.lineStart + line.pos;
+    } else {
+      const standalone = matchingFence.test(first);
+      // Attached math is paragraph-scoped. Leave the following blank line,
+      // heading, or code fence to Markdown even if the equation is unfinished.
+      let hasLine = cx.nextLine();
+      while (hasLine && (standalone || !attachedMathBoundary.test(line.text))) {
+        const close = displayClose(line.text);
+        if (close >= 0) {
+          const to = cx.lineStart + close;
           markers.push(cx.elt('MathMark', to, to + 2));
           cx.nextLine();
           break;
         }
+        hasLine = cx.nextLine();
       }
-    } else return false;
+    }
     cx.addElement(cx.elt('MathDisplay', from, cx.prevLineEnd(), markers));
     return true;
   },

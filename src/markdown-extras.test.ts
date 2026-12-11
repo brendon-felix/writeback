@@ -196,6 +196,35 @@ describe('rich Markdown Live Preview', () => {
     } finally { test.destroy(); }
   });
 
+  it.each([2, 4])('renders attached multiline eqnarray with %i row-break backslashes without changing its source', (slashes) => {
+    const equation = String.raw`$$\begin{eqnarray}
+t_\text{row hit} &=& \text{CL} + \text{transfer time} ${'\\'.repeat(slashes)}
+&=& 9 \,\text{ns} + 4 \,\text{ns} = \boxed{13 \,\text{ns}}
+\end{eqnarray}$$`;
+    const source = `# Timing\n\n${equation}\n\nAfter the equation.`;
+    const test = mount(source);
+    try {
+      const math = test.parent.querySelector('.wb-math-display');
+      expect(math?.querySelector('.katex')).toBeTruthy();
+      expect(math?.querySelector('annotation')?.textContent).toBe(equation.slice(2, -2));
+      expect(math?.querySelector('.katex-html')?.textContent).toContain('13');
+      expect(math?.querySelectorAll('mtr')).toHaveLength(slashes === 2 ? 2 : 3);
+      expect(test.parent.textContent).toContain('After the equation.');
+      expect(test.view.state.sliceDoc()).toBe(source);
+    } finally { test.destroy(); }
+  });
+
+  it('also recognizes an attached closing delimiter without an eqnarray', () => {
+    const source = '# Timing\n\n$$\n x + y = z$$\n\n$$x +\ny = z\n$$\n\n$$incomplete\n# Next heading\n\n**Still Markdown**';
+    const test = mount(source);
+    try {
+      expect(test.parent.querySelectorAll('.wb-math-display .katex')).toHaveLength(2);
+      expect(test.parent.textContent).toContain('$$incomplete');
+      expect(syntaxTree(test.view.state).toString().match(/ATXHeading1/g)).toHaveLength(2);
+      expect(test.parent.querySelector('.wb-strong')?.textContent).toBe('Still Markdown');
+    } finally { test.destroy(); }
+  });
+
   it('leaves escaped dollars, currency, code, and unterminated math as text', () => {
     const markdown = '# Math and currency\n\n\\$x and $5 and $10. `$$raw$$`. Actual $5+3$.\n\n```text\n$no$\n```\n\n$$\n\\frac{not closed';
     const test = mount(markdown);

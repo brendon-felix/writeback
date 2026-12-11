@@ -15,7 +15,17 @@ export function mathElement(doc: Document, source: string, displayMode: boolean)
   element.className = displayMode ? 'wb-math wb-math-display' : 'wb-math';
   try {
     if (source.length > 12_000) throw new Error('This equation is too large to preview.');
-    katex.render(source, element, { displayMode, trust: false, maxExpand: 500, maxSize: 24, strict: 'ignore' });
+    // KaTeX has no eqnarray. Its display-style array preserves the three
+    // right/center/left columns without modifying the Markdown buffer.
+    const compatible = displayMode ? source.replace(
+      /^\\begin\s*\{eqnarray(\*?)\}([\s\S]*)\\end\s*\{eqnarray\1\}$/,
+      (_match, _star, rows: string) => `\\begin{darray}{rcl}${rows}\\end{darray}`,
+    ) : source;
+    katex.render(compatible, element, { displayMode, trust: false, maxExpand: 500, maxSize: 24, strict: 'ignore' });
+    if (compatible !== source) {
+      const annotation = element.querySelector('annotation[encoding="application/x-tex"]');
+      if (annotation) annotation.textContent = source;
+    }
   } catch (error) {
     element.classList.add('wb-math-error');
     element.textContent = source;

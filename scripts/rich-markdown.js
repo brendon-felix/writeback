@@ -8,7 +8,11 @@ async (page) => page.evaluate(async () => {
   parent.style.cssText = 'position:fixed;inset:0 auto auto 0;height:540px;width:810px';
   document.body.append(parent);
   const source = [
-    '# Rich Markdown', '', 'A formula: $e^{i\\pi}+1=0$.', '', '$$', '\\frac{a}{b}=c', '$$', '', '---', '',
+    '# Rich Markdown', '', 'A formula: $e^{i\\pi}+1=0$.', '', '$$', '\\frac{a}{b}=c', '$$', '',
+    String.raw`$$\begin{eqnarray*}`,
+    String.raw`t_\text{row hit} &=& \text{CL} + \text{transfer time} \\`,
+    String.raw`&=& 9 \,\text{ns} + 4 \,\text{ns} = \boxed{13 \,\text{ns}}`,
+    String.raw`\end{eqnarray*}$$`, '', '---', '',
     '<details><summary>More info</summary><p>HTML content</p><img src="https://image.invalid/tracker.gif"></details>', '',
     '| Column | Value |', '| :--- | ---: |', '| **Bold** | 7 |', '',
     '![[Diagram.png|48]]', '', '> [!tip]- Read this', '> Example body', '', 'End.',
@@ -27,7 +31,9 @@ async (page) => page.evaluate(async () => {
   };
   const assert = (result, message) => { if (!result) throw new Error(message); };
   try {
-    await wait(() => parent.querySelectorAll('.katex').length === 2, 'The inline and display math did not render');
+    await wait(() => parent.querySelectorAll('.katex').length === 3, 'The inline and display math did not render');
+    const aligned = parent.querySelectorAll('.wb-math-display .katex-display')[1];
+    assert(aligned.querySelectorAll('mtr').length === 2, 'The eqnarray did not render both rows');
     await Promise.race([document.fonts.load('16px KaTeX_Main'), new Promise((_, reject) => setTimeout(() => reject(new Error('Math font load stalled')), 2500))]);
     const equation = parent.querySelector('.wb-math-display .katex-display');
     assert(equation.getBoundingClientRect().height > 18, 'The display formula was not laid out as math');
