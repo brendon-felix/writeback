@@ -702,13 +702,13 @@
 <div class="workspace" class:rail-collapsed={!railDocked} class:focus-mode={focusMode} class:resizing inert={quitting} style:--rail-width={`${railWidth}px`}>
   {#if isWindows}<WindowControls />{/if}
   <aside class="rail-dock" id="notes-sidebar" aria-label="Notes sidebar" inert={!railDocked} aria-hidden={!railDocked}>
-    <div class="rail dock-panel frosted">{@render sidebar(false)}</div>
+    <div class="rail dock-panel">{@render sidebar(false)}</div>
   </aside>
   <aside class="rail drawer frosted" class:visible={!railDocked && drawer && !focusMode} aria-label="Notes drawer" inert={railDocked || !drawer || focusMode} aria-hidden={railDocked || !drawer || focusMode}>
     {@render sidebar(true)}
   </aside>
   {#if !railDocked && !drawer && !focusMode}<div class="rail-edge" aria-hidden="true"></div>{/if}
-  <button class="icon-button sidebar-toggle" aria-controls="notes-sidebar" aria-expanded={railDocked}
+  <button class="icon-button sidebar-toggle" class:glass={!railDocked} aria-controls="notes-sidebar" aria-expanded={railDocked}
     title={`${railDocked ? 'Hide' : 'Show'} sidebar (${mod} B)`} aria-label={railDocked ? 'Hide sidebar' : 'Show sidebar'} onclick={toggleRail}>
     {#if railDocked}<PanelLeftClose size={17} />{:else}<PanelLeftOpen size={17} />{/if}
   </button>
@@ -724,6 +724,12 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
       <div class="breadcrumbs"><span>{card(active)?.group ?? 'Workspace'}</span><ChevronRight size={13} /><strong title={card(active)?.path}>{card(active)?.title ?? 'Writeback'}</strong></div>
+      {#if !focusMode}
+        <div class="header-tools" role="group" aria-label="Workspace tools">
+          <button class="icon-button glass" title={`Search All Notes (${mod} Shift F)`} aria-label="Search all notes" onclick={showSearch}><Search size={16} /></button>
+          <button class="icon-button glass" title={`Catch a thought (${mod} N)`} aria-label="Catch a thought" onclick={openCapture}><Plus size={17} /></button>
+        </div>
+      {/if}
     </header>
     {#if error}<div class="status-banner error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onclick={() => error = ''}><X size={14} /></button></div>{/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
@@ -787,7 +793,7 @@
 {#if noteMenu}
   {@const { id, heading } = noteMenu}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (modal menu owns backdrop dismissal and keys) -->
-  <dialog class="note-menu glass" bind:this={noteMenuDialog} use:dismissBackdrop={dismissNoteMenu} aria-label="Note actions"
+  <dialog class="note-menu frosted" bind:this={noteMenuDialog} use:dismissBackdrop={dismissNoteMenu} aria-label="Note actions"
     oncancel={(event) => { event.preventDefault(); dismissNoteMenu(); }}
     onkeydown={noteMenuKeys}>
     <button onclick={() => { dismissNoteMenu(); void openNote(id, heading); }}>Open note</button>
@@ -801,7 +807,7 @@
 {/if}
 
 {#if picker}
-  <dialog class="picker glass" bind:this={pickerDialog} use:dismissBackdrop={dismissPicker} aria-label={picker === 'link' ? 'Insert wikilink' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
+  <dialog class="picker legible" bind:this={pickerDialog} use:dismissBackdrop={dismissPicker} aria-label={picker === 'link' ? 'Insert wikilink' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
       <div class="picker-input"><Search size={18} /><input aria-label="Find a note" bind:this={pickerInput} bind:value={query} placeholder={picker === 'link' ? 'Find a note to link…' : 'Find a note…'} oninput={() => choice = 0} onkeydown={pickerKey} aria-controls="picker-items" /><button class="icon-button" aria-label="Close picker" onclick={dismissPicker}><X size={16} /></button></div>
       <div class="picker-items" id="picker-items">
         {#each results as note, i (note.id)}

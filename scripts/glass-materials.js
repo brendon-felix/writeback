@@ -1,0 +1,44 @@
+// With Vite running, verify material roles in a real browser (including WKWebView).
+async (page) => page.evaluate(async () => {
+  await import('/src/styles.css');
+  const { EditorView } = await import('/node_modules/.vite/deps/@codemirror_view.js');
+  const { openSearchPanel } = await import('/node_modules/.vite/deps/@codemirror_search.js');
+  const { newEditorState } = await import('/src/editor.ts');
+  const workspace = document.createElement('div');
+  workspace.className = 'workspace';
+  workspace.innerHTML = '<div class="rail dock-panel"></div><aside class="rail drawer frosted visible"></aside><main class="note-pane"><div class="top-edge"></div><div class="editor-host"></div><div class="note-actions glass"></div></main><dialog class="picker legible">Test picker</dialog>';
+  document.body.append(workspace);
+  const view = new EditorView({ parent: workspace.querySelector('.editor-host'), state: newEditorState('Test note', { anchor: 0, head: 0 }, false, false, { onUpdate() {}, follow() {} }) });
+  const dialog = workspace.querySelector('dialog');
+  const root = document.documentElement;
+  const wasWindows = root.classList.contains('windows');
+  const blur = style => style.backdropFilter || style.webkitBackdropFilter;
+  const alpha = style => Number(style.backgroundColor.match(/rgba\([^)]*,\s*([\d.]+)\)$/)?.[1] ?? 1);
+  try {
+    root.classList.remove('windows');
+    openSearchPanel(view);
+    dialog.showModal();
+    const samples = {};
+    for (const [selector, radius, opacity] of [
+      ['.dock-panel', 24, .55], ['.drawer', 30, .88], ['.note-actions', 20, .5],
+      ['.cm-panels-top', 20, .5], ['dialog', 30, .9],
+    ]) {
+      const node = workspace.querySelector(selector);
+      if (!node) throw new Error(`Missing ${selector}`);
+      const style = getComputedStyle(node);
+      samples[selector] = [blur(style), style.backgroundColor];
+      if (!blur(style)?.startsWith(`blur(${radius}px)`) || Math.abs(alpha(style) - opacity) > .01) throw new Error(`${selector}: ${samples[selector]}`);
+    }
+    if (!blur(getComputedStyle(workspace.querySelector('.top-edge'), '::before'))?.startsWith('blur(10px)')) throw new Error('Missing scroll-edge blur');
+    root.classList.add('windows');
+    for (const selector of Object.keys(samples)) {
+      const style = getComputedStyle(workspace.querySelector(selector));
+      if (blur(style) !== 'none' || alpha(style) !== 1) throw new Error(`${selector} did not fall back to a solid surface`);
+    }
+    return samples;
+  } finally {
+    root.classList.toggle('windows', wasWindows);
+    view.destroy();
+    workspace.remove();
+  }
+})

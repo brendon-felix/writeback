@@ -72,7 +72,7 @@
   });
 </script>
 
-<dialog class="picker note-search glass" bind:this={dialog} use:dismissBackdrop={dismiss} aria-label="Search all notes"
+<dialog class="picker note-search legible" bind:this={dialog} use:dismissBackdrop={dismiss} aria-label="Search all notes"
   oncancel={(event) => { event.preventDefault(); dismiss(); }}>
   <div class="picker-input"><Search size={18} />
     <input bind:this={input} value={query} oninput={(event) => { query = event.currentTarget.value; queue(); }} onkeydown={keys}
