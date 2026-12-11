@@ -117,7 +117,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .empty-rail { margin: 1px 0 5px 24px; color: var(--faint); font-size: 11px; }
 .rail-foot { height: 35px; gap: 7px; padding: 0 16px; border-top: 1px solid var(--line); color: var(--faint); font-size: 11px; }
 .rail-foot svg { color: var(--teal); }
-.note-pane { flex: 1; position: relative; display: flex; min-height: 0; min-width: 0; overflow: hidden; flex-direction: column; }
+.note-pane { flex: 1; position: relative; display: flex; min-height: 0; min-width: 0; overflow: hidden; flex-direction: column; container: note-pane / inline-size; }
 .top-edge { position: absolute; z-index: 5; inset: 0 0 auto; height: 69px; pointer-events: none; }
 .top-edge::before { content: ''; position: absolute; inset: 0; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); mask-image: linear-gradient(to bottom,#000,#000f 8%,#000e 17%,#000d 25%,#000b 33%,#0009 42%,#0008 50%,#0006 58%,#0004 67%,#0002 75%,#0001 83%,#0000 100%); -webkit-mask-image: linear-gradient(to bottom,#000,#000f 8%,#000e 17%,#000d 25%,#000b 33%,#0009 42%,#0008 50%,#0006 58%,#0004 67%,#0002 75%,#0001 83%,#0000 100%); }
 .breadcrumbs { flex: 1; min-width: 0; gap: 7px; color: var(--faint); font-size: 12px; }
@@ -182,11 +182,10 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .cm-panels-bottom:has(> .cm-vim-panel):not(:has(> :not(.cm-vim-panel))) { border: 0; }
 .editor-host .cm-panels-bottom > .cm-vim-panel {
   position: absolute;
-  inset-inline-start: 50%;
+  inset-inline-start: 16px;
   inset-block-end: 62px;
-  transform: translateX(-50%);
   inline-size: max-content;
-  max-inline-size: min(440px, calc(100% - 24px));
+  max-inline-size: min(440px, calc(100% - 32px));
   min-block-size: 0;
   max-block-size: 40vh;
   overflow: auto;
@@ -199,7 +198,10 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   font: 12px/1.45 var(--mono);
   overflow-wrap: anywhere;
 }
-.editor-host .cm-vim-panel:has(input) { inline-size: min(360px, calc(100% - 24px)); border-color: var(--ring); }
+.editor-host .cm-vim-panel:has(input) { inline-size: 360px; border-color: var(--ring); }
+@container note-pane (min-width: 860px) {
+  .editor-host .cm-panels-bottom > .cm-vim-panel { inset-block-end: 20px; max-inline-size: min(440px, calc(50% - 190px)); }
+}
 .editor-host .cm-vim-panel > div { min-inline-size: 0; }
 .editor-host .cm-vim-panel label { display: flex; gap: .5em; align-items: baseline; }
 .editor-host .cm-vim-panel input { flex: 1; min-inline-size: 0; max-inline-size: 100%; color: inherit; font: inherit; }
