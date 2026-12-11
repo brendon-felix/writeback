@@ -29,7 +29,7 @@ pub(crate) fn valid_path(name: &str) -> bool {
     name.encode_utf16().count() <= 235 && name.split('/').count() <= 32 && NAME.is_match(name)
 }
 
-fn yaml(text: &str) -> Option<(&str, usize)> {
+pub(crate) fn yaml(text: &str) -> Option<(&str, usize)> {
     let (first, rest) = text.split_once('\n')?;
     if first.trim_start_matches('\u{feff}').trim_end() != "---" {
         return None;

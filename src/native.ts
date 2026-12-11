@@ -29,6 +29,9 @@ async function importAttachment(root: string, name: string, file: File) {
 
 export type TagCount = { name: string; count: number };
 export type NoteSearchResults = { hits: NoteHit[]; truncated: boolean };
+export type AliasEntry = { id: string; aliases: string[] };
+export type AliasMention = { id: string; title: string; line: number; column: number; matched: string; snippet: string; revision: string };
+export type AliasMentions = { hits: AliasMention[]; truncated: boolean };
 export const desktop = {
   workspace: () => invoke<WorkspaceInfo>('get_workspace'),
   chooseWorkspace: () => invoke<WorkspaceInfo | null>('choose_workspace'),
@@ -49,6 +52,8 @@ export const desktop = {
   onShortcut: (receive: (shortcut: WorkspaceShortcut) => void) => listen<WorkspaceShortcut>('workspace-shortcut', ({ payload }) => receive(payload)),
   list: () => invoke<NoteSummary[]>('list_notes'),
   tags: (drafts: Record<string, string>) => invoke<TagCount[]>('list_tags', { drafts }),
+  aliases: () => invoke<AliasEntry[]>('list_aliases'),
+  aliasMentions: (id: string, drafts: Record<string, string>) => invoke<AliasMentions>('alias_mentions', { id, drafts }),
   search: (query: string, drafts: Record<string, string>) => invoke<NoteSearchResults>('search_notes', { query, drafts }),
   read: (id: string) => invoke<Note>('read_note', { id }),
   save: (id: string, text: string, revision: string) => invoke<Note>('save_note', { id, text, revision }),

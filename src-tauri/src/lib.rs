@@ -1,3 +1,4 @@
+mod aliases;
 #[cfg(target_os = "macos")]
 mod chrome;
 mod local_files;
@@ -136,6 +137,43 @@ async fn list_tags(
     let workspace = with_workspace(desktop, |workspace| Ok(workspace.clone()))?;
     tauri::async_runtime::spawn_blocking(move || {
         Ok(tags::catalog(workspace.search_documents(&drafts)?))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn list_aliases(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<Vec<aliases::Entry>> {
+    main_window(&window)?;
+    let workspace = with_workspace(desktop, |workspace| Ok(workspace.clone()))?;
+    tauri::async_runtime::spawn_blocking(move || workspace.alias_catalog())
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn alias_mentions(
+    id: String,
+    drafts: HashMap<String, String>,
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<aliases::Mentions> {
+    main_window(&window)?;
+    let workspace = with_workspace(desktop, |workspace| Ok(workspace.clone()))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let note = workspace.read(&id)?;
+        let aliases = aliases::read(drafts.get(&id).unwrap_or(&note.text));
+        if aliases.is_empty() {
+            return Ok(aliases::Mentions::default());
+        }
+        Ok(aliases::mentions(
+            &aliases,
+            &id,
+            workspace.search_documents(&drafts)?,
+        ))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -917,6 +955,8 @@ pub fn run() {
             use_preview_workspace,
             search_notes,
             list_tags,
+            list_aliases,
+            alias_mentions,
             read_note,
             save_note,
             open_local_file,

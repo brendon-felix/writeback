@@ -7,7 +7,7 @@
   import type { DropSide } from './tab-order';
   import { dropZone, leaves, paneBoxes, removePane, replacePane, restorePanes, splitPane, swapPanes } from './panes';
   import type { Branch, Box, Pane, Zone } from './panes';
-  import { Columns2, ListPlus, Rows2 } from 'lucide-svelte';
+  import { Columns2, CornerDownRight, ListPlus, Rows2 } from 'lucide-svelte';
   import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import WindowControls from './WindowControls.svelte';
@@ -20,7 +20,7 @@
   import type { ViewUpdate } from '@codemirror/view';
   import type { EditorState } from '@codemirror/state';
   import { desktop } from './native';
-  import type { AttachmentDrop, ImportedAttachments, Note, NoteHit, NoteSummary, WorkspaceInfo } from './native';
+  import type { AliasMention, AttachmentDrop, ImportedAttachments, Note, NoteHit, NoteSummary, WorkspaceInfo } from './native';
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
@@ -45,7 +45,10 @@
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet, snippetLimit } from './html-style';
   import PropertyEditor from './PropertyEditor.svelte';
-  import { propertyTypes as supportedPropertyTypes } from './properties';
+  import { propertyBlock, propertyTypes as supportedPropertyTypes } from './properties';
+  import AliasMentions from './AliasMentions.svelte';
+  import { aliasChoices, aliasesIn, linkWithAlias, wikilinkCompletion } from './aliases';
+  import type { AliasChoice, AliasMap } from './aliases';
   import type { Property, PropertyInput, PropertyType, PropertyTypes } from './properties';
   import { propertyControls, propertyDisplay, propertyTypes, propertyView, updateProperty } from './property-preview';
   import type { PropertyControls, PropertyDisplay } from './property-preview';
@@ -134,6 +137,13 @@
   let focusMode = $state(false);
   const railDocked = $derived(rail && !focusMode);
   let searchInitial = $state<string>();
+  let aliasMentionTarget = $state.raw<NoteSummary>();
+  let aliasMentionDrafts: Record<string, string> = {};
+  let catalogAliases = $state.raw<AliasMap>(new Map());
+  let draftAliases = $state.raw<AliasMap>(new Map());
+  const knownAliases = $derived(new Map([...catalogAliases, ...draftAliases]));
+  let aliasCatalogFor: WorkspaceInfo | undefined;
+  let aliasRequest: { workspace: WorkspaceInfo; promise: Promise<void> } | undefined;
   let tagsOpen = $state(false);
   let attachmentPicker = $state<{ root: string; view: EditorView }>();
   const pendingAttachments = new Map<EditorView, InsertRange>();
@@ -167,7 +177,7 @@
   let readyForFiles = false;
   let picker = $state<'' | 'open' | 'link'>('');
   $effect(() => {
-    if (picker || noteMenu || filesVisible || settingsOpen || tagsOpen || attachmentPicker || propertyDialog || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
+    if (picker || noteMenu || filesVisible || settingsOpen || tagsOpen || attachmentPicker || propertyDialog || aliasMentionTarget || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
   });
   let query = $state('');
   let choice = $state(0);
@@ -197,7 +207,22 @@
   });
   const recentNotes = $derived(recent.map(card).filter((note): note is NoteSummary => !!note).slice(0, 6));
   const sidebarLimit = 200;
-  const results = $derived(summaries.filter(note => (!pendingSplit || !geometry.panes.some(pane => pane.note === note.id)) && (picker !== 'link' || (note.id !== active && note.group !== 'Files')) && `${note.title} ${note.group} ${note.path ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 150));
+  const results = $derived(aliasChoices(summaries.filter(note => (!pendingSplit || !geometry.panes.some(pane => pane.note === note.id)) && (picker !== 'link' || (note.id !== active && note.group !== 'Files'))), knownAliases, query, picker === 'link'));
+
+  function loadAliasCatalog(force = false) {
+    const workspace = workspaceInfo;
+    if (aliasRequest?.workspace === workspace) return aliasRequest.promise;
+    if (aliasCatalogFor === workspace && !force) return Promise.resolve();
+    const request = desktop.aliases().then(entries => {
+      if (workspaceInfo !== workspace) return;
+      catalogAliases = new Map((entries ?? []).map(entry => [entry.id, entry.aliases]));
+      aliasCatalogFor = workspace;
+    }).catch(() => { /* Keep filename suggestions if aliases are unavailable. */ }).finally(() => {
+      if (aliasRequest?.promise === request) aliasRequest = undefined;
+    });
+    aliasRequest = { workspace, promise: request };
+    return request;
+  }
 
   function wikiText(id: string, heading?: string) {
     const note = card(id);
@@ -370,6 +395,14 @@
     if (!session) return;
     session.state = update.state;
     if (update.docChanged) {
+      const leading = (doc: EditorState['doc']) => {
+        if (!/^\uFEFF?---[\t ]*$/.test(doc.line(1).text)) return '';
+        const source = doc.sliceString(0, 64_001);
+        const block = propertyBlock(source);
+        return block ? source.slice(0, block.end) : '';
+      };
+      const prefix = leading(update.state.doc);
+      if (prefix !== leading(update.startState.doc)) draftAliases = new Map([...draftAliases, [id, aliasesIn(prefix)]]);
       session.text = update.state.sliceDoc();
       scheduleSave(id, session);
     }
@@ -398,6 +431,10 @@
           onUpdate: update => editorUpdate(identity.id, update),
           follow: (target, section) => followLink(target, section, identity.id),
           wiki: { resolve: resolveWiki, source: id },
+          linkCompletion: wikilinkCompletion(async query => {
+            if (query.trim()) await loadAliasCatalog();
+            return aliasChoices(summaries.filter(note => note.id !== identity.id && note.group !== 'Files'), knownAliases, query, true, 35);
+          }, choice => choice.alias ? linkWithAlias(choice.note, choice.alias, identity.id, resolveWiki) : wikiText(choice.note.id)),
           query: (query) => {
             const drafts = searchDrafts();
             return embeddedQuery(query, term => desktop.search(term, drafts));
@@ -422,6 +459,7 @@
         });
         session = { identity, path: vaultPath(note.summary), state, text: note.text, saved: note.text, revision: note.revision };
         sessions.set(id, session);
+        draftAliases = new Map([...draftAliases, [id, aliasesIn(note.text)]]);
         replaceSummary(note.summary);
       }
       if (ordinal !== openOrdinal) return;
@@ -554,7 +592,13 @@
       const shown = leaves(panes).find(pane => pane.note === id && (id || pane.id === activePane));
       if (shown && split) closePane(shown.id, false);
       else if (wasActive) leaveEditor();
-      if (discard) sessions.delete(id);
+      if (discard) {
+        sessions.delete(id);
+        const aliases = new Map(draftAliases);
+        aliases.delete(id);
+        draftAliases = aliases;
+        aliasCatalogFor = undefined;
+      }
       tabs = tabs.filter(tab => tab !== id);
       persistLayout();
       if (wasActive && !active) {
@@ -606,6 +650,7 @@
         { id: 'new-note', label: 'New Note', run: createNote },
         { id: 'add-property', label: 'Add File Property', run: () => { if (editor) propertyActions.edit(editor); } },
         { id: 'insert-wikilink', label: 'Insert Wikilink', run: () => { void showPicker('link'); } },
+        { id: 'alias-mentions', label: 'Find Unlinked Alias Mentions', run: showAliasMentions },
         { id: 'live-preview', label: 'Live Preview', run: () => switchLive(true) },
         { id: 'source', label: 'Source Mode', run: () => switchLive(false) },
         { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
@@ -657,6 +702,10 @@
     clearTimeout(positionTimer);
     sessions.clear();
     workspaceInfo = info;
+    catalogAliases = new Map();
+    draftAliases = new Map();
+    aliasCatalogFor = undefined;
+    aliasMentionTarget = undefined;
     active = '';
     activePane = 'main';
     panes = { id: 'main', note: '' };
@@ -1094,7 +1143,7 @@
     await tick();
     if (pickerDialog && !pickerDialog.open) pickerDialog.showModal();
     pickerInput?.focus();
-    void refreshCatalog();
+    void refreshCatalog().then(() => { if (picker === kind) void loadAliasCatalog(true); });
   }
 
   function dismissPicker() {
@@ -1104,13 +1153,15 @@
     editor?.focus();
   }
 
-  function choose(note: NoteSummary | undefined) {
-    if (!note) return;
+  function choose(choice: AliasChoice | undefined) {
+    if (!choice) return;
+    const { note, alias } = choice;
     const kind = picker;
     const zone = pendingSplit;
     dismissPicker();
     if (kind === 'link' && editor) {
-      insertAtSelection(editor, wikiText(note.id));
+      const text = alias ? linkWithAlias(note, alias, active, resolveWiki) : wikiText(note.id);
+      if (text) insertAtSelection(editor, text);
     } else void openNote(note.id, undefined, true, { zone });
   }
 
@@ -1122,6 +1173,52 @@
       document.getElementById(`choice-${choice}`)?.scrollIntoView({ block: 'nearest' });
     } else if (event.key === 'Enter') { event.preventDefault(); choose(results[choice]); }
     else if (event.key === 'Escape') { event.preventDefault(); dismissPicker(); }
+  }
+
+  function showAliasMentions() {
+    const note = card(active);
+    if (note && note.group !== 'Files' && !switchingWorkspace) aliasMentionTarget = note;
+  }
+
+  function loadAliasMentions(id: string) {
+    aliasMentionDrafts = searchDrafts();
+    return desktop.aliasMentions(id, aliasMentionDrafts);
+  }
+
+  function dismissAliasMentions() {
+    aliasMentionTarget = undefined;
+    aliasMentionDrafts = {};
+    void tick().then(() => editor?.focus());
+  }
+
+  function openAliasMention(hit: AliasMention) {
+    const group = card(hit.id)?.group ?? 'Workspace';
+    dismissAliasMentions();
+    void openNote(hit.id, undefined, true, { hit: { ...hit, group } });
+  }
+
+  async function linkAliasMention(hit: AliasMention) {
+    const target = aliasMentionTarget;
+    const workspace = workspaceInfo;
+    if (!target) return false;
+    await openNote(hit.id, undefined, false);
+    const view = editor;
+    if (!view || active !== hit.id || aliasMentionTarget !== target || workspaceInfo !== workspace) return false;
+    const snapshot = view.state.doc;
+    const session = sessions.get(hit.id);
+    // Search runs against a snapshot. A draft must still match exactly; for
+    // a saved note use its normal Rust revision and reject later local edits.
+    if (!session || hit.line < 1 || hit.line > snapshot.lines || hit.column < 0) return false;
+    if (Object.hasOwn(aliasMentionDrafts, hit.id) ? session.text !== aliasMentionDrafts[hit.id]
+      : session.text !== session.saved || session.revision !== hit.revision) return false;
+    const line = snapshot.line(hit.line);
+    const from = line.from + hit.column;
+    const to = from + hit.matched.length;
+    const link = linkWithAlias(target, hit.matched, hit.id, resolveWiki);
+    if (!link || to > line.to || snapshot.sliceString(from, to) !== hit.matched) return false;
+    view.dispatch({ changes: { from, to, insert: link }, selection: { anchor: from + link.length }, userEvent: 'input', annotations: isolateHistory.of('full'), scrollIntoView: true });
+    dismissAliasMentions();
+    return true;
   }
 
   function dismissSearch() {
@@ -1392,6 +1489,7 @@
         else if (settingsOpen) dismissSettings();
         else if (noteMenu) dismissNoteMenu();
         else if (searchInitial !== undefined) dismissSearch();
+        else if (aliasMentionTarget) dismissAliasMentions();
         else if (tagsOpen) dismissTags();
         else if (attachmentPicker) dismissAttachments();
         else if (filesVisible) closeFiles();
@@ -1404,7 +1502,7 @@
       case 'search-all': void showSearch(); return true;
       case 'open-vault': void openWorkspace(); return true;
     }
-    if (noteMenu || settingsOpen || searchInitial !== undefined || tagsOpen || attachmentPicker || browsing) return false;
+    if (noteMenu || settingsOpen || searchInitial !== undefined || aliasMentionTarget || tagsOpen || attachmentPicker || browsing) return false;
     if (filesVisible && command !== 'open-file' && command !== 'browse-file') return false;
     switch (command) {
       case 'new-tab': if (!picker) showNewTab(true); return true;
@@ -1847,6 +1945,7 @@
       <span class="tool-divider" aria-hidden="true"></span>
       <button class="icon-button" title={`Insert wikilink (${mod} K)`} aria-label="Insert wikilink" onclick={() => showPicker('link')}><Link2 size={16} /></button>
       <button class="icon-button" title={`Add property (${mod} ;)`} aria-label="Add file property" onclick={() => { if (editor) propertyActions.edit(editor); }}><ListPlus size={16} /></button>
+      {#if knownAliases.get(active)?.length}<button class="icon-button" title="Unlinked alias mentions" aria-label="Unlinked alias mentions" onclick={showAliasMentions}><CornerDownRight size={16} /></button>{/if}
       <button class="icon-button" title="Line numbers" aria-label="Line numbers" aria-pressed={lineNumbers} onclick={toggleLineNumbers}><Hash size={15} /></button>
       <span class="tool-divider" aria-hidden="true"></span>
       <button class="editor-mode" data-mode={modal ? editorMode : 'Off'} aria-label={`Vim ${modal ? 'on' : 'off'}`} aria-pressed={modal}
@@ -1868,6 +1967,11 @@
 
 {#if tagsOpen}
   <TagBrowser drafts={searchDrafts} choose={name => { void showSearch(`tag:#${name}`); }} dismiss={dismissTags} />
+{/if}
+
+{#if aliasMentionTarget}
+  {@const target = aliasMentionTarget}
+  <AliasMentions title={target.title} load={() => loadAliasMentions(target.id)} open={openAliasMention} link={linkAliasMention} dismiss={dismissAliasMentions} />
 {/if}
 
 {#if searchInitial !== undefined}
@@ -1972,8 +2076,12 @@
   <dialog class="picker legible" bind:this={pickerDialog} use:dismissBackdrop={dismissPicker} aria-label={picker === 'link' ? 'Insert wikilink' : pendingSplit ? 'Choose a note to split' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
       <div class="picker-input"><Search size={18} /><input aria-label="Find a note" bind:this={pickerInput} bind:value={query} placeholder={picker === 'link' ? 'Find a note to link…' : 'Find a note…'} oninput={() => choice = 0} onkeydown={pickerKey} aria-controls="picker-items" /><button class="icon-button" aria-label="Close picker" onclick={dismissPicker}><X size={16} /></button></div>
       <div class="picker-items" id="picker-items">
-        {#each results as note, i (note.id)}
-          <button id={`choice-${i}`} class:current={i === choice} onclick={() => choose(note)} onfocus={() => choice = i} onkeydown={pickerKey}><FileText size={15} /><span>{note.title}</span><small title={vaultPath(note)}>{vaultPath(note) ?? note.group}</small></button>
+        {#each results as item, i (JSON.stringify([item.note.id, item.alias]))}
+          {@const note = item.note}
+          <button id={`choice-${i}`} class:current={i === choice} onclick={() => choose(item)} onfocus={() => choice = i} onkeydown={pickerKey}>
+            {#if item.alias}<CornerDownRight size={15} /><span>{item.alias}</span><small title={vaultPath(note)}>{vaultPath(note) ?? note.title}</small>
+            {:else}<FileText size={15} /><span>{note.title}</span><small title={vaultPath(note)}>{vaultPath(note) ?? note.group}</small>{/if}
+          </button>
         {:else}<p>No matching notes.</p>{/each}
       </div>
   </dialog>

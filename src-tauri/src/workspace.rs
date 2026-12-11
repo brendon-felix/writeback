@@ -252,10 +252,7 @@ impl Workspace {
         ))
     }
 
-    pub(crate) fn search_documents<'a>(
-        &'a self,
-        drafts: &'a HashMap<String, String>,
-    ) -> Result<impl Iterator<Item = crate::search::Document> + 'a> {
+    fn search_ids(&self) -> Result<Vec<String>> {
         let mut ids: Vec<_> = Vec::new();
         if matches!(self.selection, Selection::Preview) {
             ids.extend(FIXTURES.iter().map(|(id, _)| id.to_string()));
@@ -270,7 +267,56 @@ impl Workspace {
         let mut external: Vec<_> = self.external.keys().cloned().collect();
         external.sort();
         ids.extend(external);
-        Ok(ids.into_iter().filter_map(move |id| {
+        Ok(ids)
+    }
+
+    pub(crate) fn alias_catalog(&self) -> Result<Vec<crate::aliases::Entry>> {
+        let mut remaining = 20_000usize;
+        Ok(self
+            .search_ids()?
+            .into_iter()
+            .filter_map(|id| {
+                if remaining == 0 || self.external.contains_key(&id) {
+                    return None;
+                }
+                let path = self.path(&id).ok()?;
+                let metadata = fs::symlink_metadata(&path).ok()?;
+                if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
+                    return None;
+                }
+                let mut reader = std::io::BufReader::new(
+                    fs::File::open(path)
+                        .ok()?
+                        .take(crate::aliases::MAX_HEADER as u64 + 1),
+                );
+                // Avoid reading note bodies when they have no property block.
+                let mut header = String::new();
+                std::io::BufRead::read_line(&mut reader, &mut header).ok()?;
+                if header.trim_start_matches('\u{feff}').trim_end() != "---" {
+                    return None;
+                }
+                loop {
+                    let offset = header.len();
+                    if std::io::BufRead::read_line(&mut reader, &mut header).ok()? == 0 {
+                        return None;
+                    }
+                    if matches!(header[offset..].trim_end(), "---" | "...") {
+                        break;
+                    }
+                }
+                let mut aliases = crate::aliases::read(&header);
+                aliases.truncate(remaining);
+                remaining -= aliases.len();
+                (!aliases.is_empty()).then_some(crate::aliases::Entry { id, aliases })
+            })
+            .collect())
+    }
+
+    pub(crate) fn search_documents<'a>(
+        &'a self,
+        drafts: &'a HashMap<String, String>,
+    ) -> Result<impl Iterator<Item = crate::search::Document> + 'a> {
+        Ok(self.search_ids()?.into_iter().filter_map(move |id| {
             let note = self.read(&id).ok()?;
             let Summary {
                 id, title, group, ..
@@ -512,7 +558,7 @@ fn vault_summary(root: &Path, id: &str, path: &Path, metadata: &fs::Metadata) ->
     }
 }
 
-fn revision(text: &str) -> String {
+pub(crate) fn revision(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
@@ -632,6 +678,24 @@ mod tests {
         let note = ws.create_note_in("", Some("Study"), None).unwrap();
         assert_eq!(note.summary.path.as_deref(), Some("Study/Untitled.md"));
         assert!(!folder.path().join("Untitled.md").exists());
+    }
+
+    #[test]
+    fn alias_catalog_only_reads_notes_in_the_active_workspace() {
+        let data = tempfile::tempdir().unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let file = outside.path().join("Outside.md");
+        fs::write(&file, "---\naliases: [Outside]\n---\n").unwrap();
+        fs::write(vault.path().join("Dog.md"), "---\naliases: [Doggo]\n---\n").unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(vault.path()).unwrap()).unwrap();
+        ws.refresh_vault();
+        ws.open_file(&file).unwrap();
+        let aliases = ws.alias_catalog().unwrap();
+        assert_eq!(aliases.len(), 1);
+        assert_eq!(aliases[0].aliases, ["Doggo"]);
+        assert_eq!(ws.read(&aliases[0].id).unwrap().summary.title, "Dog");
     }
 
     #[test]

@@ -1,3 +1,5 @@
+import { autocompletion } from '@codemirror/autocomplete';
+import type { CompletionSource } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { codeFolding, ensureSyntaxTree, HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree } from '@codemirror/language';
@@ -182,11 +184,13 @@ const highlighting = HighlightStyle.define([
 ]);
 
 export type NoteLink = (id: string, heading?: string, relative?: boolean) => void;
+
 export type EditorHooks = {
   onUpdate(update: ViewUpdate): void; follow: NoteLink; openWeb?(url: string): void;
   loadImage?: VaultImageLoader;
   searchTag?(name: string): void;
   wiki?: WikiContext;
+  linkCompletion?: CompletionSource;
   readOnly?: boolean;
   query?: (query: string) => Promise<import('./native').NoteSearchResults>;
   embeds?: {
@@ -261,6 +265,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     ...(hooks.loadImage ? [loadVaultImage.of(hooks.loadImage)] : []),
     ...(hooks.query ? [runEmbeddedQuery.of(hooks.query)] : []),
+    ...(hooks.linkCompletion && !hooks.readOnly ? [autocompletion({ override: [hooks.linkCompletion] })] : []),
     ...(hooks.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
     ...(hooks.embeds ? [renderNoteEmbed.of(embedRenderer(hooks, hooks.embeds)), openNoteEmbed.of(hooks.embeds.open), embedRevisions] : []),
     wikiCatalog.of(hooks.wiki ? wikiContext.of(hooks.wiki) : []),
