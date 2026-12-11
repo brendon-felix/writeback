@@ -30,7 +30,10 @@ async (page) => page.evaluate(async () => {
     assert(!overlay() && !host.textContent.includes('Body line two'), 'Collapsed rows or ghost remained after animation');
     assert(peer().getBoundingClientRect().top < expandedY, 'Peer did not move up');
 
-    host.querySelector('.cm-foldPlaceholder').click();
+    const placeholder = host.querySelector('.cm-foldPlaceholder');
+    const appearance = getComputedStyle(placeholder);
+    assert(appearance.backgroundColor === 'rgba(0, 0, 0, 0)' && appearance.borderWidth === '0px', 'Fold ellipsis has a visible pill or border');
+    placeholder.click();
     await frame(); await frame();
     const opening = overlay();
     assert(opening, 'Clicking the placeholder did not animate the unfold');
