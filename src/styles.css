@@ -187,11 +187,12 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-width-guide.left, .editor-width-grip.left { left: calc(50% - var(--wb-editor-edge)); }
 .editor-width-guide { z-index: 2; inset-block: 0; width: 1px; transform: translateX(-50%); background: var(--line); pointer-events: none; opacity: 0; transition: opacity .16s; }
 .editor-width-guide.visible, .editor-frame:has(.editor-width-grip:focus-visible) .editor-width-guide { opacity: 1; }
-.editor-width-grip { z-index: 3; inset-block-start: 50%; transform: translate(-50%, -50%); display: grid; place-items: center; width: 18px; height: 56px; border-radius: 6px; cursor: col-resize; touch-action: none; user-select: none; }
+.editor-width-grip { z-index: 3; inset-block: 0; transform: translateX(-50%); display: grid; place-items: center; width: 16px; cursor: col-resize; touch-action: none; user-select: none; }
 .editor-width-grip span { width: 3px; height: 32px; border-radius: 999px; background: var(--faint); opacity: 0; transition: background .16s, opacity .16s; }
-.editor-width-grip.near span, .editor-width-grip.dragging span, .editor-frame:not(:has(.editor-width-grip:is(.near, .dragging))) .editor-width-grip:focus-visible span { opacity: 1; }
+.editor-width-grip.near span, .editor-width-grip.dragging span, .editor-width-grip:focus-visible span { opacity: 1; }
 .editor-width-grip:hover span, .editor-width-grip.dragging span { background: var(--teal); }
-.editor-frame:not(:has(.editor-width-grip:is(.near, .dragging))) .editor-width-grip:focus-visible { outline: 1px solid var(--ring); outline-offset: -2px; }
+.editor-width-grip:focus-visible { outline: none; }
+.editor-width-grip:focus-visible span { outline: 1px solid var(--ring); outline-offset: 3px; }
 @media (hover: none) { .editor-frame:not(:has(.dragging)) .editor-width-grip:not(.left) span { opacity: .65; } }
 @media (prefers-reduced-motion: reduce) { .editor-width-grip span, .editor-width-guide { transition: none; } }
 .editor-host { flex: 1; min-height: 0; min-width: 0; --wb-editor-padding: min(clamp(25px, 6.5vw, 80px), max(25px, calc(var(--wb-editor-width, 798px) / 10))); }
