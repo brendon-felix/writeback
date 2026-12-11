@@ -13,10 +13,19 @@ async (page) => page.evaluate(async () => {
   try {
     const [regular, alternate] = host.querySelectorAll('.wb-checkbox');
     const popup = () => host.querySelector('.wb-task-status[open]');
+    const boxStyle = box => getComputedStyle(box, '::before');
+    const fill = box => boxStyle(box).backgroundColor;
     regular.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     assert(popup()?.querySelectorAll('button').length === 22, 'Right-click did not open the status picker');
     const selected = popup().querySelector('[aria-pressed="true"]');
     assert(selected.textContent.startsWith('To do') && document.activeElement === selected, 'Current status was not focused');
+    const boxes = [...popup().querySelectorAll('button .wb-task-box')];
+    const [empty, done, inProgress] = boxes;
+    assert(boxes.length === 22 && boxes.filter(box => box.hasAttribute('data-filled')).length === 21, 'Each status needs a checkbox, with only To do unfilled');
+    assert(boxStyle(alternate).borderRadius === boxStyle(done).borderRadius && boxStyle(alternate).inset === boxStyle(done).inset, 'Alternate status must use the Done checkbox shape');
+    assert(fill(alternate) === fill(inProgress) && fill(alternate) !== fill(done) && fill(alternate) !== fill(empty), 'Alternate status must have a distinct fill shared with its picker preview');
+    assert(new Set(boxes.map(fill)).size >= 6, 'The picker must show the available status colors');
+    assert(alternate.querySelector('path').getAttribute('d') !== done.querySelector('path').getAttribute('d'), 'Alternate status must keep its own glyph');
     selected.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
     assert(document.activeElement.textContent.startsWith('In progress'), 'Arrow keys should move through the status grid');
     [...popup().querySelectorAll('button')].find(button => button.textContent.startsWith('Scheduled')).click();
@@ -28,6 +37,6 @@ async (page) => page.evaluate(async () => {
     assert(!popup() && view.state.sliceDoc() === text, 'Cancel should preserve the existing status');
     regular.click();
     assert(!popup() && view.state.sliceDoc() === text.replace('[ ]', '[x]'), 'Ordinary tasks must still toggle on click');
-    return { statusCount: 22, popup: true, undo: true, ordinaryToggle: true };
+    return { statusCount: 22, coloredCheckboxes: true, popup: true, undo: true, ordinaryToggle: true };
   } finally { view.destroy(); host.remove(); }
 })
