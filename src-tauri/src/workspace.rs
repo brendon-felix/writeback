@@ -1,8 +1,10 @@
+use crate::local_files;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -23,6 +25,8 @@ pub struct Summary {
     title: String,
     group: &'static str,
     modified_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -34,6 +38,8 @@ pub struct Note {
 
 pub struct Workspace {
     root: PathBuf,
+    external: HashMap<String, PathBuf>,
+    pub search_folder: Option<PathBuf>,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -46,7 +52,11 @@ impl Workspace {
     pub fn open(root: PathBuf) -> Result<Self> {
         fs::create_dir_all(root.join("Capture")).map_err(io)?;
         fs::create_dir_all(root.join("Workspace")).map_err(io)?;
-        let ws = Self { root };
+        let ws = Self {
+            root,
+            external: HashMap::new(),
+            search_folder: None,
+        };
         for &(id, text) in FIXTURES {
             let path = ws.path(id)?;
             if !path.exists() {
@@ -56,7 +66,10 @@ impl Workspace {
         Ok(ws)
     }
 
-    fn path(&self, id: &str) -> Result<PathBuf> {
+    pub fn path(&self, id: &str) -> Result<PathBuf> {
+        if let Some(path) = self.external.get(id) {
+            return Ok(path.clone());
+        }
         if FIXTURES.iter().any(|(name, _)| *name == id) {
             return Ok(self.root.join("Workspace").join(format!("{id}.md")));
         }
@@ -89,7 +102,48 @@ impl Workspace {
         }
         captures.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
         cards.extend(captures);
+        cards.extend(
+            self.external
+                .keys()
+                .filter_map(|id| self.read(id).ok().map(|n| n.summary)),
+        );
         Ok(cards)
+    }
+
+    pub fn open_file(&mut self, path: &Path) -> Result<Note> {
+        let path = path.canonicalize().map_err(io)?;
+        if !local_files::supported(&path) {
+            return Err("Choose a Markdown (.md, .markdown) or plain text (.txt) file.".into());
+        }
+        if let Some(id) = self
+            .external
+            .iter()
+            .find_map(|(id, p)| (p == &path).then_some(id))
+        {
+            return self.read(id);
+        }
+        // If a file is already a managed note, use its existing tab and revision.
+        if let Ok(root) = self.root.canonicalize() {
+            if let Some(id) = path.file_stem().and_then(|name| name.to_str()) {
+                if path.starts_with(root)
+                    && self
+                        .path(id)
+                        .ok()
+                        .and_then(|p| p.canonicalize().ok())
+                        .as_ref()
+                        == Some(&path)
+                {
+                    return self.read(id);
+                }
+            }
+        }
+        let id = format!("file-{}", Uuid::new_v4());
+        self.external.insert(id.clone(), path);
+        let note = self.read(&id);
+        if note.is_err() {
+            self.external.remove(&id);
+        }
+        note
     }
 
     pub fn read(&self, id: &str) -> Result<Note> {
@@ -98,7 +152,16 @@ impl Workspace {
         if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
             return Err("This note is not a regular Markdown file or exceeds 2 MiB.".into());
         }
-        let text = fs::read_to_string(path).map_err(io)?;
+        let mut text = String::new();
+        fs::File::open(&path)
+            .map_err(io)?
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(io)?;
+        if text.len() > MAX_BYTES || text.contains('\0') {
+            return Err("Choose a UTF-8 text file smaller than 2 MiB.".into());
+        }
+        let external = self.external.contains_key(id);
         let capture = id.starts_with("capture-");
         let title = text
             .lines()
@@ -120,8 +183,22 @@ impl Workspace {
         Ok(Note {
             summary: Summary {
                 id: id.into(),
-                title: title.chars().take(82).collect(),
-                group: if capture { "Capture" } else { "Workspace" },
+                title: if external {
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                } else {
+                    title.chars().take(82).collect()
+                },
+                group: if external {
+                    "Files"
+                } else if capture {
+                    "Capture"
+                } else {
+                    "Workspace"
+                },
+                path: external.then(|| path.to_string_lossy().into_owned()),
                 modified_ms,
             },
             revision: revision(&text),
@@ -135,6 +212,13 @@ impl Workspace {
             return Err("This note changed on disk. Your edits have not replaced it.".into());
         }
         if current.text != text {
+            if self.external.contains_key(id) {
+                // Don't replace a file the user cannot open for writing.
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(self.path(id)?)
+                    .map_err(io)?;
+            }
             write_file(&self.path(id)?, text, true)?;
         }
         self.read(id)
@@ -162,6 +246,12 @@ fn write_file(path: &Path, text: &str, replace: bool) -> Result<()> {
         .parent()
         .ok_or_else(|| "Missing note directory.".to_string())?;
     let mut temporary = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
+    if replace {
+        temporary
+            .as_file()
+            .set_permissions(fs::metadata(path).map_err(io)?.permissions())
+            .map_err(io)?;
+    }
     temporary.write_all(text.as_bytes()).map_err(io)?;
     temporary.as_file().sync_all().map_err(io)?;
     if replace {
@@ -194,6 +284,28 @@ mod tests {
             "Quick thought 👋"
         );
         assert!(reopened.capture(" \n").is_err());
+    }
+
+    #[test]
+    fn local_files_open_in_place_and_share_revisions() {
+        let root = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(root.path().join("preview")).unwrap();
+        let file = root.path().join("Notes.txt");
+        fs::write(&file, "Original").unwrap();
+        let note = ws.open_file(&file).unwrap();
+        let id = note.summary.id;
+        assert_eq!(
+            ws.open_file(&root.path().join("./Notes.txt"))
+                .unwrap()
+                .summary
+                .id,
+            id
+        );
+        assert_eq!(note.summary.group, "Files");
+        ws.save(&id, "Changed", &note.revision).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "Changed");
+        assert!(ws.save(&id, "Stale", &note.revision).is_err());
+        assert!(ws.open_file(root.path()).is_err());
     }
 
     #[test]

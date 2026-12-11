@@ -12,6 +12,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Matched Subthread’s layering: one window backdrop behind the editor and transparent outer dock; the inner panel retains its inset rounding and frost. Checked the actual macOS window. Added right-click note/tab/link actions, direct link activation, new-capture and tab-cycle shortcuts.
 - Six frontend tests and two Rust tests pass on macOS; signed Mac bundle builds. GitHub Actions run `48667138075` passed macOS, Windows, and Ubuntu. Windows/Linux native runtime is a separate open check.
 
+- Added Open File for local Markdown and text: folder-scoped fuzzy search, relative and home paths, native chooser, and OS file associations. Files are edited in place with revision checks. The native macOS build was exercised with cold and warm file-open events, fuzzy results, `../` paths, and the OS chooser.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux capture, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Expand from the synthetic workspace to user-created workspaces. Add Today, templates, a Resume surface, full file/search/backlink flows and the Arrowhead-inspired Vim preset.

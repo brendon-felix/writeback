@@ -1,14 +1,17 @@
 #[cfg(target_os = "macos")]
 mod chrome;
 mod focus;
+mod local_files;
 mod workspace;
 
 use focus::ExternalFocus;
+use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use workspace::{Note, Summary, Workspace};
 
@@ -18,6 +21,8 @@ struct Desktop {
     shortcut_registered: AtomicBool,
     workspace_ready: AtomicBool,
 }
+
+struct PendingFiles(Mutex<Vec<PathBuf>>);
 
 #[derive(Default)]
 struct FocusReturn {
@@ -58,6 +63,191 @@ async fn save_note(
     with_workspace(desktop, |ws| ws.save(&id, &text, &revision))
 }
 
+fn main_window(window: &tauri::WebviewWindow) -> Result<()> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("Open files from the workspace window.".into())
+    }
+}
+
+fn file_roots(
+    app: &AppHandle,
+    desktop: &Desktop,
+    relative_to: Option<&str>,
+) -> Result<(PathBuf, PathBuf, PathBuf)> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    let documents = app
+        .path()
+        .document_dir()
+        .ok()
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| home.clone());
+    let ws = desktop.workspace.lock().map_err(|e| e.to_string())?;
+    let current = relative_to
+        .filter(|id| id.starts_with("file-"))
+        .and_then(|id| ws.path(id).ok())
+        .and_then(|path| path.parent().map(PathBuf::from));
+    let search = ws
+        .search_folder
+        .clone()
+        .or_else(|| current.clone())
+        .unwrap_or(documents);
+    let base = current.unwrap_or_else(|| search.clone());
+    Ok((base, search, home))
+}
+
+#[tauri::command]
+async fn open_local_file(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+    path: String,
+    relative_to: Option<String>,
+) -> Result<Note> {
+    main_window(&window)?;
+    let (base, _, home) = file_roots(window.app_handle(), &desktop, relative_to.as_deref())?;
+    let path = local_files::resolve(&path, &base, &home);
+    desktop
+        .workspace
+        .lock()
+        .map_err(|e| e.to_string())?
+        .open_file(&path)
+}
+
+#[tauri::command]
+async fn find_local_files(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+    query: String,
+    relative_to: Option<String>,
+) -> Result<Vec<local_files::Match>> {
+    main_window(&window)?;
+    let (base, search, home) = file_roots(window.app_handle(), &desktop, relative_to.as_deref())?;
+    let (root, needle) = match query.rsplit_once(if cfg!(windows) {
+        &['/', '\\'][..]
+    } else {
+        &['/'][..]
+    }) {
+        Some((_, name)) => {
+            let prefix = &query[..query.len() - name.len()];
+            let location = local_files::resolve(prefix, &base, &home);
+            if location.is_dir() {
+                (location, name.to_owned())
+            } else {
+                (search, query)
+            }
+        }
+        None => (search, query),
+    };
+    tauri::async_runtime::spawn_blocking(move || local_files::find(&root, &needle))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn browse_local_file(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+    folder: bool,
+    relative_to: Option<String>,
+) -> Result<Option<Note>> {
+    main_window(&window)?;
+    let (base, search, _) = file_roots(window.app_handle(), &desktop, relative_to.as_deref())?;
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_directory(if folder { search } else { base });
+    let choice = tauri::async_runtime::spawn_blocking(move || {
+        if folder {
+            dialog
+                .set_title("Choose Search Folder")
+                .blocking_pick_folder()
+        } else {
+            dialog
+                .set_title("Open File")
+                .add_filter("Markdown and text", local_files::EXTENSIONS)
+                .blocking_pick_file()
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(choice) = choice else {
+        return Ok(None);
+    };
+    let path = choice.into_path().map_err(|e| e.to_string())?;
+    let mut ws = desktop.workspace.lock().map_err(|e| e.to_string())?;
+    if folder {
+        ws.search_folder = Some(path);
+        Ok(None)
+    } else {
+        ws.open_file(&path).map(Some)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct OpenedFiles {
+    notes: Vec<Note>,
+    errors: Vec<String>,
+}
+
+#[tauri::command]
+async fn pending_local_files(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+    pending: State<'_, PendingFiles>,
+) -> Result<OpenedFiles> {
+    main_window(&window)?;
+    let paths = std::mem::take(&mut *pending.0.lock().map_err(|e| e.to_string())?);
+    let mut ws = desktop.workspace.lock().map_err(|e| e.to_string())?;
+    let mut result = OpenedFiles {
+        notes: Vec::new(),
+        errors: Vec::new(),
+    };
+    for path in paths {
+        match ws.open_file(&path) {
+            Ok(note) => result.notes.push(note),
+            Err(error) => result.errors.push(format!("{}: {error}", path.display())),
+        }
+    }
+    Ok(result)
+}
+
+fn receive_files(app: &AppHandle, paths: Vec<PathBuf>) {
+    if let Some(queue) = app.try_state::<PendingFiles>() {
+        if let Ok(mut pending) = queue.0.lock() {
+            pending.extend(paths);
+        }
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    }
+    let _ = app.emit_to("main", "local-files-opened", ());
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn argument_paths(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+    cwd: PathBuf,
+) -> Vec<PathBuf> {
+    args.into_iter()
+        .skip(1)
+        .filter(|a| !a.to_string_lossy().starts_with('-'))
+        .filter_map(|arg| {
+            if arg.to_string_lossy().starts_with("file:") {
+                tauri::Url::parse(&arg.to_string_lossy())
+                    .ok()?
+                    .to_file_path()
+                    .ok()
+            } else {
+                Some(cwd.join(arg))
+            }
+        })
+        .collect()
+}
+
 #[tauri::command]
 fn workspace_ready(window: tauri::WebviewWindow, desktop: State<'_, Desktop>) {
     if window.label() == "main" {
@@ -66,6 +256,7 @@ fn workspace_ready(window: tauri::WebviewWindow, desktop: State<'_, Desktop>) {
 }
 
 const QUIT_MENU_ITEM: &str = "writeback-quit";
+const OPEN_MENU_ITEM: &str = "writeback-open-file";
 
 #[cfg(target_os = "macos")]
 fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
@@ -87,6 +278,16 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
             Some("CmdOrCtrl+Q"),
         )?;
         submenu.append(&quit)?;
+    }
+    if let Some(MenuItemKind::Submenu(file)) = menu.items()?.get(1) {
+        let open = MenuItem::with_id(
+            app,
+            OPEN_MENU_ITEM,
+            "Open File…",
+            true,
+            Some("CmdOrCtrl+Shift+O"),
+        )?;
+        file.insert(&open, 0)?;
     }
     Ok(menu)
 }
@@ -177,13 +378,32 @@ pub fn run() {
         Modifiers::CONTROL
     };
     let capture_shortcut = Shortcut::new(Some(modifiers | Modifiers::SHIFT), Code::Space);
-    let builder = tauri::Builder::default();
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let startup_files = argument_paths(
+        std::env::args_os(),
+        std::env::current_dir().unwrap_or_default(),
+    );
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let startup_files = Vec::new();
+    // Launch Services can deliver documents before Tauri's setup callback.
+    let builder = tauri::Builder::default().manage(PendingFiles(Mutex::new(startup_files)));
     #[cfg(target_os = "macos")]
     let builder = builder.menu(workspace_menu);
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        receive_files(
+            app,
+            argument_paths(args.into_iter().map(Into::into), cwd.into()),
+        );
+    }));
     builder
+        .plugin(tauri_plugin_dialog::init())
         .on_menu_event(|app, event| {
             if event.id() == QUIT_MENU_ITEM && !request_workspace_exit(app) {
                 app.exit(0);
+            } else if event.id() == OPEN_MENU_ITEM {
+                receive_files(app, Vec::new());
+                let _ = app.emit_to("main", "browse-file-requested", ());
             }
         })
         .setup(move |app| {
@@ -269,6 +489,10 @@ pub fn run() {
             list_notes,
             read_note,
             save_note,
+            open_local_file,
+            find_local_files,
+            browse_local_file,
+            pending_local_files,
             workspace_ready,
             finish_workspace_exit,
             has_capture_shortcut,
@@ -279,6 +503,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to launch Writeback")
         .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => {
+                let paths: Vec<_> = urls
+                    .into_iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .collect();
+                if !paths.is_empty() {
+                    receive_files(app, paths);
+                }
+            }
             // Native quit gestures have no explicit exit code. The bridge's
             // successful save-and-exit command uses code 0 and is not intercepted.
             tauri::RunEvent::ExitRequested {

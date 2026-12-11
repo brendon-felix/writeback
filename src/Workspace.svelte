@@ -7,7 +7,9 @@
   import type { ViewUpdate } from '@codemirror/view';
   import type { EditorState } from '@codemirror/state';
   import { desktop } from './native';
-  import type { NoteSummary } from './native';
+  import type { Note, NoteSummary } from './native';
+  import { FolderOpen } from 'lucide-svelte';
+  import FilePicker from './FilePicker.svelte';
   import { gotoHeading, newEditorState, previewMode, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
   import { CodeMirror, getCM, vim } from '@replit/codemirror-vim';
@@ -25,7 +27,7 @@
     catch { return defaults; }
   };
   const initial = readLayout();
-  const groups = ['Workspace', 'Capture'] as const;
+  const groups = ['Workspace', 'Capture', 'Files'] as const;
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
   const isWindows = /Windows/i.test(navigator.userAgent);
   const nativeWindow = getCurrentWindow();
@@ -50,7 +52,10 @@
   let drawer = $state(false);
   let resizing = $state(false);
   let drawerTimer: ReturnType<typeof setTimeout> | undefined;
-  let expanded = $state({ Workspace: true, Capture: true });
+  let expanded = $state({ Workspace: true, Capture: true, Files: true });
+  let filesVisible = $state(false);
+  let browsing = false;
+  let readyForFiles = false;
   let picker = $state<'' | 'open' | 'link'>('');
   let query = $state('');
   let choice = $state(0);
@@ -67,7 +72,7 @@
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
 
   const card = (id: string) => summaries.find(note => note.id === id);
-  const results = $derived(summaries.filter(note => (picker !== 'link' || note.id !== active) && `${note.title} ${note.group}`.toLowerCase().includes(query.trim().toLowerCase())));
+  const results = $derived(summaries.filter(note => (picker !== 'link' || (note.id !== active && note.group !== 'Files')) && `${note.title} ${note.group}`.toLowerCase().includes(query.trim().toLowerCase())));
 
   function wikiText(id: string, heading?: string) {
     const label = (card(id)?.title ?? id).replace(/[\[\]|\r\n]/g, '').trim();
@@ -265,7 +270,7 @@
 
   function trackPointer(event: PointerEvent) {
     if (resizing) { railWidth = clampRail(event.clientX); return; }
-    if (rail || picker || noteMenu || event.pointerType !== 'mouse') return;
+    if (rail || picker || filesVisible || noteMenu || event.pointerType !== 'mouse') return;
     if (!drawer && event.clientX <= 16 && event.clientY >= 54) {
       if (!drawerTimer) drawerTimer = setTimeout(() => { drawer = true; drawerTimer = undefined; }, 145);
     } else if (drawer && event.clientX > railWidth + 24) {
@@ -342,6 +347,48 @@
     catch { error = 'Could not copy the wikilink.'; }
   }
 
+  function showFiles() {
+    if (filesVisible || browsing) return;
+    if (picker) dismissPicker();
+    filesVisible = true;
+  }
+
+  function closeFiles() {
+    filesVisible = false;
+    editor?.focus();
+  }
+
+  async function acceptFile(note: Note) {
+    replaceSummary(note.summary);
+    expanded.Files = true;
+    await openNote(note.summary.id);
+  }
+
+  async function browseDirect() {
+    if (browsing || quitting) return;
+    browsing = true;
+    if (filesVisible) closeFiles();
+    if (picker) dismissPicker();
+    try {
+      const note = await desktop.browseFile(false, active || null);
+      if (note) await acceptFile(note);
+    } catch (e) { error = String(e); }
+    finally { browsing = false; }
+  }
+
+  async function receiveFiles() {
+    if (!readyForFiles || quitting) return;
+    try {
+      const opened = await desktop.pendingFiles();
+      if (opened.notes.length) {
+        if (filesVisible) closeFiles();
+        if (picker) dismissPicker();
+        for (const note of opened.notes) await acceptFile(note);
+      }
+      if (opened.errors.length) error = opened.errors.join('; ');
+    } catch (e) { error = String(e); }
+  }
+
   async function showPicker(kind: 'open' | 'link') {
     if (kind === 'link' && !editor) return;
     picker = kind;
@@ -381,7 +428,7 @@
     if (event.isComposing || noteMenu || quitting) return;
     const mac = mod === '⌘';
     const cycle = !event.metaKey && (mac ? event.altKey && !event.ctrlKey : event.ctrlKey && !event.altKey);
-    if (event.key === 'Tab' && cycle && !picker && tabs.length > 1) {
+    if (event.key === 'Tab' && cycle && !picker && !filesVisible && !browsing && tabs.length > 1) {
       event.preventDefault();
       event.stopPropagation();
       const index = tabs.indexOf(active);
@@ -391,6 +438,14 @@
     }
     if (!(mac ? event.metaKey : event.ctrlKey) || event.altKey) return;
     const code = event.key.toLowerCase();
+    if (code === 'o') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.shiftKey) void browseDirect();
+      else showFiles();
+      return;
+    }
+    if (filesVisible || browsing) return;
     if (!['p', 'k', 's', 'b'].includes(code) && !(code === 'n' && !event.shiftKey) && !(event.shiftKey && event.code === 'Space')) return;
     event.preventDefault();
     event.stopPropagation();
@@ -430,6 +485,11 @@
         const exitUnsub = await desktop.onExitRequested(() => { void quitAfterSaving(); });
         if (!mounted) { exitUnsub(); return; }
         listeners.push(exitUnsub);
+        for (const register of [() => desktop.onFilesOpened(receiveFiles), () => desktop.onBrowseRequested(browseDirect)]) {
+          const stop = await register();
+          if (!mounted) { stop(); return; }
+          listeners.push(stop);
+        }
         await desktop.workspaceReady();
         const [notes, shortcut] = await Promise.all([desktop.list(), desktop.hasShortcut()]);
         if (!mounted) return;
@@ -437,10 +497,14 @@
         hasShortcut = shortcut;
         tabs = tabs.filter(id => notes.some(n => n.id === id));
         await openNote(notes.some(n => n.id === initial.active) ? initial.active : 'welcome', undefined, false);
+        if (!mounted) return;
+        readyForFiles = true;
+        await receiveFiles();
       } catch (e) { if (mounted) error = String(e); }
     })();
     return () => {
       mounted = false;
+      readyForFiles = false;
       listeners.forEach(unlisten => unlisten());
       window.removeEventListener('keydown', bridgeKeys, true);
       window.removeEventListener('pagehide', persistLayout);
@@ -460,6 +524,7 @@
         <button class="catch-thought" title={`Catch a thought (${mod} N${hasShortcut ? ` or ${captureMod}` : ''})`} onclick={openCapture}><Plus size={15} />Catch a thought</button>
         <button class="icon-button" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>
       </div>
+      <button class="open-file-action" title={`Open File (${mod} O)`} onclick={showFiles}><FolderOpen size={15} /> Open File…</button>
       <div class="rail-inner">
         <div class="rail-heading">Open notes</div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs">
@@ -471,7 +536,7 @@
           {/each}
         </nav>
         <div class="rail-rule"></div>
-        {#each groups as group (group)}
+        {#each groups.filter(group => group !== 'Files' || summaries.some(note => note.group === 'Files')) as group (group)}
           <div class="file-section">
             <button class="section-heading" data-nav onkeydown={(event) => railKeys(event)} aria-expanded={expanded[group]} onclick={() => expanded[group] = !expanded[group]}>
               {#if expanded[group]}<ChevronDown size={13} />{:else}<ChevronRight size={13} />{/if}
@@ -480,7 +545,7 @@
             </button>
             {#if expanded[group]}
               {#each summaries.filter(note => note.group === group) as note (note.id)}
-                <button class="file-row" class:current={active === note.id} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.title} onclick={() => openNote(note.id)}><FileText size={14} /><span>{note.title}</span></button>
+                <button class="file-row" class:current={active === note.id} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={() => openNote(note.id)}><FileText size={14} /><span>{note.title}</span></button>
               {:else}
                 {#if group === 'Capture'}<p class="empty-rail">Untitled thoughts land here.</p>{/if}
               {/each}
@@ -517,7 +582,7 @@
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
-      <div class="breadcrumbs"><span>{card(active)?.group ?? 'Workspace'}</span><ChevronRight size={13} /><strong>{card(active)?.title ?? 'Writeback'}</strong></div>
+      <div class="breadcrumbs"><span>{card(active)?.group ?? 'Workspace'}</span><ChevronRight size={13} /><strong title={card(active)?.path}>{card(active)?.title ?? 'Writeback'}</strong></div>
     </header>
     {#if error}<div class="status-banner error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onclick={() => error = ''}><X size={14} /></button></div>{/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
@@ -548,9 +613,13 @@
     oncancel={(event) => { event.preventDefault(); dismissNoteMenu(); }}
     onclick={(event) => { if (event.target === event.currentTarget) dismissNoteMenu(); }} onkeydown={noteMenuKeys}>
     <button onclick={() => { dismissNoteMenu(); void openNote(id, heading); }}>Open note</button>
-    <button onclick={() => { void copyNoteLink(id, heading); dismissNoteMenu(); }}>Copy wikilink</button>
+    {#if card(id)?.group !== 'Files'}<button onclick={() => { void copyNoteLink(id, heading); dismissNoteMenu(); }}>Copy wikilink</button>{/if}
     {#if tabs.includes(id)}<button onclick={() => { dismissNoteMenu(); void closeTab(id); }}>Close tab</button>{/if}
   </dialog>
+{/if}
+
+{#if filesVisible}
+  <FilePicker relativeTo={active || null} onClose={closeFiles} onOpen={(note) => { closeFiles(); void acceptFile(note); }} />
 {/if}
 
 {#if picker}

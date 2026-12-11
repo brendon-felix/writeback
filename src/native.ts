@@ -1,10 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
-export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture'; modifiedMs: number };
+export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture' | 'Files'; modifiedMs: number; path?: string };
 export type Note = { summary: NoteSummary; text: string; revision: string };
 
+export type FileMatch = { path: string; label: string };
 export const desktop = {
+  findFiles: (query: string, relativeTo: string | null) => invoke<FileMatch[]>('find_local_files', { query, relativeTo }),
+  openFile: (path: string, relativeTo: string | null) => invoke<Note>('open_local_file', { path, relativeTo }),
+  browseFile: (folder: boolean, relativeTo: string | null) => invoke<Note | null>('browse_local_file', { folder, relativeTo }),
+  pendingFiles: () => invoke<{ notes: Note[]; errors: string[] }>('pending_local_files'),
+  onFilesOpened: (receive: () => void) => listen('local-files-opened', receive),
+  onBrowseRequested: (receive: () => void) => listen('browse-file-requested', receive),
   list: () => invoke<NoteSummary[]>('list_notes'),
   read: (id: string) => invoke<Note>('read_note', { id }),
   save: (id: string, text: string, revision: string) => invoke<Note>('save_note', { id, text, revision }),

@@ -74,7 +74,9 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .logo-mark, .toast-icon { display: grid; place-items: center; color: var(--accent); background: var(--accent-wash); border-radius: 9px; width: 29px; height: 29px; }
 .icon-button { display: grid; place-items: center; height: 30px; min-width: 30px; border-radius: 999px; color: var(--muted); }
 .icon-button:hover, .tab-close:hover { background: var(--teal-wash); color: var(--ink); }
-.rail-actions { flex: none; gap: 4px; margin: 0 12px 14px; }
+.rail-actions { flex: none; gap: 4px; margin: 0 12px 4px; }
+.open-file-action { display: flex; align-items: center; gap: 7px; min-height: 30px; margin: 0 12px 12px; padding: 0 8px; border-radius: 8px; color: var(--muted); text-align: left; }
+.open-file-action:hover { background: var(--teal-wash); color: var(--ink); }
 .catch-thought { display: flex; align-items: center; flex: 1; gap: 6px; min-height: 31px; padding: 0 8px; border-radius: 8px; color: var(--accent); background: var(--accent-wash); white-space: nowrap; font-size: 12px; }
 .catch-thought:hover { background: color-mix(in srgb, var(--accent) 21%, transparent); }
 @media (max-width: 780px) { .breadcrumbs > span, .breadcrumbs > svg { display: none; } }
@@ -188,6 +190,11 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 }
 .picker { position: fixed; inset: min(16vh, 145px) 0 auto; margin: 0 auto; width: min(510px, 88vw); padding: 0; color: var(--ink); border-radius: 13px; overflow: hidden; }
 .picker::backdrop { background: #0005; }
+.file-picker-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--line); padding: 7px; color: var(--faint); font-size: 11px; }
+.file-picker-actions button { display: flex; align-items: center; gap: 6px; padding: 6px 8px; color: var(--ink); border-radius: 6px; }
+.file-picker-actions button:hover { background: var(--teal-wash); }
+.file-picker-actions span { margin-left: auto; }
+.file-error { color: var(--danger); padding: 0 12px; overflow-wrap: anywhere; }
 .note-menu { position: fixed; inset: 0 auto auto 0; margin: 0; min-width: 154px; padding: 4px; color: var(--ink); border-radius: 10px; }
 .note-menu::backdrop { background: transparent; }
 .note-menu button { display: block; width: 100%; min-height: 30px; padding: 4px 10px; border-radius: 6px; text-align: left; }

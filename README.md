@@ -19,6 +19,13 @@ The preview provisions an isolated **Preview workspace** under Writeback’s app
 - Open the new file under **Capture** or with Quick Open (`⌘P` / `Ctrl+P`). In **Desk Lamp** or **Systems Design**, choose **Insert wikilink** (`⌘K` / `Ctrl+K`), then choose the capture. Click a rendered wikilink to follow it, or put the caret inside the markup and press `⌘Enter` / `Ctrl+Enter`. Right-click a sidebar note, tab, or rendered link for note actions.
 - Switch between **Live Preview** and **Source** without switching documents. The floating toolbar at the bottom holds both display modes and a small Vim mode indicator; click the indicator to toggle Vim. Cycle open tabs with `Option+Tab` / `Option+Shift+Tab` on macOS or `Ctrl+Tab` / `Ctrl+Shift+Tab` elsewhere. On a focused sidebar item, use `j`/`k` to move focus. Writeback remembers active tab, caret, and scroll context locally.
 
+### Open files from disk
+
+- **Open File…** in the sidebar (`⌘O` / `Ctrl+O`) fuzzy-finds names and paths. Search starts in Documents (or the current file’s folder). Use **Choose Search Folder…** to search another folder without indexing the whole machine.
+- Type or paste an absolute path, `~/…`, or a relative path. `./` and `../` are relative to the active external file’s folder, or the search folder when no external file is active. `Shift+Enter` opens the typed path instead of a fuzzy result.
+- **Browse…** or `⌘⇧O` / `Ctrl+Shift+O` opens the OS file chooser. The macOS **File → Open File…** menu opens the same chooser. Packaged apps register Markdown and plain text for the file manager’s **Open With** action.
+- UTF-8 `.md`, `.markdown`, and `.txt` files (up to 2 MiB) open in place in the **Files** section. Edits save to the original path, and Writeback refuses to save over a changed revision. External tabs and the chosen search folder are session-only in this preview.
+
 ### Desktop smoke test
 
 On a logged-in macOS desktop, quit other Writeback copies so the global shortcut is free, grant your terminal Accessibility permission, and leave the desktop idle while the test runs:

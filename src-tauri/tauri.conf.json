@@ -16,5 +16,12 @@
       "capabilities": ["desktop"]
     }
   },
-  "bundle": { "active": true, "targets": "all", "category": "Productivity", "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"] }
+  "bundle": {
+    "active": true, "targets": "all", "category": "Productivity",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"],
+    "fileAssociations": [
+      { "ext": ["md", "markdown"], "name": "Markdown", "mimeType": "text/markdown", "role": "Editor", "rank": "Alternate" },
+      { "ext": ["txt"], "name": "Plain Text", "contentTypes": ["public.plain-text"], "mimeType": "text/plain", "role": "Editor", "rank": "Alternate" }
+    ]
+  }
 }
