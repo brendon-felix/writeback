@@ -510,12 +510,104 @@ fn finish_workspace_exit(window: tauri::WebviewWindow) {
 }
 
 #[tauri::command]
-async fn create_note(text: Option<String>, desktop: State<'_, Desktop>) -> Result<Note> {
+async fn create_note(
+    window: tauri::WebviewWindow,
+    text: Option<String>,
+    folder: Option<String>,
+    name: Option<String>,
+    desktop: State<'_, Desktop>,
+) -> Result<Note> {
+    main_window(&window)?;
     desktop
         .workspace
         .lock()
         .map_err(|error| error.to_string())?
-        .create_note(text.as_deref().unwrap_or_default())
+        .create_note_in(
+            text.as_deref().unwrap_or_default(),
+            folder.as_deref(),
+            name.as_deref(),
+        )
+}
+
+#[derive(serde::Serialize)]
+struct VaultCatalog {
+    notes: Vec<Summary>,
+    folders: Vec<String>,
+    recovery: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum VaultAction {
+    NewFolder {
+        parent: String,
+        name: String,
+    },
+    Relocate {
+        path: String,
+        parent: String,
+        name: String,
+        folder: bool,
+    },
+    Remove {
+        path: String,
+        folder: bool,
+    },
+}
+
+#[tauri::command]
+async fn vault_catalog(window: tauri::WebviewWindow) -> Result<VaultCatalog> {
+    main_window(&window)?;
+    vault_catalog_after(window.app_handle().clone(), None).await
+}
+
+#[tauri::command]
+async fn change_vault_tree(
+    window: tauri::WebviewWindow,
+    action: VaultAction,
+) -> Result<VaultCatalog> {
+    main_window(&window)?;
+    vault_catalog_after(window.app_handle().clone(), Some(action)).await
+}
+
+async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Result<VaultCatalog> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let desktop = app.state::<Desktop>();
+        let mut workspace = desktop
+            .workspace
+            .lock()
+            .map_err(|error| error.to_string())?;
+        let root = workspace
+            .folder()
+            .ok_or("Open a vault folder first.")?
+            .to_owned();
+        vault::directory(&root, "")?;
+        let recovery = match action {
+            Some(VaultAction::NewFolder { parent, name }) => {
+                vault::create_folder(&root, &parent, &name)?;
+                None
+            }
+            Some(VaultAction::Relocate {
+                path,
+                parent,
+                name,
+                folder,
+            }) => {
+                vault::relocate(&root, &path, &parent, &name, folder)?;
+                None
+            }
+            Some(VaultAction::Remove { path, folder }) => Some(vault::trash(&root, &path, folder)?),
+            None => None,
+        };
+        let folders = workspace.refresh_vault();
+        Ok(VaultCatalog {
+            notes: workspace.list()?,
+            folders,
+            recovery,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 pub fn run() {
@@ -586,6 +678,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_notes,
+            vault_catalog,
+            change_vault_tree,
             get_workspace,
             choose_workspace,
             use_preview_workspace,

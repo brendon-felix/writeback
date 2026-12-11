@@ -22,6 +22,8 @@
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
   import NewTab from './NewTab.svelte';
+  import VaultTree from './VaultTree.svelte';
+  import { ancestors, baseName, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, vaultPaths, type VaultTreeAction } from './vault-tree';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
@@ -35,7 +37,7 @@
 
   type Position = { anchor: number; head: number; scroll: number };
   type NoteMenu = { id: string; heading?: string; x: number; y: number; returnTo?: HTMLElement };
-  type Session = { state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
+  type Session = { identity: { id: string }; path?: string; state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
   type Layout = { panes?: Pane; activePane?: string; active: string; tabs: string[]; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
   const defaultRailWidth = 242;
   const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
@@ -86,6 +88,16 @@
   let editor: EditorView | undefined;
   let openOrdinal = 0;
   let summaries = $state<NoteSummary[]>([]);
+  let vaultFolders = $state<string[]>([]);
+  let vaultExpanded = $state.raw(new Set<string>());
+  let vaultChanging = $state(false);
+  let vaultAction = $state<VaultTreeAction>();
+  let vaultDialog = $state<HTMLDialogElement>();
+  let vaultInput = $state('');
+  let vaultDestination = $state('');
+  let vaultProblem = $state('');
+  let vaultTrigger: HTMLElement | undefined;
+  let catalogOrdinal = 0;
   let tabs = $state<string[]>([]);
   let tabDrag = $state<{ id: string; floating: boolean; tab: boolean }>();
   let tabDrop = $state<{ id: string; side: DropSide }>();
@@ -227,6 +239,7 @@
     rememberPosition();
     activePane = id;
     active = entry.note;
+    revealInTree(vaultPath(card(active)));
     editor = entry.view;
     const session = sessions.get(active)!;
     error = session.error ?? '';
@@ -277,7 +290,7 @@
   }
 
   async function quitAfterSaving(discard = false) {
-    if (quitting || switchingWorkspace) return;
+    if (quitting || switchingWorkspace || vaultChanging) return;
     quitting = true;
     // Stop input before taking the final save snapshot. A failed save leaves
     // the working buffer available rather than discarding it on quit.
@@ -335,18 +348,21 @@
           if (session.text !== previousText || session.text !== session.saved) return;
           if (note.revision === session.revision) { replaceSummary(note.summary); return; }
         }
+        // Vault IDs are path-derived. Keep callbacks attached to the session
+        // when a move changes its ID, so Vim, undo, and the mounted view survive.
+        const identity = session?.identity ?? { id };
         const state = newEditorState(note.text, positions[id] ?? { anchor: 0, head: 0 }, live, modal, {
-          onUpdate: update => editorUpdate(id, update),
-          follow: (target, section, relative) => followLink(target || id, section, relative ? id : undefined),
+          onUpdate: update => editorUpdate(identity.id, update),
+          follow: (target, section, relative) => followLink(target || identity.id, section, relative ? identity.id : undefined),
           openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
-          loadImage: id.startsWith('vault-') ? path => desktop.vaultImage(id, path) : undefined,
+          loadImage: id.startsWith('vault-') ? path => desktop.vaultImage(identity.id, path) : undefined,
           linkMenu: (event, target, section, relative) => {
-            const resolved = resolveLink(target || id, relative ? id : undefined);
+            const resolved = resolveLink(target || identity.id, relative ? identity.id : undefined);
             if (resolved || workspaceInfo.kind !== 'folder') void showNoteMenu(event, resolved ?? target, section);
             else { event.preventDefault(); message = `No unique vault note found for “${target}”.`; }
           },
         });
-        session = { state, text: note.text, saved: note.text, revision: note.revision };
+        session = { identity, path: vaultPath(note.summary), state, text: note.text, saved: note.text, revision: note.revision };
         sessions.set(id, session);
         replaceSummary(note.summary);
       }
@@ -366,7 +382,7 @@
       if (!tabs.includes(id)) {
         tabs = !options?.created && active === newTab && tabs.includes(newTab) ? tabs.map(tab => tab === newTab ? id : tab) : [...tabs, id];
       }
-      if (!options?.background) { activePane = dest; active = id; }
+      if (!options?.background) { activePane = dest; active = id; revealInTree(vaultPath(card(id))); }
       recent = [id, ...recent.filter(note => note !== id)].slice(0, 24);
       await tick();
       if (!leaves(panes).some(pane => pane.id === dest && pane.note === id)) return;
@@ -377,7 +393,8 @@
       if (!entry) {
         const view = new EditorView({ state: session.state, parent: host });
         paneEditors.set(dest, entry = { note: id, view });
-        view.scrollDOM.addEventListener('scroll', () => rememberView(id, view), { passive: true });
+        const identity = session.identity;
+        view.scrollDOM.addEventListener('scroll', () => rememberView(identity.id, view), { passive: true });
         view.dom.addEventListener('focusin', () => focusPane(dest));
         view.dom.addEventListener('pointerdown', () => focusPane(dest), true);
       } else if (options?.reload) entry.view.setState(session.state);
@@ -400,7 +417,7 @@
       } else if (switching && !hasHeading) {
         view.scrollDOM.scrollTop = scroll;
         requestAnimationFrame(() => {
-          if (paneEditors.get(dest)?.view === view) { view.scrollDOM.scrollTop = scroll; rememberView(id, view); }
+          if (paneEditors.get(dest)?.view === view) { view.scrollDOM.scrollTop = scroll; rememberView(session.identity.id, view); }
         });
       }
       if (active === id) cursorLine = view.state.doc.lineAt(view.state.selection.main.head).number;
@@ -585,11 +602,20 @@
     panes = { id: 'main', note: '' };
     tabs = [];
     summaries = [];
+    vaultFolders = [];
+    vaultExpanded = new Set();
+    ++catalogOrdinal;
     error = '';
     message = '';
     status = '';
     layoutKey = info.kind === 'folder' ? `${key}.vault:${info.root}` : info.kind === 'preview' ? key : `${key}.local-files`;
     const layout = readLayout(layoutKey);
+    if (info.kind === 'folder') {
+      try {
+        const paths: unknown = JSON.parse(localStorage.getItem(`${layoutKey}.expanded`) ?? '[]');
+        if (Array.isArray(paths)) vaultExpanded = new Set(paths.filter((path): path is string => typeof path === 'string'));
+      } catch { /* Folder expansion is optional. */ }
+    }
     positions = { ...layout.positions };
     recent = layout.recent;
     editorWidth = readEditorWidth(layout.editorWidth);
@@ -599,9 +625,11 @@
     rail = layout.rail;
     railWidth = clampRail(layout.railWidth);
     try {
-      const notes = await desktop.list();
+      const catalog = info.kind === 'folder' ? await desktop.vaultCatalog() : { notes: await desktop.list(), folders: [] };
       if (!isCurrent()) return;
+      const { notes } = catalog;
       summaries = notes;
+      vaultFolders = catalog.folders;
       const known = new Set(notes.map(note => note.id));
       tabs = layout.tabs.filter(id => id === newTab || known.has(id));
       const restored = restorePanes(layout.panes, tabs);
@@ -626,7 +654,7 @@
   }
 
   async function openWorkspace(preview = false) {
-    if (!loaded || switchingWorkspace || browsing || quitting || creatingNote || closingTabs.size) return;
+    if (!loaded || switchingWorkspace || browsing || quitting || creatingNote || vaultAction || vaultChanging || closingTabs.size) return;
     const trigger = document.activeElement;
     switchingWorkspace = true;
     if (picker) dismissPicker();
@@ -662,13 +690,164 @@
   }
 
   async function refreshCatalog() {
-    if (workspaceInfo.kind !== 'folder' || !loaded || switchingWorkspace) return;
+    if (workspaceInfo.kind !== 'folder' || !loaded || switchingWorkspace || vaultChanging) return;
     const current = workspaceInfo;
+    const ordinal = ++catalogOrdinal;
     try {
-      const notes = await desktop.list();
-      if (workspaceInfo === current && !switchingWorkspace) summaries = notes;
+      const catalog = await desktop.vaultCatalog();
+      if (workspaceInfo === current && !switchingWorkspace && ordinal === catalogOrdinal) {
+        summaries = catalog.notes;
+        vaultFolders = catalog.folders;
+      }
     } catch (e) {
-      if (workspaceInfo === current && !switchingWorkspace) error = `Could not refresh the vault: ${e}`;
+      if (workspaceInfo === current && !switchingWorkspace && ordinal === catalogOrdinal) error = `Could not refresh the vault: ${e}`;
+    }
+  }
+
+  function setVaultExpanded(paths: Set<string>) {
+    vaultExpanded = paths;
+    try { localStorage.setItem(`${layoutKey}.expanded`, JSON.stringify([...paths])); }
+    catch { /* Optional view state. */ }
+  }
+
+  function toggleVaultFolder(path: string) {
+    const paths = new Set(vaultExpanded);
+    if (!paths.delete(path)) paths.add(path);
+    setVaultExpanded(paths);
+  }
+
+  function revealInTree(path?: string) {
+    if (!path) return;
+    const parents = ancestors(path);
+    if (parents.some(parent => !vaultExpanded.has(parent))) setVaultExpanded(new Set([...vaultExpanded, ...parents]));
+  }
+
+  async function requestVaultAction(action: VaultTreeAction) {
+    if (workspaceInfo.kind !== 'folder' || vaultAction || !loaded || vaultChanging || switchingWorkspace || quitting || creatingNote || closingTabs.size) return;
+    vaultTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    vaultInput = action.kind === 'rename' ? baseName(action.path) : '';
+    vaultDestination = action.kind === 'move' ? action.parent ?? parentPath(action.path) : '';
+    vaultProblem = '';
+    vaultAction = action;
+    await tick();
+    vaultDialog?.showModal();
+    if (action.kind === 'rename') vaultDialog?.querySelector('input')?.select();
+    if (action.kind === 'move' && action.parent !== undefined) void applyVaultAction();
+  }
+
+  function dismissVaultAction() {
+    if (vaultChanging) return;
+    vaultDialog?.close();
+    vaultAction = undefined;
+    vaultTrigger?.focus();
+    vaultTrigger = undefined;
+  }
+
+  function remapVaultEntries(mapping: Map<string, string | undefined>) {
+    if (!mapping.size) return;
+    const map = (id: string) => mapping.has(id) ? mapping.get(id) : id;
+    for (const pane of leaves(panes)) {
+      if (!mapping.has(pane.note)) continue;
+      const next = mapping.get(pane.note);
+      if (next === undefined) {
+        destroyPaneEditor(pane.id);
+        panes = removePane(panes, pane.id) ?? { id: pane.id, note: '' };
+      } else {
+        const mounted = paneEditors.get(pane.id);
+        if (mounted) mounted.note = next;
+        panes = replacePane(panes, pane.id, leaf => ({ id: leaf.id, note: next }));
+      }
+    }
+    for (const [old, next] of mapping) {
+      if (old === next) continue;
+      const session = sessions.get(old);
+      if (session) {
+        clearTimeout(session.timer);
+        sessions.delete(old);
+        if (next !== undefined) {
+          session.identity.id = next;
+          session.path = vaultPath(card(next));
+          sessions.set(next, session);
+        }
+      }
+      if (next !== undefined && positions[old]) positions[next] = positions[old];
+      delete positions[old];
+    }
+    tabs = tabs.map(map).filter((id): id is string => id !== undefined);
+    recent = recent.map(map).filter((id): id is string => id !== undefined);
+    active = map(active) ?? '';
+    if (!active) {
+      const remaining = leaves(panes).find(pane => pane.note) ?? leaves(panes)[0];
+      activePane = remaining.id;
+      if (remaining.note) focusPane(remaining.id);
+      else status = '';
+    }
+    revealInTree(vaultPath(card(active)));
+  }
+
+  async function applyVaultAction() {
+    const action = vaultAction;
+    if (!action || vaultChanging || quitting || switchingWorkspace) return;
+    const name = vaultInput.trim();
+    if ((action.kind === 'rename' || action.kind === 'new-folder') && !name) { vaultProblem = 'Enter a name.'; return; }
+    if (action.kind === 'move' && !canMove(action.path, action.entry, vaultDestination)) { vaultProblem = 'Choose a different destination folder.'; return; }
+    vaultChanging = true;
+    vaultProblem = '';
+    ++catalogOrdinal;
+    let created: Note | undefined;
+    let succeeded = false;
+    try {
+      await tick();
+      if (action.kind === 'new-note') {
+        created = await desktop.createNote(null, action.parent, name ? noteName(name) : undefined);
+        replaceSummary(created.summary);
+      } else if (action.kind === 'new-folder') {
+        const catalog = await desktop.changeVault({ kind: 'new-folder', parent: action.parent, name });
+        summaries = catalog.notes;
+        vaultFolders = catalog.folders;
+        setVaultExpanded(new Set([...vaultExpanded, ...ancestors(joinPath(action.parent, name))]));
+      } else if ('path' in action) {
+        const { path, entry } = action;
+        const affected = vaultPaths(summaries);
+        // Keep track of buffers even when an external change made the latest
+        // catalog omit the old path. A stale dirty buffer must block the move.
+        for (const [id, session] of sessions) if (session.path) affected.set(id, session.path);
+        // Input is inert while IDs and native paths are being changed together.
+        for (const [id, previous] of affected) {
+          if (!containsPath(path, previous)) continue;
+          while (sessions.has(id)) {
+            if (!await flush(id)) throw new Error(`Save pending edits before changing “${path}”.`);
+            const session = sessions.get(id)!;
+            if (session.text === session.saved) break;
+          }
+        }
+        const parent = action.kind === 'move' ? vaultDestination : parentPath(path);
+        const filename = action.kind === 'rename' ? (entry === 'note' ? noteName(name) : name) : baseName(path);
+        const destination = action.kind === 'remove' ? undefined : joinPath(parent, filename);
+        const catalog = await desktop.changeVault(action.kind === 'remove'
+          ? { kind: 'remove', path, folder: entry === 'folder' }
+          : { kind: 'relocate', path, parent, name: filename, folder: entry === 'folder' });
+        const mapping = relocatedPaths(affected, catalog.notes, path, destination);
+        summaries = catalog.notes;
+        vaultFolders = catalog.folders;
+        const nextExpanded = [...vaultExpanded].flatMap(folder => entry !== 'folder' || !containsPath(path, folder)
+          ? [folder] : destination === undefined ? [] : [destination + folder.slice(path.length)]);
+        setVaultExpanded(new Set([...nextExpanded, ...(destination ? ancestors(destination) : [])]));
+        remapVaultEntries(mapping);
+        message = catalog.recovery ? `Moved to ${catalog.recovery}` : `Moved to ${destination}`;
+      }
+      persistLayout();
+      succeeded = true;
+    } catch (reason) { vaultProblem = String(reason); }
+    finally { vaultChanging = false; }
+    if (succeeded) {
+      dismissVaultAction();
+      await tick();
+      if (created) await openNote(created.summary.id, undefined, true, { created });
+      else if (!(document.activeElement instanceof HTMLElement) || document.activeElement === document.body) {
+        if (editor) editor.focus();
+        else if (!active) focusLauncher();
+      }
     }
   }
 
@@ -931,6 +1110,12 @@
 
   function runShortcut(command: WorkspaceShortcut): boolean {
     if (quitting || switchingWorkspace) return false;
+    if (vaultChanging) return true;
+    if (vaultAction) {
+      if (command === 'close-tab') dismissVaultAction();
+      else if (command === 'quit') void quitAfterSaving();
+      return true;
+    }
     switch (command) {
       case 'quit': void quitAfterSaving(); return true;
       case 'close-tab':
@@ -1268,7 +1453,14 @@
           {/each}
         </nav>
         <div class="rail-rule"></div>
-        {#each groups.filter(group => (group === 'Workspace' && workspaceInfo.kind !== 'none') || summaries.some(note => note.group === group)) as group (group)}
+        {#if workspaceInfo.kind === 'folder'}
+          <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} expanded={vaultExpanded}
+            busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id) => void openNote(id)}
+            onAction={requestVaultAction} onNoteDrag={(event, id) => startTabDrag(event, id, floating, false)}
+            onDragEnd={finishTabDrag} onNavigate={railKeys} onRefresh={() => void refreshCatalog()}
+            onCopyLink={(path) => { const note = summaries.find(note => vaultPath(note) === path); if (note) void copyNoteLink(note.id); }} />
+        {/if}
+        {#each groups.filter(group => group === 'Workspace' ? workspaceInfo.kind === 'preview' : summaries.some(note => note.group === group)) as group (group)}
           {@const items = summaries.filter(note => note.group === group)}
           <div class="file-section">
             <button class="section-heading" data-nav onkeydown={(event) => railKeys(event)} aria-expanded={expanded[group]}
@@ -1293,7 +1485,7 @@
 
 <svelte:window ondragover={clearPreviewOutsidePane} onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
 
-<div class="workspace" class:rail-collapsed={!railDocked} class:focus-mode={focusMode} class:resizing inert={quitting || switchingWorkspace} style:--rail-width={`${railWidth}px`}>
+<div class="workspace" class:rail-collapsed={!railDocked} class:focus-mode={focusMode} class:resizing inert={quitting || switchingWorkspace || vaultChanging} style:--rail-width={`${railWidth}px`}>
   {#if isWindows}<WindowControls />{/if}
   <aside class="rail-dock" id="notes-sidebar" aria-label="Notes sidebar" inert={!railDocked} aria-hidden={!railDocked}>
     <div class="rail dock-panel">{@render sidebar(false)}</div>
@@ -1386,6 +1578,42 @@
 
 {#if searchInitial !== undefined}
   <NoteSearch initial={searchInitial} drafts={searchDrafts} choose={chooseSearchHit} dismiss={dismissSearch} />
+{/if}
+
+{#if vaultAction}
+  {@const kind = vaultAction.kind}
+  {@const label = kind === 'new-note' ? 'New note' : kind === 'new-folder' ? 'New folder' : kind === 'rename' ? 'Rename' : kind === 'move' ? 'Move to folder' : 'Move to Trash'}
+  <dialog class="picker vault-dialog legible" bind:this={vaultDialog} use:dismissBackdrop={dismissVaultAction} aria-label={label}
+    oncancel={(event) => { event.preventDefault(); dismissVaultAction(); }}>
+    <form onsubmit={(event) => { event.preventDefault(); void applyVaultAction(); }}>
+      <h2>{label}</h2>
+      {#if 'parent' in vaultAction && (kind === 'new-note' || kind === 'new-folder')}
+        <p>In {vaultAction.parent || workspaceName}</p>
+      {:else if 'path' in vaultAction}
+        <p>{vaultAction.path}</p>
+      {/if}
+      {#if kind === 'new-note' || kind === 'new-folder' || kind === 'rename'}
+        <label>Name <input type="text" bind:value={vaultInput} placeholder={kind === 'new-note' ? 'Untitled' : undefined} required={kind !== 'new-note'} disabled={vaultChanging} /></label>
+      {:else if vaultAction.kind === 'move'}
+        {@const { path, entry } = vaultAction}
+        <label>Destination folder
+          <select bind:value={vaultDestination} disabled={vaultChanging}>
+            <option value="" disabled={!canMove(path, entry, '')}>{workspaceName} (root)</option>
+            {#each vaultFolders as folder (folder)}
+              <option value={folder} disabled={!canMove(path, entry, folder)}>{folder}</option>
+            {/each}
+          </select>
+        </label>
+      {:else}
+        <p>{'entry' in vaultAction && vaultAction.entry === 'folder' ? 'This folder and everything in it' : 'This note'} will be moved to <code>.writeback-trash</code> in this vault. You can recover it from there using your file manager.</p>
+      {/if}
+      {#if vaultProblem}<p class="vault-problem" role="alert">{vaultProblem}</p>{/if}
+      <div class="vault-dialog-buttons">
+        <button type="button" onclick={dismissVaultAction} disabled={vaultChanging}>Cancel</button>
+        <button type="submit" disabled={vaultChanging} class:destructive={kind === 'remove'}>{vaultChanging ? 'Working…' : kind === 'new-note' || kind === 'new-folder' ? 'Create' : kind === 'move' ? 'Move' : label}</button>
+      </div>
+    </form>
+  </dialog>
 {/if}
 
 {#if settingsOpen}

@@ -142,10 +142,13 @@ impl Workspace {
         self.selection.root()
     }
 
-    pub fn refresh_vault(&mut self) {
-        if let Some(root) = self.folder() {
-            self.vault_files = vault::index(root, MAX_BYTES as u64);
-        }
+    pub fn refresh_vault(&mut self) -> Vec<String> {
+        let Some(root) = self.folder() else {
+            return Vec::new();
+        };
+        let index = vault::index(root, MAX_BYTES as u64);
+        self.vault_files = index.notes;
+        index.folders
     }
 
     pub fn path(&self, id: &str) -> Result<PathBuf> {
@@ -417,13 +420,29 @@ impl Workspace {
         self.read(id)
     }
 
+    #[cfg(test)]
     pub fn create_note(&mut self, text: &str) -> Result<Note> {
+        self.create_note_in(text, None, None)
+    }
+
+    pub fn create_note_in(
+        &mut self,
+        text: &str,
+        folder: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Note> {
         if text.contains('\0') {
             return Err("A note cannot contain NUL characters.".into());
         }
         if let Some(root) = self.folder() {
-            if root.canonicalize().ok().as_deref() != Some(root) {
-                return Err("The vault folder is no longer available. Open a folder again.".into());
+            let directory = vault::directory(root, folder.unwrap_or_default())?;
+            if let Some(name) = name {
+                let path = directory.join(vault::name(name)?);
+                if !vault::markdown_path(root, &path) {
+                    return Err("A note name must end in .md or .markdown.".into());
+                }
+                write_file(&path, text, false)?;
+                return self.open_file(&path);
             }
             for number in 1..=100_000 {
                 let name = if number == 1 {
@@ -431,7 +450,7 @@ impl Workspace {
                 } else {
                     format!("Untitled {number}.md")
                 };
-                let path = root.join(name);
+                let path = directory.join(name);
                 match fs::symlink_metadata(&path) {
                     Ok(_) => continue,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -442,8 +461,8 @@ impl Workspace {
             }
             return Err("No unused Untitled note name is available.".into());
         }
-        if !matches!(self.selection, Selection::Preview) {
-            return Err("Open a vault folder before creating a note.".into());
+        if folder.is_some() || name.is_some() || !matches!(self.selection, Selection::Preview) {
+            return Err("Open a vault folder before creating a note here.".into());
         }
         let number = self
             .note_ids()?
@@ -469,13 +488,7 @@ fn vault_summary(root: &Path, id: &str, path: &Path, metadata: &fs::Metadata) ->
             .to_string_lossy()
             .into_owned(),
         group: "Workspace",
-        path: Some(
-            relative
-                .iter()
-                .map(|part| part.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/"),
-        ),
+        path: Some(vault::relative_path(relative)),
         modified_ms: metadata
             .modified()
             .ok()
@@ -578,6 +591,32 @@ mod tests {
         assert!(missing.folder().is_none());
         assert!(missing.list().unwrap().is_empty());
         assert!(!folder.path().exists());
+    }
+
+    #[test]
+    fn creates_named_and_untitled_notes_in_the_requested_folder_without_clobbering() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let nested = folder.path().join("Study");
+        fs::create_dir(&nested).unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(folder.path()).unwrap())
+            .unwrap();
+        let note = ws
+            .create_note_in("Draft\r\n", Some("Study"), Some("Draft.markdown"))
+            .unwrap();
+        assert_eq!(note.summary.path.as_deref(), Some("Study/Draft.markdown"));
+        assert!(ws
+            .create_note_in("Clobber", Some("Study"), Some("Draft.markdown"))
+            .is_err());
+        assert!(ws.create_note_in("", Some("../"), None).is_err());
+        assert_eq!(
+            fs::read(nested.join("Draft.markdown")).unwrap(),
+            b"Draft\r\n"
+        );
+        let note = ws.create_note_in("", Some("Study"), None).unwrap();
+        assert_eq!(note.summary.path.as_deref(), Some("Study/Untitled.md"));
+        assert!(!folder.path().join("Untitled.md").exists());
     }
 
     #[test]

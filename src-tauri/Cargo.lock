@@ -4571,6 +4571,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-quartz-core",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",

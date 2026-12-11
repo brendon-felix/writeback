@@ -17,9 +17,12 @@ Markdown remains plain text on disk. App chrome uses one shared UI; Tauri provid
 
 Choose **Open Folder as Vault…** on the welcome screen or in the sidebar (`⌘⌥O` / `Ctrl+Alt+O`). Choose any existing notes folder, including an Obsidian vault. Writeback opens nested `.md` and `.markdown` files in place; it does not copy files, read Obsidian plugins, or change `.obsidian` settings. Hidden folders and symlinks are skipped.
 
-- **New note** creates `Untitled.md` at the vault root, or `Untitled 2.md` and so on without overwriting existing files.
-- **Quick Open** finds notes by name or vault-relative path. **Search All Notes** searches their contents and includes unsaved edits. Open either picker, or use Refresh, to find Markdown files added outside Writeback.
-- The selected vault reopens on launch. Each vault keeps its own open tabs and panes. Opening another vault saves pending edits first; if a save fails, Writeback stays in the current vault.
+- The sidebar shows nested folders, including empty ones, and the actual Markdown filenames. Click a folder to expand it; the tree reveals a note’s parent folders when you open it. Use a row’s **⋯** button, right-click, or **Shift+F10** for its actions.
+- **New note** creates `Untitled.md` at the vault root, or `Untitled 2.md` and so on without overwriting. From a folder’s actions, choose **New note here…** or **New folder…** to create items there.
+- Rename notes and folders, drag them onto a destination folder (or the vault name for the root), or use **Move to folder…**. Writeback saves pending edits before moving and doesn’t overwrite existing items. It does not rewrite links or attachment paths inside Markdown.
+- **Move to Trash…** moves the selected item, including all contents of a folder, into the vault’s hidden `.writeback-trash` directory. Recover it by moving it back from that directory in your file manager. This is separate from the operating system’s Trash.
+- **Quick Open** finds notes by name or vault-relative path. **Search All Notes** searches their contents and includes unsaved edits. Use **Refresh files** in the vault root’s actions to pick up notes and folders changed outside Writeback.
+- The selected vault reopens on launch. Each vault keeps its own folder expansion, open tabs, and panes. Opening another vault saves pending edits first; if a save fails, Writeback stays in the current vault.
 - You can still open individual files without a vault. Choose **Use Preview Workspace** on the welcome screen or in Settings to use the synthetic samples or return to notes already saved in the separate Preview workspace. Nothing is migrated automatically.
 
 ## Try the preview

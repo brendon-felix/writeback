@@ -483,6 +483,16 @@ button.wb-callout-title { cursor: pointer; }
 .wb-task-status-options button:focus-visible { outline-offset: -2px; }
 .picker { position: fixed; inset: min(16vh, 145px) 0 auto; margin: 0 auto; width: min(510px, 88vw); padding: 0; color: var(--ink); border-radius: 13px; overflow: hidden; }
 .picker::backdrop { background: #0005; }
+.vault-dialog form { display: grid; gap: 12px; padding: 18px; }
+.vault-dialog :is(h2, p) { margin: 0; overflow-wrap: anywhere; }
+.vault-dialog h2 { font-size: 16px; }
+.vault-dialog p { color: var(--muted); }
+.vault-dialog label { display: grid; gap: 6px; }
+.vault-dialog :is(input, select) { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: transparent; }
+.vault-dialog .vault-problem, .vault-dialog .destructive { color: var(--danger); }
+.vault-dialog-buttons { display: flex; justify-content: flex-end; gap: 6px; }
+.vault-dialog-buttons button { padding: 6px 10px; border-radius: 7px; background: var(--teal-wash); }
+.vault-dialog-buttons button:hover { box-shadow: inset 0 0 0 1px var(--line); }
 .note-search { width: min(590px, 88vw); }
 .note-search-hits { max-height: min(420px, 56vh); overflow: auto; padding: 0 7px; }
 .note-search-hits button { width: 100%; padding: 7px 8px; border-radius: 7px; display: flex; align-items: center; gap: 10px; text-align: start; }

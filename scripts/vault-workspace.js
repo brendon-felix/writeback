@@ -14,16 +14,43 @@ async (page) => page.evaluate(async () => {
     Alpha: [note('index', 'Index', 'Index.md', 'Start here\n\n[[Topics/Topic|Go to topic]]'), note('topic', 'Topic', 'Topics/Topic.md', 'Synthetic topic text')],
     Beta: [note('other', 'Other note', 'Other note.md', 'Unrelated vault')],
   };
+  const paths = { Alpha: ['Topics', 'Empty'], Beta: [] };
+  const recovery = [];
+  let requestedChange;
+  const catalog = () => ({ notes: (folders[selected.name] ?? []).map(row => row.summary), folders: paths[selected.name] ?? [] });
   mockIPC((command, args) => {
     const notes = folders[selected.name] ?? [];
     if (command === 'get_workspace') return selected;
     if (command === 'choose_workspace') { chosen++; if (next) selected = next; return next; }
     if (command === 'list_notes') return notes.map(row => row.summary);
+    if (command === 'vault_catalog') return catalog();
+    if (command === 'change_vault_tree') {
+      const action = requestedChange = args.action;
+      const destination = [action.parent, action.name].filter(Boolean).join('/');
+      const matches = path => path === action.path || path.startsWith(`${action.path}/`);
+      if (action.kind === 'new-folder') paths[selected.name].push(destination);
+      if (action.kind === 'relocate') {
+        paths[selected.name] = paths[selected.name].map(path => matches(path) ? destination + path.slice(action.path.length) : path);
+        for (const row of notes.filter(row => matches(row.summary.path))) {
+          const path = destination + row.summary.path.slice(action.path.length);
+          row.summary = { ...row.summary, path, id: `moved:${path}`, title: path.split('/').at(-1).replace(/\.md$/, '') };
+        }
+      }
+      if (action.kind === 'remove') {
+        recovery.push(...notes.filter(row => matches(row.summary.path)));
+        folders[selected.name] = notes.filter(row => !matches(row.summary.path));
+        paths[selected.name] = paths[selected.name].filter(path => !matches(path));
+        return { ...catalog(), recovery: '.writeback-trash/example' };
+      }
+      return catalog();
+    }
     if (command === 'read_note') return notes.find(row => row.summary.id === args.id);
     if (command === 'pending_local_files') return { notes: [], errors: [] };
     if (command === 'create_note') {
       if (selected !== alpha) throw new Error('Creating a note did not use the active vault');
-      const created = note('untitled', 'Untitled', 'Untitled.md', '');
+      const name = args.name ?? 'Untitled.md';
+      const path = [args.folder, name].filter(Boolean).join('/');
+      const created = note(`new:${path}`, name.replace(/\.md$/, ''), path, '');
       notes.push(created);
       return created;
     }
@@ -38,7 +65,10 @@ async (page) => page.evaluate(async () => {
   await import('/src/styles.css');
   const { default: Workspace } = await import('/src/Workspace.svelte');
   const target = document.getElementById('app');
-  const keys = ['writeback.layout.1.local-files', ...[alpha, beta].map(info => `writeback.layout.1.vault:${info.root}`)];
+  const keys = ['writeback.layout.1.local-files', ...[alpha, beta].flatMap(info => {
+    const key = `writeback.layout.1.vault:${info.root}`;
+    return [key, `${key}.expanded`];
+  })];
   const backup = new Map(keys.map(key => [key, localStorage.getItem(key)]));
   keys.forEach(key => localStorage.removeItem(key));
   const wait = async (test, message) => {
@@ -48,7 +78,21 @@ async (page) => page.evaluate(async () => {
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   const button = (text, scope = document) => [...scope.querySelectorAll('button')].find(button => button.textContent.trim() === text);
   const rail = () => document.querySelector('.rail-dock');
+  const tree = () => rail().querySelector('[aria-label="Vault files"]');
   const editor = () => document.querySelector('.current-pane .cm-editor');
+  const action = async (label, text) => {
+    tree().querySelector(`[aria-label="Actions for ${label}"]`).click();
+    const control = await wait(() => button(text, tree()), `Missing ${text} action for ${label}`);
+    control.click();
+    return wait(() => document.querySelector('.vault-dialog[open]'), 'Missing vault action dialog');
+  };
+  const enterName = (dialog, name) => {
+    const input = dialog.querySelector('input');
+    input.value = name;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    dialog.querySelector('[type=submit]').click();
+  };
+  const clickFolder = label => button(label, tree()).click();
   const currentText = () => editor() && EditorView.findFromDOM(editor()).state.sliceDoc();
   let app = mount(Workspace, { target });
   try {
@@ -61,7 +105,11 @@ async (page) => page.evaluate(async () => {
     next = alpha;
     document.querySelector('.new-tab .open-vault').click();
     await wait(() => button('Alpha', rail()) && !document.querySelector('.workspace').inert, 'Vault name not visible');
-    assert(button('Topic', rail()) && !editor(), 'Opening a vault should list nested notes without opening one implicitly');
+    assert(button('Topics', tree()) && button('Empty', tree()) && !button('Topic.md', tree()) && !editor(), 'Vault should show collapsed folders including empty ones');
+    clickFolder('Topics');
+    await wait(() => button('Topic.md', tree()), 'Opening a folder did not show its note');
+    clickFolder('Topics');
+    await wait(() => !button('Topic.md', tree()), 'Closing a folder did not hide its note');
     rail().querySelector('[aria-label="Quick open"]').click();
     const input = await wait(() => document.querySelector('dialog[open] [aria-label="Find a note"]'), 'Quick Open did not open');
     input.value = 'Topics/Topic';
@@ -72,10 +120,48 @@ async (page) => page.evaluate(async () => {
     }, 'Nested path did not match in Quick Open');
     result.click();
     await wait(() => currentText() === 'Synthetic topic text', 'Quick Open did not open the nested note');
-    button('Index', rail()).click();
+    assert(button('Topic.md', tree()), 'Quick Open did not reveal the active note’s ancestors');
+    button('Index.md', rail()).click();
     const link = await wait(() => editor()?.querySelector('.wb-wiki'), 'Existing vault wikilink did not render');
     link.click();
     await wait(() => currentText() === 'Synthetic topic text', 'Existing vault wikilink did not resolve');
+    enterName(await action('Empty', 'New folder…'), 'Subfolder');
+    await wait(() => button('Subfolder', tree()), 'New folder did not appear under Empty');
+    enterName(await action('Subfolder', 'New note here…'), 'Draft');
+    await wait(() => button('Draft.md', tree()) && currentText() === '', 'Named note did not appear in the requested folder');
+    const movedView = EditorView.findFromDOM(editor());
+    movedView.dispatch({ changes: { from: 0, insert: 'Before move' }, selection: { anchor: 5 } });
+    const move = await action('Draft.md', 'Move to folder…');
+    move.querySelector('select').value = 'Topics';
+    move.querySelector('select').dispatchEvent(new Event('change', { bubbles: true }));
+    failSave = true;
+    move.querySelector('[type=submit]').click();
+    await wait(() => move.querySelector('[role=alert]')?.textContent.includes('Save pending edits'), 'Failed save did not block moving');
+    assert(requestedChange.kind === 'new-folder', 'Move reached the filesystem after a failed save');
+    failSave = false;
+    move.querySelector('[type=submit]').click();
+    await wait(() => button('Draft.md', tree())?.title === 'Topics/Draft.md' && !document.querySelector('.vault-dialog[open]'), 'Move did not update the tree');
+    assert(EditorView.findFromDOM(editor()) === movedView && movedView.state.selection.main.head === 5, 'The moved note lost its mounted view or selection');
+    assert(folders.Alpha.find(row => row.summary.path === 'Topics/Draft.md').text === 'Before move', 'Move did not flush pending edits');
+    movedView.dispatch({ changes: { from: 0, insert: 'After: ' } });
+    const rename = await action('Topics', 'Rename…');
+    enterName(rename, 'Renamed topics');
+    await wait(() => button('Draft.md', tree())?.title === 'Renamed topics/Draft.md' && !document.querySelector('.vault-dialog[open]'), 'Folder rename did not update its descendants');
+    assert(EditorView.findFromDOM(editor()) === movedView && currentText() === 'After: Before move', 'Folder rename replaced the mounted editor');
+    const drag = new DataTransfer();
+    button('Draft.md', tree()).dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: drag }));
+    const root = button('Alpha', tree());
+    root.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: drag }));
+    await wait(() => root.closest('.tree-row').classList.contains('drop'), 'Root did not indicate a valid drop target');
+    root.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: drag }));
+    await wait(() => button('Draft.md', tree())?.title === 'Draft.md' && !document.querySelector('.vault-dialog[open]'), 'Dropping on the root did not move the note');
+    const remove = await action('Draft.md', 'Move to Trash…');
+    remove.querySelector('[type=submit]').click();
+    await wait(() => !button('Draft.md', tree()) && !editor(), 'Trashing an open note did not remove the tree row and editor');
+    assert(recovery.at(-1).text === 'After: Before move', 'Trashing did not keep saved bytes');
+    const removeFolder = await action('Empty', 'Move to Trash…');
+    removeFolder.querySelector('[type=submit]').click();
+    await wait(() => !button('Empty', tree()) && !document.querySelector('.vault-dialog[open]'), 'Removing a folder did not update the tree');
     button('New note', rail()).click();
     await wait(() => editor() && currentText() === '', 'New note did not open at the vault root');
     const view = EditorView.findFromDOM(editor());
@@ -89,14 +175,15 @@ async (page) => page.evaluate(async () => {
     button('Open Folder as Vault…', rail()).click();
     await wait(() => button('Beta', rail()) && !document.querySelector('.workspace').inert, 'Second vault did not open');
     assert(folders.Alpha.at(-1).text === '# Exact Markdown\n', 'Switch did not flush pending edits');
-    await wait(() => !button('Topic', rail()) && !editor(), 'Previous vault notes leaked into this vault');
+    await wait(() => !button('Renamed topics', tree()) && !editor(), 'Previous vault notes leaked into this vault');
     next = alpha;
     button('Open Folder as Vault…', rail()).click();
     await wait(() => currentText() === '# Exact Markdown\n', 'Switching back did not restore the vault’s layout');
     await unmount(app);
     app = mount(Workspace, { target });
     await wait(() => currentText() === '# Exact Markdown\n', 'Relaunch did not reopen the selected vault and tab');
-    return { onboarding: true, cancel: true, quickOpen: true, wiki: true, newNote: true, failedSave: true, flush: true, isolatedLayouts: true, restore: true };
+    assert(button('Renamed topics', tree())?.getAttribute('aria-expanded') === 'true', 'Folder expansion did not survive relaunch');
+    return { onboarding: true, folders: true, quickOpen: true, wiki: true, namedNote: true, move: true, folderRename: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, restore: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);
