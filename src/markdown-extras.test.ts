@@ -4,6 +4,7 @@ import { EditorView } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
 import { gotoHeading, newEditorState, previewMode, sourceDisplay } from './editor';
 import { renderSafeHtml } from './html-preview';
+import { htmlSnippet } from './html-style';
 
 function mount(markdown: string, live = true) {
   const parent = document.body.appendChild(document.createElement('div'));
@@ -166,6 +167,35 @@ describe('rich Markdown Live Preview', () => {
     } finally { test.destroy(); }
   });
 
+  it('renders the HTML guide examples without parsing Markdown inside HTML', () => {
+    const source = [
+      '# HTML guide', '',
+      'An <u>underlined</u> result, <s>struck</s>, and <span style="font-family: cursive">a different font</span>.', '',
+      '<div class="example">', 'This **will not** be bold and this `will not` be code.', '</div>', '',
+      '<table>', '<tr>', '<td>Table content</td>', '</tr>', '</table>', '',
+      'Before <!-- hidden inline --> and **bold outside**.', '',
+      '<!-- hidden block -->', '',
+      '<table>', '', '<tr>', '', '<td>Broken block</td>', '', '</tr>', '', '</table>', '',
+      'A **normal paragraph** after the broken block.',
+    ].join('\n');
+    const test = mount(source);
+    try {
+      expect(test.parent.querySelector('u')?.textContent).toBe('underlined');
+      expect(test.parent.querySelector('s')?.textContent).toBe('struck');
+      expect(test.parent.querySelector<HTMLElement>('span[style*="cursive"]')?.style.fontFamily).toBe('cursive');
+      const styled = test.parent.querySelector('div.wb-author-html-example');
+      expect(styled?.textContent).toContain('**will not** be bold and this `will not` be code.');
+      expect(styled?.querySelector('strong, code')).toBeNull();
+      expect(test.parent.querySelectorAll('table')).toHaveLength(1);
+      expect(test.parent.querySelector('td')?.textContent).toBe('Table content');
+      expect(test.parent.textContent).not.toContain('hidden inline');
+      expect(test.parent.textContent).not.toContain('hidden block');
+      expect(test.parent.textContent).toContain('<table>');
+      expect(test.parent.textContent).toContain('normal paragraph');
+      expect(test.view.state.sliceDoc()).toBe(source);
+    } finally { test.destroy(); }
+  });
+
   it('leaves escaped dollars, currency, code, and unterminated math as text', () => {
     const markdown = '# Math and currency\n\n\\$x and $5 and $10. `$$raw$$`. Actual $5+3$.\n\n```text\n$no$\n```\n\n$$\n\\frac{not closed';
     const test = mount(markdown);
@@ -209,4 +239,25 @@ it('reconstructs allowlisted HTML without executing markup, requesting resources
   expect(root.querySelectorAll('[data-web-link]')).toHaveLength(1);
   expect(root.querySelector('[data-web-link]')?.textContent).toBe('good');
   expect(root.querySelector('details[open] td[colspan="2"]')?.textContent).toBe('Data');
+});
+
+it('allows only local typography and formatting on reconstructed note HTML', () => {
+  const root = document.createElement('div');
+  const html = `<span class="example cm-editor a:b" style="font-family: cursive; color: red; background-image: url(https://example.test/a); position:fixed; z-index:999; font-size: 9999px; --leak: url(https://example.test/b)" id="fake" onclick="alert(1)">Example</span>`;
+  root.append(renderSafeHtml(document, html, { noteFormatting: true }));
+  const span = root.querySelector('span')!;
+  expect(span.className).toBe('wb-author-html-example wb-author-html-cm-editor');
+  expect(span.style.fontFamily).toBe('cursive');
+  expect(span.style.color).toBe('red');
+  expect(span.style.cssText).not.toMatch(/url|position|z-index|--leak|font-size/);
+  expect(span.matches('[onclick], [id], .cm-editor')).toBe(false);
+  const external = renderSafeHtml(document, html).querySelector('span')!;
+  expect(external.getAttributeNames()).toEqual([]);
+});
+
+it('scopes opt-in snippets to note HTML classes and drops unsupported CSS', () => {
+  expect(htmlSnippet(document, `/* local */ .example, div.notice { color: teal; font-weight: bold; position: absolute; background-image: url(https://example.test/); } body, .cm-editor > span {color: red;}`)).toBe('.wb-author-html-example, div.wb-author-html-notice { color: teal; font-weight: bold; }\n');
+  expect(htmlSnippet(document, '@import url(https://example.test/); .example { color: teal; }')).toBe('');
+  expect(htmlSnippet(document, '@media all { .example { color: teal; } }')).toBe('');
+  expect(htmlSnippet(document, '.example { color: var(--untrusted); font-family: "}; body { color: red"; }')).toBe('');
 });

@@ -156,7 +156,7 @@ function appendInline(doc: Document, output: Node, node: SyntaxNode, text: Sourc
       continue;
     }
     if (child.name === 'MathInline') { output.appendChild(mathElement(doc, source.slice(1, -1), false)); continue; }
-    if (child.name === 'InlineHtmlSpan') { output.appendChild(renderSafeHtml(doc, source)); continue; }
+    if (child.name === 'InlineHtmlSpan') { output.appendChild(renderSafeHtml(doc, source, { noteFormatting: true })); continue; }
     if (child.name === 'Escape' || child.name === 'Entity') {
       output.appendChild(doc.createTextNode(child.name === 'Escape' ? source.slice(1) : decodeEntity(doc, source)));
       continue;

@@ -553,6 +553,11 @@ button.wb-callout-title { cursor: pointer; }
 .workspace-settings-body { max-height: 65vh; overflow: auto; padding: 13px 15px 16px; }
 .workspace-settings label { display: block; margin-block-end: 8px; }
 .workspace-settings input { accent-color: var(--teal); }
+.html-snippet-settings { margin-block-start: 14px; font-size: 12px; }
+.html-snippet-settings summary { cursor: pointer; }
+.html-snippet-settings label { margin-block: 8px; }
+.html-snippet-settings textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; padding: 7px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; font-family: monospace; }
+.html-snippet-settings [role="status"] { margin-inline-start: 6px; }
 .settings-reset { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 .settings-reset:hover { background: var(--teal-wash); }
 .workspace-settings h3 { margin: 16px 0 7px; font-size: 13px; }

@@ -4,7 +4,7 @@ import { TaskCheckbox } from './tasks';
 import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
 import { frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
 import { calloutState, decorateCallout, type CalloutLine } from './callouts';
-import { decodeEntity, renderSafeHtml, webLink } from './html-preview';
+import { completeHtmlBlock, decodeEntity, renderSafeHtml, webLink } from './html-preview';
 import { highlightColor } from './markdown-extras';
 import { externalImageLink, imageSpec, loadVaultImage, VaultImageWidget } from './image-preview';
 import { inlineFootnoteElement, inMarkdownLink, linkParts, mathElement, previewLimit, referenceKey, relativeLink, RenderedWidget, tableElement, tagAttributes, wikiTarget } from './preview-widgets';
@@ -250,9 +250,13 @@ export function previewDecorations(state: EditorState): DecorationSet {
     if (name === 'HTMLBlock' || name === 'InlineHtmlSpan') {
       if (!touched(from, to) && to - from <= previewLimit) {
         const source = text(from, to);
-        widget(from, to, 'html', (doc, view) => renderSafeHtml(doc, source, element => {
-          const spec = iframeEmbed(element);
-          return spec && webEmbedElement(doc, spec, () => view.requestMeasure());
+        if (name === 'HTMLBlock' && !completeHtmlBlock(source)) return false;
+        widget(from, to, 'html', (doc, view) => renderSafeHtml(doc, source, {
+          noteFormatting: true,
+          previewFrame(element) {
+            const spec = iframeEmbed(element);
+            return spec && webEmbedElement(doc, spec, () => view.requestMeasure());
+          },
         }), name === 'HTMLBlock', source);
       }
       return false;

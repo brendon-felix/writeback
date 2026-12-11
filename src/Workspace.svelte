@@ -43,6 +43,7 @@
   import { CodeMirror, getCM, Vim } from '@replit/codemirror-vim';
   import { bindVimPrompt } from './vim-prompt';
   import { scrollEditorHeader } from './smooth-scroll';
+  import { htmlSnippet, snippetLimit } from './html-style';
 
   type Position = { anchor: number; head: number; scroll: number };
   type NoteMenu = { id: string; heading?: string; x: number; y: number; returnTo?: HTMLElement };
@@ -133,6 +134,17 @@
   const pendingAttachments = new Map<EditorView, InsertRange>();
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
+  let snippetSource = $state('');
+  let snippetDraft = $state('');
+  let snippetMessage = $state('');
+  $effect(() => {
+    const css = htmlSnippet(document, snippetSource);
+    const style = document.createElement('style');
+    style.textContent = css;
+    if (css) document.head.append(style);
+    for (const { view } of paneEditors.values()) view.requestMeasure();
+    return () => style.remove();
+  });
   let browsing = false;
   let readyForFiles = false;
   let picker = $state<'' | 'open' | 'link'>('');
@@ -636,6 +648,10 @@
     status = '';
     layoutKey = info.kind === 'folder' ? `${key}.vault:${info.root}` : info.kind === 'preview' ? key : `${key}.local-files`;
     const layout = readLayout(layoutKey);
+    try { snippetSource = localStorage.getItem(`${layoutKey}.html-snippet`) ?? ''; }
+    catch { snippetSource = ''; }
+    snippetDraft = snippetSource;
+    snippetMessage = '';
     if (info.kind === 'folder') {
       try {
         const paths: unknown = JSON.parse(localStorage.getItem(`${layoutKey}.expanded`) ?? '[]');
@@ -1257,9 +1273,25 @@
     if (picker) dismissPicker();
     if (filesVisible) closeFiles();
     searchInitial = undefined;
+    snippetDraft = snippetSource;
+    snippetMessage = '';
     settingsOpen = true;
     await tick();
     if (settingsOpen && !settings?.open) settings?.showModal();
+  }
+
+  function applySnippet() {
+    const source = snippetDraft.trim();
+    if (source && !htmlSnippet(document, source)) {
+      snippetMessage = 'No supported styles found. Try .example { color: teal; }';
+      return;
+    }
+    snippetSource = source;
+    try {
+      if (source) localStorage.setItem(`${layoutKey}.html-snippet`, source);
+      else localStorage.removeItem(`${layoutKey}.html-snippet`);
+      snippetMessage = source ? 'HTML styles applied.' : 'HTML styles cleared.';
+    } catch { snippetMessage = 'Applied for this session only.'; }
   }
 
   function dismissSettings() {
@@ -1816,6 +1848,13 @@
       <label><input type="checkbox" checked={focusMode} onchange={toggleFocusMode} /> Focus mode</label>
       <button class="settings-reset" onclick={() => { editorWidth = defaultEditorWidth; persistLayout(); }}>Reset editor width</button>
       {#if workspaceInfo.kind !== 'preview'}<button class="settings-reset" onclick={() => openWorkspace(true)}>Use Preview Workspace</button>{/if}
+      <details class="html-snippet-settings">
+        <summary>HTML CSS snippet</summary>
+        <label for="html-snippet-css">Paste class styles for this workspace. Writeback applies only supported formatting to HTML in notes.</label>
+        <textarea id="html-snippet-css" rows="4" maxlength={snippetLimit} bind:value={snippetDraft} spellcheck="false" placeholder={'.example { color: teal; }'}></textarea>
+        <button class="settings-reset" onclick={applySnippet}>Apply HTML styles</button>
+        <span role="status">{snippetMessage}</span>
+      </details>
       <h3>Keyboard shortcuts</h3>
       <dl>
         <dt>Search all notes</dt><dd><kbd>{mod} Shift F</kbd></dd>
