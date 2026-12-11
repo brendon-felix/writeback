@@ -101,13 +101,17 @@ func key(_ code: CGKeyCode, _ modifiers: CGEventFlags = [], front: String = smok
 }
 
 func paste(_ text: String, confirm: (() -> Bool)? = nil) {
+    pasteContent(confirm: confirm) { board in board.setString(text, forType: .string) }
+}
+
+func pasteContent(confirm: (() -> Bool)? = nil, write: (NSPasteboard) -> Bool) {
     require(inFront(smokeID), "Writeback lost focus before paste")
     let board = NSPasteboard.general
     let saved = (board.pasteboardItems ?? []).map { item in
         item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
     }
     board.clearContents()
-    board.setString(text, forType: .string)
+    require(write(board), "Could not put the fixture on the pasteboard")
     let change = board.changeCount
     key(9, .maskCommand) // V
     if let confirm {
@@ -311,6 +315,32 @@ func exerciseVault() throws {
     waitFor("Relaunch did not restore the vault and active note") {
         lookup("Save this in the selected root.", role: "AXStaticText")
     }
+    let downloaded = attachments.appendingPathComponent("Downloaded #1.png")
+    try raster.write(to: downloaded)
+    click("Insert attachment")
+    paste("Downloaded #1") { lookup("Embed Attachments/Downloaded #1.png", role: "AXButton") != nil }
+    click("Embed Attachments/Downloaded #1.png")
+    waitFor("A file saved directly into the vault was not embedded") {
+        (try? String(contentsOf: newFile, encoding: .utf8))?.contains("![](/Attachments/Downloaded%20%231.png)") == true ? true : nil
+    }
+    require(!files.fileExists(atPath: folder.appendingPathComponent("Downloaded #1.png").path), "Existing attachment was copied instead of linked")
+
+    let outside = files.temporaryDirectory.appendingPathComponent("Writeback Clipboard \(UUID().uuidString).png")
+    defer { try? files.removeItem(at: outside) }
+    try raster.write(to: outside)
+    let copied = folder.appendingPathComponent(outside.lastPathComponent)
+    pasteContent(confirm: { files.fileExists(atPath: copied.path) }) { board in board.writeObjects([outside as NSURL]) }
+    waitFor("Pasting a Finder file did not insert the copied attachment") {
+        (try? String(contentsOf: newFile, encoding: .utf8))?.contains("![[/\(outside.lastPathComponent)]]") == true ? true : nil
+    }
+    require((try? Data(contentsOf: copied)) == raster, "Pasted file bytes changed")
+    let priorCount = try files.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".png") }.count
+    pasteContent(confirm: { (try? files.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".png") }.count) == priorCount + 1 }) { board in board.setData(raster, forType: .png) }
+    waitFor("Pasting raw PNG clipboard data did not insert another embed") {
+        let saved = (try? String(contentsOf: newFile, encoding: .utf8)) ?? ""
+        return saved.components(separatedBy: "![[/").count == 3 ? true : nil
+    }
+    print("PASS pasted a Finder file and raw PNG bytes, and embedded a file downloaded to the vault in place")
     quit()
     print("PASS opened a temporary vault, expanded folders, created and renamed a nested note, trashed its folder without losing contents, saved exact bytes, and restored the vault")
 }

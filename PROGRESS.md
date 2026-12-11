@@ -30,10 +30,12 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added PDF page previews, audio/video playback, JSON Canvas shape previews, query fences, Mermaid diagrams, and depth-bounded nested note embeds. See the compatibility inventory for codec, query, and remote-content limits; the `extended-embeds.js` and native temporary-vault smokes cover the delivered cases.
 
+- Added attachment paste, editor file drops, and an Insert Attachment picker for files saved directly into the active vault. New copies use the vault root, preserve bytes, and never overwrite another file. Existing files are embedded in place; undo edits Markdown without removing disk files.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, automatic link updates on rename/move and backlink flows, and the Arrowhead-inspired Vim preset.
-- Build richer Markdown workflows beyond the extension syntax: table editing, attachment import, and richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
+- Build richer Markdown workflows beyond the extension syntax: table editing, configurable attachment locations, and richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
 
 ## Decisions
 - Arrowhead is read-only reference; no personal notes in fixtures. No native glass bridge, migrations, plugins, sync or mobile client.

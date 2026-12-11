@@ -14,6 +14,19 @@ export type VaultChange = { kind: 'new-folder'; parent: string; name: string }
 
 export type FileMatch = { path: string; label: string };
 export type NoteHit = { id: string; title: string; group: NoteSummary['group']; line: number; column: number; snippet: string };
+export type AttachmentDrop = { token: string; x: number; y: number };
+export type ImportedAttachments = { paths: string[]; errors: string[] };
+
+async function importAttachment(root: string, name: string, file: File) {
+  const header = new TextEncoder().encode(JSON.stringify({ root, name }));
+  const data = await file.arrayBuffer();
+  const body = new Uint8Array(4 + header.length + data.byteLength);
+  new DataView(body.buffer).setUint32(0, header.length, true);
+  body.set(header, 4);
+  body.set(new Uint8Array(data), 4 + header.length);
+  return invoke<string>('import_attachment', body);
+}
+
 export type TagCount = { name: string; count: number };
 export type NoteSearchResults = { hits: NoteHit[]; truncated: boolean };
 export const desktop = {
@@ -23,6 +36,11 @@ export const desktop = {
   findFiles: (query: string, relativeTo: string | null) => invoke<FileMatch[]>('find_local_files', { query, relativeTo }),
   openFile: (path: string, relativeTo: string | null) => invoke<Note>('open_local_file', { path, relativeTo }),
   openWeb: (url: string) => invoke<void>('open_web_link', { url }),
+  importAttachment,
+  importDrop: (root: string, token: string) => invoke<ImportedAttachments>('import_dropped_attachments', { root, token }),
+  importClipboard: (root: string) => invoke<ImportedAttachments>('import_clipboard_attachments', { root }),
+  attachments: (root: string) => invoke<string[]>('list_vault_attachments', { root }),
+  onAttachmentDrop: (receive: (drop: AttachmentDrop) => void) => listen<AttachmentDrop>('attachment-drop', ({ payload }) => receive(payload)),
   vaultImage: (noteId: string, path: string, wiki: boolean) => invoke<ArrayBuffer>('read_vault_image', { noteId, path, wiki }),
   browseFile: (folder: boolean, relativeTo: string | null) => invoke<Note | null>('browse_local_file', { folder, relativeTo }),
   pendingFiles: () => invoke<{ notes: Note[]; errors: string[] }>('pending_local_files'),

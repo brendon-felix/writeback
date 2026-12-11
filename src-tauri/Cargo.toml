@@ -35,5 +35,5 @@ tauri-plugin-single-instance = "2"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSButton", "NSColor", "NSEvent", "NSMenu", "NSView", "NSWindow", "objc2-quartz-core"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSButton", "NSColor", "NSEvent", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSView", "NSWindow", "objc2-quartz-core"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }

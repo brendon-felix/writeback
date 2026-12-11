@@ -212,8 +212,8 @@ export function previewDecorations(state: EditorState): DecorationSet {
         } else if (image?.remote) {
           const { remote, label } = image;
           widget(from, to, 'external-image', doc => externalImageLink(doc, remote, label));
-        } else if (!image && name === 'WikiEmbed') {
-          const attachment = attachmentSpec(rawPath, info);
+        } else if (!image) {
+          const attachment = attachmentSpec(rawPath, info, name === 'WikiEmbed');
           if (attachment && state.facet(loadVaultImage) && attachments < 4) {
             const block = state.doc.lineAt(from).text.trim() === text(from, to);
             decorations.push(Decoration.replace({ widget: new AttachmentWidget(attachment, from, block), block }).range(from, to));

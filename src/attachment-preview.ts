@@ -5,9 +5,10 @@ import { canvasPreview } from './canvas-preview';
 const audio: Record<string, string> = { flac: 'audio/flac', m4a: 'audio/mp4', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', '3gp': 'audio/3gpp' };
 const video: Record<string, string> = { mkv: 'video/x-matroska', mov: 'video/quicktime', mp4: 'video/mp4', ogv: 'video/ogg', webm: 'video/webm' };
 
-export function attachmentSpec(raw: string, label: string) {
-  const [path, fragment] = raw.trim().split('#', 2);
+export function attachmentSpec(raw: string, label: string, wiki = true) {
+  let [path, fragment] = raw.trim().split('#', 2);
   if (!path || /^(?:[a-z][a-z\d+.-]*:|\/\/|\\)/i.test(path)) return;
+  try { if (!wiki) path = decodeURIComponent(path); } catch { return; }
   const ext = /\.([a-z\d]+)$/i.exec(path)?.[1].toLowerCase() ?? '';
   const kind = ext === 'pdf' || ext === 'canvas' ? ext : Object.hasOwn(audio, ext) ? 'audio' : Object.hasOwn(video, ext) ? 'video' : undefined;
   if (!kind) return;
@@ -16,7 +17,7 @@ export function attachmentSpec(raw: string, label: string) {
     const value = options.get(key) ?? '';
     return /^[1-9]\d{0,6}$/.test(value) ? Math.min(max, Math.max(min, Number(value))) : fallback;
   };
-  return { path, label: label.trim() || path.split('/').at(-1)!, kind, mime: audio[ext] ?? video[ext], page: number('page', 1, 100000), height: number('height', 420, 1200, 100) };
+  return { path, wiki, label: label.trim() || path.split('/').at(-1)!, kind, mime: audio[ext] ?? video[ext], page: number('page', 1, 100000), height: number('height', 420, 1200, 100) };
 }
 
 type Spec = NonNullable<ReturnType<typeof attachmentSpec>>;
@@ -25,7 +26,7 @@ export class AttachmentWidget extends WidgetType {
   constructor(readonly spec: Spec, readonly from: number, readonly block: boolean) { super(); }
   eq(other: AttachmentWidget) {
     const a = this.spec, b = other.spec;
-    return this.from === other.from && this.block === other.block && a.path === b.path && a.label === b.label && a.page === b.page && a.height === b.height;
+    return this.from === other.from && this.block === other.block && a.path === b.path && a.wiki === b.wiki && a.label === b.label && a.page === b.page && a.height === b.height;
   }
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument;
@@ -55,7 +56,7 @@ export class AttachmentWidget extends WidgetType {
     const { signal } = lifetime;
     lifetimes.set(host, lifetime);
     const load = view.state.facet(loadVaultImage);
-    void load?.(this.spec.path, true).then(async bytes => {
+    void load?.(this.spec.path, this.spec.wiki).then(async bytes => {
       if (signal.aborted) return;
       if (this.spec.kind === 'canvas') body.replaceChildren(canvasPreview(doc, bytes));
       else if (this.spec.kind === 'pdf') {

@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 use walkdir::WalkDir;
@@ -175,13 +175,25 @@ pub fn read_image(
         .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
-    let signature = match extension.as_str() {
+    validate_attachment(&extension, &bytes)?;
+    Ok(bytes)
+}
+
+fn validate_attachment(extension: &str, bytes: &[u8]) -> Result<(), String> {
+    let limit = preview_limit(extension).ok_or("This file type cannot be embedded.")?;
+    if bytes.len() as u64 > limit {
+        return Err(format!(
+            "Choose an attachment no larger than {} MiB.",
+            limit / (1024 * 1024)
+        ));
+    }
+    let signature = match extension {
         "png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
         "jpg" | "jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
         "gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
         "webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
         // SVGs are parsed and sanitized in the WebView before making an img blob.
-        "svg" => std::str::from_utf8(&bytes).is_ok_and(|text| {
+        "svg" => std::str::from_utf8(bytes).is_ok_and(|text| {
             text.trim_start_matches('\u{feff}')
                 .trim_start()
                 .starts_with('<')
@@ -210,17 +222,98 @@ pub fn read_image(
                 || bytes.first() == Some(&0xff)
                     && bytes.get(1).is_some_and(|byte| byte & 0xe0 == 0xe0)
         }
-        "canvas" => std::str::from_utf8(&bytes).is_ok_and(|text| {
+        "canvas" => std::str::from_utf8(bytes).is_ok_and(|text| {
             text.trim_start_matches('\u{feff}')
                 .trim_start()
                 .starts_with('{')
         }),
         _ => false,
     };
-    if !signature || bytes.len() as u64 > limit {
-        return Err("The attachment is invalid or too large to preview.".into());
+    if !signature {
+        return Err("The attachment contents do not match its file type.".into());
     }
-    Ok(bytes)
+    Ok(())
+}
+
+pub(crate) fn import_attachment(
+    root: &Path,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    let root = directory(root, "")?;
+    name(filename)?;
+    let extension =
+        image_extension(Path::new(filename)).ok_or("This file type cannot be embedded.")?;
+    validate_attachment(&extension, bytes)?;
+    let stem = Path::new(filename)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("Attachment");
+    // Leave room for a numeric suffix on filesystems with 255-byte names.
+    let stem: String = stem
+        .char_indices()
+        .take_while(|(at, c)| at + c.len_utf8() <= 210)
+        .map(|(_, c)| c)
+        .collect();
+    let existing: std::collections::HashSet<_> = fs::read_dir(&root)
+        .map_err(|error| error.to_string())?
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().to_lowercase())
+        .collect();
+    let mut pending = tempfile::Builder::new()
+        .prefix(".writeback-attachment-")
+        .tempfile_in(&root)
+        .map_err(|error| error.to_string())?;
+    pending
+        .write_all(bytes)
+        .and_then(|_| pending.as_file().sync_all())
+        .map_err(|error| error.to_string())?;
+    for ordinal in 1..=1000 {
+        let candidate = if ordinal == 1 {
+            format!("{stem}.{extension}")
+        } else {
+            format!("{stem} {ordinal}.{extension}")
+        };
+        if existing.contains(&candidate.to_lowercase()) {
+            continue;
+        }
+        match pending.persist_noclobber(root.join(&candidate)) {
+            Ok(_) => return Ok(candidate),
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                pending = error.file
+            }
+            Err(error) => return Err(error.error.to_string()),
+        }
+    }
+    Err("Could not find a unique attachment filename.".into())
+}
+
+pub(crate) fn import_attachment_path(root: &Path, source: &Path) -> Result<String, String> {
+    let source = source.canonicalize().map_err(|error| error.to_string())?;
+    let extension = image_extension(&source).ok_or("This file type cannot be embedded.")?;
+    let limit = preview_limit(&extension).expect("supported extension");
+    let metadata = exact_entry(&source)?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(format!(
+            "Choose an attachment no larger than {} MiB.",
+            limit / (1024 * 1024)
+        ));
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(&source)
+        .and_then(|file| file.take(limit + 1).read_to_end(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    if let Ok(relative) = source.strip_prefix(root) {
+        let path = relative_path(relative);
+        entry(root, &path)?;
+        validate_attachment(&extension, &bytes)?;
+        return Ok(path);
+    }
+    let filename = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("Choose an attachment with a Unicode name.")?;
+    import_attachment(root, filename, &bytes)
 }
 
 pub fn relative_path(path: &Path) -> String {
@@ -405,6 +498,7 @@ pub struct Index {
     pub notes: HashMap<String, PathBuf>,
     pub folders: Vec<String>,
     pub images: HashMap<String, ImageMatch>,
+    pub attachments: Vec<String>,
 }
 
 pub fn index(root: &Path, max_bytes: u64) -> Index {
@@ -412,6 +506,7 @@ pub fn index(root: &Path, max_bytes: u64) -> Index {
         notes: HashMap::new(),
         folders: Vec::new(),
         images: HashMap::new(),
+        attachments: Vec::new(),
     };
     if directory(root, "").is_err() {
         return index;
@@ -442,6 +537,18 @@ pub fn index(root: &Path, max_bytes: u64) -> Index {
             index.notes.insert(id(entry.path()), entry.into_path());
         } else if entry.file_type().is_file() && image_extension(entry.path()).is_some() {
             if let Some(name) = entry.file_name().to_str() {
+                if let Ok(relative) = entry.path().strip_prefix(root) {
+                    let path = relative_path(relative);
+                    if path.split('/').all(|segment| part(segment).is_ok())
+                        && image_extension(entry.path())
+                            .and_then(|ext| preview_limit(&ext))
+                            .is_some_and(|limit| {
+                                entry.metadata().is_ok_and(|meta| meta.len() <= limit)
+                            })
+                    {
+                        index.attachments.push(path);
+                    }
+                }
                 index
                     .images
                     .entry(name.to_owned())
@@ -456,6 +563,49 @@ pub fn index(root: &Path, max_bytes: u64) -> Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imports_with_unique_names_and_lists_attachments_downloaded_directly() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().canonicalize().unwrap().join("vault");
+        fs::create_dir_all(root.join("Downloads")).unwrap();
+        fs::write(root.join("IMAGE.PNG"), b"original bytes").unwrap();
+        let png = b"\x89PNG\r\n\x1a\nfixture";
+        assert_eq!(
+            import_attachment(&root, "image.png", png).unwrap(),
+            "image 2.png"
+        );
+        assert_eq!(fs::read(root.join("IMAGE.PNG")).unwrap(), b"original bytes");
+        assert!(import_attachment(&root, "../escape.png", png).is_err());
+        assert!(import_attachment(&root, "invalid.png", b"not an image").is_err());
+        assert!(import_attachment(&root, "unknown.exe", png).is_err());
+
+        let source = parent.path().join("Report.pdf");
+        fs::write(&source, b"%PDF-1.6\n").unwrap();
+        assert_eq!(
+            import_attachment_path(&root, &source).unwrap(),
+            "Report.pdf"
+        );
+        assert_eq!(
+            fs::read(&source).unwrap(),
+            fs::read(root.join("Report.pdf")).unwrap()
+        );
+        let downloaded = root.join("Downloads/Chart #1.png");
+        fs::write(&downloaded, png).unwrap();
+        assert_eq!(
+            import_attachment_path(&root, &downloaded).unwrap(),
+            "Downloads/Chart #1.png"
+        );
+        assert!(!root.join("Chart #1.png").exists());
+        assert!(index(&root, 0)
+            .attachments
+            .iter()
+            .any(|path| path == "Downloads/Chart #1.png"));
+        assert_eq!(
+            read_image(&root, &root.join("Downloads"), "/image 2.png", None).unwrap(),
+            png
+        );
+    }
 
     #[test]
     fn manages_real_folders_and_keeps_removed_contents_recoverable() {

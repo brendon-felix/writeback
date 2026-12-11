@@ -8,20 +8,24 @@
   import { dropZone, leaves, paneBoxes, removePane, replacePane, restorePanes, splitPane, swapPanes } from './panes';
   import type { Branch, Box, Pane, Zone } from './panes';
   import { Columns2, Rows2 } from 'lucide-svelte';
-  import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-svelte';
+  import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import WindowControls from './WindowControls.svelte';
   import { EditorView } from '@codemirror/view';
+  import { isolateHistory } from '@codemirror/commands';
+  import { attachmentFilename, attachmentInsertion, containsFiles, mapAttachmentRange, type InsertRange } from './attachment-input';
+  import { hiddenFrontmatter } from './frontmatter';
   import { foldedRanges, unfoldEffect } from '@codemirror/language';
   import { findNext, findPrevious, openSearchPanel } from '@codemirror/search';
   import type { ViewUpdate } from '@codemirror/view';
   import type { EditorState } from '@codemirror/state';
   import { desktop } from './native';
-  import type { Note, NoteHit, NoteSummary, WorkspaceInfo } from './native';
+  import type { AttachmentDrop, ImportedAttachments, Note, NoteHit, NoteSummary, WorkspaceInfo } from './native';
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
   import TagBrowser from './TagBrowser.svelte';
+  import AttachmentPicker from './AttachmentPicker.svelte';
   import NewTab from './NewTab.svelte';
   import VaultTree from './VaultTree.svelte';
   import { ancestors, baseName, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, vaultPaths, type VaultTreeAction } from './vault-tree';
@@ -124,6 +128,8 @@
   const railDocked = $derived(rail && !focusMode);
   let searchInitial = $state<string>();
   let tagsOpen = $state(false);
+  let attachmentPicker = $state<{ root: string; view: EditorView }>();
+  const pendingAttachments = new Map<EditorView, InsertRange>();
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
   let browsing = false;
@@ -317,6 +323,12 @@
   }
 
   function editorUpdate(id: string, update: ViewUpdate) {
+    const pending = pendingAttachments.get(update.view);
+    if (pending && update.docChanged) {
+      const mapped = mapAttachmentRange(pending, update.changes);
+      if (pending.from !== pending.to && update.changes.touchesRange(pending.from, pending.to)) mapped.to = mapped.from;
+      Object.assign(pending, mapped);
+    }
     const session = sessions.get(id);
     if (!session) return;
     session.state = update.state;
@@ -673,6 +685,7 @@
     if (settingsOpen) dismissSettings();
     searchInitial = undefined;
     tagsOpen = false;
+    attachmentPicker = undefined;
     readyForFiles = false;
     try {
       await tick();
@@ -1062,12 +1075,133 @@
     void tick().then(() => editor?.focus());
   }
 
+  function vaultEditor(view: EditorView) {
+    return [...paneEditors.values()].find(entry => entry.view === view && entry.note.startsWith('vault-'));
+  }
+
+  function editorAt(target: EventTarget | null) {
+    const dom = target instanceof Element ? target.closest<HTMLElement>('.cm-editor') : undefined;
+    return dom && EditorView.findFromDOM(dom);
+  }
+
+  async function addAttachments(view: EditorView, location: InsertRange, load: (root: string) => Promise<ImportedAttachments>) {
+    if (workspaceInfo.kind !== 'folder' || switchingWorkspace || !vaultEditor(view)) {
+      error = 'Open a note in a folder vault to insert attachments.';
+      return;
+    }
+    if (pendingAttachments.has(view)) { error = 'An attachment import is already in progress.'; return; }
+    const root = workspaceInfo.root;
+    const range = { from: location.from, to: location.to };
+    pendingAttachments.set(view, range);
+    try {
+      const { paths, errors } = await load(root);
+      if (paths.length && workspaceInfo.kind === 'folder' && workspaceInfo.root === root && vaultEditor(view) && !switchingWorkspace) {
+        const min = view.state.facet(hiddenFrontmatter);
+        range.from = Math.max(range.from, min);
+        range.to = Math.max(range.to, min);
+        const insert = attachmentInsertion(view.state.doc, range, paths);
+        pendingAttachments.delete(view);
+        const selection = view.state.selection.main;
+        view.dispatch({ changes: { ...range, insert },
+          selection: selection.from === range.from && selection.to === range.to ? { anchor: range.from + insert.length } : undefined,
+          userEvent: 'input.paste', annotations: isolateHistory.of('full'), scrollIntoView: view.hasFocus });
+      } else if (paths.length) errors.push('Files are in the vault, but the original note is no longer open. Reinsert them using the attachment picker.');
+      if (errors.length) error = errors.join(' ');
+    } catch (reason) { error = String(reason); }
+    finally { pendingAttachments.delete(view); }
+  }
+
+  async function loadFiles(root: string, files: File[], clipboard: boolean): Promise<ImportedAttachments> {
+    const paths: string[] = [], errors: string[] = [];
+    for (const file of files.slice(0, 16)) {
+      try {
+        if (file.size > 32 * 1024 * 1024) throw new Error('Choose a file under 32 MiB.');
+        paths.push(await desktop.importAttachment(root, attachmentFilename(file, clipboard), file));
+      } catch (reason) { errors.push(`${file.name || 'Attachment'}: ${reason}`); }
+    }
+    if (files.length > 16) errors.push('Only the first 16 attachments were imported.');
+    return { paths, errors };
+  }
+
+  function pasteAttachment(event: ClipboardEvent) {
+    const view = editorAt(event.target);
+    if (!view || !vaultEditor(view) || switchingWorkspace) return;
+    const data = event.clipboardData;
+    const files = Array.from(data?.files ?? []);
+    if (!files.length) for (const item of Array.from(data?.items ?? [])) {
+      const file = item.kind === 'file' ? item.getAsFile() : null;
+      if (file) files.push(file);
+    }
+    if (files.length) {
+      event.preventDefault();
+      event.stopPropagation();
+      void addAttachments(view, view.state.selection.main, root => loadFiles(root, files, true));
+    } else {
+      const plain = data?.getData('text/plain');
+      const fileUri = data?.getData('text/uri-list').split(/\r?\n/).some(line => /^file:\/\//i.test(line));
+      // WKWebView may hide Finder file URLs from clipboardData. Never send or
+      // intercept ordinary clipboard text (including a typed file:// URL).
+      if (fileUri && (!plain || /^file:\/\//i.test(plain))) {
+        event.preventDefault();
+        event.stopPropagation();
+        void addAttachments(view, view.state.selection.main, desktop.importClipboard);
+      } else if (!plain && !data?.getData('text/html')) {
+        void addAttachments(view, view.state.selection.main, desktop.importClipboard);
+      }
+    }
+  }
+
+  function dragAttachment(event: DragEvent) {
+    if (!containsFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    const view = editorAt(event.target);
+    if (event.dataTransfer) event.dataTransfer.dropEffect = view && vaultEditor(view) ? 'copy' : 'none';
+    if (event.type !== 'drop') return;
+    event.stopPropagation();
+    if (!view || !vaultEditor(view)) return;
+    const at = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (at !== null && files.length) {
+      view.focus();
+      void addAttachments(view, { from: at, to: at }, root => loadFiles(root, files, false));
+    }
+  }
+
+  function nativeAttachmentDrop({ token, x, y }: AttachmentDrop) {
+    const view = editorAt(document.elementFromPoint(x, y));
+    if (!view || !vaultEditor(view)) return;
+    const at = view.posAtCoords({ x, y }, false);
+    if (at !== null) {
+      view.focus();
+      void addAttachments(view, { from: at, to: at }, root => desktop.importDrop(root, token));
+    }
+  }
+
+  function showAttachments() {
+    if (workspaceInfo.kind !== 'folder' || !editor || !vaultEditor(editor) || switchingWorkspace) return;
+    attachmentPicker = { root: workspaceInfo.root, view: editor };
+  }
+
+  function dismissAttachments() {
+    const previous = attachmentPicker;
+    attachmentPicker = undefined;
+    void tick().then(() => { if (previous && vaultEditor(previous.view)) previous.view.focus(); });
+  }
+
+  function chooseAttachments(load: (root: string) => Promise<ImportedAttachments>) {
+    if (!attachmentPicker) return;
+    const { view } = attachmentPicker;
+    dismissAttachments();
+    void addAttachments(view, view.state.selection.main, load);
+  }
+
   async function showTags() {
     if (!loaded || switchingWorkspace || browsing || tagsOpen) return;
     if (picker) dismissPicker();
     if (filesVisible) closeFiles();
     if (settingsOpen) dismissSettings();
     if (noteMenu) dismissNoteMenu();
+    attachmentPicker = undefined;
     searchInitial = undefined;
     const current = workspaceInfo;
     await refreshCatalog();
@@ -1081,6 +1215,7 @@
 
   async function showSearch(initial?: string) {
     tagsOpen = false;
+    attachmentPicker = undefined;
     if (!loaded || switchingWorkspace) return;
     if (initial === undefined && workspaceInfo.kind === 'none' && !summaries.length) {
       await openWorkspace();
@@ -1155,6 +1290,7 @@
         else if (noteMenu) dismissNoteMenu();
         else if (searchInitial !== undefined) dismissSearch();
         else if (tagsOpen) dismissTags();
+        else if (attachmentPicker) dismissAttachments();
         else if (filesVisible) closeFiles();
         else if (picker) dismissPicker();
         else closeTabOrWindow();
@@ -1165,7 +1301,7 @@
       case 'search-all': void showSearch(); return true;
       case 'open-vault': void openWorkspace(); return true;
     }
-    if (noteMenu || settingsOpen || searchInitial !== undefined || tagsOpen || browsing) return false;
+    if (noteMenu || settingsOpen || searchInitial !== undefined || tagsOpen || attachmentPicker || browsing) return false;
     if (filesVisible && command !== 'open-file' && command !== 'browse-file') return false;
     switch (command) {
       case 'new-tab': if (!picker) showNewTab(true); return true;
@@ -1420,13 +1556,16 @@
     let mounted = true;
     const listeners: (() => void)[] = [];
     window.addEventListener('keydown', bridgeKeys, true);
+    window.addEventListener('paste', pasteAttachment, true);
+    window.addEventListener('dragover', dragAttachment, true);
+    window.addEventListener('drop', dragAttachment, true);
     window.addEventListener('pagehide', persistLayout);
     void (async () => {
       try {
         const exitUnsub = await desktop.onExitRequested(() => { void quitAfterSaving(); });
         if (!mounted) { exitUnsub(); return; }
         listeners.push(exitUnsub);
-        for (const register of [() => desktop.onFilesOpened(receiveFiles), () => desktop.onBrowseRequested(browseDirect), () => desktop.onShortcut(runShortcut)]) {
+        for (const register of [() => desktop.onFilesOpened(receiveFiles), () => desktop.onBrowseRequested(browseDirect), () => desktop.onShortcut(runShortcut), () => desktop.onAttachmentDrop(nativeAttachmentDrop)]) {
           const stop = await register();
           if (!mounted) { stop(); return; }
           listeners.push(stop);
@@ -1445,6 +1584,9 @@
       readyForFiles = false;
       listeners.forEach(unlisten => unlisten());
       window.removeEventListener('keydown', bridgeKeys, true);
+      window.removeEventListener('paste', pasteAttachment, true);
+      window.removeEventListener('dragover', dragAttachment, true);
+      window.removeEventListener('drop', dragAttachment, true);
       window.removeEventListener('pagehide', persistLayout);
       clearTimeout(positionTimer);
       clearTimeout(drawerTimer);
@@ -1543,6 +1685,9 @@
       <div class="breadcrumbs"><span>{card(active)?.group === 'Files' ? 'Files' : card(active)?.group === 'Capture' ? 'Capture' : workspaceName}</span><ChevronRight size={13} /><strong title={card(active)?.path}>{card(active)?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong></div>
       {#if !focusMode}
         <div class="header-tools" role="group" aria-label="Workspace tools">
+          {#if workspaceInfo.kind === 'folder' && active.startsWith('vault-')}
+            <button class="icon-button glass" title="Insert Attachment" aria-label="Insert attachment" onclick={showAttachments}><Paperclip size={16} /></button>
+          {/if}
           <button class="icon-button glass" title="Browse Tags" aria-label="Browse tags" onclick={showTags}><Hash size={16} /></button>
           <button class="icon-button glass" title={`Search All Notes (${mod} Shift F)`} aria-label="Search all notes" onclick={() => showSearch()}><Search size={16} /></button>
           {#if active && geometry.panes.length < 4}
@@ -1606,6 +1751,11 @@
   </main>
 
 </div>
+
+{#if attachmentPicker}
+  <AttachmentPicker root={attachmentPicker.root} choose={path => chooseAttachments(async () => ({ paths: [path], errors: [] }))}
+    importFiles={files => chooseAttachments(root => loadFiles(root, files, false))} dismiss={dismissAttachments} />
+{/if}
 
 {#if tagsOpen}
   <TagBrowser drafts={searchDrafts} choose={name => { void showSearch(`tag:#${name}`); }} dismiss={dismissTags} />
