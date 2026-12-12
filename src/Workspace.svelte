@@ -1918,7 +1918,7 @@
       {#if workspaceInfo.kind !== 'none'}
         <div class="rail-actions">
           <button class="new-note" title={`New note (${mod} N)`} disabled={creatingNote} onclick={createNote}><Plus size={15} />New note</button>
-          <button class="icon-button" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>
+          <button class="rail-quick-open" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>
         </div>
       {/if}
       <div class="rail-inner rail-tabs-view" id={`rail-${panel}-tabs`} hidden={railView !== 'tabs'}>

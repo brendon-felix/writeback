@@ -90,10 +90,12 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .icon-button { display: grid; place-items: center; height: 30px; min-width: 30px; border-radius: 999px; color: var(--muted); }
 .icon-button:hover, .tab-close:hover { background: var(--teal-wash); color: var(--ink); }
 .rail-actions { flex: none; gap: 4px; margin: 0 12px 4px; }
+.rail-actions > button { display: flex; align-items: center; min-height: 31px; border-radius: 8px; color: var(--accent); background: var(--accent-wash); }
+.rail-actions > button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 21%, transparent); }
+.rail-actions > .rail-quick-open { flex: 0 0 31px; justify-content: center; padding: 0; }
 .open-file-action { display: flex; align-items: center; gap: 7px; min-height: 30px; margin: 0 12px 12px; padding: 0 8px; border-radius: 8px; color: var(--muted); text-align: left; }
 .open-file-action:hover { background: var(--teal-wash); color: var(--ink); }
-.new-note { display: flex; align-items: center; flex: 1; gap: 6px; min-height: 31px; padding: 0 8px; border-radius: 8px; color: var(--accent); background: var(--accent-wash); white-space: nowrap; font-size: 12px; }
-.new-note:hover { background: color-mix(in srgb, var(--accent) 21%, transparent); }
+.new-note { flex: 1; gap: 6px; padding: 0 8px; white-space: nowrap; font-size: 12px; }
 @media (max-width: 780px) { .breadcrumbs > .path-group, .breadcrumbs > .path-separator { display: none; } }
 .rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 19px; user-select: none; }
 .dock-panel { position: absolute; top: 8px; bottom: 8px; right: 0; width: calc(var(--rail-width) - 8px); border: 1px solid var(--rail-border); background: var(--rail); box-shadow: 0 1px 2px #0004; }
