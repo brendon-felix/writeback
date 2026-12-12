@@ -138,7 +138,9 @@ async (page) => page.evaluate(async () => {
   const modifierClick = (element, modifier) => element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, [modifier]: true }));
   const currentText = () => editor() && EditorView.findFromDOM(editor()).state.sliceDoc();
   const press = (key, options = {}) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
-  const focusTree = () => press('E', { code: 'KeyE', shiftKey: true, [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true });
+  const accel = /Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
+  const focusTree = () => press('E', { code: 'KeyE', shiftKey: true, [accel]: true });
+  const openVault = () => press('o', { code: 'KeyO', altKey: true, [accel]: true });
   const focusedPath = () => document.activeElement?.dataset.treePath;
   let app = mount(Workspace, { target });
   try {
@@ -152,7 +154,11 @@ async (page) => page.evaluate(async () => {
     document.querySelector('.new-tab .open-vault').click();
     await wait(() => button('Alpha', rail()) && !document.querySelector('.workspace').inert, 'Vault name not visible');
     assert(hasRailView('files'), 'A new vault should show Files without the tabs list');
+    assert(![...document.querySelectorAll('.rail button')].some(row => /^(Open Folder as Vault|Open File|Search All Notes)…$/i.test(row.textContent.trim())), 'Global open and search buttons should not be in either sidebar');
     assert(button('Topics', tree()) && button('Empty', tree()) && !button('Topic.md', tree()) && !editor(), 'Vault should show collapsed folders including empty ones');
+    press('o', { code: 'KeyO', [accel]: true });
+    const closeFilePicker = await wait(() => document.querySelector('.file-picker[open] [aria-label="Close Open File"]'), 'Open File shortcut did not reveal the picker');
+    closeFilePicker.click();
     clickFolder('Topics');
     await wait(() => button('Topic.md', tree()), 'Opening a folder did not show its note');
     clickFolder('Topics');
@@ -327,16 +333,16 @@ async (page) => page.evaluate(async () => {
     await showRail('tabs');
     next = beta;
     failSave = true;
-    button('Open Folder as Vault…', rail()).click();
+    openVault();
     await wait(() => document.querySelector('.status-banner.error')?.textContent.includes('Save pending edits'), 'Failed save did not block vault switching');
     assert(chosen === 2 && selected === alpha, 'Vault switching proceeded after a failed save');
     failSave = false;
-    button('Open Folder as Vault…', rail()).click();
+    openVault();
     await wait(() => hasRailView('files') && button('Beta', rail()) && !document.querySelector('.workspace').inert, 'Second vault did not open in its own Files view');
     assert(folders.Alpha.at(-1).text === '# Exact Markdown\n', 'Switch did not flush pending edits');
     await wait(() => !button('Renamed topics', tree()) && !editor(), 'Previous vault notes leaked into this vault');
     next = alpha;
-    button('Open Folder as Vault…', rail()).click();
+    openVault();
     await wait(() => currentText() === '# Exact Markdown\n' && hasRailView('tabs'), 'Switching back did not restore the vault’s editor and Tabs view');
     await unmount(app);
     app = mount(Workspace, { target });

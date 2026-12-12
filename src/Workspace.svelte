@@ -1837,9 +1837,6 @@
           <button class="icon-button" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>
         </div>
       {/if}
-      <button class="open-file-action" title={workspaceInfo.kind === 'folder' ? workspaceInfo.root : 'Choose a folder for your notes'} onclick={() => openWorkspace()}><FolderOpen size={15} /> Open Folder as Vault…</button>
-      <button class="open-file-action" title={`Open File (${mod} O)`} onclick={showFiles}><FolderOpen size={15} /> Open File…</button>
-      <button class="open-file-action" title={`Search All Notes (${mod} Shift F)`} onclick={() => showSearch()}><Search size={15} /> Search All Notes…</button>
       <div class="rail-inner rail-tabs-view" id={`rail-${panel}-tabs`} hidden={railView !== 'tabs'}>
         <div class="rail-tabs-heading"><div class="rail-heading">Open tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={() => showNewTab(true)}><Plus size={14} /></button></div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs" ondragover={(event) => tabDragOver(event, floating)}

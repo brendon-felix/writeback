@@ -53,7 +53,7 @@ async (page) => {
   const color = () => styled() && getComputedStyle(styled()).color;
   const teal = 'rgb(0, 128, 128)';
   const switchVault = async (vault) => {
-    button('Open Folder as Vault…', document.querySelector('.rail-dock')).click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', code: 'KeyO', altKey: true, [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true }));
     await wait(() => workspace === vault && !document.querySelector('.workspace').inert, 'Failed to switch test vaults');
     await openNote();
   };

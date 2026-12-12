@@ -15,7 +15,7 @@ Markdown remains plain text on disk. App chrome uses one shared UI; Tauri provid
 
 ## Open a folder as a vault
 
-Choose **Open Folder as Vault…** on the welcome screen or in the sidebar (`⌘⌥O` / `Ctrl+Alt+O`). Choose any existing notes folder, including an Obsidian vault. Writeback opens nested `.md` and `.markdown` files in place; it does not copy files, read Obsidian plugins, or change `.obsidian` settings. Hidden folders and symlinks are skipped.
+Choose **Open Folder as Vault…** on the welcome screen, or press `⌘⌥O` / `Ctrl+Alt+O`. Choose any existing notes folder, including an Obsidian vault. Writeback opens nested `.md` and `.markdown` files in place; it does not copy files, read Obsidian plugins, or change `.obsidian` settings. Hidden folders and symlinks are skipped.
 
 - The sidebar shows nested folders, including empty ones, and the actual Markdown filenames. Click a folder to expand it; the tree reveals a note’s parent folders when you open it. Use a row’s **⋯** button, right-click, or **Shift+F10** to open its native context menu without moving the file list.
 - **New note** creates `Untitled.md` at the vault root, or `Untitled 2.md` and so on without overwriting. From a folder’s actions, choose **New note here…** or **New folder…** to create items there.
@@ -82,7 +82,7 @@ These are Markdown markers, not scheduling actions. Unknown markers remain plain
 
 ### Open files from disk
 
-- **Open File…** in the sidebar (`⌘O` / `Ctrl+O`) fuzzy-finds names and paths. Search starts in the selected vault, or Documents/the current file’s folder when no vault is open. Use **Choose Search Folder…** to search another folder without indexing the whole machine.
+- **Open File…** (`⌘O` / `Ctrl+O`, or **Open file** on the New Tab screen) fuzzy-finds names and paths. Search starts in the selected vault, or Documents/the current file’s folder when no vault is open. Use **Choose Search Folder…** to search another folder without indexing the whole machine.
 - Type or paste an absolute path, `~/…`, or a relative path. `./` and `../` are relative to the active external file’s folder, or the search folder when no external file is active. `Shift+Enter` opens the typed path instead of a fuzzy result.
 - **Browse…** or `⌘⇧O` / `Ctrl+Shift+O` opens the OS file chooser. The macOS **File → Open File…** menu opens the same chooser. Packaged apps register Markdown and plain text for the file manager’s **Open With** action.
 - UTF-8 `.md`, `.markdown`, and `.txt` files (up to 2 MiB) open in place in the **Files** section. Edits save to the original path, and Writeback refuses to save over a changed revision. Tabs for files outside the selected vault and the optional search-folder override are session-only.

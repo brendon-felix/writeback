@@ -61,7 +61,7 @@ async (page) => page.evaluate(async () => {
     await show(id);
   };
   const search = async id => {
-    dock('.open-file-action[title*="Shift F"]').click();
+    document.querySelector('.header-tools [aria-label="Search all notes"]').click();
     const input = await wait(() => document.querySelector('.note-search[open] input'), 'Search did not appear');
     type(input, id);
     const hit = await wait(() => document.querySelector('#note-hit-0'), `No search match for ${id}`);
