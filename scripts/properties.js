@@ -35,7 +35,7 @@ async (page) => page.evaluate(async () => {
     throw Error(message);
   };
   const assert = (condition, message) => { if (!condition) throw Error(message); };
-  const editor = () => document.querySelector('.current-pane .cm-editor');
+  const editor = () => document.querySelector('#note-editor > .cm-editor');
   const panel = () => editor()?.querySelector('.wb-properties');
   const current = () => editor() && EditorView.findFromDOM(editor()).state.sliceDoc();
   const dialog = () => document.querySelector('.property-dialog[open]');

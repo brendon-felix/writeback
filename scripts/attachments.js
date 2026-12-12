@@ -44,7 +44,7 @@ async (page) => page.evaluate(async () => {
   };
   try {
     (await wait(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Index.md'), 'Missing note')).click();
-    const view = EditorView.findFromDOM(await wait(() => find('.current-pane .cm-editor'), 'Missing editor'));
+    const view = EditorView.findFromDOM(await wait(() => find('#note-editor > .cm-editor'), 'Missing editor'));
     const selectionToEnd = () => view.dispatch({ selection: { anchor: view.state.doc.length } });
     selectionToEnd();
     const clipboardData = new DataTransfer();

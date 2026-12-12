@@ -109,7 +109,7 @@ async (page) => page.evaluate(async () => {
     rail().querySelector(`[aria-label="Show ${mode}"]`).click();
     await wait(() => hasRailView(mode), `Sidebar did not show only ${mode}`);
   };
-  const editor = () => document.querySelector('.current-pane .cm-editor');
+  const editor = () => document.querySelector('#note-editor > .cm-editor');
   const treeAction = async (label, text) => {
     const rows = [...tree().querySelectorAll('[data-tree-path]')];
     const positions = () => {

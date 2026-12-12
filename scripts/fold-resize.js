@@ -52,23 +52,12 @@ async (page) => page.evaluate(async () => {
         const oldWidth = Number(grip().getAttribute('aria-valuenow'));
         grip().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
         await wait(() => Number(grip().getAttribute('aria-valuenow')) < oldWidth, 'The width grip must still resize the editor');
+        assert(fold().getAttribute('aria-expanded') === 'false', 'Resizing must preserve the fold');
       }
       await unmount(app);
       app = undefined;
     }
-    target.style.width = '100%';
-    localStorage.setItem(key, JSON.stringify({
-      activePane: 'left',
-      panes: { id: 'split', axis: 'x', ratio: .5, first: { id: 'left', note: 'welcome' }, second: { id: 'right', note: 'course' } },
-    }));
-    app = mount(Workspace, { target });
-    const rightFold = () => document.querySelector('[aria-label="Pane: course"] .wb-heading-fold');
-    const divider = () => document.querySelector('.pane-divider.vertical');
-    await wait(() => rightFold() && document.querySelectorAll('.cm-content').length === 2, 'Split layout was not restored');
-    assert(divider().getBoundingClientRect().right < rightFold().getBoundingClientRect().left, 'The split divider covers the right heading fold button');
-    assert(rightFold().contains(hit(rightFold(), .15)), 'The full split-pane fold button must receive pointer hits');
-    assert(divider().contains(hit(divider())), 'The split divider must receive pointer hits');
-    return { solo: true, numbered: true, split: true };
+    return { foldHitTargets: true, numbered: true, editorResize: true };
   } finally {
     if (app) await unmount(app);
     target.style.removeProperty('width');

@@ -35,7 +35,7 @@ async (page) => {
   };
   const assert = (value, message) => { if (!value) throw new Error(message); };
   const button = (text, scope = document) => [...scope.querySelectorAll('button')].find(e => e.textContent.trim() === text);
-  const noteBody = () => document.querySelector('.current-pane .cm-content');
+  const noteBody = () => document.querySelector('#note-editor .cm-content');
   const styled = () => noteBody()?.querySelector('span.wb-author-html-example');
   const block = () => noteBody()?.querySelector('div.wb-author-html-example');
   const openNote = async () => {
@@ -78,7 +78,7 @@ async (page) => {
     await switchVault(a);
     assert(color() === teal, 'Snippet did not restore with its vault');
     button('Source').click();
-    const editor = await wait(() => document.querySelector('.current-pane .wb-source'), 'Source mode did not activate');
+    const editor = await wait(() => document.querySelector('#note-editor .wb-source'), 'Source mode did not activate');
     assert(EditorView.findFromDOM(editor).state.sliceDoc() === source, 'HTML formatting rewrote Markdown');
     assert(!styled(), 'Source mode retained rendered HTML');
     return { htmlGuide: true, explicitSnippets: true, workspaceIsolation: true, source: true };

@@ -3,10 +3,9 @@
   import { baseName, buildVaultTree, canMove, parentPath, type VaultEntry, type VaultFolder, type VaultTreeAction } from './vault-tree';
   import type { NoteSummary } from './native';
 
-  let { folders, notes, name, active, expanded, busy, onToggle, onOpen, onAction, onNoteDrag, onDragEnd, vim, onExit, onMenu }: {
+  let { folders, notes, name, active, expanded, busy, onToggle, onOpen, onAction, vim, onExit, onMenu }: {
     folders: string[]; notes: NoteSummary[]; name: string; active: string; expanded: ReadonlySet<string>; busy: boolean;
     onToggle: (path: string) => void; onOpen: (id: string, newTab?: boolean) => void; onAction: (action: VaultTreeAction) => void;
-    onNoteDrag: (event: DragEvent, id: string) => void; onDragEnd: () => void;
     vim: boolean; onExit: () => void;
     onMenu: (event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string) => void;
   } = $props();
@@ -89,14 +88,13 @@
     }
     next?.focus();
   }
-  function start(event: DragEvent, path: string, entry: VaultEntry, id?: string) {
+  function start(event: DragEvent, path: string, entry: VaultEntry) {
     if (busy || !event.dataTransfer) { event.preventDefault(); return; }
-    if (id) onNoteDrag(event, id);
     event.dataTransfer.setData(mime, 'vault');
     event.dataTransfer.effectAllowed = 'move';
     dragging = { path, entry };
   }
-  function finish() { dragging = undefined; over = undefined; onDragEnd(); }
+  function finish() { dragging = undefined; over = undefined; }
   function dragOver(event: DragEvent, parent: string) {
     if (busy || !dragging || !canMove(dragging.path, dragging.entry, parent) || !event.dataTransfer?.types.includes(mime)) {
       over = undefined;
@@ -148,7 +146,7 @@
         <div class="tree-row" class:current={active === note.id}>
           <button class="tree-main tree-note file-row" data-tree-path={path} type="button" title={path} draggable={!busy}
             aria-current={active === note.id ? 'page' : undefined} onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, path, 'note', note.id)}
-            oncontextmenu={(event) => showMenu(event, path, 'note', note.id)} ondragstart={(event) => start(event, path, 'note', note.id)}
+            oncontextmenu={(event) => showMenu(event, path, 'note', note.id)} ondragstart={(event) => start(event, path, 'note')}
             ondragend={finish} onclick={(event) => onOpen(note.id, event.metaKey || event.ctrlKey)}><FileText size={14} /><span class="tree-label">{label}</span></button>
           {@render actions(path, 'note', label, note.id)}
         </div>

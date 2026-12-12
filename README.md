@@ -23,11 +23,11 @@ Choose **Open Folder as Vault…** on the welcome screen or in the sidebar (`⌘
 - **Focus file tree:** `⌘⇧E` / `Ctrl+Shift+E` reveals the **Files** view and focuses the active vault note (or the root). Press it again, or press `Esc`, to return to the editor. Arrow keys and `Enter` work without Vim mode.
 - **Vim file tree:** `j` / `k` move down/up (counts work, e.g. `3j`); `h` collapses the selected folder or its nearest open parent; `l` expands a folder or moves to its first child. `-` moves to the parent without collapsing it, `{` / `}` jump between folders, `gg` / `G` go to the first/last row, and `Ctrl+U` / `Ctrl+D` move a half page. `Enter` opens the selected note in the current tab; `t` opens it in a new tab.
 - The file tree, internal links, Quick Open, and Search All Notes normally reuse the current tab. **Cmd-click** (macOS), **Ctrl-click** (Windows/Linux), or choose **Open in new tab** from a note’s context menu to keep the current tab. In Quick Open and search, you can also hold Cmd/Ctrl while pressing Enter. An already-open destination is activated instead of duplicated.
-- Right-click an open tab (or use Shift+F10) and choose **Pin tab** to keep it around. Navigation won’t replace a pinned tab. Unpinned note tabs close after 12 hours away from a visible pane, including across restarts. Writeback skips tabs with pending or failed saves or unsaved edits. This only closes the tab: reopen its note from the file tree, search, Quick Open, or Recent notes when listed there.
+- Right-click an open tab (or use Shift+F10) and choose **Pin tab** to keep it around. Navigation won’t replace a pinned tab. Unpinned note tabs close after 12 hours out of view, including across restarts. Writeback skips tabs with pending or failed saves or unsaved edits. This only closes the tab: reopen its note from the file tree, search, Quick Open, or Recent notes when listed there.
 - Click a vault note’s title or press **F2** to rename it. You can also rename unopened notes and folders from the vault tree. Note renames update supported links by default; uncheck **Update links to this note** to rename only. Moving notes or renaming folders does not rewrite links or attachment paths. Writeback saves pending edits first and does not overwrite existing items.
 - **Move to Trash…** moves the selected item, including all contents of a folder, into the vault’s hidden `.writeback-trash` directory. Recover it by moving it back from that directory in your file manager. This is separate from the operating system’s Trash.
 - **Quick Open** finds notes by name or vault-relative path. **Search All Notes** searches their contents and includes unsaved edits. Use **Refresh files** in the vault root’s actions to pick up notes and folders changed outside Writeback.
-- The selected vault reopens on launch. Each vault keeps its own folder expansion, open tabs, and panes. Opening another vault saves pending edits first; if a save fails, Writeback stays in the current vault.
+- The selected vault reopens on launch. Each vault keeps its own folder expansion and open tabs. Writeback shows one note at a time and restores the last active tab. Opening another vault saves pending edits first; if a save fails, Writeback stays in the current vault.
 - You can still open individual files without a vault. Choose **Use Preview Workspace** on the welcome screen or in Settings to use the synthetic samples or return to notes already saved in the separate Preview workspace. Nothing is migrated automatically.
 
 ## Try the preview
@@ -45,14 +45,6 @@ Choose **Open Folder as Vault…** on the welcome screen or in the sidebar (`⌘
 - **Vim copy:** Yanking to the default register (for example, `yy`, Visual `y`, or `:yank`) also copies the Markdown text to the system clipboard, ready to paste into another app. Ordinary deletes and yanks to a named register such as `"a` don’t replace the system clipboard.
 - **Vim quit commands:** `:q`, `:wq`, and `:x` save and close the current note tab. `:qa`, `:wqa`, and `:xa` save all notes and quit Writeback. `:q!` and `:qa!` discard changes not yet saved; they do not roll back autosaves already written to disk.
 - **Windows:** On macOS, `⌘M` minimizes, `⌘H` hides, and `⌃⌘F` toggles full screen. On macOS 15 or later, the native **Window** menu also handles Globe/Fn–Control tiling shortcuts, including `Fn–Ctrl–F` to fill the desktop and `Fn–Ctrl–R` to restore the previous size. On Windows/Linux, `F11` toggles full screen and `Alt+F4` is handled by the window manager. `⌘Q` / `Ctrl+Q` saves and quits.
-
-### Split panes
-
-Drag a sidebar file or tab toward an edge of a note to split left, right, above, or below. The tinted preview shows the drop location. A center drop opens the note in that pane; dragging an already visible note onto another pane can swap the two. The header’s **Split right** and **Split down** buttons open a note picker instead.
-
-Drag a divider to resize, or focus it and use the arrow keys. Double-click it or press Enter to reset to an even split. **Close pane** leaves the note’s tab open. Writeback remembers up to four panes and their sizes for workspace notes across restarts. Pane transitions follow the system’s Reduce Motion setting.
-
-To run the pane interaction smoke test on macOS, start `npm run dev -- --strictPort` in one terminal and run `swift scripts/webkit-smoke.swift scripts/pane-layout.js` in another.
 
 ### Multiple cursors
 

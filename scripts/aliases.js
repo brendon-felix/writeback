@@ -35,7 +35,7 @@ async (page) => page.evaluate(async () => {
   };
   const assert = (value, message) => { if (!value) throw new Error(message); };
   const button = (text, scope = document) => [...scope.querySelectorAll('button')].find(e => e.textContent.trim() === text);
-  const view = () => { const dom = document.querySelector('.current-pane .cm-editor'); return dom && EditorView.findFromDOM(dom); };
+  const view = () => { const dom = document.querySelector('#note-editor > .cm-editor'); return dom && EditorView.findFromDOM(dom); };
   const keypress = key => window.dispatchEvent(new KeyboardEvent('keydown', { key, [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true }));
   const app = mount(Workspace, { target: document.getElementById('app') });
   try {

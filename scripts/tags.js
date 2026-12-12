@@ -43,7 +43,7 @@ async (page) => page.evaluate(async () => {
     tag.click();
     const childHit = await filteredSearch('Inbox/To-read');
     childHit.click();
-    const view = EditorView.findFromDOM(find('.current-pane .cm-editor'));
+    const view = EditorView.findFromDOM(find('#note-editor > .cm-editor'));
     await wait(() => view.state.selection.main.head === note.text.indexOf('#Inbox'), 'Result did not navigate to the tag');
     find('[data-tag="Inbox/To-read"]').click();
     await filteredSearch('Inbox/To-read');

@@ -9,7 +9,7 @@ async (page) => page.evaluate(async () => {
   const now = Date.now();
   let clock = now;
   Date.now = () => clock;
-  const notes = new Map(['first', 'split', 'stale', 'pinned', 'quick', 'search', 'dirty', 'new'].map(id =>
+  const notes = new Map(['first', 'other', 'stale', 'pinned', 'quick', 'search', 'dirty', 'new'].map(id =>
     [id, { summary: { id, title: id, group: 'Workspace', modifiedMs: 0 }, text: id === 'new' ? '' : `Text of ${id}`, revision: '1' }]));
   let rejectSave;
   mockWindows('main');
@@ -23,11 +23,12 @@ async (page) => page.evaluate(async () => {
     if (command === 'save_note' && args.id === 'dirty') return new Promise((_, reject) => { rejectSave = reject; });
     if (command === 'search_notes') return { hits: notes.has(args.query) ? [{ ...notes.get(args.query).summary, line: 1, column: 3, snippet: args.query }] : [], truncated: false };
   }, { shouldMockEvents: true });
-  const ids = ['first', 'split', 'stale', 'pinned'];
+  // A layout saved before split panes were removed.
+  const ids = ['first', 'other', 'stale', 'pinned'];
   localStorage.setItem(key, JSON.stringify({
     active: 'first', tabs: ids, recent: ['stale'], activePane: 'left', modal: false, live: false,
-    tabActivity: Object.fromEntries(ids.map(id => [id, { lastUsed: now - tabIdleMs, pinned: id === 'pinned' }])),
-    panes: { id: 'pair', axis: 'x', ratio: .5, first: { id: 'left', note: 'first' }, second: { id: 'right', note: 'split' } },
+    tabActivity: Object.fromEntries(ids.map(id => [id, { lastUsed: id === 'other' ? now : now - tabIdleMs, pinned: id === 'pinned' }])),
+    panes: { id: 'pair', axis: 'x', ratio: .5, first: { id: 'left', note: 'first' }, second: { id: 'right', note: 'other' } },
   }));
   await import('/src/styles.css');
   const { default: Workspace } = await import('/src/Workspace.svelte');
@@ -45,7 +46,7 @@ async (page) => page.evaluate(async () => {
   const dock = selector => document.querySelector(`.rail-dock ${selector}`);
   const tab = id => dock(`[data-tab-id="${id}"] .tab-main`);
   const view = () => {
-    const node = document.querySelector('.current-pane .cm-editor');
+    const node = document.querySelector('#note-editor > .cm-editor');
     return node && EditorView.findFromDOM(node);
   };
   const show = id => wait(() => layout().active === id && view()?.state.sliceDoc().startsWith(notes.get(id).text), `Did not open ${id}`);
@@ -75,33 +76,44 @@ async (page) => page.evaluate(async () => {
   const app = mount(Workspace, { target });
   try {
     await show('first');
-    assert(layout().tabs.join() === 'first,split,pinned' && !tab('stale'), 'Startup did not prune only the stale background tab');
-    assert(document.querySelectorAll('.cm-editor').length === 2 && tab('pinned').querySelector('[aria-label="Pinned"]'), 'Startup lost a visible pane or pin');
+    assert(layout().tabs.join() === 'first,other,pinned' && !tab('stale'), 'Startup did not prune only the stale background tab');
+    assert(document.querySelectorAll('#note-editor > .cm-editor').length === 1 && tab('pinned').querySelector('[aria-label="Pinned"]'), 'Startup did not restore one editor and preserve the pin');
+    assert(!Object.hasOwn(layout(), 'panes') && !Object.hasOwn(layout(), 'activePane'), 'Legacy split state was persisted again');
+    assert(!document.querySelector('[aria-label^="Split "], .pane-divider, .pane-drop-preview'), 'Split controls are still rendered');
+    const transfer = new DataTransfer();
+    const drag = (target, type, x = 0, y = 0) => target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: x, clientY: y }));
+    const bounds = view().dom.getBoundingClientRect();
+    drag(tab('other'), 'dragstart');
+    drag(view().dom, 'dragover', bounds.right - 5, bounds.top + 120);
+    drag(view().dom, 'drop', bounds.right - 5, bounds.top + 120);
+    drag(tab('other'), 'dragend');
+    assert(layout().active === 'first' && document.querySelectorAll('#note-editor > .cm-editor').length === 1, 'Dragging a tab onto the editor changed the layout');
     await quickOpen('quick');
-    assert(layout().tabs.join() === 'quick,split,pinned', 'Quick Open accumulated another tab');
+    assert(layout().tabs.join() === 'quick,other,pinned', 'Quick Open accumulated another tab');
     await search('search');
-    assert(layout().tabs.join() === 'search,split,pinned' && view().state.selection.main.head === 3, 'Search did not reuse the tab and jump to the match');
+    assert(layout().tabs.join() === 'search,other,pinned' && view().state.selection.main.head === 3, 'Search did not reuse the tab and jump to the match');
     await menu('search', 'Pin tab');
     await quickOpen('stale');
-    assert(layout().tabs.join() === 'search,split,pinned,stale', 'Opening a note replaced a pin, or the stale note could not be reopened');
+    assert(layout().tabs.join() === 'search,other,pinned,stale', 'Opening a note replaced a pin, or the stale note could not be reopened');
     await quickOpen('dirty', true);
-    await quickOpen('split', true);
-    assert(layout().tabs.join() === 'search,split,pinned,stale,dirty', 'Modifier Quick Open did not preserve the origin or deduplicate the destination');
+    await quickOpen('other', true);
+    assert(layout().tabs.join() === 'search,other,pinned,stale,dirty', 'Modifier Quick Open did not preserve the origin or deduplicate the destination');
     tab('dirty').click();
     await show('dirty');
-    view().dispatch({ changes: { from: 0, insert: 'Unsaved ' } });
-    tab('pinned').click();
-    await show('pinned');
+    view().dispatch({ changes: { from: 0, insert: 'Unsaved ' }, selection: { anchor: 3 } });
+    tab('other').click();
+    await show('other');
     await wait(() => rejectSave, 'No save in flight');
     clock += tabIdleMs;
     window.dispatchEvent(new Event('focus'));
-    assert(layout().tabs.join() === 'search,split,pinned,dirty', 'Idle cleanup did not protect the pin, visible tab, or in-flight save');
+    assert(layout().tabs.join() === 'search,other,pinned,dirty', 'Idle cleanup did not protect the pin, visible tab, or in-flight save');
     rejectSave(new Error('Synthetic save failure'));
     await new Promise(resolve => setTimeout(resolve, 50));
     window.dispatchEvent(new Event('focus'));
     assert(layout().tabs.includes('dirty'), 'Idle cleanup removed the tab after a failed save');
     tab('dirty').click();
     await wait(() => view()?.state.sliceDoc() === 'Unsaved Text of dirty' && document.querySelector('.status-banner.error')?.textContent.includes('Synthetic save failure'), 'The failed draft and save error were not retained');
+    assert(view().state.selection.main.head === 3, 'Switching tabs lost the draft cursor');
     await menu('search', 'Unpin tab');
     assert(layout().tabActivity.search.pinned === false, 'Unpin was not saved');
     dock('[aria-label="New tab"]').click();
@@ -109,7 +121,7 @@ async (page) => page.evaluate(async () => {
     dock('.new-note').click();
     await show('new');
     assert(!layout().tabs.includes('') && layout().tabs.at(-1) === 'new', 'New Note left an unused launcher tab behind');
-    return { startup: true, split: true, pins: true, quickOpen: true, search: true, deduplicate: true, reopen: true, inFlight: true, failedDraft: true, launcher: true };
+    return { startup: true, singleEditor: true, pins: true, quickOpen: true, search: true, deduplicate: true, reopen: true, inFlight: true, failedDraft: true, launcher: true };
   } finally {
     await unmount(app);
     Date.now = originalNow;

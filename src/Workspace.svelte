@@ -7,9 +7,7 @@
   import { restoreTabActivity, tabsToKeep, type TabActivity } from './tab-lifecycle';
   import { reorderTabs } from './tab-order';
   import type { DropSide } from './tab-order';
-  import { dropZone, leaves, paneBoxes, removePane, replacePane, restorePanes, splitPane, swapPanes } from './panes';
-  import type { Branch, Box, Pane, Zone } from './panes';
-  import { Columns2, CornerDownRight, Layers2, ListPlus, Rows2 } from 'lucide-svelte';
+  import { CornerDownRight, Layers2, ListPlus } from 'lucide-svelte';
   import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Paperclip, Pin, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { isTauri } from '@tauri-apps/api/core';
@@ -36,7 +34,7 @@
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
-  import PaneEditor from './PaneEditor.svelte';
+  import EditorWidthHandle from './EditorWidthHandle.svelte';
   import { defaultEditorWidth, readEditorWidth } from './editor-width';
   import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimEditing, vimMode } from './editor';
   import { insertAtSelection, livePreview } from './preview';
@@ -61,7 +59,7 @@
   type NoteMenu = { items: (MenuAction | null)[]; x: number; y: number; returnTo?: HTMLElement };
   type Session = { identity: { id: string }; path?: string; state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
   type RailView = 'tabs' | 'files';
-  type Layout = { railView?: RailView; panes?: Pane; activePane?: string; active: string; tabs: string[]; tabActivity?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
+  type Layout = { railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
   const defaultRailWidth = 242;
   const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
@@ -87,22 +85,9 @@
   // an empty list shows the same launcher without leaving a tab open.
   const newTab = '';
   let positions = { ...initial.positions };
-  const newPaneId = () => `pane-${crypto.getRandomValues(new Uint32Array(2)).join('-')}`;
-  const paneHosts = new Map<string, HTMLElement>();
-  const paneEditors = new Map<string, { note: string; view: EditorView }>();
-  let panes = $state.raw<Pane>({ id: 'main', note: '' });
-  let activePane = $state('main');
-  const geometry = $derived(paneBoxes(panes));
-  const split = $derived(geometry.panes.length > 1);
-  let panePreview = $state<{ id: string; zone: Zone; title: string }>();
-  let pendingSplit = $state<'right' | 'bottom'>();
-  let paneCanvasWidth = $state(0);
-  let paneCanvasHeight = $state(0);
-  const primaryBox = $derived(geometry.panes.find(pane => pane.id === activePane));
-  const canSplitRight = $derived(!!primaryBox && paneCanvasWidth * primaryBox.width / 100 >= 460);
-  const canSplitDown = $derived(!!primaryBox && paneCanvasHeight * primaryBox.height / 100 >= 330);
-  let splitCanvas: HTMLDivElement;
-  let paneResizing = $state(false);
+  let editorHost: HTMLDivElement;
+  let editorFrame = $state<HTMLDivElement>();
+  let editorAvailable = $state(0);
   let editorWidth = $state(readEditorWidth(initial.editorWidth));
   let pickerInput = $state<HTMLInputElement>();
   let pickerDialog = $state<HTMLDialogElement>();
@@ -127,7 +112,7 @@
   let catalogOrdinal = 0;
   let tabs = $state<string[]>([]);
   const tabActivity = new SvelteMap<string, TabActivity>();
-  let tabDrag = $state<{ id: string; floating: boolean; tab: boolean }>();
+  let tabDrag = $state<{ id: string; floating: boolean }>();
   let tabDrop = $state<{ id: string; side: DropSide }>();
   let tabAnnouncement = $state('');
   let active = $state(newTab);
@@ -167,8 +152,7 @@
     edit: (view, initial) => { if (!view.state.readOnly) propertyDialog = { view, initial }; },
     source: () => switchLive(false),
     follow: (view, target, heading, inNewTab) => {
-      const entry = [...paneEditors.values()].find(entry => entry.view === view);
-      if (entry) followLink(target, heading, entry.note, inNewTab);
+      if (editor === view && active) followLink(target, heading, active, inNewTab);
     },
     openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
     searchTag: searchForTag,
@@ -181,7 +165,7 @@
     const style = document.createElement('style');
     style.textContent = css;
     if (css) document.head.append(style);
-    for (const { view } of paneEditors.values()) view.requestMeasure();
+    editor?.requestMeasure();
     return () => style.remove();
   });
   let browsing = false;
@@ -214,11 +198,11 @@
 
   $effect(() => {
     const resolve = resolveWiki;
-    untrack(() => { for (const { view, note } of paneEditors.values()) configureWiki(view, note, resolve); });
+    untrack(() => { if (editor && active) configureWiki(editor, active, resolve); });
   });
   const recentNotes = $derived(recent.map(card).filter((note): note is NoteSummary => !!note).slice(0, 6));
   const sidebarLimit = 200;
-  const results = $derived(aliasChoices(summaries.filter(note => (!pendingSplit || !geometry.panes.some(pane => pane.note === note.id)) && (picker !== 'link' || (note.id !== active && note.group !== 'Files'))), knownAliases, query, picker === 'link'));
+  const results = $derived(aliasChoices(summaries.filter(note => picker !== 'link' || (note.id !== active && note.group !== 'Files')), knownAliases, query, picker === 'link'));
 
   function loadAliasCatalog(force = false) {
     const workspace = workspaceInfo;
@@ -258,7 +242,7 @@
   }
 
   function persistLayout() {
-    try { localStorage.setItem(layoutKey, JSON.stringify({ active, panes, activePane, tabs, tabActivity: Object.fromEntries(tabActivity), recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth })); }
+    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs, tabActivity: Object.fromEntries(tabActivity), recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
@@ -294,7 +278,7 @@
   function checkIdleTabs() {
     if (!loaded || switchingWorkspace || vaultChanging || quitting || tabDrag || noteMenu || nativeMenuOpen) return;
     const focused = document.activeElement?.closest<HTMLElement>('[data-tab-id]')?.dataset.tabId;
-    if (pruneTabs(new Set([active, focused ?? '', ...leaves(panes).map(pane => pane.note)]))) persistLayout();
+    if (pruneTabs(new Set([active, focused ?? '']))) persistLayout();
   }
 
   function rememberView(note: string, view: EditorView) {
@@ -307,23 +291,14 @@
 
   function rememberPosition() { if (editor && active) rememberView(active, editor); }
 
-  function editorMount(node: HTMLElement, id: string) {
-    paneHosts.set(id, node);
-    return { destroy() { paneHosts.delete(id); destroyPaneEditor(id); } };
-  }
-
-  function destroyPaneEditor(id: string) {
-    const entry = paneEditors.get(id);
-    if (!entry) return;
-    rememberView(entry.note, entry.view);
-    if (tabActivity.has(entry.note)) markTabUsed(entry.note);
-    if (editor === entry.view) {
-      unbindVimMode?.();
-      unbindVimMode = undefined;
-      editor = undefined;
-    }
-    paneEditors.delete(id);
-    entry.view.destroy();
+  function destroyEditor() {
+    if (!editor) return;
+    rememberPosition();
+    if (tabActivity.has(active)) markTabUsed(active);
+    unbindVimMode?.();
+    unbindVimMode = undefined;
+    editor.destroy();
+    editor = undefined;
   }
 
   function configureView(view: EditorView) {
@@ -335,24 +310,6 @@
     if ((vimMode.get(view.state) === vimEditing) !== modal) effects.push(vimMode.reconfigure(modal ? vimEditing : []));
     if ((lineNumberMode.get(view.state) === numberedGutter) !== lineNumbers) effects.push(lineNumberMode.reconfigure(lineNumbers ? numberedGutter : []));
     if (effects.length) view.dispatch({ effects });
-  }
-
-  function focusPane(id: string) {
-    const entry = paneEditors.get(id);
-    if (!entry || editor === entry.view || !leaves(panes).some(pane => pane.id === id && pane.note === entry.note)) return;
-    ++openOrdinal;
-    rememberPosition();
-    activePane = id;
-    active = entry.note;
-    visitTab(active);
-    revealInTree(vaultPath(card(active)));
-    editor = entry.view;
-    const session = sessions.get(active)!;
-    error = session.error ?? '';
-    status = session.error ? 'Not saved' : session.text === session.saved ? 'Saved locally' : 'Unsaved changes';
-    cursorLine = editor.state.doc.lineAt(editor.state.selection.main.head).number;
-    bindVimMode();
-    persistLayout();
   }
 
   function replaceSummary(note: NoteSummary) {
@@ -387,9 +344,9 @@
       session.revision = note.revision;
       session.error = undefined;
       replaceSummary(note.summary);
-      for (const { view, note: visible } of paneEditors.values()) {
-        if (visible !== id) view.dispatch({ effects: refreshEmbeddedNote.of(id) });
-        for (const query of view.dom.querySelectorAll(embeddedQueries)) query.dispatchEvent(new Event('writeback-refresh-query'));
+      if (editor) {
+        if (active !== id) editor.dispatch({ effects: refreshEmbeddedNote.of(id) });
+        for (const query of editor.dom.querySelectorAll(embeddedQueries)) query.dispatchEvent(new Event('writeback-refresh-query'));
       }
       if (id === active) { status = text === session.text ? 'Saved locally' : 'Unsaved changes'; error = ''; }
       return true;
@@ -458,14 +415,12 @@
       session.text = update.state.sliceDoc();
       scheduleSave(id, session);
     }
-    if ((update.docChanged || update.selectionSet) && [...paneEditors.values()].some(entry => entry.note === id && entry.view === update.view)) rememberView(id, update.view);
+    if ((update.docChanged || update.selectionSet) && active === id && editor === update.view) rememberView(id, update.view);
   }
 
-  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; pane?: string; zone?: Zone; background?: boolean; replaceTab?: boolean }) {
+  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean }) {
     if (!id) return;
     const ordinal = ++openOrdinal;
-    const shown = leaves(panes).find(pane => pane.note === id);
-    const target = shown?.id ?? options?.pane ?? activePane;
     const from = active;
     try {
       let session = sessions.get(id);
@@ -529,51 +484,32 @@
         }
       }
       if (ordinal !== openOrdinal) return;
-      if (active && active !== id) { rememberPosition(); void flush(active); }
-      if (!leaves(panes).some(pane => pane.id === target)) return;
-      let dest = target;
-      if (!shown && options?.zone && options.zone !== 'center' && leaves(panes).length < 4 && leaves(panes).some(pane => pane.id === target && pane.note)) {
-        dest = newPaneId();
-        panes = splitPane(panes, target, { id: dest, note: id }, newPaneId(), options.zone);
-      } else {
-        const previous = leaves(panes).find(pane => pane.id === target)?.note;
-        if (previous && previous !== id) { destroyPaneEditor(target); void flush(previous); }
-        panes = replacePane(panes, target, pane => ({ id: pane.id, note: id }));
-      }
+      if (from && from !== id) { destroyEditor(); void flush(from); }
       const scroll = positions[id]?.scroll ?? 0;
       if (!tabs.includes(id)) {
         if (replacing && tabs.includes(from) && !tabActivity.get(from)?.pinned && !closingTabs.has(from)) {
           tabs = tabs.map(tab => tab === from ? id : tab);
           tabActivity.delete(from);
-        } else if (!options?.background && from === newTab && target === activePane && tabs.includes(newTab)) {
+        } else if (from === newTab && tabs.includes(newTab)) {
           tabs = tabs.map(tab => tab === newTab ? id : tab);
         } else tabs = [...tabs, id];
       }
-      if (!options?.background) {
-        activePane = dest;
-        active = id;
-        visitTab(id);
-        revealInTree(vaultPath(card(id)));
-      } else markTabUsed(id);
+      active = id;
+      visitTab(id);
+      revealInTree(vaultPath(card(id)));
       await tick();
-      if (!leaves(panes).some(pane => pane.id === dest && pane.note === id)) return;
-      const host = paneHosts.get(dest);
-      if (!host) return;
-      let entry = paneEditors.get(dest);
-      const switching = !entry || options?.reload;
-      if (!entry) {
-        const view = new EditorView({ state: session.state, parent: host });
-        paneEditors.set(dest, entry = { note: id, view });
+      if (active !== id || !editorHost) return;
+      const switching = !editor || options?.reload;
+      if (!editor) {
+        const view = new EditorView({ state: session.state, parent: editorHost });
+        editor = view;
         const identity = session.identity;
         view.scrollDOM.addEventListener('scroll', () => rememberView(identity.id, view), { passive: true });
-        view.dom.addEventListener('focusin', () => focusPane(dest));
-        view.dom.addEventListener('pointerdown', () => focusPane(dest), true);
-      } else if (options?.reload) entry.view.setState(session.state);
-      const view = entry.view;
+      } else if (options?.reload) editor.setState(session.state);
+      const view = editor;
       configureView(view);
       configureWiki(view, id, resolveWiki);
-      if (!options?.background && ordinal === openOrdinal) {
-        editor = view;
+      if (ordinal === openOrdinal) {
         error = session.error ?? '';
         status = session.error ? 'Not saved' : session.text === session.saved ? 'Saved locally' : 'Unsaved changes';
         bindVimMode();
@@ -589,7 +525,7 @@
       } else if (switching && !hasHeading) {
         view.scrollDOM.scrollTop = scroll;
         requestAnimationFrame(() => {
-          if (paneEditors.get(dest)?.view === view) { view.scrollDOM.scrollTop = scroll; rememberView(session.identity.id, view); }
+          if (editor === view) { view.scrollDOM.scrollTop = scroll; rememberView(session.identity.id, view); }
         });
       }
       if (active === id) cursorLine = view.state.doc.lineAt(view.state.selection.main.head).number;
@@ -607,9 +543,7 @@
 
   function leaveEditor() {
     ++openOrdinal;
-    rememberPosition();
-    destroyPaneEditor(activePane);
-    panes = replacePane(panes, activePane, pane => ({ id: pane.id, note: '' }));
+    destroyEditor();
     active = newTab;
     status = '';
     error = '';
@@ -622,14 +556,6 @@
 
   function showNewTab(create = false) {
     if (!loaded || quitting) return;
-    const blank = leaves(panes).find(pane => !pane.note);
-    if (blank && blank.id !== activePane) {
-      rememberPosition();
-      unbindVimMode?.();
-      unbindVimMode = undefined;
-      editor = undefined;
-      activePane = blank.id;
-    }
     const previous = active;
     leaveEditor();
     if (previous) void flush(previous);
@@ -664,9 +590,7 @@
       const index = tabs.indexOf(id);
       const next = tabs[index + 1] ?? tabs[index - 1];
       const wasActive = active === id || (!active && !tabs.includes(newTab));
-      const shown = leaves(panes).find(pane => pane.note === id && (id || pane.id === activePane));
-      if (shown && split) closePane(shown.id, false);
-      else if (wasActive) leaveEditor();
+      if (wasActive) leaveEditor();
       if (discard) {
         sessions.delete(id);
         const aliases = new Map(draftAliases);
@@ -695,14 +619,14 @@
 
   function switchLive(value: boolean) {
     live = value;
-    for (const { view } of paneEditors.values()) configureView(view);
+    if (editor) configureView(editor);
     persistLayout();
     editor?.focus();
   }
 
   function toggleLineNumbers() {
     lineNumbers = !lineNumbers;
-    for (const { view } of paneEditors.values()) configureView(view);
+    if (editor) configureView(editor);
     persistLayout();
   }
 
@@ -749,7 +673,7 @@
 
   function toggleVim() {
     modal = !modal;
-    for (const { view } of paneEditors.values()) configureView(view);
+    if (editor) configureView(editor);
     bindVimMode();
     persistLayout();
     editor?.focus();
@@ -776,7 +700,7 @@
     loaded = false;
     ++openOrdinal;
     finishTabDrag();
-    for (const id of paneEditors.keys()) destroyPaneEditor(id);
+    destroyEditor();
     clearTimeout(positionTimer);
     sessions.clear();
     workspaceInfo = info;
@@ -785,8 +709,6 @@
     aliasCatalogFor = undefined;
     aliasMentionTarget = undefined;
     active = '';
-    activePane = 'main';
-    panes = { id: 'main', note: '' };
     tabs = [];
     tabActivity.clear();
     summaries = [];
@@ -838,21 +760,10 @@
       const known = new Set(notes.map(note => note.id));
       tabs = layout.tabs.filter(id => id === newTab || known.has(id));
       for (const [id, entry] of restoreTabActivity(tabs, layout.tabActivity, Date.now())) tabActivity.set(id, entry);
-      const restored = restorePanes(layout.panes, tabs);
-      pruneTabs(new Set([layout.active, ...(restored ? leaves(restored).map(pane => pane.note) : [])]));
-      if (restored) {
-        panes = restored;
-        const leavesToRestore = leaves(restored);
-        const primary = leavesToRestore.find(pane => pane.id === layout.activePane) ?? leavesToRestore[0];
-        activePane = primary.id;
-        for (const pane of leavesToRestore) {
-          if (pane !== primary && isCurrent()) await openNote(pane.note, undefined, false, { pane: pane.id, background: true });
-        }
-        if (isCurrent()) await openNote(primary.note, undefined, false, { pane: primary.id });
-      } else {
-        const id = tabs.includes(layout.active) ? layout.active : tabs[0];
-        if (id) await openNote(id, undefined, false);
-      }
+      // Older layouts also stored split geometry; the active tab is enough.
+      pruneTabs(new Set([layout.active]));
+      const id = layout.active === newTab || tabs.includes(layout.active) ? layout.active : tabs[0];
+      if (id) await openNote(id, undefined, false);
       if (isCurrent()) persistLayout();
     } catch (e) {
       if (isCurrent()) error = `Could not list notes: ${e}`;
@@ -965,18 +876,7 @@
   function remapVaultEntries(mapping: Map<string, string | undefined>) {
     if (!mapping.size) return;
     const map = (id: string) => mapping.has(id) ? mapping.get(id) : id;
-    for (const pane of leaves(panes)) {
-      if (!mapping.has(pane.note)) continue;
-      const next = mapping.get(pane.note);
-      if (next === undefined) {
-        destroyPaneEditor(pane.id);
-        panes = removePane(panes, pane.id) ?? { id: pane.id, note: '' };
-      } else {
-        const mounted = paneEditors.get(pane.id);
-        if (mounted) mounted.note = next;
-        panes = replacePane(panes, pane.id, leaf => ({ id: leaf.id, note: next }));
-      }
-    }
+    if (map(active) === undefined) { ++openOrdinal; destroyEditor(); }
     const remapAliases = (entries: AliasMap) => new Map([...entries].flatMap(([id, aliases]) => {
       const next = map(id);
       return next === undefined ? [] : [[next, aliases] as const];
@@ -1008,12 +908,7 @@
     }
     recent = recent.map(map).filter((id): id is string => id !== undefined);
     active = map(active) ?? '';
-    if (!active) {
-      const remaining = leaves(panes).find(pane => pane.note) ?? leaves(panes)[0];
-      activePane = remaining.id;
-      if (remaining.note) focusPane(remaining.id);
-      else status = '';
-    }
+    if (!active) status = '';
     revealInTree(vaultPath(card(active)));
   }
 
@@ -1077,10 +972,9 @@
           session.saved = session.text = transaction.state.sliceDoc();
           session.revision = update.revision;
           clearTimeout(session.timer);
-          const mounted = [...paneEditors.values()].find(entry => entry.note === update.id);
-          if (mounted) mounted.view.dispatch(transaction);
+          if (editor && active === update.id) editor.dispatch(transaction);
           else session.state = transaction.state;
-          for (const { view } of paneEditors.values()) view.dispatch({ effects: refreshEmbeddedNote.of(update.id) });
+          editor?.dispatch({ effects: refreshEmbeddedNote.of(update.id) });
         }
         const missed = (catalog.linkWarnings ?? 0) + stale;
         message = catalog.recovery ? `Moved to ${catalog.recovery}` : action.kind === 'rename' ? `Renamed to ${filename}` : `Moved to ${destination}`;
@@ -1375,7 +1269,6 @@
   }
 
   function dismissPicker() {
-    pendingSplit = undefined;
     pickerDialog?.close();
     picker = '';
     editor?.focus();
@@ -1385,12 +1278,11 @@
     if (!choice) return;
     const { note, alias } = choice;
     const kind = picker;
-    const zone = pendingSplit;
     dismissPicker();
     if (kind === 'link' && editor) {
       const text = alias ? linkWithAlias(note, alias, active, resolveWiki) : wikiText(note.id);
       if (text) insertAtSelection(editor, text);
-    } else void openNote(note.id, undefined, true, { zone, replaceTab: !zone && !inNewTab });
+    } else void openNote(note.id, undefined, true, { replaceTab: !inNewTab });
   }
 
   function pickerKey(event: KeyboardEvent) {
@@ -1455,7 +1347,7 @@
   }
 
   function vaultEditor(view: EditorView) {
-    return [...paneEditors.values()].find(entry => entry.view === view && entry.note.startsWith('vault-'));
+    return editor === view && active.startsWith('vault-');
   }
 
   function editorAt(target: EventTarget | null) {
@@ -1647,11 +1539,11 @@
   function setPropertiesMode(mode: PropertyDisplay) {
     propertiesMode = mode;
     try { localStorage.setItem(`${layoutKey}.properties-mode`, mode); } catch { /* Optional. */ }
-    for (const { view } of paneEditors.values()) configureView(view);
+    if (editor) configureView(editor);
   }
 
   function saveProperty(next?: PropertyInput) {
-    if (!propertyDialog || ![...paneEditors.values()].some(entry => entry.view === propertyDialog?.view)) return 'The note is no longer open.';
+    if (!propertyDialog || editor !== propertyDialog.view) return 'The note is no longer open.';
     const problem = updateProperty(propertyDialog.view, propertyDialog.initial?.name, next);
     if (problem) return problem;
     if (next) {
@@ -1659,7 +1551,7 @@
       if (propertySchema[name] !== next.type) {
         propertySchema = { ...propertySchema, [name]: next.type };
         try { localStorage.setItem(`${layoutKey}.property-types`, JSON.stringify(propertySchema)); } catch { /* Optional. */ }
-        for (const { view } of paneEditors.values()) configureView(view);
+        if (editor) configureView(editor);
       }
     }
   }
@@ -1805,140 +1697,24 @@
     tabAnnouncement = `${card(id)?.title ?? 'New tab'} moved to position ${tabs.indexOf(id) + 1} of ${tabs.length}.`;
   }
 
-  function closePane(id: string, save = true) {
-    if (!split) return;
-    const note = leaves(panes).find(pane => pane.id === id)?.note;
-    const next = removePane(panes, id);
-    if (!next || note === undefined) return;
-    ++openOrdinal;
-    destroyPaneEditor(id);
-    if (save && note) void flush(note);
-    panes = next;
-    if (id === activePane) {
-      const remaining = leaves(next).find(pane => pane.note) ?? leaves(next)[0];
-      activePane = remaining.id;
-      if (remaining.note && paneEditors.has(remaining.id)) {
-        focusPane(remaining.id);
-        void tick().then(() => { if (activePane === remaining.id) editor?.focus(); });
-      }
-      else if (remaining.note) void openNote(remaining.note, undefined, true, { pane: remaining.id });
-      else { active = ''; focusLauncher(); }
-    }
-    persistLayout();
-  }
-
-  function chooseSplit(zone: 'right' | 'bottom') {
-    if (!active || geometry.panes.length >= 4 || !(zone === 'right' ? canSplitRight : canSplitDown)) return;
-    pendingSplit = zone;
-    void showPicker('open');
-  }
-
-  const paneTitle = (note: string) => card(note)?.title ?? (note || 'New tab');
-  const boxStyle = (box: Box) => `left:${box.x}%;top:${box.y}%;width:${box.width}%;height:${box.height}%`;
-
-  function clearPreviewOutsidePane(event: DragEvent) {
-    if (panePreview && !(event.target instanceof Element && event.target.closest('.view-pane'))) panePreview = undefined;
-  }
-
-  function paneDragOver(event: DragEvent, id: string) {
-    if (!tabDrag?.id) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const raw = dropZone(rect, event.clientX, event.clientY);
-    const shown = leaves(panes).find(pane => pane.note === tabDrag?.id);
-    const target = geometry.panes.find(pane => pane.id === id);
-    const remaining = shown ? removePane(panes, shown.id) : undefined;
-    const afterRemoval = remaining && paneBoxes(remaining).panes.find(pane => pane.id === id);
-    // If moving this pane would also resize the drop target, use the whole
-    // target as a swap. The highlighted region then matches the drop result.
-    const targetWouldMove = shown && (!target || !afterRemoval ||
-      (['x', 'y', 'width', 'height'] as const).some(key => target[key] !== afterRemoval[key]));
-    const cannotSplit = !target?.note || targetWouldMove || (!shown && geometry.panes.length >= 4)
-      || (raw === 'top' || raw === 'bottom' ? rect.height < 330 : rect.width < 460);
-    const zone = cannotSplit ? 'center' : raw;
-    if (panePreview?.id !== id || panePreview.zone !== zone) panePreview = { id, zone, title: paneTitle(tabDrag.id) };
-  }
-
-  function paneDropOn(event: DragEvent, id: string) {
-    if (!tabDrag?.id) return;
-    paneDragOver(event, id);
-    const note = tabDrag.id;
-    const zone = panePreview?.zone;
-    finishTabDrag();
-    const shown = leaves(panes).find(pane => pane.note === note);
-    if (shown && shown.id !== id && zone && zone !== 'center') {
-      const remaining = removePane(panes, shown.id);
-      if (remaining) {
-        panes = splitPane(remaining, id, shown, newPaneId(), zone);
-        focusPane(shown.id);
-        editor?.focus();
-        persistLayout();
-      }
-    } else if (shown && shown.id !== id && zone === 'center') {
-      const target = leaves(panes).find(pane => pane.id === id);
-      if (target) {
-        // Move the keyed hosts, not their editor states or note buffers.
-        panes = swapPanes(panes, shown, target);
-        focusPane(shown.id);
-        editor?.focus();
-        persistLayout();
-      }
-    } else void openNote(note, undefined, true, { pane: id, zone });
-  }
-
-  function resizePane(id: string, ratio: number) {
-    panes = replacePane(panes, id, pane => 'note' in pane ? pane : { ...pane, ratio: Math.max(.25, Math.min(.75, ratio)) });
-  }
-
-  function dragDivider(event: PointerEvent, divider: Box & { id: string; axis: Branch['axis']; ratio: number }) {
-    if (event.button !== 0 || !event.isPrimary) return;
-    event.preventDefault();
-    const grip = event.currentTarget as HTMLElement;
-    grip.setPointerCapture(event.pointerId);
-    paneResizing = true;
-    const rect = splitCanvas.getBoundingClientRect();
-    const span = divider.axis === 'x' ? rect.width * divider.width / 100 : rect.height * divider.height / 100;
-    const start = divider.axis === 'x' ? event.clientX : event.clientY;
-    const move = (e: PointerEvent) => {
-      if (e.pointerId === event.pointerId) resizePane(divider.id, divider.ratio + ((divider.axis === 'x' ? e.clientX : e.clientY) - start) / span);
-    };
-    grip.addEventListener('pointermove', move);
-    grip.addEventListener('lostpointercapture', () => {
-      grip.removeEventListener('pointermove', move);
-      paneResizing = false;
-      persistLayout();
-    }, { once: true });
-  }
-
-  function dividerKeys(event: KeyboardEvent, divider: { id: string; axis: Branch['axis']; ratio: number }) {
-    const keys = divider.axis === 'x' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
-    if (event.key !== 'Enter' && !keys.includes(event.key)) return;
-    event.preventDefault();
-    resizePane(divider.id, event.key === 'Enter' ? .5 : divider.ratio + (event.key === keys[0] ? -.05 : .05));
-    persistLayout();
-  }
-
-  function startTabDrag(event: DragEvent, id: string, floating: boolean, tab = true) {
+  function startTabDrag(event: DragEvent, id: string, floating: boolean) {
     if (!event.dataTransfer) return;
     event.dataTransfer.effectAllowed = 'move';
     // WebKit requires a payload. Do not expose the note's ID or contents.
     event.dataTransfer.setData('application/x-writeback-tab', 'tab');
     clearTimeout(drawerTimer);
     drawerTimer = undefined;
-    tabDrag = { id, floating, tab };
+    tabDrag = { id, floating };
     tabDrop = undefined;
   }
 
   function finishTabDrag() {
     tabDrag = undefined;
     tabDrop = undefined;
-    panePreview = undefined;
   }
 
   function tabDropTarget(event: DragEvent, floating: boolean) {
-    if (!tabDrag?.tab || tabDrag.floating !== floating || !(event.target instanceof Element)) return;
+    if (!tabDrag || tabDrag.floating !== floating || !(event.target instanceof Element)) return;
     const row = event.target.closest<HTMLElement>('[data-tab-id]');
     const nav = event.currentTarget as HTMLElement;
     const rows = [...nav.querySelectorAll<HTMLElement>('[data-tab-id]:not([inert])')];
@@ -2028,6 +1804,7 @@
     })();
     return () => {
       mounted = false;
+      ++openOrdinal;
       pendingMenu = undefined;
       readyForFiles = false;
       listeners.forEach(unlisten => unlisten());
@@ -2041,7 +1818,7 @@
       clearInterval(idleTimer);
       clearTimeout(positionTimer);
       clearTimeout(drawerTimer);
-      for (const id of paneEditors.keys()) destroyPaneEditor(id);
+      destroyEditor();
       clearTimeout(positionTimer);
     };
   });
@@ -2086,8 +1863,7 @@
         {#if workspaceInfo.kind === 'folder'}
           <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} expanded={vaultExpanded}
             busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id, inNewTab) => navigateNote(id, undefined, inNewTab)}
-            onAction={requestVaultAction} onNoteDrag={(event, id) => startTabDrag(event, id, floating, false)}
-            onDragEnd={finishTabDrag} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
+            onAction={requestVaultAction} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
         {:else if workspaceInfo.kind === 'none' && !summaries.length}
           <p class="rail-empty">Open a vault or file to browse it here.</p>
         {/if}
@@ -2103,7 +1879,7 @@
             <div id={`rail-${panel}-${group}`} class="rail-accordion" class:open={expanded[group]} inert={!expanded[group]} aria-hidden={!expanded[group]}>
               <div class="rail-accordion-body">
                 {#each items.slice(0, sidebarLimit) as note (note.id)}
-                  <button class="file-row" class:current={active === note.id} draggable="true" ondragstart={(event) => startTabDrag(event, note.id, floating, false)} ondragend={finishTabDrag} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={(event) => navigateNote(note.id, undefined, event.metaKey || event.ctrlKey)}><FileText size={14} /><span>{note.title}</span></button>
+                  <button class="file-row" class:current={active === note.id} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={(event) => navigateNote(note.id, undefined, event.metaKey || event.ctrlKey)}><FileText size={14} /><span>{note.title}</span></button>
                 {/each}
                 {#if items.length > sidebarLimit}<button class="file-row" data-nav onclick={() => showPicker('open')}><Search size={14} /><span>Find more in Quick Open…</span></button>{/if}
               </div>
@@ -2114,7 +1890,7 @@
       {#if !floating}<footer class="rail-foot"><Circle size={8} fill="currentColor" /> On this device</footer>{/if}
 {/snippet}
 
-<svelte:window ondragover={clearPreviewOutsidePane} onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
+<svelte:window onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
 
 <div class="workspace" class:rail-collapsed={!railDocked} class:focus-mode={focusMode} class:resizing inert={quitting || switchingWorkspace || vaultChanging} style:--rail-width={`${railWidth}px`}>
   {#if isWindows}<WindowControls />{/if}
@@ -2149,51 +1925,24 @@
           {/if}
           <button class="icon-button glass" title="Browse Tags" aria-label="Browse tags" onclick={showTags}><Hash size={16} /></button>
           <button class="icon-button glass" title={`Search All Notes (${mod} Shift F)`} aria-label="Search all notes" onclick={() => showSearch()}><Search size={16} /></button>
-          {#if active && geometry.panes.length < 4}
-            <button class="icon-button glass" title="Split right" aria-label="Split right" disabled={!canSplitRight} onclick={() => chooseSplit('right')}><Columns2 size={15} /></button>
-            <button class="icon-button glass" title="Split down" aria-label="Split down" disabled={!canSplitDown} onclick={() => chooseSplit('bottom')}><Rows2 size={15} /></button>
-          {/if}
           {#if workspaceInfo.kind !== 'none'}<button class="icon-button glass" title={`New note (${mod} N)`} aria-label="New note" disabled={creatingNote} onclick={createNote}><Plus size={17} /></button>{/if}
         </div>
       {/if}
     </header>
     {#if error}<div class="status-banner error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onclick={() => error = ''}><X size={14} /></button></div>{/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
-    <div class="split-canvas" class:split class:pane-resizing={paneResizing} bind:this={splitCanvas} bind:clientWidth={paneCanvasWidth} bind:clientHeight={paneCanvasHeight}>
-      {#each geometry.panes as pane (pane.id)}
-        <div class="view-pane" class:current-pane={activePane === pane.id} style={boxStyle(pane)} role="group" aria-label={`Pane: ${paneTitle(pane.note)}`}
-          ondragover={(event) => paneDragOver(event, pane.id)} ondrop={(event) => paneDropOn(event, pane.id)}
-          ondragleave={(event) => { if (panePreview?.id === pane.id && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) panePreview = undefined; }}>
-          {#if split}<header class="pane-bar">
-            <button class="pane-name" title={paneTitle(pane.note)} draggable={!!pane.note} ondragstart={(event) => startTabDrag(event, pane.note, false, false)} ondragend={finishTabDrag}
-              onclick={() => { focusPane(pane.id); paneEditors.get(pane.id)?.view.focus(); }}><FileText size={13} /><span>{paneTitle(pane.note)}</span></button>
-            <button class="icon-button" title="Close pane" aria-label={`Close pane: ${paneTitle(pane.note)}`} onclick={() => closePane(pane.id)}><X size={14} /></button>
-          </header>{/if}
-          <PaneEditor id={pane.id} bind:width={editorWidth} solo={!split} visible={!!pane.note} mountEditor={editorMount} oncommit={persistLayout} />
-          {#if !pane.note && loaded}
-            {#if activePane === pane.id}
-              <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
-                <NewTab notes={recentNotes} {mod} needsVault={workspaceInfo.kind === 'none'} onOpenVault={() => openWorkspace()} onPreview={() => openWorkspace(true)}
-                  onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={createNote} />
-              </div>
-            {:else}
-              <button class="pane-empty" onclick={() => { activePane = pane.id; leaveEditor(); void showPicker('open'); }}>Open a note here</button>
-            {/if}
-          {/if}
-          <div class="pane-drop-preview" class:visible={panePreview?.id === pane.id} data-zone={panePreview?.id === pane.id ? panePreview.zone : 'center'} aria-hidden="true">
-            <span>{panePreview?.id === pane.id ? panePreview.title : ''}</span>
-          </div>
-        </div>
-      {/each}
-      {#each geometry.dividers as divider (divider.id)}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex (adjustable separator) -->
-        <div class="pane-divider" class:vertical={divider.axis === 'x'} role="separator" tabindex="0"
-          aria-label="Resize split panes" aria-orientation={divider.axis === 'x' ? 'vertical' : 'horizontal'}
-          aria-valuemin={25} aria-valuemax={75} aria-valuenow={Math.round(divider.ratio * 100)}
-          style={divider.axis === 'x' ? `left:${divider.x + divider.width * divider.ratio}%;top:${divider.y}%;height:${divider.height}%` : `left:${divider.x}%;top:${divider.y + divider.height * divider.ratio}%;width:${divider.width}%`}
-          onpointerdown={(event) => dragDivider(event, divider)} onkeydown={(event) => dividerKeys(event, divider)} ondblclick={() => { resizePane(divider.id, .5); persistLayout(); }}><i></i></div>
-      {/each}
+    <div class="editor-frame" hidden={!active} bind:this={editorFrame}>
+      <div id="note-editor" class="editor-host" bind:this={editorHost} bind:clientWidth={editorAvailable}></div>
+      {#if active && editorAvailable && editorFrame}
+        <EditorWidthHandle bind:width={editorWidth} available={editorAvailable} frame={editorFrame} oncommit={persistLayout} />
+      {/if}
     </div>
+    {#if !active && loaded}
+      <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
+        <NewTab notes={recentNotes} {mod} needsVault={workspaceInfo.kind === 'none'} onOpenVault={() => openWorkspace()} onPreview={() => openWorkspace(true)}
+          onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={createNote} />
+      </div>
+    {/if}
     {#if active}<div class="note-actions glass" role="group" aria-label="Note tools">
       <div class="mode-switch" role="group" aria-label="Markdown display">
         <button class:chosen={live} aria-pressed={live} onclick={() => switchLive(true)}><BookOpen size={14} />Live Preview</button>
@@ -2341,7 +2090,7 @@
 {/if}
 
 {#if picker}
-  <dialog class="picker legible" bind:this={pickerDialog} use:dismissBackdrop={dismissPicker} aria-label={picker === 'link' ? 'Insert wikilink' : pendingSplit ? 'Choose a note to split' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
+  <dialog class="picker legible" bind:this={pickerDialog} use:dismissBackdrop={dismissPicker} aria-label={picker === 'link' ? 'Insert wikilink' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
       <div class="picker-input"><Search size={18} /><input aria-label="Find a note" bind:this={pickerInput} bind:value={query} placeholder={picker === 'link' ? 'Find a note to link…' : 'Find a note…'} oninput={() => choice = 0} onkeydown={pickerKey} aria-controls="picker-items" /><button class="icon-button" aria-label="Close picker" onclick={dismissPicker}><X size={16} /></button></div>
       <div class="picker-items" id="picker-items">
         {#each results as item, i (JSON.stringify([item.note.id, item.alias]))}
