@@ -58,13 +58,13 @@ async (page) => page.evaluate(async () => {
     match.click();
     await wait(() => view.state.sliceDoc().endsWith('[[Target.md|Target]]'), 'Wikilink not inserted');
     await command('add alias');
-    const alias = await wait(() => document.querySelector('dialog[open][aria-label="Add alias"]'), 'Alias dialog did not open');
+    const alias = await wait(() => view.dom.querySelector('.wb-property-form[aria-label="Add alias"]'), 'Inline alias row did not open');
     set(alias.querySelector('input'), 'New Name');
     alias.querySelector('[type=submit]').click();
     await wait(() => aliasesIn(view.state.sliceDoc()).join() === 'Existing,New Name', 'Alias did not append to existing list');
     await command('add property');
-    const property = await wait(() => document.querySelector('dialog[open][aria-label="Add property"]'), 'Property dialog did not open');
-    property.querySelector('[aria-label="Close properties"]').click();
+    const property = await wait(() => view.dom.querySelector('.wb-property-form[aria-label="Add property"]'), 'Inline property row did not open');
+    [...property.querySelectorAll('button')].find(button => button.textContent === 'Cancel').click();
     await command('line numbers');
     await wait(() => view.dom.querySelector('.cm-lineNumbers'), 'Line numbers did not turn on');
     await command('live preview');
@@ -99,7 +99,7 @@ async (page) => page.evaluate(async () => {
     const vimAlias = document.querySelector('.wb-vim-command-list [role=option]');
     assert(vimAlias?.textContent.includes('Add Alias'), 'Vim prompt did not share the palette registry');
     vimAlias.click();
-    await wait(() => document.querySelector('dialog[open][aria-label="Add alias"]'), 'Vim did not run the shared alias command');
+    await wait(() => view.dom.querySelector('.wb-property-form[aria-label="Add alias"]'), 'Vim did not run the shared alias command');
     return { palette: true, markdownLink: true, wikilink: true, alias: true, property: true, lineNumbers: true, modes: true, attachment: true, vim: true };
   } finally {
     await unmount(app);

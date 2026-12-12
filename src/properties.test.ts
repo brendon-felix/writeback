@@ -5,7 +5,7 @@ import { undo, redo } from '@codemirror/commands';
 import { newEditorState } from './editor';
 import { changeProperty, readProperties } from './properties';
 import type { PropertyInput } from './properties';
-import { propertyControls, propertyDisplay, propertyTypes, propertyView, updateProperty } from './property-preview';
+import { propertyControls, propertyDisplay, propertyTypes, propertyView, startPropertyDraft, updateProperty } from './property-preview';
 import { htmlSnippet } from './html-style';
 
 const sample = `---\n# metadata\ntitle: A New Hope # keep\nrelated: "[[Episode IV]]"\ncast:\n  - Mark Hamill\n  - 77\nyear: 1977\nlength: 2.25\nfavorite: true\nreply: false\nlast: # unset\nrelease: 2020-08-21\ntime: 2020-08-21T10:30:00\ntags: [personal, draft]\naliases: [Star Wars]\ncssclasses: [special]\n---\n\n# Note\nBody.`;
@@ -62,10 +62,38 @@ describe('Obsidian properties', () => {
     expect(apply(json, 'publish', { name: 'publish', type: 'checkbox', value: true })).toBe('---\ntags:\n  - "journal"\npublish: true\n---\n# Body');
   });
 
+  it.each(['visible', 'hidden', 'source'] as const)('adds the first property inline in %s mode', mode => {
+    const source = '# Note\nBody';
+    const actions = { save: updateProperty, source: vi.fn(), follow: vi.fn(), searchTag: vi.fn(), openWeb: vi.fn() };
+    const view = new EditorView({ parent: document.body, state: newEditorState(source, { anchor: 0, head: 0 }, true, false, { onUpdate() {}, follow() {} }) });
+    try {
+      view.dispatch({ effects: propertyView.reconfigure([propertyDisplay.of(mode), propertyControls.of(actions)]) });
+      startPropertyDraft(view);
+      const form = view.dom.querySelector<HTMLFormElement>('.wb-property-form')!;
+      const name = form.querySelector<HTMLInputElement>('[aria-label="Property name"]')!;
+      expect(document.activeElement).toBe(name);
+      expect(view.state.sliceDoc()).toBe(source);
+      name.value = 'tags';
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      const tags = form.querySelector<HTMLTextAreaElement>('textarea')!;
+      tags.value = 'bad tag';
+      form.requestSubmit();
+      expect(form.querySelector('[role="alert"]')?.textContent).toContain('Invalid tag');
+      expect(view.state.sliceDoc()).toBe(source);
+      tags.value = '#work/notes\npersonal';
+      form.requestSubmit();
+      expect(view.state.sliceDoc()).toBe('---\ntags:\n  - "work/notes"\n  - "personal"\n---\n\n' + source);
+      expect(view.dom.querySelector('.wb-property-form')).toBeNull();
+      expect(!!view.dom.querySelector('.wb-properties')).toBe(mode === 'visible');
+      expect(undo(view)).toBe(true);
+      expect(view.state.sliceDoc()).toBe(source);
+    } finally { view.destroy(); }
+  });
+
   it('edits the same buffer as Source and preserves undo, CRLF, and widget actions', () => {
     const crlf = sample.replaceAll('\n', '\r\n');
     const follow = vi.fn();
-    const actions = { edit: vi.fn(), source: vi.fn(), follow, searchTag: vi.fn(), openWeb: vi.fn() };
+    const actions = { save: updateProperty, source: vi.fn(), follow, searchTag: vi.fn(), openWeb: vi.fn() };
     const view = new EditorView({ parent: document.body, state: newEditorState(crlf, { anchor: 0, head: 0 }, true, false, { onUpdate() {}, follow() {} }) });
     try {
       view.dispatch({ effects: propertyView.reconfigure([propertyDisplay.of('visible'), propertyControls.of(actions), propertyTypes.of({ last: 'checkbox' })]) });
@@ -81,8 +109,23 @@ describe('Obsidian properties', () => {
       expect(view.state.sliceDoc()).toBe(crlf);
       expect(redo(view)).toBe(true);
       expect(view.state.sliceDoc()).toBe(crlf.replace('last: # unset', 'last: true # unset'));
-      expect(updateProperty(view, 'title', { name: 'title', type: 'text', value: 'Next' })).toBeUndefined();
+      const editTitle = () => view.dom.querySelector<HTMLButtonElement>('[aria-label="Edit property title"]')!;
+      editTitle().click();
+      let form = view.dom.querySelector<HTMLFormElement>('.wb-property-form')!;
+      let field = form.querySelector<HTMLInputElement>('[aria-label="Property value"]')!;
+      expect(document.activeElement).toBe(field);
+      field.value = 'Draft';
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(view.state.sliceDoc()).not.toContain('Draft');
+      expect(document.activeElement).toBe(editTitle());
+      editTitle().click();
+      form = view.dom.querySelector<HTMLFormElement>('.wb-property-form')!;
+      field = form.querySelector<HTMLInputElement>('[aria-label="Property value"]')!;
+      field.value = 'Next';
+      form.requestSubmit();
       expect(view.state.sliceDoc()).toContain('title: "Next" # keep\r\n');
+      expect(view.dom.querySelector('.wb-property-form')).toBeNull();
+      expect(document.activeElement).toBe(editTitle());
       view.dispatch({ effects: propertyView.reconfigure([propertyDisplay.of('hidden'), propertyControls.of(actions)]) });
       expect(view.dom.querySelector('.wb-properties')).toBeNull();
       expect(view.contentDOM.textContent).not.toContain('reply: false');

@@ -47,13 +47,12 @@
   import { insertMarkdownLink } from './markdown-link';
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet, snippetLimit } from './html-style';
-  import PropertyEditor from './PropertyEditor.svelte';
   import { propertyBlock, readProperties, propertyTypes as supportedPropertyTypes } from './properties';
   import AliasMentions from './AliasMentions.svelte';
   import { aliasChoices, aliasesIn, linkWithAlias, wikilinkCompletion } from './aliases';
   import type { AliasChoice, AliasMap } from './aliases';
-  import type { Property, PropertyInput, PropertyType, PropertyTypes } from './properties';
-  import { propertyControls, propertyDisplay, propertyTypes, propertyView, updateProperty } from './property-preview';
+  import type { PropertyInput, PropertyType, PropertyTypes } from './properties';
+  import { propertyControls, propertyDisplay, propertyTypes, propertyView, startPropertyDraft, updateProperty } from './property-preview';
   import type { PropertyControls, PropertyDisplay } from './property-preview';
 
   type Position = { anchor: number; head: number; scroll: number };
@@ -171,9 +170,8 @@
   let paletteTrigger: HTMLElement | undefined;
   let propertiesMode = $state<PropertyDisplay>('visible');
   let propertySchema = $state.raw<PropertyTypes>({});
-  let propertyDialog = $state.raw<{ view: EditorView; initial?: Property; aliasSource?: EditorState['doc'] }>();
   const propertyActions: PropertyControls = {
-    edit: (view, initial) => { if (!view.state.readOnly) propertyDialog = { view, initial }; },
+    save: saveProperty,
     source: () => switchLive(false),
     follow: (view, target, heading, inNewTab) => {
       if (editor === view && active) followLink(target, heading, active, inNewTab);
@@ -196,7 +194,7 @@
   let readyForFiles = false;
   let picker = $state<'' | 'open' | 'link'>('');
   $effect(() => {
-    if (palette || picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || attachmentPicker || propertyDialog || aliasMentionTarget || vaultAction || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
+    if (palette || picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || attachmentPicker || aliasMentionTarget || vaultAction || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
   });
   let query = $state('');
   let choice = $state(0);
@@ -844,7 +842,8 @@
       error = properties.error ?? 'This aliases property must be edited in Source.';
       return;
     }
-    propertyDialog = { view: editor, initial, aliasSource: editor.state.doc };
+    if (!live) switchLive(true);
+    startPropertyDraft(editor, 'alias');
   }
 
   function configureVimPrompt() {
@@ -916,7 +915,6 @@
     catch { snippetSource = ''; }
     snippetDraft = snippetSource;
     snippetMessage = '';
-    propertyDialog = undefined;
     propertiesMode = 'visible';
     propertySchema = {};
     try {
@@ -1045,7 +1043,7 @@
 
   function renameActiveNote() {
     const path = vaultPath(card(active));
-    if (!path || vaultAction || picker || settingsOpen || propertyDialog || aliasMentionTarget || noteMenu || searchInitial !== undefined || tagsOpen || filesVisible || attachmentPicker) return false;
+    if (!path || vaultAction || picker || settingsOpen || aliasMentionTarget || noteMenu || searchInitial !== undefined || tagsOpen || filesVisible || attachmentPicker) return false;
     void requestVaultAction({ kind: 'rename', path, entry: 'note' });
     return true;
   }
@@ -1643,7 +1641,7 @@
   }
 
   function editorAt(target: EventTarget | null) {
-    const dom = target instanceof Element ? target.closest<HTMLElement>('.cm-editor') : undefined;
+    const dom = target instanceof Element && !target.closest('.wb-properties') ? target.closest<HTMLElement>('.cm-editor') : undefined;
     return dom && EditorView.findFromDOM(dom);
   }
 
@@ -1834,10 +1832,9 @@
     if (editor) configureView(editor);
   }
 
-  function saveProperty(next?: PropertyInput) {
-    if (!propertyDialog || editor !== propertyDialog.view) return 'The note is no longer open.';
-    if (propertyDialog.aliasSource && propertyDialog.aliasSource !== editor.state.doc) return 'The note changed. Reopen Add Alias and try again.';
-    const problem = updateProperty(propertyDialog.view, propertyDialog.initial?.name, next);
+  function saveProperty(view: EditorView, previous: string | undefined, next?: PropertyInput) {
+    if (editor !== view) return 'The note is no longer open.';
+    const problem = updateProperty(view, previous, next);
     if (problem) return problem;
     if (next) {
       const name = next.name.trim().toLowerCase();
@@ -1847,12 +1844,6 @@
         if (editor) configureView(editor);
       }
     }
-  }
-
-  function closeProperty() {
-    const view = propertyDialog?.view;
-    propertyDialog = undefined;
-    void tick().then(() => { if (view?.dom.isConnected) view.focus(); });
   }
 
   function applySnippet() {
@@ -1889,13 +1880,6 @@
     if (palette) {
       if (command === 'command-palette' || command === 'close-tab') void dismissCommandPalette();
       else if (command === 'quit') void quitAfterSaving();
-      else return false;
-      return true;
-    }
-    if (propertyDialog) {
-      if (command === 'close-tab') closeProperty();
-      else if (command === 'quit') void quitAfterSaving();
-      else if (command === 'add-property' || command === 'save') return true;
       else return false;
       return true;
     }
@@ -1958,7 +1942,11 @@
         break;
       case 'focus-mode': toggleFocusMode(); break;
       case 'new-note': if (!picker) void createNote(); break;
-      case 'add-property': if (galleryVisible || !editor || picker) return false; propertyActions.edit(editor); break;
+      case 'add-property':
+        if (galleryVisible || !editor || picker || editor.state.readOnly) return false;
+        if (!live) switchLive(true);
+        startPropertyDraft(editor);
+        break;
     }
     return true;
   }
@@ -1977,7 +1965,7 @@
     }
     const help = event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
       && !(event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))
-      && !picker && !filesVisible && !noteMenu && searchInitial === undefined && !tagsOpen && !propertyDialog;
+      && !picker && !filesVisible && !noteMenu && searchInitial === undefined && !tagsOpen;
     if (!(command ? runShortcut(command) : help && runShortcut('settings'))) return;
     event.preventDefault();
     event.stopPropagation();
@@ -2271,9 +2259,6 @@
 
 {#if palette}<CommandPalette commands={palette} choose={chooseCommand} dismiss={dismissCommandPalette} />{/if}
 
-{#if propertyDialog}
-  <PropertyEditor aliases={!!propertyDialog.aliasSource} initial={propertyDialog.initial} schema={propertySchema} onsave={saveProperty} onclose={closeProperty} />
-{/if}
 
 {#if attachmentPicker}
   <AttachmentPicker root={attachmentPicker.root} choose={path => chooseAttachments(async () => ({ paths: [path], errors: [] }))}

@@ -3,7 +3,7 @@ import { decorateList, foldToggle } from './lists';
 import { TaskCheckbox } from './tasks';
 import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
 import { frontmatterEnd, frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
-import { PropertiesWidget, propertyControls, propertyDisplay, propertyTypes } from './property-preview';
+import { PropertiesWidget, propertyControls, propertyDisplay, propertyDraft, propertyTypes } from './property-preview';
 import { calloutState, decorateCallout, type CalloutLine } from './callouts';
 import { completeHtmlBlock, decodeEntity, renderSafeHtml, webLink } from './html-preview';
 import { highlightColor } from './markdown-extras';
@@ -146,12 +146,17 @@ export function previewDecorations(state: EditorState): DecorationSet {
   const decorations: Range<Decoration>[] = [];
   const hidden = state.facet(hiddenFrontmatter);
   const propertiesEnd = hidden || (state.facet(propertyDisplay) === 'source' ? frontmatterEnd(state.doc) : 0);
+  const actions = state.facet(propertyControls);
+  const draft = state.field(propertyDraft, false) ?? null;
+  const showRows = !!hidden && state.facet(propertyDisplay) === 'visible';
+  const properties = actions && !state.readOnly && (showRows || draft)
+    ? new PropertiesWidget(state.doc.sliceString(0, hidden || propertiesEnd || 64_001), state.facet(propertyTypes), actions, draft, showRows)
+    : undefined;
   if (hidden) {
-    const actions = state.facet(propertyControls);
-    const representation = actions && state.facet(propertyDisplay) === 'visible' && !state.readOnly
-      ? Decoration.replace({ block: true, inclusive: false, widget: new PropertiesWidget(state.doc.sliceString(0, hidden), state.facet(propertyTypes), actions) })
-      : frontmatterReplacement;
-    decorations.push(representation.range(0, hidden));
+    const replacement = properties ? Decoration.replace({ block: true, inclusive: false, widget: properties }) : frontmatterReplacement;
+    decorations.push(replacement.range(0, hidden));
+  } else if (properties) {
+    decorations.push(Decoration.widget({ block: true, side: -1, widget: properties }).range(0));
   }
   const touched = (from: number, to: number) => !state.readOnly && state.selection.ranges.some((range) => range.from <= to && range.to >= from);
   const hide = (from: number, to: number) => { if (to > from) decorations.push(Decoration.replace({}).range(from, to)); };
@@ -435,6 +440,8 @@ const previewField = StateField.define<DecorationSet>({
   update(value, tr) {
     return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) || wikiContextChanged(tr.startState, tr.state)
       || tr.startState.facet(propertyDisplay) !== tr.state.facet(propertyDisplay) || tr.startState.facet(propertyTypes) !== tr.state.facet(propertyTypes)
+      || tr.startState.facet(propertyControls) !== tr.state.facet(propertyControls)
+      || tr.startState.field(propertyDraft, false) !== tr.state.field(propertyDraft, false)
       || tr.startState.field(embedRevisions, false) !== tr.state.field(embedRevisions, false)
       || tr.startState.field(calloutState, false) !== tr.state.field(calloutState, false)
       || tr.startState.field(codeHover, false) !== tr.state.field(codeHover, false)
@@ -444,7 +451,7 @@ const previewField = StateField.define<DecorationSet>({
   provide: field => EditorView.decorations.from(field),
 });
 
-export const livePreview: Extension = [frontmatterPreview, codeHover, calloutState, previewField, codeHoverEvents];
+export const livePreview: Extension = [frontmatterPreview, codeHover, calloutState, propertyDraft, previewField, codeHoverEvents];
 
 export function insertAtSelection(view: EditorView, text: string) {
   view.dispatch(view.state.replaceSelection(text), { userEvent: 'input' });
