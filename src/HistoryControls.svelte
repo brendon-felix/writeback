@@ -7,36 +7,42 @@
 </script>
 
 <div class="history-pill" role="group" aria-label="Note history">
-  <button type="button" aria-label="Back" title="Back" disabled={!canBack} onclick={onBack}><ArrowLeft size={15} aria-hidden="true" /></button>
-  <button type="button" aria-label="Forward" title="Forward" disabled={!canForward} onclick={onForward}><ArrowRight size={15} aria-hidden="true" /></button>
+  <button type="button" aria-label="Back" title="Back" disabled={!canBack} onclick={onBack}><ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" /></button>
+  <button type="button" aria-label="Forward" title="Forward" disabled={!canForward} onclick={onForward}><ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" /></button>
 </div>
 
 <style>
-  /* Subthread's back_pill: 32px buttons, gap_1, the Liquid Overlay fill, and shadow_lg. */
+  /* Subthread's Tauri thread header: App.svelte .pill, styles.css .glass,
+     and GlassButton.svelte .gb. */
   .history-pill {
-    --history-fill: #2b282b;
-    --history-hover: #dedcda12;
-    display: flex; flex: none; align-items: center; gap: 4px; padding: 3px;
-    border: 1px solid #ffffff26; border-radius: 20px;
-    background: var(--history-fill); color: #dedcda;
-    box-shadow: 0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px rgb(0 0 0 / .1);
+    --history-fill: rgb(34 33 37 / .5);
+    --history-solid: #1e1d21;
+    --history-hover: #302c3099;
+    --history-press: #88abac24;
+    isolation: isolate;
+    display: flex; flex: none; align-items: center; gap: 2px; padding: 2px;
+    border: .5px solid rgb(255 255 255 / .14); border-radius: 999px;
+    background: var(--history-solid); color: #dedcda;
+    box-shadow: 0 8px 24px rgb(0 0 0 / .22), 0 1px 2px rgb(0 0 0 / .16);
   }
-  @media (prefers-color-scheme: light) {
-    .history-pill { --history-fill: #fffefa; --history-hover: #2e282a0f; color: #2e282a; }
-  }
-  @supports (backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px)) {
+  @supports (backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px)) {
     .history-pill {
-      background: color-mix(in srgb, var(--history-fill) 55%, transparent);
-      -webkit-backdrop-filter: blur(8px);
-      backdrop-filter: blur(8px);
+      background: var(--history-fill);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      backdrop-filter: blur(20px) saturate(160%);
     }
   }
-  :global(.windows) .history-pill { background: var(--history-fill); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :global(:where(.windows)) .history-pill { background: rgb(30 29 33 / .96); -webkit-backdrop-filter: none; backdrop-filter: none; }
   @media (prefers-reduced-transparency: reduce) {
-    .history-pill { background: var(--history-fill); -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .history-pill { background: var(--history-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
   }
-  button { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; }
+  button { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 50%; transition: background .12s, transform .08s; }
   button:enabled:hover { background: var(--history-hover); }
-  button:enabled:active { background: color-mix(in srgb, var(--history-hover) 50%, transparent); }
-  button:focus-visible { outline-offset: -2px; }
+  button:enabled:active { background: var(--history-press); transform: scale(.94); }
+  button:disabled { opacity: .35; }
+  button:focus-visible { outline: 2px solid #88abac; outline-offset: 1px; }
+  @media (prefers-reduced-motion: reduce) {
+    button { transition: none; }
+    button:enabled:active { transform: none; }
+  }
 </style>

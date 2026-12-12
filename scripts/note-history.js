@@ -46,18 +46,28 @@ async (page) => page.evaluate(async () => {
     assert(button('Back').disabled && button('Forward').disabled, 'History was not initially empty');
     const pill = document.querySelector('.history-pill');
     const buttons = [...pill.querySelectorAll('button')];
-    assert(buttons.every(b => b.offsetHeight === 32 && b.offsetWidth === 32 && getComputedStyle(b).borderRadius === '50%' && b.querySelector('svg').getBoundingClientRect().width === 15), 'History buttons do not match Subthread’s circles and glyphs');
     const style = getComputedStyle(pill);
-    assert(pill.offsetWidth === 76 && pill.offsetHeight === 40 && style.gap === '4px' && style.padding === '3px' && style.borderRadius === '20px', 'History pill geometry differs from Subthread');
+    const box = pill.getBoundingClientRect();
     const probe = document.createElement('span');
-    probe.style.color = '#ffffff26';
-    pill.append(probe);
-    assert(style.borderTopWidth === '1px' && style.borderTopColor === getComputedStyle(probe).color, 'History pill border differs from Subthread');
-    probe.remove();
+    // Engines can round a half-pixel hairline to the current pixel grid.
+    probe.style.border = '.5px solid rgba(255, 255, 255, .14)';
+    document.body.append(probe);
+    const reference = getComputedStyle(probe);
+    const border = parseFloat(reference.borderTopWidth);
+    assert(style.padding === '2px' && style.gap === '2px' && style.borderRadius === '999px' && box.width === 66 + 2 * border && box.height === 34 + 2 * border, `History pill is ${box.width}×${box.height}, expected ${66 + 2 * border}×${34 + 2 * border} (Subthread Tauri)`);
+    assert(style.borderTopWidth === reference.borderTopWidth && style.borderTopColor === reference.borderTopColor, 'History pill border differs from Subthread Tauri');
+    assert(buttons.every(b => b.offsetHeight === 30 && b.offsetWidth === 30 && getComputedStyle(b).borderRadius === '50%' && b.querySelector('svg').getBoundingClientRect().width === 15 && b.querySelector('svg').getAttribute('stroke-width') === '1.75'), 'History buttons do not match Subthread Tauri’s circles and glyphs');
     const root = document.documentElement;
-    const supportsBlur = CSS.supports('backdrop-filter', 'blur(8px)') || CSS.supports('-webkit-backdrop-filter', 'blur(8px)');
-    const usesBlur = supportsBlur && !root.classList.contains('windows') && !matchMedia('(prefers-reduced-transparency: reduce)').matches;
-    assert((style.backdropFilter || style.webkitBackdropFilter || 'none') === (usesBlur ? 'blur(8px)' : 'none'), 'Wrong history pill blur');
+    const supportsBlur = CSS.supports('backdrop-filter', 'blur(20px)') || CSS.supports('-webkit-backdrop-filter', 'blur(20px)');
+    const windows = root.classList.contains('windows');
+    const reduced = matchMedia('(prefers-reduced-transparency: reduce)').matches;
+    const usesBlur = supportsBlur && !windows && !reduced;
+    probe.style.background = usesBlur ? 'rgba(34, 33, 37, .5)' : windows && !reduced ? 'rgba(30, 29, 33, .96)' : '#1e1d21';
+    probe.style.color = '#dedcda';
+    probe.style.boxShadow = '0 8px 24px rgba(0, 0, 0, .22), 0 1px 2px rgba(0, 0, 0, .16)';
+    assert(['backgroundColor', 'color', 'boxShadow'].every(key => style[key] === reference[key]), 'History pill colors or shadow differ from Subthread Tauri');
+    probe.remove();
+    assert((usesBlur ? /^blur\(20px\) saturate\((1\.6|160%)\)$/ : /^none$/).test(style.backdropFilter || style.webkitBackdropFilter || 'none'), 'Wrong history pill blur');
     await open('Beta');
     assert(!button('Back').disabled && button('Forward').disabled, 'Cannot go back after opening Beta');
     button('Back').click();
@@ -90,7 +100,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => sameNote.state.selection.main.head === origin, 'Back did not restore the position before the heading jump');
     button('Forward').click();
     await wait(() => sameNote.state.doc.lineAt(sameNote.state.selection.main.head).text === '## Section', 'Forward did not restore the heading jump');
-    return { arrows: true, backForward: true, saveFailure: true, undo: true, branch: true, heading: true };
+    return { pill: `${box.width}×${box.height}`, arrows: true, backForward: true, saveFailure: true, undo: true, branch: true, heading: true };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key); else localStorage.setItem(key, backup);
