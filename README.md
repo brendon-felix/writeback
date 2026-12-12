@@ -134,4 +134,4 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run tauri -- build --debug --no-bundle
 ```
 
-macOS, Windows, and Linux CI is configured. A green build does not establish desktop focus, input composition, or accessibility behavior on that OS.
+Run these checks locally. A passing build does not verify desktop focus, input composition, or accessibility behavior.
