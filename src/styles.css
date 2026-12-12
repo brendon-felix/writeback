@@ -94,7 +94,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .open-file-action:hover { background: var(--teal-wash); color: var(--ink); }
 .new-note { display: flex; align-items: center; flex: 1; gap: 6px; min-height: 31px; padding: 0 8px; border-radius: 8px; color: var(--accent); background: var(--accent-wash); white-space: nowrap; font-size: 12px; }
 .new-note:hover { background: color-mix(in srgb, var(--accent) 21%, transparent); }
-@media (max-width: 780px) { .breadcrumbs > span, .breadcrumbs > svg { display: none; } }
+@media (max-width: 780px) { .breadcrumbs > .path-group, .breadcrumbs > .path-separator { display: none; } }
 .rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 19px; user-select: none; }
 .dock-panel { position: absolute; top: 8px; bottom: 8px; right: 0; width: calc(var(--rail-width) - 8px); border: 1px solid var(--rail-border); background: var(--rail); box-shadow: 0 1px 2px #0004; }
 @supports (backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px)) {
@@ -163,10 +163,12 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
     transparent);
 }
 .top-edge::before { content: ''; position: absolute; inset: 0; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); mask-image: linear-gradient(to bottom,#000,#000f 8%,#000e 17%,#000d 25%,#000b 33%,#0009 42%,#0008 50%,#0006 58%,#0004 67%,#0002 75%,#0001 83%,#0000 100%); -webkit-mask-image: linear-gradient(to bottom,#000,#000f 8%,#000e 17%,#000d 25%,#000b 33%,#0009 42%,#0008 50%,#0006 58%,#0004 67%,#0002 75%,#0001 83%,#0000 100%); }
-.breadcrumbs { flex: 1; min-width: 0; gap: 7px; color: var(--faint); font-size: 12px; }
-.breadcrumbs strong, .breadcrumbs .note-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 14px; font-weight: 650; }
-.breadcrumbs .note-title { padding: 2px 5px; margin-inline-start: -5px; border-radius: 5px; text-align: start; }
-.breadcrumbs .note-title:hover, .breadcrumbs .note-title:focus-visible { background: var(--teal-wash); }
+.breadcrumbs { flex: 1; min-width: 0; gap: 4px; color: var(--faint); font-size: 12px; }
+.breadcrumbs :is(strong, button, .path-group) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.breadcrumbs :is(strong, .note-title) { color: var(--ink); font-size: 14px; font-weight: 650; }
+.breadcrumbs button { padding: 2px 5px; border-radius: 5px; text-align: start; }
+.breadcrumbs button:is(:hover, :focus-visible) { background: var(--teal-wash); color: var(--ink); }
+.breadcrumbs .note-title { flex-shrink: .6; }
 .vault-dialog .rename-update-links { display: flex; align-items: center; gap: 7px; }
 .vault-dialog .rename-update-links input { width: auto; accent-color: var(--teal); }
 .header-tools { display: flex; flex: none; gap: 6px; }

@@ -292,6 +292,23 @@ async (page) => page.evaluate(async () => {
     enterName(await action('Subfolder', 'New note here…'), 'Draft');
     await wait(() => button('Draft.md', tree()) && currentText() === '', 'Named note did not appear in the requested folder');
     const movedView = EditorView.findFromDOM(editor());
+    const crumbs = () => [...document.querySelectorAll('.breadcrumbs button')];
+    const path = () => crumbs().map(crumb => crumb.textContent.trim()).join(' / ');
+    assert(path() === 'Alpha / Empty / Subfolder / Draft.md', 'Breadcrumb did not show the actual relative filename and both folders');
+    clickFolder('Empty');
+    await wait(() => !button('Subfolder', tree()), 'Could not collapse the breadcrumb ancestors');
+    await showRail('tabs');
+    document.querySelector('.sidebar-toggle').click();
+    await wait(() => rail().inert, 'Could not hide the sidebar');
+    const subfolder = button('Subfolder', document.querySelector('.breadcrumbs'));
+    subfolder.click();
+    await wait(() => !rail().inert && hasRailView('files') && focusedPath() === 'Empty/Subfolder' && button('Draft.md', tree()), 'Folder breadcrumb did not open Files and expand both levels');
+    crumbs()[1].click();
+    await wait(() => focusedPath() === 'Empty', 'Parent breadcrumb did not focus that folder');
+    crumbs()[0].click();
+    await wait(() => focusedPath() === '', 'Vault breadcrumb did not focus the root');
+    assert(EditorView.findFromDOM(editor()) === movedView && !document.querySelector('.note-menu[open]'), 'Revealing breadcrumbs switched notes or opened the context menu');
+    press('Escape');
     movedView.dispatch({ changes: { from: 0, insert: 'Before move' }, selection: { anchor: 5 } });
     const move = await action('Draft.md', 'Move to folder…');
     move.querySelector('select').value = 'Topics';
@@ -304,6 +321,7 @@ async (page) => page.evaluate(async () => {
     move.querySelector('[type=submit]').click();
     await wait(() => button('Draft.md', tree())?.title === 'Topics/Draft.md' && !document.querySelector('.vault-dialog[open]'), 'Move did not update the tree');
     assert(EditorView.findFromDOM(editor()) === movedView && movedView.state.selection.main.head === 5, 'The moved note lost its mounted view or selection');
+    assert(path() === 'Alpha / Topics / Draft.md', 'Breadcrumb did not update after moving the note');
     assert(folders.Alpha.find(row => row.summary.path === 'Topics/Draft.md').text === 'Before move', 'Move did not flush pending edits');
     movedView.dispatch({ changes: { from: 0, insert: 'After: ' } });
     const rename = await action('Topics', 'Rename…');
@@ -349,7 +367,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => currentText() === '# Exact Markdown\n' && hasRailView('tabs'), 'Relaunch did not restore the selected vault, tab, and sidebar view');
     await showRail('files');
     assert(button('Renamed topics', tree())?.getAttribute('aria-expanded') === 'true', 'Folder expansion did not survive relaunch');
-    return { onboarding: true, folders: true, quickOpen: true, treeFocus: true, treeMotions: true, overlayMenus: true, wiki: true, replaceTab: true, openInNewTab: true, namedNote: true, move: true, folderRename: true, noteRename: true, linkUpdate: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, sidebarViews: true, restore: true };
+    return { onboarding: true, folders: true, quickOpen: true, treeFocus: true, treeMotions: true, overlayMenus: true, wiki: true, replaceTab: true, openInNewTab: true, namedNote: true, move: true, folderRename: true, noteRename: true, linkUpdate: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, sidebarViews: true, breadcrumbs: true, restore: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);

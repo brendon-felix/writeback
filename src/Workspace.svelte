@@ -187,6 +187,8 @@
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
 
   const card = (id: string) => summaries.find(note => note.id === id);
+  const activeNote = $derived(card(active));
+  const activePath = $derived(vaultPath(activeNote));
   const resolveWiki = $derived(wikiResolver(summaries, workspaceInfo.kind === 'folder'));
 
   function configureWiki(view: EditorView, source: string, resolve: typeof resolveWiki) {
@@ -1043,26 +1045,28 @@
   }
 
   function toggleFileTreeFocus() {
-    if (!loaded || workspaceInfo.kind !== 'folder') return;
-    if (document.activeElement?.closest('.vault-tree')) {
-      returnFromFileTree();
-      return;
-    }
+    if (document.activeElement?.closest('.vault-tree')) returnFromFileTree();
+    else void focusFileTree(vaultPath(card(active)) ?? '');
+  }
+
+  async function focusFileTree(path: string, folder = false) {
+    if (!loaded || workspaceInfo.kind !== 'folder' || switchingWorkspace || vaultChanging || quitting) return;
     clearTimeout(drawerTimer);
     drawerTimer = undefined;
     drawer = false;
     focusMode = false;
     rail = true;
     railView = 'files';
-    revealInTree(vaultPath(card(active)));
+    revealInTree(path);
+    if (folder && path && !vaultExpanded.has(path)) setVaultExpanded(new Set([...vaultExpanded, path]));
     persistLayout();
     const info = workspaceInfo;
-    void tick().then(() => {
-      if (!railDocked || railView !== 'files' || workspaceInfo !== info || switchingWorkspace) return;
-      const tree = document.querySelector('#notes-sidebar .vault-tree');
-      const row = tree?.querySelector<HTMLButtonElement>('[aria-current="page"]') ?? tree?.querySelector<HTMLButtonElement>('[data-tree-path]');
-      row?.focus();
-    });
+    await tick();
+    if (!railDocked || railView !== 'files' || workspaceInfo !== info || switchingWorkspace) return;
+    const rows = document.querySelectorAll<HTMLButtonElement>('#notes-sidebar .vault-tree [data-tree-path]');
+    const row = [...rows].find(row => row.dataset.treePath === path) ?? rows[0];
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   function trackPointer(event: PointerEvent) {
@@ -1914,7 +1918,23 @@
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
-      <div class="breadcrumbs"><span>{card(active)?.group === 'Files' ? 'Files' : card(active)?.group === 'Capture' ? 'Capture' : workspaceName}</span><ChevronRight size={13} />{#if vaultPath(card(active))}<button class="note-title" title="Rename note (F2)" aria-label={`Rename ${card(active)?.title}`} onclick={renameActiveNote}>{card(active)?.title}</button>{:else}<strong title={card(active)?.path}>{card(active)?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>{/if}</div>
+      <nav class="breadcrumbs" aria-label="Note path">
+        {#if workspaceInfo.kind === 'folder' && (!active || activePath)}
+          <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => focusFileTree('', true)}>{workspaceInfo.name}</button>
+          {#each ancestors(activePath ?? '').reverse() as folder (folder)}
+            <ChevronRight size={13} aria-hidden="true" />
+            <button type="button" class="path-folder" title={folder} onclick={() => focusFileTree(folder, true)}>{baseName(folder)}</button>
+          {/each}
+        {:else}
+          <span class="path-group">{activeNote?.group === 'Files' ? 'Files' : activeNote?.group === 'Capture' ? 'Capture' : workspaceName}</span>
+        {/if}
+        <ChevronRight size={13} class={activePath ? undefined : 'path-separator'} aria-hidden="true" />
+        {#if activePath}
+          <button type="button" class="note-title" title={`${activePath} — Rename note (F2)`} aria-label={`Rename ${baseName(activePath)}`} onclick={renameActiveNote}>{baseName(activePath)}</button>
+        {:else}
+          <strong title={activeNote?.path}>{activeNote?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
+        {/if}
+      </nav>
       {#if !focusMode}
         <div class="header-tools" role="group" aria-label="Workspace tools">
           {#if workspaceInfo.kind === 'folder' && active.startsWith('vault-')}
