@@ -95,9 +95,11 @@
   let noteMenuDialog = $state<HTMLDialogElement>();
   let editor: EditorView | undefined;
   let openOrdinal = 0;
+  let openingNote: { id: string; ordinal: number } | undefined;
   let summaries = $state<NoteSummary[]>([]);
   let vaultFolders = $state<string[]>([]);
   let vaultExpanded = $state.raw(new Set<string>());
+  let expandedTimer: ReturnType<typeof setTimeout> | undefined;
   let vaultChanging = $state(false);
   let vaultAction = $state<VaultTreeAction>();
   let vaultDialog = $state<HTMLDialogElement>();
@@ -178,6 +180,7 @@
   let status = $state('Opening workspace…');
   let message = $state('');
   let error = $state('');
+  let closeProblem = $state<{ id: string; text: string }>();
   let cursorLine = $state(1);
   let editorMode = $state('Normal');
   let unbindVimMode: (() => void) | undefined;
@@ -342,6 +345,7 @@
       session.saved = text;
       session.revision = note.revision;
       session.error = undefined;
+      if (closeProblem?.id === id && session.text === text) closeProblem = undefined;
       replaceSummary(note.summary);
       if (editor) {
         if (active !== id) editor.dispatch({ effects: refreshEmbeddedNote.of(id) });
@@ -367,6 +371,7 @@
     await tick();
     rememberPosition();
     persistLayout();
+    persistVaultExpanded();
     try {
       const ids = [...sessions.keys()];
       if (discard) {
@@ -418,8 +423,9 @@
   }
 
   async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean }) {
-    if (!id) return;
+    if (!id || discarding.has(id)) return;
     const ordinal = ++openOrdinal;
+    openingNote = { id, ordinal };
     const from = active;
     try {
       let session = sessions.get(id);
@@ -538,6 +544,7 @@
         }
       }
     } catch (e) { if (ordinal === openOrdinal) error = String(e); }
+    finally { if (openingNote?.ordinal === ordinal) openingNote = undefined; }
   }
 
   function leaveEditor() {
@@ -569,40 +576,53 @@
   }
 
   async function closeTab(id: string, discard = false) {
-    if (quitting || closingTabs.has(id) || !tabs.includes(id)) return;
+    const index = tabs.indexOf(id);
+    if (quitting || closingTabs.has(id) || index < 0) return;
+    const before = tabs[index - 1], after = tabs[index + 1];
+    const session = sessions.get(id);
+    const wasActive = active === id;
+    const wasOpening = openingNote?.id === id && openingNote.ordinal === openOrdinal;
     closingTabs.add(id);
+    if (discard) discarding.add(id);
+    if (closeProblem?.id === id) closeProblem = undefined;
+    if (wasActive) leaveEditor();
+    else if (wasOpening) ++openOrdinal;
+    const activity = tabActivity.get(id);
+    tabs = tabs.filter(tab => tab !== id);
+    tabActivity.delete(id);
+    persistLayout();
+    if (wasActive || (wasOpening && !active && !tabs.includes(newTab))) {
+      const next = after ?? before;
+      if (next !== undefined) activateTab(next);
+      else focusLauncher();
+    }
     try {
-      const session = sessions.get(id);
       if (discard && session) {
-        discarding.add(id);
         clearTimeout(session.timer);
-        await session.pending;
+        if (session.pending) await session.pending;
         clearTimeout(session.timer);
-      } else if (session) {
-        do {
-          if (!await flush(id)) {
-            error = `Could not close ${card(id)?.title ?? 'the tab'}: ${session.error ?? 'save failed'}`;
-            return;
-          }
-        } while (session.text !== session.saved && !discarding.has(id));
-      }
-      const index = tabs.indexOf(id);
-      const next = tabs[index + 1] ?? tabs[index - 1];
-      const wasActive = active === id || (!active && !tabs.includes(newTab));
-      if (wasActive) leaveEditor();
-      if (discard) {
         sessions.delete(id);
         const aliases = new Map(draftAliases);
         aliases.delete(id);
         draftAliases = aliases;
         aliasCatalogFor = undefined;
-      }
-      tabs = tabs.filter(tab => tab !== id);
-      tabActivity.delete(id);
-      persistLayout();
-      if (wasActive && !active) {
-        if (next !== undefined) activateTab(next);
-        else focusLauncher();
+      } else if (session && (session.pending || session.text !== session.saved)) {
+        // Keep the entire editor state until the save is settled. A failure
+        // restores only this tab, without rolling back newer sidebar actions.
+        let saved: boolean;
+        do { saved = await flush(id); }
+        while (saved && session.text !== session.saved && !discarding.has(id));
+        if (saved) return;
+        if (!tabs.includes(id)) {
+          const afterIndex = after === undefined ? -1 : tabs.indexOf(after);
+          const beforeIndex = before === undefined ? -1 : tabs.indexOf(before);
+          const slot = afterIndex >= 0 ? afterIndex : beforeIndex >= 0 ? beforeIndex + 1 : Math.min(index, tabs.length);
+          tabs = [...tabs.slice(0, slot), id, ...tabs.slice(slot)];
+          if (activity) tabActivity.set(id, activity);
+          else markTabUsed(id);
+          persistLayout();
+        }
+        closeProblem = { id, text: `Could not save ${card(id)?.title ?? 'the note'}. The tab is still available. ${session.error ?? ''}` };
       }
     } finally {
       closingTabs.delete(id);
@@ -699,6 +719,7 @@
     loaded = false;
     ++openOrdinal;
     finishTabDrag();
+    persistVaultExpanded();
     destroyEditor();
     clearTimeout(positionTimer);
     sessions.clear();
@@ -715,6 +736,7 @@
     vaultExpanded = new Set();
     ++catalogOrdinal;
     error = '';
+    closeProblem = undefined;
     message = '';
     status = '';
     layoutKey = info.kind === 'folder' ? `${key}.vault:${info.root}` : info.kind === 'preview' ? key : `${key}.local-files`;
@@ -826,7 +848,15 @@
 
   function setVaultExpanded(paths: Set<string>) {
     vaultExpanded = paths;
-    try { localStorage.setItem(`${layoutKey}.expanded`, JSON.stringify([...paths])); }
+    clearTimeout(expandedTimer);
+    expandedTimer = setTimeout(persistVaultExpanded, 120);
+  }
+
+  function persistVaultExpanded() {
+    if (expandedTimer === undefined) return;
+    clearTimeout(expandedTimer);
+    expandedTimer = undefined;
+    try { localStorage.setItem(`${layoutKey}.expanded`, JSON.stringify([...vaultExpanded])); }
     catch { /* Optional view state. */ }
   }
 
@@ -1774,6 +1804,7 @@
     window.addEventListener('dragover', dragAttachment, true);
     window.addEventListener('drop', dragAttachment, true);
     window.addEventListener('pagehide', persistLayout);
+    window.addEventListener('pagehide', persistVaultExpanded);
     window.addEventListener('focus', checkIdleTabs);
     document.addEventListener('visibilitychange', checkIdleTabs);
     const idleTimer = setInterval(checkIdleTabs, 60_000);
@@ -1807,6 +1838,8 @@
       window.removeEventListener('dragover', dragAttachment, true);
       window.removeEventListener('drop', dragAttachment, true);
       window.removeEventListener('pagehide', persistLayout);
+      window.removeEventListener('pagehide', persistVaultExpanded);
+      persistVaultExpanded();
       window.removeEventListener('focus', checkIdleTabs);
       document.removeEventListener('visibilitychange', checkIdleTabs);
       clearInterval(idleTimer);
@@ -1936,7 +1969,11 @@
         </div>
       {/if}
     </header>
-    {#if error}<div class="status-banner error" role="alert"><span>{error}</span><button aria-label="Dismiss error" onclick={() => error = ''}><X size={14} /></button></div>{/if}
+    {#if closeProblem || error}
+      <div class="status-banner error" role="alert"><span>{closeProblem?.text ?? error}</span>
+        <button aria-label="Dismiss error" onclick={() => { if (closeProblem) closeProblem = undefined; else error = ''; }}><X size={14} /></button>
+      </div>
+    {/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
     <div class="editor-frame" hidden={!active} bind:this={editorFrame}>
       <div id="note-editor" class="editor-host" bind:this={editorHost} bind:clientWidth={editorAvailable}></div>

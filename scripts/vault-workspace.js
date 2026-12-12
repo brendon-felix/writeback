@@ -160,7 +160,9 @@ async (page) => page.evaluate(async () => {
     const closeFilePicker = await wait(() => document.querySelector('.file-picker[open] [aria-label="Close Open File"]'), 'Open File shortcut did not reveal the picker');
     closeFilePicker.click();
     clickFolder('Topics');
-    await wait(() => button('Topic.md', tree()), 'Opening a folder did not show its note');
+    await Promise.resolve();
+    assert(button('Topic.md', tree()), 'Opening a folder did not update on the next render');
+    assert(!JSON.parse(localStorage.getItem(`writeback.layout.1.vault:${alpha.root}.expanded`) ?? '[]').includes('Topics'), 'Folder expansion wrote to storage on the interaction path');
     clickFolder('Topics');
     await wait(() => !button('Topic.md', tree()), 'Closing a folder did not hide its note');
     rail().querySelector('[aria-label="Quick open"]').click();
