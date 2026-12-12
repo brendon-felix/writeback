@@ -34,6 +34,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added session-local Back/Forward note history with Subthread’s glass pill beside the breadcrumbs. History tracks heading jumps and search destinations, follows vault renames, and preserves drafts and undo through the existing note-opening path. The Firefox `scripts/note-history.js` smoke covers branching, same-note heading jumps, and save failure/retry.
 
+- Added a vault Gallery with Markdown excerpts, miniature folder previews, animated folder/card navigation, and reduced-motion support. Firefox mock-IPC smoke (`scripts/vault-gallery.js`) checks forward and reverse geometry, focus restoration, and opening notes without replacing the prior tab. `npm run check`, 135 frontend tests, and `npm run build` pass; desktop WebView verification is still open.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, automatic link updates on rename/move and backlink flows, and the Arrowhead-inspired Vim preset.

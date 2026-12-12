@@ -4,7 +4,7 @@
   import { restoreTabActivity, tabsToKeep, type TabActivity } from './tab-lifecycle';
   import { reorderTabs } from './tab-order';
   import type { DropSide } from './tab-order';
-  import { BookOpen, Braces, ChevronRight, CornerDownRight, FileText, Inbox, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, X } from 'lucide-svelte';
+  import { BookOpen, Braces, ChevronRight, CornerDownRight, FileText, Grid2X2, Inbox, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { isTauri } from '@tauri-apps/api/core';
   import WindowControls from './WindowControls.svelte';
@@ -26,6 +26,8 @@
   import { stopInlineYouTube } from './youtube-player';
   import NewTab from './NewTab.svelte';
   import VaultTree from './VaultTree.svelte';
+  import VaultGallery from './VaultGallery.svelte';
+  import { captureGallery, moveGallery } from './gallery-motion';
   import { ancestors, baseName, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, vaultPaths, type VaultEntry, type VaultTreeAction } from './vault-tree';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
@@ -101,6 +103,21 @@
   let openingNote: { id: string; ordinal: number } | undefined;
   let summaries = $state<NoteSummary[]>([]);
   let vaultFolders = $state<string[]>([]);
+  let galleryVisible = $state(false);
+  let galleryPath = $state('');
+  let galleryFrame = $state<HTMLDivElement>();
+  let galleryPane = $state<HTMLElement>();
+  let galleryOpening = $state.raw<HTMLElement>();
+  let galleryChanging = $state(false);
+  const galleryScroll = new Map<string, number>();
+  let galleryMotion: Animation | undefined;
+  $effect(() => {
+    // External removals can invalidate the location while the gallery is open.
+    if (!loaded || workspaceInfo.kind !== 'folder') return;
+    let path = galleryPath;
+    while (path && !vaultFolders.includes(path)) path = parentPath(path);
+    if (path !== galleryPath) galleryPath = path;
+  });
   let vaultExpanded = $state.raw(new Set<string>());
   let expandedTimer: ReturnType<typeof setTimeout> | undefined;
   let vaultChanging = $state(false);
@@ -436,7 +453,7 @@
     if ((update.docChanged || update.selectionSet) && active === id && editor === update.view) rememberView(id, update.view);
   }
 
-  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean; historyEntry?: NoteLocation }) {
+  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean; historyEntry?: NoteLocation; galleryCard?: HTMLElement }) {
     if (!id || discarding.has(id)) return;
     const ordinal = ++openOrdinal;
     openingNote = { id, ordinal };
@@ -446,7 +463,7 @@
       if (!session || options?.reload) {
         const previousText = session?.text;
         const note = options?.created ?? await desktop.read(id);
-        if (ordinal !== openOrdinal) return;
+        if (ordinal !== openOrdinal || (options?.galleryCard && galleryOpening !== options.galleryCard)) return;
         if (options?.reload && session) {
           if (session.text !== previousText || session.text !== session.saved) return;
           if (note.revision === session.revision) { replaceSummary(note.summary); return; }
@@ -502,7 +519,7 @@
           }
         }
       }
-      if (ordinal !== openOrdinal) return;
+      if (ordinal !== openOrdinal || (options?.galleryCard && galleryOpening !== options.galleryCard)) return;
       const historyIndex = options?.historyEntry ? noteHistory.entries.indexOf(options.historyEntry) : -1;
       if (options?.historyEntry && historyIndex < 0) return;
       const destination = options?.historyEntry?.position ?? options?.hit;
@@ -525,6 +542,16 @@
         } else if (from === newTab && tabs.includes(newTab)) {
           tabs = tabs.map(tab => tab === newTab ? id : tab);
         } else tabs = [...tabs, id];
+      }
+      if (galleryVisible) {
+        galleryMotion?.cancel();
+        const source = options?.galleryCard;
+        if (source && galleryFrame && galleryPane) {
+          const bounds = galleryFrame.getBoundingClientRect();
+          animateGallery(bounds, captureGallery(source), bounds);
+          railView = 'tabs';
+        }
+        dismissGallery();
       }
       active = id;
       visitTab(id);
@@ -570,7 +597,7 @@
           if (cm && !cm.state.vim?.insertMode) Vim.handleKey(cm, 'i', 'user');
         }
       }
-    } catch (e) { if (ordinal === openOrdinal) error = String(e); }
+    } catch (e) { if (ordinal === openOrdinal && (!options?.galleryCard || galleryOpening === options.galleryCard)) error = String(e); }
     finally { if (openingNote?.ordinal === ordinal) openingNote = undefined; }
   }
 
@@ -583,12 +610,86 @@
     message = '';
   }
 
+  function dismissGallery() {
+    if (galleryFrame) galleryScroll.set(galleryPath, galleryFrame.scrollTop);
+    galleryVisible = false;
+    galleryOpening = undefined;
+  }
+
+  function animateGallery(bounds: DOMRect, shot: ReturnType<typeof captureGallery>, target: DOMRect, reverse = false) {
+    if (!galleryPane) return;
+    const motion = moveGallery(galleryPane, bounds, shot, target, reverse);
+    galleryMotion = motion;
+    const clear = () => { if (galleryMotion === motion) galleryMotion = undefined; };
+    void motion?.finished.then(clear, clear);
+  }
+
+  function focusGallery() {
+    galleryFrame?.querySelector<HTMLElement>('[data-gallery-heading]')?.focus({ preventScroll: true });
+  }
+
+  async function toggleGallery() {
+    if (!loaded || workspaceInfo.kind !== 'folder' || quitting || switchingWorkspace || vaultChanging) return;
+    galleryMotion?.cancel();
+    if (galleryVisible) {
+      dismissGallery();
+      await tick();
+      if (!galleryVisible && editor) editor.focus();
+      else if (!galleryVisible) focusLauncher();
+      return;
+    }
+    drawer = false;
+    galleryVisible = true;
+    await tick();
+    if (galleryFrame) galleryFrame.scrollTop = galleryScroll.get(galleryPath) ?? 0;
+    focusGallery();
+  }
+
+  async function travelGallery(next: string, source?: HTMLElement) {
+    const frame = galleryFrame;
+    if (!frame || !galleryPane || galleryChanging || galleryOpening || next === galleryPath) return;
+    galleryChanging = true;
+    galleryMotion?.cancel();
+    const previous = galleryPath;
+    const shot = captureGallery(source ?? frame);
+    galleryScroll.set(previous, frame.scrollTop);
+    galleryPath = next;
+    try {
+      await tick();
+      if (galleryFrame !== frame || galleryPath !== next || !galleryPane) return;
+      frame.scrollTop = galleryScroll.get(next) ?? 0;
+      const target = !source && [...frame.querySelectorAll<HTMLElement>('[data-gallery-folder]')]
+        .find(card => card.dataset.galleryFolder === previous);
+      if (target) {
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        target.focus({ preventScroll: true });
+      } else focusGallery();
+      const bounds = frame.getBoundingClientRect();
+      if (source || target) animateGallery(bounds, shot, target ? target.getBoundingClientRect() : bounds, !source);
+    } finally { galleryChanging = false; }
+  }
+
+  async function openGalleryNote(id: string, source: HTMLElement) {
+    if (galleryChanging || galleryOpening) return;
+    galleryOpening = source;
+    try { await openNote(id, undefined, true, { galleryCard: source }); }
+    finally { if (galleryOpening === source) galleryOpening = undefined; }
+  }
+
+  async function readGalleryPreview(id: string) {
+    const session = sessions.get(id);
+    if (session && session.text !== session.saved) return session.text;
+    return (await desktop.read(id)).text;
+  }
+
   function focusLauncher() {
     void tick().then(() => { if (!active) launcher?.focus(); });
   }
 
   function showNewTab(create = false) {
     if (!loaded || quitting) return;
+    galleryMotion?.cancel();
+    if (galleryVisible) dismissGallery();
     const previous = active;
     leaveEditor();
     if (previous) void flush(previous);
@@ -677,7 +778,7 @@
   }
 
   function appCommands(): AppCommand[] {
-    const noteCommands: AppCommand[] = editor ? [
+    const noteCommands: AppCommand[] = editor && !galleryVisible ? [
       { id: 'find', label: 'Find in Current Note', run: () => runShortcut('find') },
       { id: 'add-property', label: 'Add File Property', run: () => runShortcut('add-property') },
       { id: 'add-alias', label: 'Add Alias', run: editAliases },
@@ -696,7 +797,7 @@
       ...noteCommands,
       { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
       { id: 'browse-tags', label: 'Browse Tags', run: () => { void showTags(); } },
-      ...(editor && activePath ? [
+      ...(editor && activePath && !galleryVisible ? [
         { id: 'rename-note', label: 'Rename Current Note', run: () => { renameActiveNote(); } },
         { id: 'insert-attachment', label: 'Insert Attachment', run: showAttachments },
       ] : []),
@@ -706,9 +807,12 @@
       { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
       { id: 'open-vault', label: 'Open Folder as Vault', run: () => { void openWorkspace(); } },
       { id: 'sidebar', label: 'Toggle Sidebar', run: toggleRail },
-      ...(workspaceInfo.kind === 'folder' ? [{ id: 'file-tree', label: 'Focus File Tree', run: toggleFileTreeFocus }] : []),
+      ...(workspaceInfo.kind === 'folder' ? [
+        { id: 'file-tree', label: 'Focus File Tree', run: toggleFileTreeFocus },
+        { id: 'gallery', label: galleryVisible ? 'Close Vault Gallery' : 'Open Vault Gallery', run: toggleGallery },
+      ] : []),
       { id: 'new-tab', label: 'New Tab', run: () => showNewTab(true) },
-      ...(tabs.length ? [{ id: 'close-tab', label: 'Close Tab', run: closeTabOrWindow }] : []),
+      ...(tabs.length && !galleryVisible ? [{ id: 'close-tab', label: 'Close Tab', run: closeTabOrWindow }] : []),
     ];
   }
 
@@ -791,6 +895,10 @@
     readyForFiles = false;
     loaded = false;
     ++openOrdinal;
+    galleryMotion?.cancel();
+    dismissGallery();
+    galleryPath = '';
+    galleryScroll.clear();
     finishTabDrag();
     persistVaultExpanded();
     destroyEditor();
@@ -1062,6 +1170,9 @@
         const mapping = relocatedPaths(affected, catalog.notes, path, destination);
         summaries = catalog.notes;
         vaultFolders = catalog.folders;
+        if (entry === 'folder' && containsPath(path, galleryPath)) {
+          galleryPath = destination === undefined ? parentPath(path) : destination + galleryPath.slice(path.length);
+        }
         const nextExpanded = [...vaultExpanded].flatMap(folder => entry !== 'folder' || !containsPath(path, folder)
           ? [folder] : destination === undefined ? [] : [destination + folder.slice(path.length)]);
         setVaultExpanded(new Set([...nextExpanded, ...(destination ? ancestors(destination) : [])]));
@@ -1142,7 +1253,8 @@
   }
 
   function returnFromFileTree() {
-    if (editor) editor.focus();
+    if (galleryVisible) focusGallery();
+    else if (editor) editor.focus();
     else focusLauncher();
   }
 
@@ -1203,7 +1315,7 @@
   }
 
   function scrollUnderHeader(event: WheelEvent) {
-    if (editor) scrollEditorHeader(editor, event);
+    if (!galleryVisible && editor) scrollEditorHeader(editor, event);
   }
 
   function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string) {
@@ -1692,9 +1804,9 @@
   async function refreshCurrent() {
     await refreshCatalog();
     const id = active;
-    if (!id) return;
+    if (!id || galleryVisible) return;
     rememberPosition();
-    if (await flush(id) && active === id) await openNote(id, undefined, true, { reload: true });
+    if (await flush(id) && active === id && !galleryVisible) await openNote(id, undefined, true, { reload: true });
   }
 
   function runShortcut(command: WorkspaceShortcut): boolean {
@@ -1732,6 +1844,7 @@
         else if (attachmentPicker) dismissAttachments();
         else if (filesVisible) closeFiles();
         else if (picker) dismissPicker();
+        else if (galleryVisible) void toggleGallery();
         else closeTabOrWindow();
         return true;
       case 'minimize': void nativeWindow.minimize().catch(() => {}); return true;
@@ -1753,7 +1866,7 @@
         return true;
       }
       case 'find': case 'find-next': case 'find-previous': {
-        if (!editor || picker) return false;
+        if (galleryVisible || !editor || picker) return false;
         if (command === 'find' && !editor.dom.contains(document.activeElement)) editor.focus();
         (command === 'find' ? openSearchPanel : command === 'find-next' ? findNext : findPrevious)(editor);
         return true;
@@ -1761,7 +1874,7 @@
       case 'open-file': showFiles(); break;
       case 'browse-file': void browseDirect(); break;
       case 'quick-open': void showPicker('open'); break;
-      case 'link': void showPicker('link'); break;
+      case 'link': if (galleryVisible) return false; void showPicker('link'); break;
       case 'save': if (active) void flush(active); break;
       case 'refresh': if (!picker) void refreshCurrent(); break;
       case 'sidebar': toggleRail(); break;
@@ -1771,13 +1884,13 @@
         break;
       case 'focus-mode': toggleFocusMode(); break;
       case 'new-note': if (!picker) void createNote(); break;
-      case 'add-property': if (!editor || picker) return false; propertyActions.edit(editor); break;
+      case 'add-property': if (galleryVisible || !editor || picker) return false; propertyActions.edit(editor); break;
     }
     return true;
   }
 
   function bridgeKeys(event: KeyboardEvent) {
-    if (event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
+    if (!galleryVisible && event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -1913,6 +2026,7 @@
     return () => {
       mounted = false;
       ++openOrdinal;
+      galleryMotion?.cancel();
       pendingMenu = undefined;
       readyForFiles = false;
       listeners.forEach(unlisten => unlisten());
@@ -1941,6 +2055,10 @@
         <button type="button" aria-label="Show tabs" aria-pressed={railView === 'tabs'} aria-controls={`rail-${panel}-tabs`} onclick={() => setRailView('tabs')}><Layers2 size={14} aria-hidden="true" /> Tabs</button>
         <button type="button" aria-label="Show files" aria-pressed={railView === 'files'} aria-controls={`rail-${panel}-files`} onclick={() => setRailView('files')}><FolderOpen size={14} aria-hidden="true" /> Files</button>
       </div>
+      {#if workspaceInfo.kind === 'folder'}
+        <button type="button" class="rail-gallery" aria-pressed={galleryVisible} aria-controls={galleryVisible ? 'vault-gallery' : undefined} disabled={!loaded}
+          onclick={toggleGallery}><Grid2X2 size={14} aria-hidden="true" /> Gallery</button>
+      {/if}
       <div class="rail-inner rail-tabs-view" id={`rail-${panel}-tabs`} hidden={railView !== 'tabs'}>
         <div class="rail-tabs-heading"><div class="rail-heading">Open tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={() => showNewTab(true)}><Plus size={14} /></button></div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs" ondragover={(event) => tabDragOver(event, floating)}
@@ -2013,13 +2131,16 @@
   {/if}
 
   <span class="sr-only" role="status">{tabAnnouncement}</span>
-  <main class="note-pane" aria-label="Note workspace" style:--wb-editor-width={`${editorWidth}px`}>
+  <main class="note-pane" bind:this={galleryPane} aria-label="Note workspace" style:--wb-editor-width={`${editorWidth}px`}>
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
       <HistoryControls canBack={loaded && !switchingWorkspace && !vaultChanging && backTarget >= 0}
         canForward={loaded && !switchingWorkspace && !vaultChanging && forwardTarget >= 0}
         onBack={() => goInHistory(backTarget)} onForward={() => goInHistory(forwardTarget)} />
+      {#if galleryVisible}
+        <div class="breadcrumbs"><span>{workspaceName}</span><ChevronRight size={13} aria-hidden="true" /><strong>Gallery</strong></div>
+      {:else}
       <nav class="breadcrumbs" aria-label="Note path">
         {#if workspaceInfo.kind === 'folder' && (!active || activePath)}
           <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => focusFileTree('', true)}>{workspaceInfo.name}</button>
@@ -2037,6 +2158,7 @@
           <strong title={activeNote?.path}>{activeNote?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
         {/if}
       </nav>
+      {/if}
     </header>
     {#if closeProblem || error}
       <div class="status-banner error" role="alert"><span>{closeProblem?.text ?? error}</span>
@@ -2044,19 +2166,24 @@
       </div>
     {/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
-    <div class="editor-frame" hidden={!active} bind:this={editorFrame}>
+    <div class="editor-frame" hidden={!active} inert={galleryVisible} class:behind-gallery={galleryVisible} bind:this={editorFrame}>
       <div id="note-editor" class="editor-host" bind:this={editorHost} bind:clientWidth={editorAvailable}></div>
       {#if active && editorAvailable && editorFrame}
         <EditorWidthHandle bind:width={editorWidth} available={editorAvailable} frame={editorFrame} oncommit={persistLayout} />
       {/if}
     </div>
-    {#if !active && loaded}
+    {#if galleryVisible && workspaceInfo.kind === 'folder'}
+      <div class="gallery-frame" id="vault-gallery" data-gallery-scroll bind:this={galleryFrame}>
+        <VaultGallery name={workspaceInfo.name} path={galleryPath} folders={vaultFolders} notes={summaries} readPreview={readGalleryPreview}
+          busy={galleryChanging || !!galleryOpening} onFolder={travelGallery} onUp={() => travelGallery(parentPath(galleryPath))} onNote={openGalleryNote} />
+      </div>
+    {:else if !active && loaded}
       <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
         <NewTab notes={recentNotes} {mod} needsVault={workspaceInfo.kind === 'none'} onOpenVault={() => openWorkspace()} onPreview={() => openWorkspace(true)}
           onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={createNote} />
       </div>
     {/if}
-    {#if active}<div class="note-actions glass" role="group" aria-label="Note tools">
+    {#if active && !galleryVisible}<div class="note-actions glass" role="group" aria-label="Note tools">
       <div class="mode-switch" role="group" aria-label="Markdown display">
         <button class:chosen={live} aria-pressed={live} onclick={() => switchLive(true)}><BookOpen size={14} />Live Preview</button>
         <button class:chosen={!live} aria-pressed={!live} onclick={() => switchLive(false)}><Braces size={14} />Source</button>
