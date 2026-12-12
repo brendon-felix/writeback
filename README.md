@@ -13,6 +13,18 @@ npm run tauri -- dev
 
 Markdown remains plain text on disk. App chrome uses one shared UI; Tauri provides the system WebView and native desktop integration.
 
+## Install from source
+
+With [Nushell](https://www.nushell.sh/) and the same build prerequisites, run:
+
+```sh
+nu install.nu
+```
+
+This builds the current checkout in release mode. On macOS, it installs to `~/Applications/Writeback.app` or updates an existing `/Applications/Writeback.app`. On Linux, it installs `~/.local/bin/writeback`. On Windows, it installs `%LOCALAPPDATA%\Programs\Writeback\Writeback.exe` and adds a Start Menu shortcut.
+
+Pass `--offline` to reuse installed npm dependencies and cached Cargo crates, or `--open` on macOS to launch after installation. Quit Writeback before upgrading on macOS or Windows.
+
 ## Open a folder as a vault
 
 Choose **Open Folder as Vault…** on the welcome screen, or press `⌘⌥O` / `Ctrl+Alt+O`. Choose any existing notes folder, including an Obsidian vault. Writeback opens nested `.md` and `.markdown` files in place; it does not copy files, read Obsidian plugins, or change `.obsidian` settings. Hidden folders and symlinks are skipped.
