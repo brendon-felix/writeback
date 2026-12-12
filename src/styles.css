@@ -11,7 +11,6 @@
   --legible-rim: #ffffff2e;
   --ease-out: cubic-bezier(.215, .61, .355, 1);
   --rail-border: rgba(255, 255, 255, .11);
-  --edge-rgb: 18, 18, 20;
   --paper: #171719;
   --inset: #211f22;
   --raised: #242225;
@@ -40,7 +39,7 @@
     --base: #f5f1ee; --rail: #eee9e6; --rail-tint: rgba(245, 238, 234, .55); --rail-border: rgba(70, 51, 53, .16);
     --glass-tint: rgba(249, 245, 242, .5); --frosted-tint: rgba(251, 247, 244, .88); --legible-tint: rgba(251, 247, 244, .9);
     --glass-rim: #46333529; --frosted-rim: #46333524; --legible-rim: #46333530;
-    --edge-rgb: 247, 242, 238; --paper: #fffdfb; --inset: #f5f0ec;
+    --paper: #fffdfb; --inset: #f5f0ec;
     --raised: #f9f5f2; --line: #46333522;
     --ring: #48736f; --ink: #322b2c; --muted: #645855; --faint: #706465;
     --teal: #345e59; --teal-wash: #48736f1d; --accent: #a44e17;
@@ -153,7 +152,16 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail-foot svg { color: var(--teal); }
 .note-pane { flex: 1; position: relative; display: flex; min-height: 0; min-width: 0; overflow: hidden; flex-direction: column; container: note-pane / inline-size; }
 .top-edge { position: absolute; z-index: 5; inset: 0 0 auto; height: 64px; pointer-events: none; }
-.top-edge::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(var(--edge-rgb), .62), rgba(var(--edge-rgb), .5) 25%, rgba(var(--edge-rgb), .3) 50%, rgba(var(--edge-rgb), .12) 75%, transparent); }
+.top-edge::after {
+  content: ''; position: absolute; inset: 0;
+  /* Fade toward the workspace background so the edge disappears over blank space. */
+  background: linear-gradient(to bottom,
+    color-mix(in srgb, var(--paper) 62%, transparent),
+    color-mix(in srgb, var(--paper) 50%, transparent) 25%,
+    color-mix(in srgb, var(--paper) 30%, transparent) 50%,
+    color-mix(in srgb, var(--paper) 12%, transparent) 75%,
+    transparent);
+}
 .top-edge::before { content: ''; position: absolute; inset: 0; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); mask-image: linear-gradient(to bottom,#000,#000f 8%,#000e 17%,#000d 25%,#000b 33%,#0009 42%,#0008 50%,#0006 58%,#0004 67%,#0002 75%,#0001 83%,#0000 100%); -webkit-mask-image: linear-gradient(to bottom,#000,#000f 8%,#000e 17%,#000d 25%,#000b 33%,#0009 42%,#0008 50%,#0006 58%,#0004 67%,#0002 75%,#0001 83%,#0000 100%); }
 .breadcrumbs { flex: 1; min-width: 0; gap: 7px; color: var(--faint); font-size: 12px; }
 .breadcrumbs strong, .breadcrumbs .note-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 14px; font-weight: 650; }
