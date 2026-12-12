@@ -1,9 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
-  import { flip } from 'svelte/animate';
-  import { slide } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
   import { restoreTabActivity, tabsToKeep, type TabActivity } from './tab-lifecycle';
   import { reorderTabs } from './tab-order';
   import type { DropSide } from './tab-order';
@@ -1686,13 +1683,6 @@
     event.stopPropagation();
   }
 
-  function tabMotion(node: Element) {
-    const duration = node.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 175;
-    return { duration, easing: cubicOut };
-  }
-  const tabSlide = (node: Element) => slide(node, tabMotion(node));
-  const tabFlip = (node: Element, rects: { from: DOMRect; to: DOMRect }) => flip(node, rects, tabMotion(node));
-
   function moveTab(id: string, target: string, side: DropSide) {
     const next = reorderTabs(tabs, id, target, side);
     if (next === tabs) return;
@@ -1847,7 +1837,7 @@
           ondragleave={(event) => { if (tabDrag?.floating === floating && !event.currentTarget.contains(event.relatedTarget as Node | null)) tabDrop = undefined; }}
           ondrop={(event) => tabDropOn(event, floating)}>
           {#each tabs as id (id)}
-            <div class="tab-slot" data-tab-id={id} animate:tabFlip transition:tabSlide>
+            <div class="tab-slot" data-tab-id={id}>
               <div class="tab-row" class:active={active === id} class:dragging={tabDrag?.id === id && tabDrag.floating === floating}
                 class:drop-before={tabDrag?.floating === floating && tabDrop?.id === id && tabDrop.side === 'before'}
                 class:drop-after={tabDrag?.floating === floating && tabDrop?.id === id && tabDrop.side === 'after'}>

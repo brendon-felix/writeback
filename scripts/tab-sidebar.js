@@ -22,9 +22,12 @@ async (page) => page.evaluate(async () => {
     const rows = () => [...dock.querySelectorAll('.tab-slot')];
     const order = () => rows().map(row => row.dataset.tabId).join(',');
     const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const noMotion = async action => {
+      await frame();
+      assert(rows().every(row => !row.getAnimations({ subtree: true }).length), `${action} animated a tab`);
+    };
     await wait(() => dock.querySelector('.tab-row.active'), 'Workspace did not mount');
-    await frame();
-    await Promise.all(rows().flatMap(row => row.getAnimations().map(anim => anim.finished)));
+    await noMotion('Restoring the tabs');
     const from = rows()[0].querySelector('.tab-main');
     const target = rows()[2];
     const transfer = new DataTransfer();
@@ -35,25 +38,21 @@ async (page) => page.evaluate(async () => {
     assert(target.querySelector('.drop-after'), 'Drop indicator did not follow drag');
     drag(target, 'drop', target.getBoundingClientRect().bottom - 2);
     await wait(() => order() === 'course,project,welcome', 'Tab order did not change');
+    await noMotion('Dropping the tab');
     assert(from.closest('.tab-row').classList.contains('active'), 'Dragging changed the active tab');
     assert(JSON.parse(localStorage.getItem('writeback.layout.1')).tabs.join(',') === order(), 'Tab order was not saved');
     from.focus();
     from.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
     await wait(() => order() === 'course,welcome,project', 'Keyboard reorder failed');
+    await noMotion('Reordering by keyboard');
     dock.querySelector('button[aria-label="New tab"]').click();
     await wait(() => rows().length === 4, 'New tab did not appear');
     const blank = rows().at(-1);
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      await frame();
-      assert(blank.getAnimations().length, 'Opening a tab did not animate');
-      await Promise.all(blank.getAnimations().map(anim => anim.finished));
-    }
+    await noMotion('Opening a tab');
     blank.querySelector('.tab-close').click();
     await frame();
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      assert(blank.isConnected && blank.getAnimations().length, 'Closing a tab did not slide out');
-    }
-    await wait(() => rows().length === 3, 'Closed tab did not leave the sidebar');
+    assert(!blank.isConnected && rows().length === 3, 'Closing a tab did not remove it immediately');
+    await noMotion('Closing a tab');
     document.querySelector('.sidebar-toggle').click();
     await wait(() => dock.inert, 'Docked sidebar did not close');
     window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 1, clientY: 100 }));
@@ -64,7 +63,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => floating.querySelector('.rail-tabs-view').hidden && !floating.querySelector('.rail-files-view').hidden, 'Hover drawer showed both panels or failed to switch');
     document.querySelector('.sidebar-toggle').click();
     await wait(() => !dock.inert && !dock.querySelector('.rail-files-view').hidden && dock.querySelector('.rail-tabs-view').hidden, 'Dock did not inherit the Files view from the drawer');
-    return { drag: true, keyboard: true, persisted: true, addAndRemove: true, drawerViews: true };
+    return { drag: true, keyboard: true, persisted: true, addAndRemove: true, noMotion: true, drawerViews: true };
   } finally {
     if (saved === null) localStorage.removeItem('writeback.layout.1');
     else localStorage.setItem('writeback.layout.1', saved);
