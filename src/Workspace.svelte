@@ -4,7 +4,7 @@
   import { restoreTabActivity, tabsToKeep, type TabActivity } from './tab-lifecycle';
   import { reorderTabs } from './tab-order';
   import type { DropSide } from './tab-order';
-  import { BookOpen, Braces, ChevronRight, Circle, CornerDownRight, FileText, Inbox, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, X } from 'lucide-svelte';
+  import { BookOpen, Braces, ChevronRight, CornerDownRight, FileText, Inbox, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { isTauri } from '@tauri-apps/api/core';
   import WindowControls from './WindowControls.svelte';
@@ -1994,7 +1994,6 @@
           </div>
         {/each}
       </div>
-      {#if !floating}<footer class="rail-foot"><Circle size={8} fill="currentColor" /> On this device</footer>{/if}
 {/snippet}
 
 <svelte:window onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
