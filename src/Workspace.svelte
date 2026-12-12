@@ -40,6 +40,8 @@
   import { CodeMirror, getCM, Vim } from '@replit/codemirror-vim';
   import { bindVimPrompt, type AppCommand } from './vim-prompt';
   import CommandPalette from './CommandPalette.svelte';
+  import HistoryControls from './HistoryControls.svelte';
+  import { emptyNoteHistory, historyTarget, remapNoteHistory, visitNote, type NoteLocation } from './note-history';
   import { insertMarkdownLink } from './markdown-link';
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet, snippetLimit } from './html-style';
@@ -116,6 +118,9 @@
   let tabDrop = $state<{ id: string; side: DropSide }>();
   let tabAnnouncement = $state('');
   let active = $state(newTab);
+  let noteHistory = $state.raw(emptyNoteHistory);
+  const backTarget = $derived(historyTarget(noteHistory, -1, active, id => summaries.some(note => note.id === id)));
+  const forwardTarget = $derived(historyTarget(noteHistory, 1, active, id => summaries.some(note => note.id === id)));
   let recent = $state(initial.recent);
   let loaded = $state(false);
   let launcher = $state<HTMLDivElement>();
@@ -244,6 +249,12 @@
     const id = resolveWiki(target, sourceId);
     if (id || workspaceInfo.kind !== 'folder') navigateNote(id ?? target, heading, inNewTab);
     else message = `No unique vault note found for “${target}”.`;
+  }
+
+  function goInHistory(index: number) {
+    if (!loaded || quitting || switchingWorkspace || vaultChanging || index < 0) return;
+    const entry = noteHistory.entries[index];
+    if (entry) void openNote(entry.id, entry.heading, true, { historyEntry: entry, replaceTab: true });
   }
 
   function persistLayout() {
@@ -425,7 +436,7 @@
     if ((update.docChanged || update.selectionSet) && active === id && editor === update.view) rememberView(id, update.view);
   }
 
-  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean }) {
+  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean; historyEntry?: NoteLocation }) {
     if (!id || discarding.has(id)) return;
     const ordinal = ++openOrdinal;
     openingNote = { id, ordinal };
@@ -492,6 +503,19 @@
         }
       }
       if (ordinal !== openOrdinal) return;
+      const historyIndex = options?.historyEntry ? noteHistory.entries.indexOf(options.historyEntry) : -1;
+      if (options?.historyEntry && historyIndex < 0) return;
+      const destination = options?.historyEntry?.position ?? options?.hit;
+      if (historyIndex >= 0) noteHistory = { ...noteHistory, index: historyIndex };
+      else if (!options?.reload) {
+        let previous: NoteLocation | undefined;
+        if (from === id && editor && (heading || destination)) {
+          const head = editor.state.selection.main.head;
+          const line = editor.state.doc.lineAt(head);
+          previous = { id, position: { line: line.number, column: head - line.from } };
+        }
+        noteHistory = visitNote(noteHistory, { id, heading, position: destination && { line: destination.line, column: destination.column } }, previous);
+      }
       if (from && from !== id) { destroyEditor(); void flush(from); }
       const scroll = positions[id]?.scroll ?? 0;
       if (!tabs.includes(id)) {
@@ -506,7 +530,7 @@
       visitTab(id);
       revealInTree(vaultPath(card(id)));
       await tick();
-      if (active !== id || !editorHost) return;
+      if (ordinal !== openOrdinal || active !== id || !editorHost) return;
       const switching = !editor || options?.reload;
       if (!editor) {
         const view = new EditorView({ state: session.state, parent: editorHost });
@@ -524,9 +548,9 @@
       }
       const hasHeading = heading ? gotoHeading(view, heading) : false;
       if (heading && !hasHeading) message = `Heading not found: ${heading}`;
-      if (options?.hit) {
-        const line = view.state.doc.line(Math.min(view.state.doc.lines, options.hit.line));
-        const anchor = Math.min(line.to, line.from + options.hit.column);
+      if (destination) {
+        const line = view.state.doc.line(Math.min(view.state.doc.lines, destination.line));
+        const anchor = Math.min(line.to, line.from + destination.column);
         const folds: ReturnType<typeof unfoldEffect.of>[] = [];
         foldedRanges(view.state).between(anchor, anchor, (from, to) => { if (anchor > from && anchor <= to) folds.push(unfoldEffect.of({ from, to })); });
         view.dispatch({ selection: { anchor }, effects: [...folds, EditorView.scrollIntoView(anchor, { y: 'center' })] });
@@ -773,6 +797,7 @@
     clearTimeout(positionTimer);
     sessions.clear();
     workspaceInfo = info;
+    noteHistory = emptyNoteHistory;
     catalogAliases = new Map();
     draftAliases = new Map();
     aliasCatalogFor = undefined;
@@ -954,6 +979,7 @@
   function remapVaultEntries(mapping: Map<string, string | undefined>) {
     if (!mapping.size) return;
     const map = (id: string) => mapping.has(id) ? mapping.get(id) : id;
+    noteHistory = remapNoteHistory(noteHistory, map);
     if (map(active) === undefined) { ++openOrdinal; destroyEditor(); }
     const remapAliases = (entries: AliasMap) => new Map([...entries].flatMap(([id, aliases]) => {
       const next = map(id);
@@ -1998,6 +2024,9 @@
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
+      <HistoryControls canBack={loaded && !switchingWorkspace && !vaultChanging && backTarget >= 0}
+        canForward={loaded && !switchingWorkspace && !vaultChanging && forwardTarget >= 0}
+        onBack={() => goInHistory(backTarget)} onForward={() => goInHistory(forwardTarget)} />
       <nav class="breadcrumbs" aria-label="Note path">
         {#if workspaceInfo.kind === 'folder' && (!active || activePath)}
           <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => focusFileTree('', true)}>{workspaceInfo.name}</button>
