@@ -34,7 +34,7 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added session-local Back/Forward note history with Subthread’s glass pill beside the breadcrumbs. History tracks heading jumps and search destinations, follows vault renames, and preserves drafts and undo through the existing note-opening path. The Firefox `scripts/note-history.js` smoke covers branching, same-note heading jumps, and save failure/retry.
 
-- Added a vault Gallery with Markdown excerpts, miniature folder previews, animated folder/card navigation, and reduced-motion support. Firefox mock-IPC smoke (`scripts/vault-gallery.js`) checks forward and reverse geometry, focus restoration, and opening notes without replacing the prior tab. `npm run check`, 135 frontend tests, and `npm run build` pass; desktop WebView verification is still open.
+- Added a vault Gallery with Markdown excerpts and miniature folder previews. Navigation is animation-free; the Gallery uses the shared window breadcrumb, and Back/Forward includes individual folders and notes. Firefox mock-IPC smokes (`scripts/vault-gallery.js` and `scripts/note-history.js`), `npm run check`, 152 frontend tests, and `npm run build` pass; desktop WebView verification of Gallery is still open.
 
 - Added Obsidian-style vault tree selection (Alt/Option-click, Shift ranges, keyboard selection, and Vim Visual mode), selection-aware menus, group open/move/drag/Trash, and one confirmation for recoverable group Trash. `scripts/vault-multiselect.js` tests preflight, save failures, drag, and recovery from a partial move with mock IPC; no desktop native verification yet.
 

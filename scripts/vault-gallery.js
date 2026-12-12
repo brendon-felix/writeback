@@ -30,6 +30,8 @@ async (page) => page.evaluate(async () => {
   const up = () => gallery().querySelector('[aria-label="Up one level"]');
   const content = () => document.querySelector('#note-editor .cm-content');
   const pane = () => document.querySelector('.note-pane');
+  const breadcrumb = () => pane().querySelector('.window-bar nav.breadcrumbs');
+  const historyButton = label => pane().querySelector(`[aria-label="View history"] button[aria-label="${label}"]`);
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   const wait = async (test, message) => {
     for (let i = 0; i < 100; i++) {
@@ -47,10 +49,17 @@ async (page) => page.evaluate(async () => {
   try {
     await wait(() => button() && !button().disabled && content()?.textContent.includes('Start here'), 'Vault did not load');
     const home = content();
+    const sharedBreadcrumb = breadcrumb();
     button().click();
     await wait(() => heading() === 'Synthetic Vault', 'Gallery did not open at the vault root');
+    assert(breadcrumb() === sharedBreadcrumb && breadcrumb().getAttribute('aria-label') === 'Gallery path', 'Gallery did not reuse the existing breadcrumb');
+    assert(!gallery().querySelector('.gallery-path, nav'), 'Gallery rendered a duplicate breadcrumb');
     assert(folder('Trips').textContent.includes('Plans') && folder('Trips').textContent.includes('Checklist'), 'Folder did not show nested contents');
     assert(home.closest('.editor-frame').inert, 'Opening the gallery left the underlying editor interactive');
+    historyButton('Back').click();
+    await wait(() => !gallery() && content() === home, 'Back from the Gallery root did not return to the prior note');
+    historyButton('Forward').click();
+    await wait(() => heading() === 'Synthetic Vault', 'Forward did not reopen the Gallery root');
     button().click();
     await wait(() => !gallery(), 'Gallery did not close');
     assert(content() === home && !home.closest('.editor-frame').inert, 'Closing Gallery replaced or hid the prior editor');
@@ -76,15 +85,31 @@ async (page) => page.evaluate(async () => {
     await wait(() => folder('Trips'), 'Could not leave empty folder');
     folder('Trips').click();
     await wait(() => heading() === 'Trips', 'Could not open folder again');
+    folder('Trips/Plans').click();
+    await wait(() => heading() === 'Plans', 'Could not open nested folder');
+    assert(breadcrumb().querySelector('[aria-current="page"]').textContent === 'Plans', 'Breadcrumb did not show the current Gallery folder');
+    const tripsCrumb = [...breadcrumb().querySelectorAll('button')].find(item => item.textContent === 'Trips');
+    assert(tripsCrumb, 'Breadcrumb did not include the parent Gallery folder');
+    tripsCrumb.click();
+    await wait(() => heading() === 'Trips', 'Breadcrumb did not open the parent folder');
+    historyButton('Back').click();
+    await wait(() => heading() === 'Plans', 'Back did not restore the nested Gallery folder');
+    historyButton('Forward').click();
+    await wait(() => heading() === 'Trips', 'Forward did not replay the Gallery breadcrumb visit');
     const field = gallery().querySelector('[data-gallery-note="field"]');
     field.click();
     await wait(() => !gallery() && content()?.textContent.includes('Pack'), 'Note did not open in the editor');
     checkNoMotion();
     const tab = id => rail.querySelector(`[data-tab-id="${id}"] .tab-main`);
     assert(tab('home') && tab('field')?.getAttribute('aria-current') === 'page', 'Opening a gallery note did not preserve the old tab');
+    historyButton('Back').click();
+    await wait(() => heading() === 'Trips', 'Back from the note did not restore its Gallery folder');
+    historyButton('Forward').click();
+    await wait(() => !gallery() && content()?.textContent.includes('Pack'), 'Forward from Gallery did not reopen the note');
+    assert(historyButton('Forward').disabled, 'Replaying a visit added another history entry');
     tab('home').click();
     await wait(() => content()?.textContent.includes('Start here'), 'Could not return to the original tab');
-    return { result: 'Gallery previews, animation-free navigation, tab opening, and focus passed' };
+    return { result: 'Gallery previews, shared breadcrumb, animation-free navigation, Back/Forward, tabs, and focus passed' };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key);

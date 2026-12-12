@@ -6,7 +6,7 @@
   } = $props();
 </script>
 
-<div class="history-pill" role="group" aria-label="Note history">
+<div class="history-pill" role="group" aria-label="View history">
   <button type="button" aria-label="Back" title="Back" disabled={!canBack} onclick={onBack}><ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" /></button>
   <button type="button" aria-label="Forward" title="Forward" disabled={!canForward} onclick={onForward}><ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" /></button>
 </div>

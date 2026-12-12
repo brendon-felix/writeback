@@ -46,7 +46,7 @@
   import { bindVimPrompt, type AppCommand } from './vim-prompt';
   import CommandPalette from './CommandPalette.svelte';
   import HistoryControls from './HistoryControls.svelte';
-  import { emptyNoteHistory, historyTarget, remapNoteHistory, visitNote, type NoteLocation } from './note-history';
+  import { emptyViewHistory, historyTarget, remapViewHistory, visitView, type NoteLocation, type ViewLocation } from './view-history';
   import { insertMarkdownLink } from './markdown-link';
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet, snippetLimit } from './html-style';
@@ -116,7 +116,7 @@
     if (!loaded || workspaceInfo.kind !== 'folder') return;
     let path = galleryPath;
     while (path && !vaultFolders.includes(path)) path = parentPath(path);
-    if (path !== galleryPath) galleryPath = path;
+    if (path !== galleryPath) relocateGallery(path);
   });
   let vaultExpanded = $state.raw(new Set<string>());
   let expandedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -135,9 +135,9 @@
   let tabDrop = $state<{ id: string; side: DropSide }>();
   let tabAnnouncement = $state('');
   let active = $state(newTab);
-  let noteHistory = $state.raw(emptyNoteHistory);
-  const backTarget = $derived(historyTarget(noteHistory, -1, active, id => summaries.some(note => note.id === id)));
-  const forwardTarget = $derived(historyTarget(noteHistory, 1, active, id => summaries.some(note => note.id === id)));
+  let viewHistory = $state.raw(emptyViewHistory);
+  const backTarget = $derived(historyTarget(viewHistory, -1, galleryVisible || !!active, viewExists));
+  const forwardTarget = $derived(historyTarget(viewHistory, 1, galleryVisible || !!active, viewExists));
   let recent = $state(initial.recent);
   let loaded = $state(false);
   let launcher = $state<HTMLDivElement>();
@@ -294,10 +294,18 @@
     else message = `No unique vault file found for “${target}”.`;
   }
 
+  function viewExists(entry: ViewLocation) {
+    return 'galleryPath' in entry
+      ? workspaceInfo.kind === 'folder' && (!entry.galleryPath || vaultFolders.includes(entry.galleryPath))
+      : summaries.some(note => note.id === entry.id);
+  }
+
   function goInHistory(index: number) {
     if (!loaded || quitting || switchingWorkspace || vaultChanging || index < 0) return;
-    const entry = noteHistory.entries[index];
-    if (entry) void openNote(entry.id, entry.heading, true, { historyEntry: entry, replaceTab: true });
+    const entry = viewHistory.entries[index];
+    if (!entry || !viewExists(entry)) return;
+    if ('galleryPath' in entry) void showGallery(entry.galleryPath, index);
+    else void openNote(entry.id, entry.heading, true, { historyEntry: entry, replaceTab: !galleryVisible });
   }
 
   function persistLayout() {
@@ -547,10 +555,10 @@
         }
       }
       if (ordinal !== openOrdinal || (options?.galleryRequest && galleryOpening !== options.galleryRequest)) return;
-      const historyIndex = options?.historyEntry ? noteHistory.entries.indexOf(options.historyEntry) : -1;
+      const historyIndex = options?.historyEntry ? viewHistory.entries.indexOf(options.historyEntry) : -1;
       if (options?.historyEntry && historyIndex < 0) return;
       const destination = options?.historyEntry?.position ?? options?.hit;
-      if (historyIndex >= 0) noteHistory = { ...noteHistory, index: historyIndex };
+      if (historyIndex >= 0) viewHistory = { ...viewHistory, index: historyIndex };
       else if (!options?.reload) {
         let previous: NoteLocation | undefined;
         if (from === id && editor && (heading || destination)) {
@@ -558,7 +566,7 @@
           const line = editor.state.doc.lineAt(head);
           previous = { id, position: { line: line.number, column: head - line.from } };
         }
-        noteHistory = visitNote(noteHistory, { id, heading, position: destination && { line: destination.line, column: destination.column } }, previous);
+        viewHistory = visitView(viewHistory, { id, heading, position: destination && { line: destination.line, column: destination.column } }, previous);
       }
       if (attachment) {
         const page = heading && new URLSearchParams(heading).get('page');
@@ -656,38 +664,50 @@
 
   async function toggleGallery() {
     if (!loaded || workspaceInfo.kind !== 'folder' || quitting || switchingWorkspace || vaultChanging) return;
-    if (galleryVisible) {
-      dismissGallery();
-      await tick();
-      if (!galleryVisible && editor) editor.focus();
-      else if (!galleryVisible) focusLauncher();
-      return;
-    }
-    drawer = false;
-    galleryVisible = true;
+    if (!galleryVisible) { await showGallery(galleryPath); return; }
+    dismissGallery();
+    if (active) viewHistory = visitView(viewHistory, { id: active });
     await tick();
-    if (galleryFrame) galleryFrame.scrollTop = galleryScroll.get(galleryPath) ?? 0;
-    focusGallery();
+    if (galleryVisible) return;
+    if (editor) editor.focus();
+    else if (attachmentViewer) void attachmentViewer.focus();
+    else focusLauncher();
   }
 
-  async function travelGallery(next: string, goingUp = false) {
-    const frame = galleryFrame;
-    if (!frame || galleryChanging || galleryOpening || next === galleryPath) return;
+  async function showGallery(next: string, historyIndex?: number) {
+    if (galleryChanging || (historyIndex === undefined && (galleryOpening || (galleryVisible && next === galleryPath)))) return;
     galleryChanging = true;
-    const previous = galleryPath;
-    galleryScroll.set(previous, frame.scrollTop);
+    ++openOrdinal;
+    galleryOpening = undefined;
+    const previous = galleryVisible ? galleryPath : undefined;
+    if (galleryFrame && previous !== undefined) galleryScroll.set(previous, galleryFrame.scrollTop);
+    if (historyIndex !== undefined) viewHistory = { ...viewHistory, index: historyIndex };
+    else viewHistory = visitView(viewHistory, { galleryPath: next });
+    drawer = false;
     galleryPath = next;
+    galleryVisible = true;
     try {
       await tick();
-      if (galleryFrame !== frame || galleryPath !== next) return;
+      const frame = galleryFrame;
+      if (!galleryVisible || !frame || galleryPath !== next) return;
       frame.scrollTop = galleryScroll.get(next) ?? 0;
-      const target = goingUp && [...frame.querySelectorAll<HTMLElement>('[data-gallery-folder]')]
+      const target = previous && parentPath(previous) === next && [...frame.querySelectorAll<HTMLElement>('[data-gallery-folder]')]
         .find(card => card.dataset.galleryFolder === previous);
       if (target) {
         target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
         target.focus({ preventScroll: true });
       } else focusGallery();
     } finally { galleryChanging = false; }
+  }
+
+  function relocateGallery(next: string) {
+    const current = viewHistory.entries[viewHistory.index];
+    if (galleryVisible && current && 'galleryPath' in current && current.galleryPath === galleryPath) {
+      const entries = viewHistory.entries.slice();
+      entries[viewHistory.index] = { galleryPath: next };
+      viewHistory = { ...viewHistory, entries };
+    }
+    galleryPath = next;
   }
 
   async function openGalleryNote(id: string) {
@@ -917,7 +937,7 @@
     clearTimeout(positionTimer);
     sessions.clear();
     workspaceInfo = info;
-    noteHistory = emptyNoteHistory;
+    viewHistory = emptyViewHistory;
     catalogAliases = new Map();
     draftAliases = new Map();
     aliasCatalogFor = undefined;
@@ -1108,7 +1128,11 @@
   function remapVaultEntries(mapping: Map<string, string | undefined>) {
     if (!mapping.size) return;
     const map = (id: string) => mapping.has(id) ? mapping.get(id) : id;
-    noteHistory = remapNoteHistory(noteHistory, map);
+    viewHistory = remapViewHistory(viewHistory, entry => {
+      if ('galleryPath' in entry) return entry;
+      const id = map(entry.id);
+      return id === undefined ? undefined : id === entry.id ? entry : { ...entry, id };
+    });
     if (map(active) === undefined) { ++openOrdinal; destroyEditor(); }
     const remapAliases = (entries: AliasMap) => new Map([...entries].flatMap(([id, aliases]) => {
       const next = map(id);
@@ -1168,8 +1192,14 @@
     const mapping = relocatedPaths(affected, files, path, destination);
     summaries = files;
     vaultFolders = catalog.folders;
-    if (entry === 'folder' && containsPath(path, galleryPath)) {
-      galleryPath = destination === undefined ? parentPath(path) : destination + galleryPath.slice(path.length);
+    if (entry === 'folder') {
+      // Remap past and future visits, but keep the visible gallery at the parent when its folder is deleted.
+      if (destination === undefined && containsPath(path, galleryPath)) relocateGallery(parentPath(path));
+      viewHistory = remapViewHistory(viewHistory, location => {
+        if (!('galleryPath' in location) || !containsPath(path, location.galleryPath)) return location;
+        return destination === undefined ? undefined : { galleryPath: destination + location.galleryPath.slice(path.length) };
+      });
+      if (destination !== undefined && containsPath(path, galleryPath)) galleryPath = destination + galleryPath.slice(path.length);
     }
     const nextExpanded = [...vaultExpanded].flatMap(folder => entry !== 'folder' || !containsPath(path, folder)
       ? [folder] : destination === undefined ? [] : [destination + folder.slice(path.length)]);
@@ -2279,27 +2309,37 @@
       <HistoryControls canBack={loaded && !switchingWorkspace && !vaultChanging && backTarget >= 0}
         canForward={loaded && !switchingWorkspace && !vaultChanging && forwardTarget >= 0}
         onBack={() => goInHistory(backTarget)} onForward={() => goInHistory(forwardTarget)} />
-      {#if galleryVisible}
-        <div class="breadcrumbs"><span>{workspaceName}</span><ChevronRight size={13} aria-hidden="true" /><strong>Gallery</strong></div>
-      {:else}
-      <nav class="breadcrumbs" aria-label="Note path">
-        {#if workspaceInfo.kind === 'folder' && (!active || activePath)}
-          <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => focusFileTree('', true)}>{workspaceInfo.name}</button>
-          {#each ancestors(activePath ?? '').reverse() as folder (folder)}
-            <ChevronRight size={13} aria-hidden="true" />
-            <button type="button" class="path-folder" title={folder} onclick={() => focusFileTree(folder, true)}>{baseName(folder)}</button>
-          {/each}
+      <nav class="breadcrumbs" aria-label={galleryVisible ? 'Gallery path' : 'Note path'}>
+        {#if galleryVisible}
+          <span class="path-group">{workspaceName}</span><ChevronRight size={13} class="path-separator" aria-hidden="true" />
+          {#if galleryPath}
+            <button type="button" class="path-folder" onclick={() => showGallery('')}>Gallery</button>
+            {#each ancestors(galleryPath).reverse() as folder (folder)}
+              <ChevronRight size={13} aria-hidden="true" />
+              <button type="button" class="path-folder" title={folder} onclick={() => showGallery(folder)}>{baseName(folder)}</button>
+            {/each}
+            <ChevronRight size={13} aria-hidden="true" /><strong aria-current="page" title={galleryPath}>{baseName(galleryPath)}</strong>
+          {:else}
+            <strong aria-current="page">Gallery</strong>
+          {/if}
         {:else}
-          <span class="path-group">{activeNote?.group === 'Files' ? 'Files' : activeNote?.group === 'Capture' ? 'Capture' : workspaceName}</span>
-        {/if}
-        <ChevronRight size={13} class={activePath ? undefined : 'path-separator'} aria-hidden="true" />
-        {#if activePath}
-          <button type="button" class="note-title" title={`${activePath} — Rename file (F2)`} aria-label={`Rename ${baseName(activePath)}`} onclick={renameActiveNote}>{baseName(activePath)}</button>
-        {:else}
-          <strong title={activeNote?.path}>{activeNote?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
+          {#if workspaceInfo.kind === 'folder' && (!active || activePath)}
+            <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => focusFileTree('', true)}>{workspaceInfo.name}</button>
+            {#each ancestors(activePath ?? '').reverse() as folder (folder)}
+              <ChevronRight size={13} aria-hidden="true" />
+              <button type="button" class="path-folder" title={folder} onclick={() => focusFileTree(folder, true)}>{baseName(folder)}</button>
+            {/each}
+          {:else}
+            <span class="path-group">{activeNote?.group === 'Files' ? 'Files' : activeNote?.group === 'Capture' ? 'Capture' : workspaceName}</span>
+          {/if}
+          <ChevronRight size={13} class={activePath ? undefined : 'path-separator'} aria-hidden="true" />
+          {#if activePath}
+            <button type="button" class="note-title" title={`${activePath} — Rename file (F2)`} aria-label={`Rename ${baseName(activePath)}`} onclick={renameActiveNote}>{baseName(activePath)}</button>
+          {:else}
+            <strong title={activeNote?.path}>{activeNote?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
+          {/if}
         {/if}
       </nav>
-      {/if}
     </header>
     {#if closeProblem || error}
       <div class="status-banner error" role="alert"><span>{closeProblem?.text ?? error}</span>
@@ -2316,7 +2356,7 @@
     {#if galleryVisible && workspaceInfo.kind === 'folder'}
       <div class="gallery-frame" id="vault-gallery" data-gallery-scroll bind:this={galleryFrame}>
         <VaultGallery name={workspaceInfo.name} path={galleryPath} folders={vaultFolders} notes={summaries.filter(note => !note.attachment)} readPreview={readGalleryPreview}
-          busy={galleryChanging || !!galleryOpening} onFolder={travelGallery} onUp={() => travelGallery(parentPath(galleryPath), true)} onNote={openGalleryNote} />
+          busy={galleryChanging || !!galleryOpening} onFolder={showGallery} onUp={() => showGallery(parentPath(galleryPath))} onNote={openGalleryNote} />
       </div>
     {:else if activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
       {#key active}

@@ -16,7 +16,7 @@
   const tree = $derived(buildVaultTree(folders, notes));
   const current = $derived([...ancestors(path).reverse(), ...(path ? [path] : [])]
     .reduce((node, child) => node.folders.find(folder => folder.path === child) ?? node, tree));
-  const crumbs = $derived([name, ...path.split('/').filter(Boolean)]);
+  const title = $derived(path ? baseName(path) : name);
   const snippets = new SvelteMap<string, GalleryLine[] | null>();
   const pending = new Map<Element, () => void>();
   let observer: IntersectionObserver | undefined;
@@ -71,15 +71,7 @@
 
 <section class="gallery" aria-label="Vault gallery" aria-busy={busy}>
   <header class="gallery-header">
-    <div>
-      <div class="gallery-path" aria-label="Current folder path">
-        <span>Gallery</span>
-        {#each crumbs.slice(0, -1) as crumb}
-          <ChevronRight size={12} aria-hidden="true" /><span>{crumb}</span>
-        {/each}
-      </div>
-      <h1 tabindex="-1" data-gallery-heading>{crumbs.at(-1)}</h1>
-    </div>
+    <h1 tabindex="-1" data-gallery-heading>{title}</h1>
     {#if path}
       <button class="gallery-up" aria-label="Up one level" title="Up one level" onclick={() => { if (!busy) onUp(); }}><ArrowUp size={17} /></button>
     {/if}
@@ -119,11 +111,9 @@
 <style>
   .gallery { max-width: 1440px; margin-inline: auto; padding: 21px clamp(16px, 4cqw, 56px) 36px; }
   .gallery-header { display: flex; align-items: end; gap: 12px; margin-bottom: 22px; min-width: 0; }
-  .gallery-header > div { flex: 1; min-width: 0; }
-  .gallery-path { display: flex; align-items: center; gap: 4px; color: var(--faint); font-size: 11px; font-weight: 600; }
-  .gallery-path span, h1, .card-label strong, .mini-label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .gallery-path :global(svg), .card-label :global(svg), .mini-label :global(svg) { flex: none; }
-  h1 { margin: 2px 0 0; font-size: clamp(24px, 4cqw, 38px); line-height: 1.15; letter-spacing: -.035em; }
+  h1, .card-label strong, .mini-label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .card-label :global(svg), .mini-label :global(svg) { flex: none; }
+  h1 { flex: 1; min-width: 0; margin: 0; font-size: clamp(24px, 4cqw, 38px); line-height: 1.15; letter-spacing: -.035em; }
   h1:focus { outline: none; }
   .gallery-count { color: var(--faint); flex: none; padding-block-end: 3px; font-size: 12px; }
   .gallery-up { order: -1; display: grid; place-items: center; align-self: end; width: 38px; height: 38px; flex: none; border: 1px solid var(--line); background: var(--raised); border-radius: 12px; }
