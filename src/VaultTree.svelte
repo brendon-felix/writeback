@@ -1,29 +1,104 @@
 <script lang="ts">
   import { ChevronRight, Ellipsis, FileText, Folder, FolderOpen } from 'lucide-svelte';
-  import { baseName, buildVaultTree, canMove, parentPath, type VaultEntry, type VaultFolder, type VaultTreeAction } from './vault-tree';
+  import { baseName, buildVaultTree, canMove, containsPath, parentPath, topLevelTargets, treeRange, visibleTargets, type VaultEntry, type VaultFolder, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import type { NoteSummary } from './native';
 
   let { folders, notes, name, active, expanded, busy, onToggle, onOpen, onAction, vim, onExit, onMenu }: {
     folders: string[]; notes: NoteSummary[]; name: string; active: string; expanded: ReadonlySet<string>; busy: boolean;
-    onToggle: (path: string) => void; onOpen: (id: string, newTab?: boolean) => void; onAction: (action: VaultTreeAction) => void;
+    onToggle: (path: string) => void; onOpen: (id: string, newTab?: boolean, focus?: boolean) => void; onAction: (action: VaultTreeAction) => void;
     vim: boolean; onExit: () => void;
-    onMenu: (event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string) => void;
+    onMenu: (event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string, selection?: VaultTarget[]) => void;
   } = $props();
   const tree = $derived(buildVaultTree(folders, notes));
+  const visible = $derived(visibleTargets(tree, expanded));
+  const mac = /Mac/.test(navigator.platform);
   const mime = 'application/x-writeback-vault-entry';
-  let dragging = $state<{ path: string; entry: VaultEntry }>();
+  let selected = $state.raw<ReadonlySet<string>>(new Set());
+  const selectedItems = $derived(visible.filter(item => selected.has(item.path)));
+  let anchor = $state('');
+  let visual = $state(false);
+  let dragging = $state.raw<VaultTarget[]>();
   let over = $state<string>();
+
+  // Never apply an operation to a selection the user can no longer see.
+  $effect(() => {
+    if (selectedItems.length !== selected.size) selected = new Set(selectedItems.map(item => item.path));
+    if (anchor && !visible.some(item => item.path === anchor)) { anchor = ''; visual = false; }
+    if (!selectedItems.length) visual = false;
+  });
+
+  function clearSelection(path = '') { selected = new Set(); anchor = path; visual = false; }
+  function selectRange(path: string, from = path) {
+    if (!path) return;
+    anchor ||= from || path;
+    selected = new Set(treeRange(visible, anchor, path));
+  }
+  function toggle(path: string, includeAnchor = false) {
+    if (!path) return;
+    const next = new Set(selected);
+    if (includeAnchor && !next.size && anchor && anchor !== path) next.add(anchor);
+    if (next.has(path)) next.delete(path); else next.add(path);
+    selected = next;
+    anchor = path;
+    visual = false;
+  }
+  function activate(event: MouseEvent, path: string, entry: VaultEntry, noteId?: string) {
+    if (busy) return;
+    if (event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      selectRange(path);
+      event.currentTarget instanceof HTMLElement && event.currentTarget.focus();
+      return;
+    }
+    if (event.altKey && !event.getModifierState('AltGraph') && !event.metaKey && !event.ctrlKey) {
+      toggle(path, true);
+      event.currentTarget instanceof HTMLElement && event.currentTarget.focus();
+      return;
+    }
+    if (visual && !event.metaKey && !event.ctrlKey) { selectRange(path); return; }
+    clearSelection(path);
+    if (entry === 'folder') onToggle(path);
+    else if (noteId) onOpen(noteId, event.metaKey || event.ctrlKey);
+  }
+  function targets(path: string, entry: VaultEntry, noteId?: string) {
+    return selected.has(path) ? selectedItems : [{ path, entry, noteId }];
+  }
   function showMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string) {
     event.preventDefault();
-    if (!busy) onMenu(event, path, entry, noteId);
+    if (busy) return;
+    const group = targets(path, entry, noteId);
+    if (!selected.has(path)) clearSelection(path);
+    onMenu(event, path, entry, noteId, group.length > 1 ? group : undefined);
   }
   let pending: { row: HTMLButtonElement; at: number; count: string; first: boolean } | undefined;
   function keys(event: KeyboardEvent, path: string, entry: VaultEntry, noteId?: string) {
     const { key } = event;
-    if (event.isComposing || event.altKey || event.metaKey || event.getModifierState('AltGraph')) { pending = undefined; return; }
-    if (!event.ctrlKey && (key === 'ContextMenu' || (event.shiftKey && key === 'F10'))) {
+    if (busy || event.isComposing || event.altKey || event.getModifierState('AltGraph')) { pending = undefined; return; }
+    const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    const plain = !event.metaKey && !event.ctrlKey;
+    if (mod && !event.shiftKey && key.toLowerCase() === 'a') {
+      event.preventDefault(); event.stopPropagation();
+      selected = new Set(visible.map(item => item.path)); anchor = path || visible[0]?.path || ''; visual = false;
+      return;
+    }
+    if (plain && (key === 'ContextMenu' || (event.shiftKey && key === 'F10'))) {
       pending = undefined;
       showMenu(event, path, entry, noteId);
+      return;
+    }
+    if (plain && (key === 'Delete' || key === 'F2' || key === ' ' || (mac && key === 'Backspace') || (vim && (key === 'v' || key === 'V')))) {
+      event.preventDefault(); event.stopPropagation();
+      pending = undefined;
+      if (!path || event.repeat) return;
+      const group = targets(path, entry, noteId);
+      if (key === ' ') toggle(path);
+      else if (key === 'v' || key === 'V') {
+        if (visual) visual = false;
+        else { visual = true; anchor = path; selected = new Set([path]); }
+      } else if (key === 'F2') {
+        if (group.length === 1) onAction({ kind: 'rename', path, entry });
+      } else {
+        onAction(group.length > 1 ? { kind: 'remove-many', items: group } : { kind: 'remove', path, entry });
+      }
       return;
     }
     const row = event.currentTarget as HTMLButtonElement;
@@ -31,21 +106,22 @@
     const sequence = pending?.row === row && now - pending.at < 1000 ? pending : undefined;
     pending = undefined;
     const digit = /^[1-9]$/.test(key) || (key === '0' && !!sequence?.count);
-    if (vim && !event.ctrlKey && !event.shiftKey && !sequence?.first && (key === 'g' || digit)) {
+    if (vim && plain && !event.shiftKey && !sequence?.first && (key === 'g' || digit)) {
       event.preventDefault();
       pending = event.repeat ? sequence : { row, at: now, count: key === 'g' ? '' : ((sequence?.count ?? '') + key).slice(0, 4), first: key === 'g' };
       return;
     }
     if (sequence?.first && key === 'g' && event.repeat) { pending = sequence; return; }
-    const halfPage = vim && event.ctrlKey && !event.shiftKey && (key === 'u' || key === 'd');
-    if (event.ctrlKey && !halfPage) return;
+    const halfPage = vim && event.ctrlKey && !event.metaKey && !event.shiftKey && (key === 'u' || key === 'd');
+    const peek = mod && !event.shiftKey && (key === 'ArrowUp' || key === 'ArrowDown');
+    if (!plain && !halfPage && !peek) return;
     const standard = ['Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key);
     const modal = vim && (/^[hjklG{}t-]$/.test(key) || (key === 'g' && sequence?.first));
     if (!standard && !halfPage && !modal) return;
     const motion = key;
     event.preventDefault();
     event.stopPropagation();
-    if (motion === 'Escape') { onExit(); return; }
+    if (motion === 'Escape') { if (selected.size || visual) clearSelection(path); else onExit(); return; }
     if (motion === 't') { if (noteId && !busy && !event.repeat) onOpen(noteId, true); return; }
     const rows = [...(row.closest('.vault-tree')?.querySelectorAll<HTMLButtonElement>('[data-tree-path]') ?? [])];
     const index = rows.indexOf(row);
@@ -86,17 +162,32 @@
         break;
       }
     }
-    next?.focus();
+    if (next) {
+      const nextPath = next.dataset.treePath!;
+      const shiftRange = event.shiftKey && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(motion);
+      if (shiftRange && !selected.size) anchor = path;
+      if (shiftRange || visual) selectRange(nextPath || visible[0]?.path || '', path);
+      else if (!selected.size) anchor = nextPath;
+      next.focus();
+      if (peek) {
+        const target = visible.find(item => item.path === nextPath);
+        if (target?.noteId) onOpen(target.noteId, false, false);
+      }
+    }
   }
   function start(event: DragEvent, path: string, entry: VaultEntry) {
     if (busy || !event.dataTransfer) { event.preventDefault(); return; }
     event.dataTransfer.setData(mime, 'vault');
     event.dataTransfer.effectAllowed = 'move';
-    dragging = { path, entry };
+    if (!selected.has(path)) clearSelection(path);
+    dragging = topLevelTargets(targets(path, entry));
   }
   function finish() { dragging = undefined; over = undefined; }
+  function canDrop(parent: string) {
+    return dragging?.some(item => canMove(item.path, item.entry, parent)) && !dragging.some(item => item.entry === 'folder' && containsPath(item.path, parent));
+  }
   function dragOver(event: DragEvent, parent: string) {
-    if (busy || !dragging || !canMove(dragging.path, dragging.entry, parent) || !event.dataTransfer?.types.includes(mime)) {
+    if (busy || !canDrop(parent) || !event.dataTransfer?.types.includes(mime)) {
       over = undefined;
       return;
     }
@@ -105,12 +196,12 @@
     over = parent;
   }
   function drop(event: DragEvent, parent: string) {
-    if (!dragging || busy || !canMove(dragging.path, dragging.entry, parent) || !event.dataTransfer?.types.includes(mime)) return;
+    if (!dragging || busy || !canDrop(parent) || !event.dataTransfer?.types.includes(mime)) return;
     event.preventDefault();
     event.stopPropagation();
-    const { path, entry } = dragging;
+    const items = dragging;
     finish();
-    onAction({ kind: 'move', path, entry, parent });
+    onAction(items.length > 1 ? { kind: 'move-many', items, parent } : { kind: 'move', path: items[0].path, entry: items[0].entry, parent });
   }
 </script>
 
@@ -125,9 +216,9 @@
       {@const opened = expanded.has(item.path)}
       {@const label = baseName(item.path)}
       <li>
-        <div class="tree-row" class:drop={over === item.path}>
-          <button class="tree-main" data-tree-path={item.path} data-tree-folder type="button" title={item.path} draggable={!busy} aria-expanded={opened}
-            onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, item.path, 'folder')} onclick={() => onToggle(item.path)}
+        <div class="tree-row" class:marked={selected.has(item.path)} class:drop={over === item.path}>
+          <button class="tree-main" data-tree-path={item.path} data-tree-folder type="button" title={item.path} draggable={!busy} aria-expanded={opened} aria-pressed={selected.size ? selected.has(item.path) : undefined}
+            onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, item.path, 'folder')} onclick={(event) => activate(event, item.path, 'folder')}
             oncontextmenu={(event) => showMenu(event, item.path, 'folder')}
             ondragstart={(event) => start(event, item.path, 'folder')} ondragend={finish}
             ondragover={(event) => dragOver(event, item.path)} ondragleave={() => { if (over === item.path) over = undefined; }} ondrop={(event) => drop(event, item.path)}>
@@ -143,11 +234,11 @@
       {@const path = note.path!}
       {@const label = baseName(path)}
       <li>
-        <div class="tree-row" class:current={active === note.id}>
-          <button class="tree-main tree-note file-row" data-tree-path={path} type="button" title={path} draggable={!busy}
+        <div class="tree-row" class:current={active === note.id} class:marked={selected.has(path)}>
+          <button class="tree-main tree-note file-row" data-tree-path={path} type="button" title={path} draggable={!busy} aria-pressed={selected.size ? selected.has(path) : undefined}
             aria-current={active === note.id ? 'page' : undefined} onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, path, 'note', note.id)}
             oncontextmenu={(event) => showMenu(event, path, 'note', note.id)} ondragstart={(event) => start(event, path, 'note')}
-            ondragend={finish} onclick={(event) => onOpen(note.id, event.metaKey || event.ctrlKey)}><FileText size={14} /><span class="tree-label">{label}</span></button>
+            ondragend={finish} onclick={(event) => activate(event, path, 'note', note.id)}><FileText size={14} /><span class="tree-label">{label}</span></button>
           {@render actions(path, 'note', label, note.id)}
         </div>
       </li>
@@ -165,6 +256,7 @@
     </button>
     {@render actions('', 'folder', name)}
   </div>
+  <div class="tree-selection" class:shown={selectedItems.length > 0} role="status">{#if selectedItems.length}{visual ? 'Visual · ' : ''}{selectedItems.length} selected{/if}</div>
   {@render branch(tree)}
 </nav>
 
@@ -176,6 +268,8 @@
   .tree-row:hover, .tree-row:focus-within { background: var(--rail-hover); }
   .tree-row.current { background: var(--rail-selected); }
   .tree-row.current:is(:hover, :focus-within) { background: var(--rail-selected-hover); }
+  .tree-row.marked { background: color-mix(in srgb, var(--rail-selected) 80%, var(--teal) 20%); box-shadow: inset 2px 0 var(--teal); }
+  .tree-selection.shown { color: var(--rail-muted); font-size: 11px; padding: 3px 7px 5px; }
   .tree-row:has(.tree-main:active) { background: var(--rail-pressed); }
   .tree-row.drop { outline: 1px solid var(--teal); background: color-mix(in srgb, var(--teal) 21%, transparent); }
   .tree-main, .tree-more { background: none; border: 0; color: inherit; font: inherit; border-radius: 7px; cursor: pointer; }

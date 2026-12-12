@@ -1,9 +1,12 @@
 import type { NoteSummary } from './native';
 
 export type VaultEntry = 'note' | 'folder';
+export type VaultTarget = { path: string; entry: VaultEntry; noteId?: string };
 export type VaultTreeAction = { kind: 'new-note' | 'new-folder'; parent: string }
   | { kind: 'rename' | 'remove'; path: string; entry: VaultEntry }
-  | { kind: 'move'; path: string; entry: VaultEntry; parent?: string };
+  | { kind: 'move'; path: string; entry: VaultEntry; parent?: string }
+  | { kind: 'move-many'; items: VaultTarget[]; parent?: string }
+  | { kind: 'remove-many'; items: VaultTarget[] };
 export type VaultFolder = { path: string; folders: VaultFolder[]; notes: NoteSummary[] };
 
 export const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
@@ -12,6 +15,47 @@ export const joinPath = (parent: string, name: string) => parent ? `${parent}/${
 export const containsPath = (parent: string, path: string) => path === parent || path.startsWith(`${parent}/`);
 export const canMove = (path: string, entry: VaultEntry, parent: string) =>
   !!path && parentPath(path) !== parent && (entry !== 'folder' || !containsPath(path, parent));
+
+// A selected ancestor implicitly includes its contents. Do not send both
+// the folder and any descendants to a mutation, or ever mutate the root.
+export function topLevelTargets(items: readonly VaultTarget[]) {
+  const unique = new Map(items.filter(item => item.path).map(item => [item.path, item]));
+  return [...unique.values()].filter(item => !ancestors(item.path).some(path => unique.get(path)?.entry === 'folder'));
+}
+
+export function batchMoveProblem(items: readonly VaultTarget[], parent: string, occupied: ReadonlySet<string>) {
+  const moving = items.filter(item => parentPath(item.path) !== parent);
+  if (!moving.length) return 'Choose a different destination folder.';
+  if (items.some(item => item.entry === 'folder' && containsPath(item.path, parent))) return 'Choose a destination outside the selected folders.';
+  const destinations = new Set<string>();
+  for (const { path } of moving) {
+    const destination = joinPath(parent, baseName(path));
+    const key = destination.toLowerCase();
+    if (occupied.has(key) || destinations.has(key)) return `“${destination}” already exists or would be created twice.`;
+    destinations.add(key);
+  }
+  return '';
+}
+
+export function visibleTargets(tree: VaultFolder, expanded: ReadonlySet<string>) {
+  const result: VaultTarget[] = [];
+  function walk(node: VaultFolder) {
+    for (const folder of node.folders) {
+      result.push({ path: folder.path, entry: 'folder' });
+      if (expanded.has(folder.path)) walk(folder);
+    }
+    for (const note of node.notes) if (note.path) result.push({ path: note.path, entry: 'note', noteId: note.id });
+  }
+  walk(tree);
+  return result;
+}
+
+export function treeRange(rows: readonly VaultTarget[], anchor: string, target: string) {
+  const from = rows.findIndex(row => row.path === anchor);
+  const to = rows.findIndex(row => row.path === target);
+  if (to < 0) return [];
+  return rows.slice(Math.min(from < 0 ? to : from, to), Math.max(from, to) + 1).map(row => row.path);
+}
 
 export function ancestors(path: string) {
   const result: string[] = [];

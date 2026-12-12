@@ -538,6 +538,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .vault-dialog :is(h2, p) { margin: 0; overflow-wrap: anywhere; }
 .vault-dialog h2 { font-size: 16px; }
 .vault-dialog p { color: var(--muted); }
+.vault-batch-items { max-height: min(18vh, 156px); overflow: auto; margin: 0; padding: 6px 6px 6px 24px; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); overflow-wrap: anywhere; }
 .vault-dialog label { display: grid; gap: 6px; }
 .vault-dialog :is(input, select) { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: transparent; }
 .vault-dialog .vault-problem, .vault-dialog .destructive { color: var(--danger); }

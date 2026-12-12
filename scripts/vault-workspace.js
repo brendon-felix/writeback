@@ -139,6 +139,15 @@ async (page) => page.evaluate(async () => {
   const currentText = () => editor() && EditorView.findFromDOM(editor()).state.sliceDoc();
   const press = (key, options = {}) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
   const accel = /Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
+  const chooseCommand = async label => {
+    press('P', { code: 'KeyP', shiftKey: true, [accel]: true });
+    const item = await wait(() => {
+      const palette = document.querySelector('.command-palette[open]');
+      return palette && button(label, palette);
+    }, `Missing command: ${label}`);
+    item.click();
+    await wait(() => !document.querySelector('.command-palette[open]'), 'Command palette did not close');
+  };
   const focusTree = () => press('E', { code: 'KeyE', shiftKey: true, [accel]: true });
   const openVault = () => press('o', { code: 'KeyO', altKey: true, [accel]: true });
   const focusedPath = () => document.activeElement?.dataset.treePath;
@@ -218,8 +227,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => focusedPath() === 'Topics/Topic.md', 'Focus shortcut did not return to the tree');
     focusTree();
     await wait(() => editor().contains(document.activeElement), 'Repeating the focus shortcut did not return to the editor');
-    document.querySelector('button[title^="Vim ·"]').click();
-    await wait(() => document.querySelector('button[title="Enable Vim"]'), 'Vim did not turn off');
+    await chooseCommand('Disable Vim Editing');
     focusTree();
     await wait(() => focusedPath() === 'Topics/Topic.md', 'The tree focus shortcut should work with Vim off');
     press('k');
@@ -227,7 +235,7 @@ async (page) => page.evaluate(async () => {
     press('ArrowUp');
     assert(focusedPath() === 'Topics/Embedded.md', 'Arrow navigation should still work when Vim is off');
     press('Escape');
-    document.querySelector('button[title="Enable Vim"]').click();
+    await chooseCommand('Enable Vim Editing');
     button('Index.md', rail()).click();
     let link = await wait(() => editor()?.querySelector('[data-note="Topics/Topic"]'), 'Existing vault wikilink did not render');
     await wait(() => tabCount() === 1 && !rail().querySelector('[aria-label="Close Topic"]'), 'Plain tree click did not replace the current tab');

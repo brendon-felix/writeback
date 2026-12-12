@@ -17,7 +17,7 @@
   import type { ViewUpdate } from '@codemirror/view';
   import type { EditorState } from '@codemirror/state';
   import { desktop } from './native';
-  import type { AliasMention, AttachmentDrop, ContextMenuChoice, ImportedAttachments, Note, NoteHit, NoteSummary, WorkspaceInfo } from './native';
+  import type { AliasMention, AttachmentDrop, ContextMenuChoice, ImportedAttachments, Note, NoteHit, NoteSummary, VaultCatalog, WorkspaceInfo } from './native';
   import { FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
@@ -28,7 +28,7 @@
   import VaultTree from './VaultTree.svelte';
   import VaultGallery from './VaultGallery.svelte';
   import { captureGallery, moveGallery } from './gallery-motion';
-  import { ancestors, baseName, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, vaultPaths, type VaultEntry, type VaultTreeAction } from './vault-tree';
+  import { ancestors, baseName, batchMoveProblem, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
@@ -1052,17 +1052,22 @@
 
   async function requestVaultAction(action: VaultTreeAction) {
     if (workspaceInfo.kind !== 'folder' || vaultAction || !loaded || vaultChanging || switchingWorkspace || quitting || creatingNote || closingTabs.size) return;
+    if ('items' in action) {
+      const items = topLevelTargets(action.items);
+      if (!items.length) return;
+      action = { ...action, items };
+    }
     vaultTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     vaultInput = action.kind === 'rename' ? baseName(action.path) : '';
     if (action.kind === 'rename' && action.entry === 'note') vaultInput = vaultInput.replace(/\.(?:md|markdown)$/i, '');
     updateRenameLinks = true;
-    vaultDestination = action.kind === 'move' ? action.parent ?? parentPath(action.path) : '';
+    vaultDestination = action.kind === 'move' ? action.parent ?? parentPath(action.path) : action.kind === 'move-many' ? action.parent ?? '' : '';
     vaultProblem = '';
     vaultAction = action;
     await tick();
     vaultDialog?.showModal();
     if (action.kind === 'rename') vaultDialog?.querySelector('input')?.select();
-    if (action.kind === 'move' && action.parent !== undefined) void applyVaultAction();
+    if ((action.kind === 'move' || action.kind === 'move-many') && action.parent !== undefined) void applyVaultAction();
   }
 
   function dismissVaultAction() {
@@ -1113,12 +1118,86 @@
     revealInTree(vaultPath(card(active)));
   }
 
+  function affectedVaultPaths() {
+    const affected = vaultPaths(summaries);
+    // Keep stale buffers in the preflight even if their disk paths have vanished.
+    for (const [id, session] of sessions) if (session.path) affected.set(id, session.path);
+    return affected;
+  }
+
+  async function saveBeforeVaultChange(affected: Map<string, string>, paths: string[], updateLinks = false) {
+    for (const [id, previous] of affected) {
+      if (!updateLinks && !paths.some(path => containsPath(path, previous))) continue;
+      while (sessions.has(id)) {
+        if (!await flush(id)) throw new Error(`Save pending edits in “${previous}” before changing the vault.`);
+        const session = sessions.get(id);
+        if (!session || session.text === session.saved) break;
+      }
+    }
+  }
+
+  function reconcileVaultChange(catalog: VaultCatalog, affected: Map<string, string>, { path, entry }: VaultTarget, destination?: string) {
+    const mapping = relocatedPaths(affected, catalog.notes, path, destination);
+    summaries = catalog.notes;
+    vaultFolders = catalog.folders;
+    if (entry === 'folder' && containsPath(path, galleryPath)) {
+      galleryPath = destination === undefined ? parentPath(path) : destination + galleryPath.slice(path.length);
+    }
+    const nextExpanded = [...vaultExpanded].flatMap(folder => entry !== 'folder' || !containsPath(path, folder)
+      ? [folder] : destination === undefined ? [] : [destination + folder.slice(path.length)]);
+    setVaultExpanded(new Set([...nextExpanded, ...(destination ? ancestors(destination) : [])]));
+    remapVaultEntries(mapping);
+  }
+
+  async function applyVaultBatch(action: Extract<VaultTreeAction, { items: VaultTarget[] }>) {
+    const moving = action.kind === 'move-many';
+    const parent = vaultDestination;
+    const { items } = action;
+    if (moving) {
+      // Refresh before preflight so an existing destination or a duplicate
+      // basename blocks the whole batch before the first move.
+      const latest = await desktop.vaultCatalog();
+      const occupied = new Set([...latest.folders, ...vaultPaths(latest.notes).values()].map(path => path.toLowerCase()));
+      const problem = batchMoveProblem(items, parent, occupied);
+      if (problem) throw new Error(problem);
+    }
+    const pending = items.filter(item => !moving || parentPath(item.path) !== parent);
+    await saveBeforeVaultChange(affectedVaultPaths(), pending.map(item => item.path));
+    let completed = 0;
+    try {
+      for (const item of pending) {
+        const { path, entry } = item;
+        const affected = affectedVaultPaths();
+        const catalog = await desktop.changeVault(moving
+          ? { kind: 'relocate', path, parent, name: baseName(path), folder: entry === 'folder' }
+          : { kind: 'remove', path, folder: entry === 'folder' });
+        reconcileVaultChange(catalog, affected, item, moving ? joinPath(parent, baseName(path)) : undefined);
+        completed++;
+      }
+    } catch (reason) {
+      if (!completed) throw reason;
+      persistLayout();
+      vaultAction = { ...action, items: pending.slice(completed) };
+      throw new Error(`${completed} of ${pending.length} items were ${moving ? 'moved' : 'sent to Trash'}. Stopped at “${pending[completed].path}”. ${reason}`);
+    }
+    message = moving ? `Moved ${completed} ${completed === 1 ? 'item' : 'items'} to ${parent || workspaceName}`
+      : `Moved ${completed} ${completed === 1 ? 'item' : 'items'} to .writeback-trash`;
+  }
+
+  function validBatchDestination(items: readonly VaultTarget[], parent: string) {
+    return items.some(item => canMove(item.path, item.entry, parent))
+      && !items.some(item => item.entry === 'folder' && containsPath(item.path, parent));
+  }
+
   async function applyVaultAction() {
     const action = vaultAction;
     if (!action || vaultChanging || quitting || switchingWorkspace) return;
     const name = vaultInput.trim();
     if ((action.kind === 'rename' || action.kind === 'new-folder') && !name) { vaultProblem = 'Enter a name.'; return; }
     if (action.kind === 'move' && !canMove(action.path, action.entry, vaultDestination)) { vaultProblem = 'Choose a different destination folder.'; return; }
+    if (action.kind === 'move-many' && !validBatchDestination(action.items, vaultDestination)) { vaultProblem = 'Choose a different destination outside the selected folders.'; return; }
+    const triggerTree = vaultTrigger?.closest('.vault-tree');
+    const batchFocus = action.kind === 'move-many' ? vaultDestination : action.kind === 'remove-many' ? parentPath(action.items[0].path) : undefined;
     vaultChanging = true;
     vaultProblem = '';
     ++catalogOrdinal;
@@ -1134,38 +1213,21 @@
         summaries = catalog.notes;
         vaultFolders = catalog.folders;
         setVaultExpanded(new Set([...vaultExpanded, ...ancestors(joinPath(action.parent, name))]));
+      } else if ('items' in action) {
+        await applyVaultBatch(action);
       } else if ('path' in action) {
         const { path, entry } = action;
-        const affected = vaultPaths(summaries);
-        // Keep track of buffers even when an external change made the latest
-        // catalog omit the old path. A stale dirty buffer must block the move.
-        for (const [id, session] of sessions) if (session.path) affected.set(id, session.path);
+        const affected = affectedVaultPaths();
         // Input is inert while IDs and native paths are being changed together.
         const updateLinks = action.kind === 'rename' && entry === 'note' && updateRenameLinks;
-        for (const [id, previous] of affected) {
-          if (!updateLinks && !containsPath(path, previous)) continue;
-          while (sessions.has(id)) {
-            if (!await flush(id)) throw new Error(`Save pending edits before changing “${path}”.`);
-            const session = sessions.get(id)!;
-            if (session.text === session.saved) break;
-          }
-        }
+        await saveBeforeVaultChange(affected, [path], updateLinks);
         const parent = action.kind === 'move' ? vaultDestination : parentPath(path);
         const filename = action.kind === 'rename' ? (entry === 'note' && !/\.(?:md|markdown)$/i.test(name) ? name + (path.match(/\.(?:md|markdown)$/i)?.[0] ?? '.md') : name) : baseName(path);
         const destination = action.kind === 'remove' ? undefined : joinPath(parent, filename);
         const catalog = await desktop.changeVault(action.kind === 'remove'
           ? { kind: 'remove', path, folder: entry === 'folder' }
           : { kind: 'relocate', path, parent, name: filename, folder: entry === 'folder', ...(updateLinks ? { updateLinks } : {}) });
-        const mapping = relocatedPaths(affected, catalog.notes, path, destination);
-        summaries = catalog.notes;
-        vaultFolders = catalog.folders;
-        if (entry === 'folder' && containsPath(path, galleryPath)) {
-          galleryPath = destination === undefined ? parentPath(path) : destination + galleryPath.slice(path.length);
-        }
-        const nextExpanded = [...vaultExpanded].flatMap(folder => entry !== 'folder' || !containsPath(path, folder)
-          ? [folder] : destination === undefined ? [] : [destination + folder.slice(path.length)]);
-        setVaultExpanded(new Set([...nextExpanded, ...(destination ? ancestors(destination) : [])]));
-        remapVaultEntries(mapping);
+        reconcileVaultChange(catalog, affected, { path, entry }, destination);
         let stale = 0;
         for (const update of catalog.linkUpdates ?? []) {
           const session = sessions.get(update.id);
@@ -1194,7 +1256,10 @@
       await tick();
       if (created) await openNote(created.summary.id, undefined, true, { created });
       else if (!(document.activeElement instanceof HTMLElement) || document.activeElement === document.body) {
-        if (editor) editor.focus();
+        const rows = batchFocus !== undefined && triggerTree?.isConnected ? [...triggerTree.querySelectorAll<HTMLButtonElement>('[data-tree-path]')] : [];
+        const row = rows.find(row => row.dataset.treePath === batchFocus) ?? rows[0];
+        if (row) row.focus();
+        else if (editor) editor.focus();
         else if (!active) focusLauncher();
       }
     }
@@ -1319,10 +1384,30 @@
     void showContextMenu(event, items);
   }
 
-  function showVaultMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string) {
+  async function openVaultSelection(ids: string[]) {
+    const info = workspaceInfo;
+    for (const [index, id] of ids.entries()) {
+      if (workspaceInfo !== info || switchingWorkspace || vaultChanging || quitting) return;
+      const expected = openOrdinal + 1;
+      await openNote(id, undefined, index === ids.length - 1);
+      if (openOrdinal !== expected || active !== id) return;
+    }
+  }
+
+  function showVaultMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string, selection?: VaultTarget[]) {
     const change = (label: string, action: VaultTreeAction, danger = false): MenuAction => ({
       label, danger, run: () => void requestVaultAction(action),
     });
+    if (selection?.length) {
+      const ids = selection.flatMap(item => item.noteId ? [item.noteId] : []);
+      const qty = selection.length;
+      void showContextMenu(event, [
+        ...(ids.length ? [{ label: ids.length === 1 ? 'Open note in new tab' : `Open ${ids.length} notes in new tabs`, run: () => void openVaultSelection(ids) }, null] : []),
+        change(`Move ${qty} selected items to folder…`, { kind: 'move-many', items: selection }),
+        change(`Move ${qty} selected items to Trash…`, { kind: 'remove-many', items: selection }, true),
+      ]);
+      return;
+    }
     const items: (MenuAction | null)[] = entry === 'folder' ? [
       change('New note here…', { kind: 'new-note', parent: path }),
       change('New folder…', { kind: 'new-folder', parent: path }),
@@ -1879,7 +1964,7 @@
   }
 
   function bridgeKeys(event: KeyboardEvent) {
-    if (!galleryVisible && event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
+    if (!galleryVisible && !(event.target instanceof Element && event.target.closest('.vault-tree')) && event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -2069,9 +2154,11 @@
       </div>
       <div class="rail-inner rail-files-view" id={`rail-${panel}-files`} hidden={railView !== 'files'}>
         {#if workspaceInfo.kind === 'folder'}
-          <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} expanded={vaultExpanded}
-            busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id, inNewTab) => navigateNote(id, undefined, inNewTab)}
-            onAction={requestVaultAction} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
+          {#key workspaceInfo.root}
+            <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} expanded={vaultExpanded}
+              busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id, inNewTab, focus) => openNote(id, undefined, focus, { replaceTab: !inNewTab })}
+              onAction={requestVaultAction} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
+          {/key}
         {:else if workspaceInfo.kind === 'none' && !summaries.length}
           <p class="rail-empty">Open a vault or file to browse it here.</p>
         {/if}
@@ -2208,7 +2295,9 @@
 
 {#if vaultAction}
   {@const kind = vaultAction.kind}
-  {@const label = kind === 'new-note' ? 'New note' : kind === 'new-folder' ? 'New folder' : kind === 'rename' ? 'Rename' : kind === 'move' ? 'Move to folder' : 'Move to Trash'}
+  {@const moving = kind === 'move' || kind === 'move-many'}
+  {@const removing = kind === 'remove' || kind === 'remove-many'}
+  {@const label = kind === 'new-note' ? 'New note' : kind === 'new-folder' ? 'New folder' : kind === 'rename' ? 'Rename' : moving ? 'Move to folder' : 'Move to Trash'}
   <dialog class="picker vault-dialog legible" bind:this={vaultDialog} use:dismissBackdrop={dismissVaultAction} aria-label={label}
     oncancel={(event) => { event.preventDefault(); dismissVaultAction(); }}>
     <form onsubmit={(event) => { event.preventDefault(); void applyVaultAction(); }}>
@@ -2217,21 +2306,27 @@
         <p>In {vaultAction.parent || workspaceName}</p>
       {:else if 'path' in vaultAction}
         <p>{vaultAction.path}</p>
+      {:else if 'items' in vaultAction}
+        <p>{vaultAction.items.length} selected {vaultAction.items.length === 1 ? 'item' : 'items'}</p>
+        <ul class="vault-batch-items" aria-label="Selected paths">
+          {#each vaultAction.items as item (item.path)}<li>{item.path}</li>{/each}
+        </ul>
       {/if}
       {#if kind === 'new-note' || kind === 'new-folder' || kind === 'rename'}
         <label>Name <input type="text" bind:value={vaultInput} placeholder={kind === 'new-note' ? 'Untitled' : undefined} required={kind !== 'new-note'} disabled={vaultChanging} /></label>
-      {:else if vaultAction.kind === 'move'}
-        {@const { path, entry } = vaultAction}
+      {:else if vaultAction.kind === 'move' || vaultAction.kind === 'move-many'}
+        {@const operation = vaultAction}
+        {@const allow = (folder: string) => operation.kind === 'move' ? canMove(operation.path, operation.entry, folder) : validBatchDestination(operation.items, folder)}
         <label>Destination folder
           <select bind:value={vaultDestination} disabled={vaultChanging}>
-            <option value="" disabled={!canMove(path, entry, '')}>{workspaceName} (root)</option>
+            <option value="" disabled={!allow('')}>{workspaceName} (root)</option>
             {#each vaultFolders as folder (folder)}
-              <option value={folder} disabled={!canMove(path, entry, folder)}>{folder}</option>
+              <option value={folder} disabled={!allow(folder)}>{folder}</option>
             {/each}
           </select>
         </label>
       {:else}
-        <p>{'entry' in vaultAction && vaultAction.entry === 'folder' ? 'This folder and everything in it' : 'This note'} will be moved to <code>.writeback-trash</code> in this vault. You can recover it from there using your file manager.</p>
+        <p>{kind === 'remove-many' ? 'The listed items, including the contents of selected folders,' : 'entry' in vaultAction && vaultAction.entry === 'folder' ? 'This folder and everything in it' : 'This note'} will be moved to <code>.writeback-trash</code> in this vault. You can recover {kind === 'remove-many' ? 'them' : 'it'} from there using your file manager.</p>
       {/if}
       {#if vaultAction.kind === 'rename' && vaultAction.entry === 'note'}
         <label class="rename-update-links"><input type="checkbox" bind:checked={updateRenameLinks} disabled={vaultChanging} /> Update links to this note</label>
@@ -2239,7 +2334,7 @@
       {#if vaultProblem}<p class="vault-problem" role="alert">{vaultProblem}</p>{/if}
       <div class="vault-dialog-buttons">
         <button type="button" onclick={dismissVaultAction} disabled={vaultChanging}>Cancel</button>
-        <button type="submit" disabled={vaultChanging} class:destructive={kind === 'remove'}>{vaultChanging ? 'Working…' : kind === 'new-note' || kind === 'new-folder' ? 'Create' : kind === 'move' ? 'Move' : label}</button>
+        <button type="submit" disabled={vaultChanging} class:destructive={removing}>{vaultChanging ? 'Working…' : kind === 'new-note' || kind === 'new-folder' ? 'Create' : moving ? 'Move' : label}</button>
       </div>
     </form>
   </dialog>

@@ -36,6 +36,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added a vault Gallery with Markdown excerpts, miniature folder previews, animated folder/card navigation, and reduced-motion support. Firefox mock-IPC smoke (`scripts/vault-gallery.js`) checks forward and reverse geometry, focus restoration, and opening notes without replacing the prior tab. `npm run check`, 135 frontend tests, and `npm run build` pass; desktop WebView verification is still open.
 
+- Added Obsidian-style vault tree selection (Alt/Option-click, Shift ranges, keyboard selection, and Vim Visual mode), selection-aware menus, group open/move/drag/Trash, and one confirmation for recoverable group Trash. `scripts/vault-multiselect.js` tests preflight, save failures, drag, and recovery from a partial move with mock IPC; no desktop native verification yet.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, automatic link updates on rename/move and backlink flows, and the Arrowhead-inspired Vim preset.
