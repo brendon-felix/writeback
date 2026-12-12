@@ -2185,8 +2185,8 @@
     {/if}
     {#if active && !galleryVisible}<div class="note-actions glass" role="group" aria-label="Note tools">
       <div class="mode-switch" role="group" aria-label="Markdown display">
-        <button class:chosen={live} aria-pressed={live} onclick={() => switchLive(true)}><BookOpen size={14} />Live Preview</button>
-        <button class:chosen={!live} aria-pressed={!live} onclick={() => switchLive(false)}><Braces size={14} />Source</button>
+        <button type="button" class:chosen={live} aria-pressed={live} aria-label="Live Preview" title="Live Preview" onclick={() => switchLive(true)}><BookOpen size={15} aria-hidden="true" /></button>
+        <button type="button" class:chosen={!live} aria-pressed={!live} aria-label="Source" title="Source" onclick={() => switchLive(false)}><Braces size={15} aria-hidden="true" /></button>
       </div>
       {#if knownAliases.get(active)?.length}
         <span class="tool-divider" aria-hidden="true"></span>

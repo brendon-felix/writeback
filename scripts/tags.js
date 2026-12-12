@@ -52,7 +52,7 @@ async (page) => page.evaluate(async () => {
     property.click();
     await filteredSearch('reading');
     find('[aria-label="Close search"]').click();
-    button('Source').click();
+    find('.mode-switch [aria-label="Source"]').click();
     const sourceTag = await wait(() => find('.wb-source [data-tag="Inbox/To-read"]'), 'Tag lost its link in Source');
     sourceTag.focus();
     sourceTag.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));

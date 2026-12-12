@@ -190,7 +190,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .note-actions { position: absolute; z-index: 4; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; }
 .focus-mode .note-actions { display: none; }
 .mode-switch { gap: 2px; }
-.mode-switch button { display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px; border-radius: 999px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.mode-switch button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; color: var(--muted); }
 .mode-switch button:hover, .editor-mode:hover { background: var(--teal-wash); }
 .mode-switch button.chosen { background: var(--teal-wash); color: var(--teal); }
 .tool-divider { width: 1px; height: 17px; margin: 0 3px; background: var(--line); }

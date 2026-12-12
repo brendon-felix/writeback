@@ -77,7 +77,7 @@ async (page) => {
     assert(color() !== teal, 'Snippet leaked into a different vault');
     await switchVault(a);
     assert(color() === teal, 'Snippet did not restore with its vault');
-    button('Source').click();
+    document.querySelector('.mode-switch [aria-label="Source"]').click();
     const editor = await wait(() => document.querySelector('#note-editor .wb-source'), 'Source mode did not activate');
     assert(EditorView.findFromDOM(editor).state.sliceDoc() === source, 'HTML formatting rewrote Markdown');
     assert(!styled(), 'Source mode retained rendered HTML');
