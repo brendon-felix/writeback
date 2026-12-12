@@ -4,8 +4,7 @@
   import { restoreTabActivity, tabsToKeep, type TabActivity } from './tab-lifecycle';
   import { reorderTabs } from './tab-order';
   import type { DropSide } from './tab-order';
-  import { CornerDownRight, Layers2, ListPlus } from 'lucide-svelte';
-  import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Paperclip, Pin, Plus, Search, X } from 'lucide-svelte';
+  import { BookOpen, Braces, ChevronRight, Circle, CornerDownRight, FileText, Inbox, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { isTauri } from '@tauri-apps/api/core';
   import WindowControls from './WindowControls.svelte';
@@ -671,6 +670,8 @@
         { id: 'add-property', label: 'Add File Property', run: () => { if (editor) propertyActions.edit(editor); } },
         { id: 'insert-wikilink', label: 'Insert Wikilink', run: () => { void showPicker('link'); } },
         { id: 'alias-mentions', label: 'Find Unlinked Alias Mentions', run: showAliasMentions },
+        { id: 'browse-tags', label: 'Browse Tags', run: () => { void showTags(); } },
+        ...(activePath ? [{ id: 'insert-attachment', label: 'Insert Attachment', run: showAttachments }] : []),
         { id: 'live-preview', label: 'Live Preview', run: () => switchLive(true) },
         { id: 'source', label: 'Source Mode', run: () => switchLive(false) },
         { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
@@ -1958,16 +1959,6 @@
           <strong title={activeNote?.path}>{activeNote?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
         {/if}
       </nav>
-      {#if !focusMode}
-        <div class="header-tools" role="group" aria-label="Workspace tools">
-          {#if workspaceInfo.kind === 'folder' && active.startsWith('vault-')}
-            <button class="icon-button glass" title="Insert Attachment" aria-label="Insert attachment" onclick={showAttachments}><Paperclip size={16} /></button>
-          {/if}
-          <button class="icon-button glass" title="Browse Tags" aria-label="Browse tags" onclick={showTags}><Hash size={16} /></button>
-          <button class="icon-button glass" title={`Search All Notes (${mod} Shift F)`} aria-label="Search all notes" onclick={() => showSearch()}><Search size={16} /></button>
-          {#if workspaceInfo.kind !== 'none'}<button class="icon-button glass" title={`New note (${mod} N)`} aria-label="New note" disabled={creatingNote} onclick={createNote}><Plus size={17} /></button>{/if}
-        </div>
-      {/if}
     </header>
     {#if closeProblem || error}
       <div class="status-banner error" role="alert"><span>{closeProblem?.text ?? error}</span>
@@ -1992,11 +1983,10 @@
         <button class:chosen={live} aria-pressed={live} onclick={() => switchLive(true)}><BookOpen size={14} />Live Preview</button>
         <button class:chosen={!live} aria-pressed={!live} onclick={() => switchLive(false)}><Braces size={14} />Source</button>
       </div>
-      <span class="tool-divider" aria-hidden="true"></span>
-      <button class="icon-button" title={`Insert wikilink (${mod} K)`} aria-label="Insert wikilink" onclick={() => showPicker('link')}><Link2 size={16} /></button>
-      <button class="icon-button" title={`Add property (${mod} ;)`} aria-label="Add file property" onclick={() => { if (editor) propertyActions.edit(editor); }}><ListPlus size={16} /></button>
-      {#if knownAliases.get(active)?.length}<button class="icon-button" title="Unlinked alias mentions" aria-label="Unlinked alias mentions" onclick={showAliasMentions}><CornerDownRight size={16} /></button>{/if}
-      <button class="icon-button" title="Line numbers" aria-label="Line numbers" aria-pressed={lineNumbers} onclick={toggleLineNumbers}><Hash size={15} /></button>
+      {#if knownAliases.get(active)?.length}
+        <span class="tool-divider" aria-hidden="true"></span>
+        <button class="icon-button" title="Unlinked alias mentions" aria-label="Unlinked alias mentions" onclick={showAliasMentions}><CornerDownRight size={16} /></button>
+      {/if}
       <span class="tool-divider" aria-hidden="true"></span>
       <button class="editor-mode" data-mode={modal ? editorMode : 'Off'} aria-label={`Vim ${modal ? 'on' : 'off'}`} aria-pressed={modal}
         title={modal ? `Vim · ${editorMode} — click to disable` : 'Enable Vim'} onclick={toggleVim}>{modal ? editorMode : 'Vim off'}</button>
@@ -2079,6 +2069,10 @@
       <label><input type="checkbox" checked={modal} onchange={toggleVim} /> Vim editing</label>
       <label><input type="checkbox" checked={lineNumbers} onchange={toggleLineNumbers} /> Line numbers</label>
       <label><input type="checkbox" checked={focusMode} onchange={toggleFocusMode} /> Focus mode</label>
+      <button class="settings-reset" onclick={() => { dismissSettings(); void showTags(); }}>Browse tags</button>
+      {#if workspaceInfo.kind === 'folder' && active.startsWith('vault-')}
+        <button class="settings-reset" onclick={() => { dismissSettings(); showAttachments(); }}>Insert attachment</button>
+      {/if}
       <button class="settings-reset" onclick={() => { editorWidth = defaultEditorWidth; persistLayout(); }}>Reset editor width</button>
       {#if workspaceInfo.kind !== 'preview'}<button class="settings-reset" onclick={() => openWorkspace(true)}>Use Preview Workspace</button>{/if}
       <details class="html-snippet-settings">
@@ -2095,6 +2089,7 @@
         <dt>Find next / previous</dt><dd><kbd>{mod} G</kbd> / <kbd>{mod} Shift G</kbd></dd>
         <dt>New note</dt><dd><kbd>{mod} N</kbd></dd>
         <dt>Rename note in vault</dt><dd><kbd>F2</kbd></dd>
+        <dt>Insert wikilink</dt><dd><kbd>{mod} K</kbd></dd>
         <dt>Add file property</dt><dd><kbd>{mod} ;</kbd></dd>
         <dt>New tab / Close tab</dt><dd><kbd>{mod} T</kbd> / <kbd>{mod} W</kbd></dd>
         <dt>Cycle tabs</dt><dd><kbd>Ctrl Tab</kbd> / <kbd>Ctrl Shift Tab</kbd></dd>

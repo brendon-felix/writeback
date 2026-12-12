@@ -61,7 +61,7 @@ async (page) => page.evaluate(async () => {
     await show(id);
   };
   const search = async id => {
-    document.querySelector('.header-tools [aria-label="Search all notes"]').click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', code: 'KeyF', shiftKey: true, [accel]: true, bubbles: true }));
     const input = await wait(() => document.querySelector('.note-search[open] input'), 'Search did not appear');
     type(input, id);
     const hit = await wait(() => document.querySelector('#note-hit-0'), `No search match for ${id}`);
@@ -76,6 +76,7 @@ async (page) => page.evaluate(async () => {
   const app = mount(Workspace, { target });
   try {
     await show('first');
+    assert(!document.querySelector('.window-bar [aria-label="Workspace tools"], .note-actions :is([aria-label="Insert wikilink"], [aria-label="Add file property"], [aria-label="Line numbers"])'), 'Removed toolbar buttons are still present');
     assert(layout().tabs.join() === 'first,other,pinned' && !tab('stale'), 'Startup did not prune only the stale background tab');
     assert(document.querySelectorAll('#note-editor > .cm-editor').length === 1 && tab('pinned').querySelector('[aria-label="Pinned"]'), 'Startup did not restore one editor and preserve the pin');
     assert(!Object.hasOwn(layout(), 'panes') && !Object.hasOwn(layout(), 'activePane'), 'Legacy split state was persisted again');

@@ -58,7 +58,9 @@ async (page) => page.evaluate(async () => {
     sourceTag.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await filteredSearch('Inbox/To-read');
     find('[aria-label="Close search"]').click();
-    find('button[aria-label="Browse tags"]').click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true }));
+    const browse = await wait(() => [...document.querySelectorAll('.workspace-settings[open] button')].find(button => button.textContent.trim() === 'Browse tags'), 'Settings did not offer Browse tags');
+    browse.click();
     (await wait(() => find('.tag-browser[open] button[aria-label="Collapse #Inbox"]'), 'Tag browser did not show a parent')).click();
     await wait(() => !find('button[aria-label="Find #Inbox/To-read"]'), 'Collapsing a parent did not hide its child');
     find('button[aria-label="Expand #Inbox"]').click();

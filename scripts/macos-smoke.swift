@@ -381,6 +381,7 @@ func exerciseVault() throws {
     }
     let downloaded = attachments.appendingPathComponent("Downloaded #1.png")
     try raster.write(to: downloaded)
+    key(43, [.maskCommand]) // Command-comma: Settings
     click("Insert attachment")
     paste("Downloaded #1") { lookup("Embed Attachments/Downloaded #1.png", role: "AXButton") != nil }
     click("Embed Attachments/Downloaded #1.png")

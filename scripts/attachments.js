@@ -60,7 +60,8 @@ async (page) => page.evaluate(async () => {
     await emit('attachment-drop', { token: 'synthetic-drop', x, y });
     await wait(() => view.state.sliceDoc().includes('![[/Native.png]]'), 'Native drop was not embedded');
     selectionToEnd();
-    find('button[aria-label="Insert attachment"]').click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true }));
+    (await wait(() => [...document.querySelectorAll('.workspace-settings[open] button')].find(button => button.textContent.trim() === 'Insert attachment'), 'Settings did not offer Insert attachment')).click();
     (await wait(() => find('.attachment-picker[open] [aria-label="Embed Downloads/Chart #1.png"]'), 'Missing downloaded attachment')).click();
     await wait(() => view.state.sliceDoc().includes('![](/Downloads/Chart%20%231.png)'), 'Downloaded attachment was not embedded in place');
     await wait(() => [...view.dom.querySelectorAll('img')].some(image => image.alt === 'Chart #1.png' && image.naturalWidth), 'Downloaded attachment did not render');
