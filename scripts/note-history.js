@@ -44,8 +44,20 @@ async (page) => page.evaluate(async () => {
   try {
     await show('Alpha');
     assert(button('Back').disabled && button('Forward').disabled, 'History was not initially empty');
-    const buttons = [...document.querySelectorAll('.history-pill button')];
-    assert(buttons.every(b => b.offsetHeight === 32 && b.offsetWidth === 32), 'History buttons are not matching circles');
+    const pill = document.querySelector('.history-pill');
+    const buttons = [...pill.querySelectorAll('button')];
+    assert(buttons.every(b => b.offsetHeight === 32 && b.offsetWidth === 32 && getComputedStyle(b).borderRadius === '50%' && b.querySelector('svg').getBoundingClientRect().width === 15), 'History buttons do not match Subthread’s circles and glyphs');
+    const style = getComputedStyle(pill);
+    assert(pill.offsetWidth === 76 && pill.offsetHeight === 40 && style.gap === '4px' && style.padding === '3px' && style.borderRadius === '20px', 'History pill geometry differs from Subthread');
+    const probe = document.createElement('span');
+    probe.style.color = '#ffffff26';
+    pill.append(probe);
+    assert(style.borderTopWidth === '1px' && style.borderTopColor === getComputedStyle(probe).color, 'History pill border differs from Subthread');
+    probe.remove();
+    const root = document.documentElement;
+    const supportsBlur = CSS.supports('backdrop-filter', 'blur(8px)') || CSS.supports('-webkit-backdrop-filter', 'blur(8px)');
+    const usesBlur = supportsBlur && !root.classList.contains('windows') && !matchMedia('(prefers-reduced-transparency: reduce)').matches;
+    assert((style.backdropFilter || style.webkitBackdropFilter || 'none') === (usesBlur ? 'blur(8px)' : 'none'), 'Wrong history pill blur');
     await open('Beta');
     assert(!button('Back').disabled && button('Forward').disabled, 'Cannot go back after opening Beta');
     button('Back').click();
