@@ -41,9 +41,9 @@ it('previews whole notes, sections, and structured blocks without changing eithe
     expect(missing.textContent).toBe('No unique note found.');
     expect(read).toHaveBeenCalledTimes(4);
     section.querySelector<HTMLElement>('[data-note="Neighbor"]')?.click();
-    expect(follow).toHaveBeenCalledWith('target', 'Neighbor', undefined, undefined);
+    expect(follow).toHaveBeenCalledWith('target', 'Neighbor', undefined, undefined, undefined);
     section.querySelector('[data-note="Neighbor"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }));
-    expect(follow).toHaveBeenLastCalledWith('target', 'Neighbor', undefined, true);
+    expect(follow).toHaveBeenLastCalledWith('target', 'Neighbor', undefined, true, false);
     section.parentElement?.querySelector<HTMLButtonElement>('.wb-note-embed-bar .wb-wiki')?.click();
     expect(open).toHaveBeenCalledWith('target', 'Top#Child', false);
     section.parentElement?.querySelector('.wb-note-embed-bar .wb-wiki')?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));

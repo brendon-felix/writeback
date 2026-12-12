@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronRight, Ellipsis, FileText, Folder, FolderOpen } from 'lucide-svelte';
+  import { ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Paperclip } from 'lucide-svelte';
   import { baseName, buildVaultTree, canMove, containsPath, parentPath, topLevelTargets, treeRange, visibleTargets, type VaultEntry, type VaultFolder, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import type { NoteSummary } from './native';
 
@@ -238,7 +238,7 @@
           <button class="tree-main tree-note file-row" data-tree-path={path} type="button" title={path} draggable={!busy} aria-pressed={selected.size ? selected.has(path) : undefined}
             aria-current={active === note.id ? 'page' : undefined} onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, path, 'note', note.id)}
             oncontextmenu={(event) => showMenu(event, path, 'note', note.id)} ondragstart={(event) => start(event, path, 'note')}
-            ondragend={finish} onclick={(event) => activate(event, path, 'note', note.id)}><FileText size={14} /><span class="tree-label">{label}</span></button>
+            ondragend={finish} onclick={(event) => activate(event, path, 'note', note.id)}>{#if note.attachment}<Paperclip size={14} />{:else}<FileText size={14} />{/if}<span class="tree-label">{label}</span></button>
           {@render actions(path, 'note', label, note.id)}
         </div>
       </li>

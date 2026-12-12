@@ -3,6 +3,7 @@ import { WidgetType } from '@codemirror/view';
 import type { EditorView } from '@codemirror/view';
 import { setWebLink, webLink } from './html-preview';
 import { sanitizedSvg } from './svg-preview';
+import { attachmentLink, ignoreAttachmentWidgetEvent } from './attachment-link';
 
 export type VaultImageLoader = (path: string, wiki: boolean) => Promise<ArrayBuffer>;
 
@@ -81,11 +82,13 @@ export class VaultImageWidget extends WidgetType {
       const contents = this.spec.mime === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes;
       pending.url = URL.createObjectURL(new Blob([contents], { type: this.spec.mime }));
       preview.src = pending.url;
+      attachmentLink(span, this.spec.path, this.spec.wiki, this.spec.label);
       span.replaceChildren(preview);
       view.requestMeasure();
     }).catch(error);
     return span;
   }
+  ignoreEvent(event: Event) { return ignoreAttachmentWidgetEvent(event); }
   destroy(dom: HTMLElement) {
     const pending = linkedImages.get(dom);
     if (pending) {

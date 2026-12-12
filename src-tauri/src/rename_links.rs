@@ -44,7 +44,7 @@ impl<'a> Catalog<'a> {
         result
     }
 
-    fn resolve(&self, source: &str, target: &str) -> Option<&'a str> {
+    fn resolve(&self, source: &str, target: &str, wiki: bool) -> Option<&'a str> {
         let at = |path: &str| {
             self.paths
                 .get(path)
@@ -71,7 +71,12 @@ impl<'a> Catalog<'a> {
             return found;
         }
         at(target)
-            .or_else(|| self.names.get(target).copied())
+            .or_else(|| {
+                self.names
+                    .get(target)
+                    .copied()
+                    .filter(|entry| wiki || entry.is_some_and(|path| stem(path) != path))
+            })
             .flatten()
     }
 }
@@ -141,7 +146,8 @@ pub(crate) fn changes(
     old: &str,
     new: &str,
 ) -> Vec<(Range<usize>, String)> {
-    let offset = crate::tags::yaml(text).map_or(0, |(_, end)| end);
+    let yaml = crate::tags::yaml(text);
+    let offset = yaml.map_or(0, |(_, end)| end);
     let body = &text[offset..];
     let parser = Parser::new_ext(
         body,
@@ -155,28 +161,32 @@ pub(crate) fn changes(
     let hidden: Vec<_> = COMMENTS.find_iter(body).map(|item| item.range()).collect();
     let new_source = if source == old { new } else { source };
     let mut result = Vec::new();
-    let mut replace = |span: Range<usize>, wiki: bool, decoded_url: Option<&str>| {
-        let Some(raw) = body.get(span.clone()) else {
+    let mut replace = |span: Range<usize>, wiki, decoded_url: Option<&str>, quote| {
+        let Some(raw) = text.get(span.clone()) else {
             return;
         };
-        let excluded = hidden.partition_point(|item| item.end <= span.start);
-        if hidden
-            .get(excluded)
-            .is_some_and(|item| item.start < span.end)
-        {
-            return;
+        if span.start >= offset {
+            let excluded = hidden.partition_point(|item| item.end <= span.start - offset);
+            if hidden
+                .get(excluded)
+                .is_some_and(|item| item.start < span.end - offset)
+            {
+                return;
+            }
         }
         let file = raw.split('#').next().unwrap_or_default();
         let trimmed = file.trim();
         if trimmed.is_empty() {
             return;
         }
-        let path = if wiki {
+        let path = if quote == Some('\'') {
+            trimmed.replace("''", "'")
+        } else if wiki {
             trimmed.to_owned()
         } else {
             // Avoid scheme URLs, queries and destinations whose unusual escaping
             // makes the source span differ from what the Markdown parser read.
-            if trimmed.contains([':', '?', '\\', '&'])
+            if trimmed.contains([':', '?', '\\'])
                 || trimmed.starts_with("//")
                 || decoded_url.is_some_and(|url| url != raw)
             {
@@ -185,7 +195,7 @@ pub(crate) fn changes(
             let Some(path) = decode(trimmed) else { return };
             path
         };
-        if before.resolve(source, &path) != Some(old) {
+        if before.resolve(source, &path, wiki) != Some(old) {
             return;
         }
         let name = if stem(&path) == path { stem(new) } else { new };
@@ -203,7 +213,7 @@ pub(crate) fn changes(
                 .copied()
                 .find(|candidate| {
                     !candidate.contains(['[', ']', '|', '#', '\n', '\r'])
-                        && after.resolve(new_source, candidate) == Some(new)
+                        && after.resolve(new_source, candidate, true) == Some(new)
                 })
                 .map(str::to_owned)
         } else {
@@ -212,19 +222,76 @@ pub(crate) fn changes(
             } else {
                 relative(new_source, name)
             };
-            (after.resolve(new_source, &path) == Some(new)).then(|| encode(&path))
+            (after.resolve(new_source, &path, false) == Some(new)).then(|| encode(&path))
         };
         if let Some(updated) = updated.filter(|new| new != trimmed) {
-            let start = span.start + (file.len() - file.trim_start().len()) + offset;
+            let start = span.start + (file.len() - file.trim_start().len());
+            let updated = if quote == Some('\'') {
+                updated.replace('\'', "''")
+            } else {
+                updated
+            };
             result.push((start..start + trimmed.len(), updated));
         }
     };
+    if let Some((header, _)) = yaml {
+        // Obsidian stores property links as quoted strings. Limit this to
+        // top-level scalar properties and their block lists, never comments
+        // or text inside a literal/folded YAML block.
+        static PROPERTY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r#"^[^ \t#][^:\r\n]*:[ \t]*(.*)$"#).unwrap()
+        });
+        static LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(
+                r#"^(["'])\[\[([^\[\]|#]+)(?:[#|][^\[\]]*)?\]\](["'])(?:[ \t]+#.*)?[ \t]*$"#,
+            )
+            .unwrap()
+        });
+        let mut at = text.find('\n').expect("frontmatter opening fence") + 1;
+        let mut list = false;
+        let mut list_indent = None;
+        for raw in header.split_inclusive('\n') {
+            let line = raw.trim_end_matches(['\r', '\n']);
+            let value = if let Some(property) = PROPERTY.captures(line).and_then(|row| row.get(1)) {
+                list = property.as_str().is_empty() || property.as_str().starts_with('#');
+                list_indent = None;
+                Some((property.start(), property.as_str()))
+            } else if list {
+                let item = line.trim_start_matches([' ', '\t']);
+                let indent = line.len() - item.len();
+                item.strip_prefix("- ")
+                    .filter(|_| *list_indent.get_or_insert(indent) == indent)
+                    .map(|value| {
+                        let value = value.trim_start_matches([' ', '\t']);
+                        (line.len() - value.len(), value)
+                    })
+            } else {
+                None
+            };
+            if let Some((start, value)) = value {
+                if let Some(link) = LINK.captures(value).filter(|link| link[1] == link[3]) {
+                    let target = link.get(2).expect("link target");
+                    if !target.as_str().contains(['\\', '"']) {
+                        replace(
+                            at + start + target.start()..at + start + target.end(),
+                            true,
+                            None,
+                            link[1].chars().next(),
+                        );
+                    }
+                }
+            }
+            at += raw.len();
+        }
+    }
     for (_, definition) in parser.reference_definitions().iter() {
         if let Some(url) = url_range(&body[definition.span.clone()], true) {
             replace(
-                definition.span.start + url.start..definition.span.start + url.end,
+                offset + definition.span.start + url.start
+                    ..offset + definition.span.start + url.end,
                 false,
                 Some(&definition.dest),
+                None,
             );
         }
     }
@@ -254,7 +321,12 @@ pub(crate) fn changes(
                 let end = inner
                     .find('|')
                     .map_or(inner.len(), |i| i - usize::from(inner[..i].ends_with('\\')));
-                replace(range.start + from..range.start + from + end, true, None);
+                replace(
+                    offset + range.start + from..offset + range.start + from + end,
+                    true,
+                    None,
+                    None,
+                );
             }
             LinkType::Inline => {
                 // The parsed event already supplies the exact destination. Match
@@ -269,9 +341,11 @@ pub(crate) fn changes(
                     };
                     if &rest[url.clone()] == destination.as_ref() {
                         replace(
-                            range.start + i + 2 + url.start..range.start + i + 2 + url.end,
+                            offset + range.start + i + 2 + url.start
+                                ..offset + range.start + i + 2 + url.end,
                             false,
                             Some(&destination),
+                            None,
                         );
                         break;
                     }
@@ -295,6 +369,27 @@ pub(crate) fn changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rewrites_quoted_property_links_but_not_comments_or_block_strings() {
+        let old = vec!["Old.pdf".to_owned()];
+        let new = vec!["Class's Report.pdf".to_owned()];
+        let text = "---\n# [[Old.pdf]]\nrelated: '[[Old.pdf#page=2]]'\nfiles:\n  - \"[[Old.pdf|Read it]]\"\nplain: |\n  - '[[Old.pdf]]'\n---\n";
+        let edits = changes(
+            text,
+            "Index.md",
+            &Catalog::new(&old),
+            &Catalog::new(&new),
+            &old[0],
+            &new[0],
+        );
+        assert_eq!(edits.len(), 2);
+        let mut updated = text.to_owned();
+        for (span, value) in edits.into_iter().rev() {
+            updated.replace_range(span, &value);
+        }
+        assert_eq!(updated, "---\n# [[Old.pdf]]\nrelated: '[[Class''s Report.pdf#page=2]]'\nfiles:\n  - \"[[Class's Report.pdf|Read it]]\"\nplain: |\n  - '[[Old.pdf]]'\n---\n");
+    }
 
     #[test]
     fn renames_resolved_links_only_and_preserves_labels_anchors_and_source() {

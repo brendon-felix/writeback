@@ -288,7 +288,16 @@ pub(crate) fn import_attachment(
     Err("Could not find a unique attachment filename.".into())
 }
 
+#[cfg(test)]
 pub(crate) fn import_attachment_path(root: &Path, source: &Path) -> Result<String, String> {
+    import_named_attachment_path(root, source, None)
+}
+
+pub(crate) fn import_named_attachment_path(
+    root: &Path,
+    source: &Path,
+    name: Option<&str>,
+) -> Result<String, String> {
     let source = source.canonicalize().map_err(|error| error.to_string())?;
     let extension = image_extension(&source).ok_or("This file type cannot be embedded.")?;
     let limit = preview_limit(&extension).expect("supported extension");
@@ -303,15 +312,17 @@ pub(crate) fn import_attachment_path(root: &Path, source: &Path) -> Result<Strin
     fs::File::open(&source)
         .and_then(|file| file.take(limit + 1).read_to_end(&mut bytes))
         .map_err(|error| error.to_string())?;
-    if let Ok(relative) = source.strip_prefix(root) {
-        let path = relative_path(relative);
-        entry(root, &path)?;
-        validate_attachment(&extension, &bytes)?;
-        return Ok(path);
+    let original = source.file_name().and_then(|name| name.to_str());
+    if name.is_none() || name == original {
+        if let Ok(relative) = source.strip_prefix(root) {
+            let path = relative_path(relative);
+            entry(root, &path)?;
+            validate_attachment(&extension, &bytes)?;
+            return Ok(path);
+        }
     }
-    let filename = source
-        .file_name()
-        .and_then(|name| name.to_str())
+    let filename = name
+        .or(original)
         .ok_or("Choose an attachment with a Unicode name.")?;
     import_attachment(root, filename, &bytes)
 }
@@ -413,11 +424,13 @@ fn managed_entry(root: &Path, relative: &str, folder: bool) -> Result<PathBuf, S
     }
     let (source, metadata) = entry(root, relative)?;
     if (folder && metadata.is_dir())
-        || (!folder && metadata.is_file() && markdown_path(root, &source))
+        || (!folder
+            && metadata.is_file()
+            && (markdown_path(root, &source) || image_extension(&source).is_some()))
     {
         Ok(source)
     } else {
-        Err("Choose an existing folder or Markdown note.".into())
+        Err("Choose an existing folder, Markdown note, or supported attachment.".into())
     }
 }
 
@@ -436,8 +449,23 @@ pub fn relocate(
     if folder && destination.starts_with(&source) {
         return Err("A folder cannot be moved into itself or one of its subfolders.".into());
     }
-    if !folder && !markdown_path(root, &destination) {
-        return Err("A note name must end in .md or .markdown.".into());
+    if !folder {
+        if markdown_path(root, &source) {
+            if !markdown_path(root, &destination) {
+                return Err("A note name must end in .md or .markdown.".into());
+            }
+        } else {
+            let ext = image_extension(&source);
+            let next = image_extension(&destination);
+            if ext != next {
+                return Err(
+                    "Keep the attachment’s original file extension when renaming it.".into(),
+                );
+            }
+            if value.contains(['#', '[', ']']) {
+                return Err("Choose an attachment name without # or brackets so it can be linked in Markdown.".into());
+            }
+        }
     }
     // A case-only rename on a case-insensitive volume may report the
     // original entry as the destination. Never overwrite another entry.
@@ -519,6 +547,7 @@ pub struct Index {
     pub folders: Vec<String>,
     pub images: HashMap<String, ImageMatch>,
     pub attachments: Vec<String>,
+    pub attachment_paths: Vec<String>,
 }
 
 pub fn index(root: &Path, max_bytes: u64) -> Index {
@@ -527,6 +556,7 @@ pub fn index(root: &Path, max_bytes: u64) -> Index {
         folders: Vec::new(),
         images: HashMap::new(),
         attachments: Vec::new(),
+        attachment_paths: Vec::new(),
     };
     if directory(root, "").is_err() {
         return index;
@@ -559,14 +589,16 @@ pub fn index(root: &Path, max_bytes: u64) -> Index {
             if let Some(name) = entry.file_name().to_str() {
                 if let Ok(relative) = entry.path().strip_prefix(root) {
                     let path = relative_path(relative);
-                    if path.split('/').all(|segment| part(segment).is_ok())
-                        && image_extension(entry.path())
+                    if path.split('/').all(|segment| part(segment).is_ok()) {
+                        if image_extension(entry.path())
                             .and_then(|ext| preview_limit(&ext))
                             .is_some_and(|limit| {
                                 entry.metadata().is_ok_and(|meta| meta.len() <= limit)
                             })
-                    {
-                        index.attachments.push(path);
+                        {
+                            index.attachments.push(path.clone());
+                        }
+                        index.attachment_paths.push(path);
                     }
                 }
                 index

@@ -2,20 +2,21 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { WorkspaceShortcut } from './shortcuts';
 
-export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture' | 'Files'; modifiedMs: number; path?: string };
+export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture' | 'Files'; modifiedMs: number; path?: string; attachment?: boolean };
 export type Note = { summary: NoteSummary; text: string; revision: string };
 
 export type WorkspaceInfo = { kind: 'none' | 'preview' } | { kind: 'folder'; root: string; name: string };
 
 export type VaultLinkUpdate = { id: string; previous: string; revision: string; changes: { from: number; to: number; insert: string }[] };
-export type VaultCatalog = { notes: NoteSummary[]; folders: string[]; recovery?: string | null; linkUpdates?: VaultLinkUpdate[]; linkWarnings?: number };
+export type VaultCatalog = { notes: NoteSummary[]; folders: string[]; attachments?: string[]; recovery?: string | null; linkUpdates?: VaultLinkUpdate[]; linkWarnings?: number };
 export type VaultChange = { kind: 'new-folder'; parent: string; name: string }
   | { kind: 'relocate'; path: string; parent: string; name: string; folder: boolean; updateLinks?: boolean }
   | { kind: 'remove'; path: string; folder: boolean };
 
 export type FileMatch = { path: string; label: string };
 export type NoteHit = { id: string; title: string; group: NoteSummary['group']; line: number; column: number; snippet: string };
-export type AttachmentDrop = { token: string; x: number; y: number };
+export type AttachmentSelection = { token: string; names: string[] };
+export type AttachmentDrop = AttachmentSelection & { x: number; y: number };
 export type ContextMenuChoice = { request: number; index: number };
 export type ImportedAttachments = { paths: string[]; errors: string[] };
 
@@ -43,8 +44,9 @@ export const desktop = {
   openWeb: (url: string) => invoke<void>('open_web_link', { url }),
   copyText: (text: string) => invoke<void>('plugin:clipboard-manager|write_text', { text }),
   importAttachment,
-  importDrop: (root: string, token: string) => invoke<ImportedAttachments>('import_dropped_attachments', { root, token }),
-  importClipboard: (root: string) => invoke<ImportedAttachments>('import_clipboard_attachments', { root }),
+  importDrop: (root: string, token: string, names: string[]) => invoke<ImportedAttachments>('import_dropped_attachments', { root, token, names }),
+  prepareClipboard: () => invoke<AttachmentSelection | null>('prepare_clipboard_attachments'),
+  readAttachment: (root: string, path: string) => invoke<ArrayBuffer>('read_vault_attachment', { root, path }),
   attachments: (root: string) => invoke<string[]>('list_vault_attachments', { root }),
   onAttachmentDrop: (receive: (drop: AttachmentDrop) => void) => listen<AttachmentDrop>('attachment-drop', ({ payload }) => receive(payload)),
   vaultImage: (noteId: string, path: string, wiki: boolean) => invoke<ArrayBuffer>('read_vault_image', { noteId, path, wiki }),

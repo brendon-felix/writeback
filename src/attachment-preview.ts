@@ -1,6 +1,7 @@
 import { WidgetType, type EditorView } from '@codemirror/view';
 import { loadVaultImage } from './image-preview';
 import { canvasPreview } from './canvas-preview';
+import { attachmentLink, ignoreAttachmentWidgetEvent } from './attachment-link';
 
 const audio: Record<string, string> = { flac: 'audio/flac', m4a: 'audio/mp4', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', '3gp': 'audio/3gpp' };
 const video: Record<string, string> = { mkv: 'video/x-matroska', mov: 'video/quicktime', mp4: 'video/mp4', ogv: 'video/ogg', webm: 'video/webm' };
@@ -35,6 +36,7 @@ export class AttachmentWidget extends WidgetType {
     const caption = doc.createElement('span');
     caption.className = 'wb-wiki-source';
     caption.textContent = this.spec.label;
+    attachmentLink(caption, this.spec.path, this.spec.wiki, this.spec.label, this.spec.kind === 'pdf' ? `page=${this.spec.page}` : undefined);
     const body = doc.createElement(this.block ? 'div' : 'span');
     const fallback = (text: string) => {
       body.textContent = text;
@@ -78,5 +80,6 @@ export class AttachmentWidget extends WidgetType {
     }).catch(error => { if (!signal.aborted) fallback(String(error instanceof Error ? error.message : error)); });
     return host;
   }
+  ignoreEvent(event: Event) { return ignoreAttachmentWidgetEvent(event); }
   destroy(dom: HTMLElement) { lifetimes.get(dom)?.abort(); }
 }

@@ -398,13 +398,17 @@ func exerciseVault() throws {
     defer { try? files.removeItem(at: outside) }
     try raster.write(to: outside)
     let copied = folder.appendingPathComponent(outside.lastPathComponent)
-    pasteContent(confirm: { files.fileExists(atPath: copied.path) }) { board in board.writeObjects([outside as NSURL]) }
+    pasteContent(confirm: { lookup("Insert attachment", role: "AXButton") != nil }) { board in board.writeObjects([outside as NSURL]) }
+    require(!files.fileExists(atPath: copied.path), "Clipboard attachment was written before confirmation")
+    click("Insert attachment")
     waitFor("Pasting a Finder file did not insert the copied attachment") {
         (try? String(contentsOf: newFile, encoding: .utf8))?.contains("![[/\(outside.lastPathComponent)]]") == true ? true : nil
     }
     require((try? Data(contentsOf: copied)) == raster, "Pasted file bytes changed")
     let priorCount = try files.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".png") }.count
-    pasteContent(confirm: { (try? files.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".png") }.count) == priorCount + 1 }) { board in board.setData(raster, forType: .png) }
+    pasteContent(confirm: { lookup("Insert attachment", role: "AXButton") != nil }) { board in board.setData(raster, forType: .png) }
+    require((try? files.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".png") }.count) == priorCount, "PNG was written before confirmation")
+    click("Insert attachment")
     waitFor("Pasting raw PNG clipboard data did not insert another embed") {
         let saved = (try? String(contentsOf: newFile, encoding: .utf8)) ?? ""
         return saved.components(separatedBy: "![[/").count == 3 ? true : nil
@@ -414,8 +418,10 @@ func exerciseVault() throws {
     defer { try? files.removeItem(at: dropped) }
     try raster.write(to: dropped)
     let target = waitFor("Could not find the text to drop onto") { lookup("Save this in the selected root.", role: "AXStaticText") }
-    dropAttachment(dropped, onto: target) {
-        (try? String(contentsOf: newFile, encoding: .utf8))?.contains("![[/\(dropped.lastPathComponent)]]") == true
+    dropAttachment(dropped, onto: target) { lookup("Insert attachment", role: "AXButton") != nil }
+    click("Insert attachment")
+    waitFor("The native drop did not insert an attachment") {
+        (try? String(contentsOf: newFile, encoding: .utf8))?.contains("![[/\(dropped.lastPathComponent)]]") == true ? true : nil
     }
     require((try? Data(contentsOf: folder.appendingPathComponent(dropped.lastPathComponent))) == raster, "Dropped file bytes changed")
     print("PASS copied and embedded a file delivered by a native AppKit drag")

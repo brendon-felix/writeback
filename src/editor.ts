@@ -199,7 +199,7 @@ export type EditorHooks = {
   embeds?: {
     read: (id: string) => Promise<string>;
     open: (id: string, heading?: string, inNewTab?: boolean) => void;
-    follow: (source: string, target: string, heading?: string, inNewTab?: boolean) => void;
+    follow: (source: string, target: string, heading?: string, inNewTab?: boolean, relative?: boolean) => void;
     image?: (source: string, path: string, wiki: boolean) => Promise<ArrayBuffer>;
     trail?: readonly string[];
     budget?: { remaining: number };
@@ -219,7 +219,7 @@ function activateLink(event: MouseEvent | KeyboardEvent, hooks: EditorHooks) {
   if (tag) hooks.searchTag?.(tag);
   else if (webLink) hooks.openWeb?.(webLink);
   else if (note !== undefined && (note || heading)) {
-    if (event.metaKey || event.ctrlKey) hooks.follow(note, heading || undefined, relative !== undefined, true);
+    if (event.metaKey || event.ctrlKey || link.dataset.attachment !== undefined) hooks.follow(note, heading || undefined, relative !== undefined, true);
     else if (relative !== undefined) hooks.follow(note, heading || undefined, true);
     else hooks.follow(note, heading || undefined);
   }
@@ -250,7 +250,7 @@ function embedRenderer(hooks: EditorHooks, embeds: NonNullable<EditorHooks['embe
       readOnly: true, onUpdate() {}, openWeb: hooks.openWeb, searchTag: hooks.searchTag,
       embeds: { ...embeds, trail: [...trail, key], budget },
       wiki: spec.context && { ...spec.context, source: id },
-      follow: (target, heading, _relative, inNewTab) => embeds.follow(id, target, heading, inNewTab),
+      follow: (target, heading, relative, inNewTab) => embeds.follow(id, target, heading, inNewTab, relative),
       linkMenu: hooks.linkMenu && ((event, target, heading, relative, source) => hooks.linkMenu!(event, target, heading, relative, source ?? id)),
       loadImage: embeds.image && id.startsWith('vault-') ? (path, wiki) => embeds.image!(id, path, wiki) : undefined,
     }) });

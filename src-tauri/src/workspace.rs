@@ -61,6 +61,7 @@ pub struct Workspace {
     selection: Selection,
     vault_files: HashMap<String, PathBuf>,
     vault_images: std::sync::Arc<HashMap<String, vault::ImageMatch>>,
+    pub(crate) vault_attachments: Vec<String>,
     external: HashMap<String, PathBuf>,
     pub search_folder: Option<PathBuf>,
 }
@@ -89,6 +90,7 @@ impl Workspace {
             selection: Selection::None,
             vault_files: HashMap::new(),
             vault_images: Default::default(),
+            vault_attachments: Vec::new(),
             external: HashMap::new(),
             search_folder: None,
         }
@@ -134,6 +136,7 @@ impl Workspace {
             self.selection = selection;
             self.vault_files.clear();
             self.vault_images = Default::default();
+            self.vault_attachments.clear();
             self.external.clear();
             self.search_folder = None;
         }
@@ -167,6 +170,7 @@ impl Workspace {
         let index = vault::index(root, MAX_BYTES as u64);
         self.vault_files = index.notes;
         self.vault_images = index.images.into();
+        self.vault_attachments = index.attachment_paths;
         index.folders
     }
 
@@ -299,7 +303,10 @@ impl Workspace {
         } else {
             format!("{parent}/{name}")
         };
-        let update = update && !folder && old != destination;
+        let renaming_attachment = !folder
+            && !vault::markdown_path(root, &root.join(old))
+            && old.rsplit('/').next() != Some(name);
+        let update = (update || renaming_attachment) && !folder && old != destination;
         if update {
             self.refresh_vault();
         }
@@ -308,6 +315,7 @@ impl Workspace {
                 .into_iter()
                 .filter(|note| note.group == "Workspace")
                 .filter_map(|note| note.path)
+                .chain(self.vault_attachments.iter().cloned())
                 .collect()
         } else {
             Vec::new()
@@ -815,6 +823,59 @@ mod tests {
         assert_eq!(
             fs::read_to_string(root.join("Source.md")).unwrap(),
             "[[NOTE]]\n"
+        );
+    }
+
+    #[test]
+    fn renaming_an_attachment_rewrites_each_note_without_touching_same_name_files() {
+        let data = tempfile::tempdir().unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let root = vault.path().canonicalize().unwrap();
+        fs::create_dir(root.join("Assets")).unwrap();
+        fs::create_dir(root.join("Other")).unwrap();
+        fs::write(root.join("Assets/Report.pdf"), b"%PDF-1.4").unwrap();
+        fs::write(root.join("Other/Report.pdf"), b"%PDF-1.7").unwrap();
+        fs::write(root.join("Index.md"), "![[Assets/Report.pdf#page=2|Report]]\r\n`[[Assets/Report.pdf]]`\r\n[[Report.pdf]]\r\n[PDF][report]\r\n\r\n[report]: /Assets/Report.pdf#page=4 \"Title\"\r\n").unwrap();
+        fs::write(
+            root.join("Other/Index.md"),
+            "[[Report.pdf]]\n![Page](../Assets/Report.pdf#page=2)\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Assets/Index.md"),
+            "![[Report.pdf#page=3]]\n[Report](Report.pdf)\n",
+        )
+        .unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(&root).unwrap()).unwrap();
+        let (updates, skipped) = ws
+            .relocate_vault_entry(
+                &root,
+                "Assets/Report.pdf",
+                "Assets",
+                "Final Report.pdf",
+                false,
+                false,
+            )
+            .unwrap();
+        assert_eq!((updates.len(), skipped), (3, 0));
+        assert!(!root.join("Assets/Report.pdf").exists());
+        assert_eq!(
+            fs::read(root.join("Assets/Final Report.pdf")).unwrap(),
+            b"%PDF-1.4"
+        );
+        assert_eq!(
+            fs::read(root.join("Other/Report.pdf")).unwrap(),
+            b"%PDF-1.7"
+        );
+        assert_eq!(fs::read_to_string(root.join("Index.md")).unwrap(), "![[Assets/Final Report.pdf#page=2|Report]]\r\n`[[Assets/Report.pdf]]`\r\n[[Report.pdf]]\r\n[PDF][report]\r\n\r\n[report]: /Assets/Final%20Report.pdf#page=4 \"Title\"\r\n");
+        assert_eq!(
+            fs::read_to_string(root.join("Other/Index.md")).unwrap(),
+            "[[Report.pdf]]\n![Page](../Assets/Final%20Report.pdf#page=2)\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("Assets/Index.md")).unwrap(),
+            "![[Final Report.pdf#page=3]]\n[Report](Final%20Report.pdf)\n"
         );
     }
 

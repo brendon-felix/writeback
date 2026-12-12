@@ -727,7 +727,11 @@ async fn import_attachment_paths(
     window: tauri::WebviewWindow,
     root: PathBuf,
     paths: Vec<PathBuf>,
+    names: Vec<String>,
 ) -> Result<ImportedAttachments> {
+    if names.len() != paths.len().min(16) {
+        return Err("Provide a name for each attachment.".into());
+    }
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         with_workspace(app.state::<Desktop>(), |workspace| {
@@ -738,8 +742,8 @@ async fn import_attachment_paths(
                     .errors
                     .push("Only the first 16 attachments were imported.".into());
             }
-            for path in paths.into_iter().take(16) {
-                match vault::import_attachment_path(root, &path) {
+            for (path, name) in paths.into_iter().zip(names) {
+                match vault::import_named_attachment_path(root, &path, Some(&name)) {
                     Ok(path) => result.paths.push(path),
                     Err(error) => result.errors.push(format!(
                         "{}: {error}",
@@ -759,6 +763,7 @@ async fn import_dropped_attachments(
     window: tauri::WebviewWindow,
     root: PathBuf,
     token: String,
+    names: Vec<String>,
     desktop: State<'_, Desktop>,
 ) -> Result<ImportedAttachments> {
     main_window(&window)?;
@@ -769,26 +774,45 @@ async fn import_dropped_attachments(
             .map_err(|error| error.to_string())?;
         if !drop
             .as_ref()
-            .is_some_and(|drop| drop.token == token && drop.seen.elapsed().as_secs() < 15)
+            .is_some_and(|drop| drop.token == token && drop.seen.elapsed().as_secs() < 600)
         {
             return Err("The file drop is no longer available.".into());
         }
         drop.take().expect("validated drop").paths
     };
-    import_attachment_paths(window, root, paths).await
+    import_attachment_paths(window, root, paths, names).await
+}
+
+#[derive(serde::Serialize)]
+struct AttachmentSelection {
+    token: String,
+    names: Vec<String>,
+}
+
+fn attachment_names(paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .take(16)
+        .map(|path| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
 }
 
 #[tauri::command]
-async fn import_clipboard_attachments(
+async fn prepare_clipboard_attachments(
     window: tauri::WebviewWindow,
-    root: PathBuf,
-) -> Result<ImportedAttachments> {
+    desktop: State<'_, Desktop>,
+) -> Result<Option<AttachmentSelection>> {
     main_window(&window)?;
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL};
         if !window.is_focused().unwrap_or(false) {
-            return Ok(ImportedAttachments::default());
+            return Ok(None);
         }
         let (send, mut receive) = tauri::async_runtime::channel::<Vec<PathBuf>>(1);
         window
@@ -814,14 +838,24 @@ async fn import_clipboard_attachments(
             .map_err(|error| error.to_string())?;
         let paths = receive.recv().await.unwrap_or_default();
         if paths.is_empty() {
-            return Ok(ImportedAttachments::default());
+            return Ok(None);
         }
-        import_attachment_paths(window, root, paths).await
+        let names = attachment_names(&paths);
+        let token = uuid::Uuid::new_v4().to_string();
+        *desktop
+            .attachment_drop
+            .lock()
+            .map_err(|error| error.to_string())? = Some(AttachmentDrop {
+            token: token.clone(),
+            paths,
+            seen: std::time::Instant::now(),
+        });
+        Ok(Some(AttachmentSelection { token, names }))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = root;
-        Ok(ImportedAttachments::default())
+        let _ = desktop;
+        Ok(None)
     }
 }
 
@@ -840,10 +874,29 @@ async fn list_vault_attachments(
         .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+async fn read_vault_attachment(
+    window: tauri::WebviewWindow,
+    root: PathBuf,
+    path: String,
+    desktop: State<'_, Desktop>,
+) -> Result<tauri::ipc::Response> {
+    main_window(&window)?;
+    let root = with_workspace(desktop, |workspace| {
+        Ok(attachment_root(workspace, &root)?.to_owned())
+    })?;
+    tauri::async_runtime::spawn_blocking(move || {
+        vault::read_image(&root, &root, &format!("/{path}"), None).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[derive(serde::Serialize)]
 struct VaultCatalog {
     notes: Vec<Summary>,
     folders: Vec<String>,
+    attachments: Vec<String>,
     recovery: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     link_updates: Vec<workspace::LinkUpdate>,
@@ -932,6 +985,7 @@ async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Res
         Ok(VaultCatalog {
             notes: workspace.list()?,
             folders,
+            attachments: workspace.vault_attachments.clone(),
             recovery,
             link_updates,
             link_warnings,
@@ -1010,7 +1064,7 @@ pub fn run() {
                     // which are already logical pixels. Windows uses DOM drops.
                     let _ = window.emit(
                         "attachment-drop",
-                        serde_json::json!({"token": token, "x": position.x, "y": position.y}),
+                        serde_json::json!({"token": token, "x": position.x, "y": position.y, "names": attachment_names(paths)}),
                     );
                 }
                 #[cfg(target_os = "macos")]
@@ -1057,7 +1111,8 @@ pub fn run() {
             youtube::close_youtube,
             import_attachment,
             import_dropped_attachments,
-            import_clipboard_attachments,
+            prepare_clipboard_attachments,
+            read_vault_attachment,
             list_vault_attachments,
             find_local_files,
             browse_local_file,
