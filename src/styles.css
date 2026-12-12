@@ -100,7 +100,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail-collapsed .window-bar { padding-left: 53px; }
 .mac .rail-collapsed .window-bar { padding-left: 128px; }
 .windows .window-bar { padding-right: 149px; }
-.breadcrumbs, .mode-switch, .section-heading { display: flex; align-items: center; }
+.breadcrumbs, .section-heading { display: flex; align-items: center; }
 .icon-button { display: grid; place-items: center; height: 30px; min-width: 30px; border-radius: 999px; color: var(--muted); }
 .icon-button:hover, .tab-close:hover { background: var(--teal-wash); color: var(--ink); }
 .open-file-action { display: flex; align-items: center; gap: 7px; min-height: 30px; margin: 0 12px 12px; padding: 0 8px; border-radius: 8px; color: var(--muted); text-align: left; }
@@ -186,17 +186,9 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .vault-dialog .rename-update-links input { width: auto; accent-color: var(--teal); }
 .icon-button.glass:hover { background-color: color-mix(in srgb, var(--material-tint, var(--raised)) 85%, var(--teal)); }
 .breadcrumbs svg { flex: none; }
-/* Floating actions, like Subthread's thread view rather than a status strip. */
-.note-actions { position: absolute; z-index: 4; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; }
-.focus-mode .note-actions { display: none; }
-.mode-switch { gap: 2px; }
-.mode-switch button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; color: var(--muted); }
-.mode-switch button:hover, .editor-mode:hover { background: var(--teal-wash); }
-.mode-switch button.chosen { background: var(--teal-wash); color: var(--teal); }
-.tool-divider { width: 1px; height: 17px; margin: 0 3px; background: var(--line); }
-.editor-mode { height: 30px; min-width: 72px; padding: 0 9px; border-radius: 999px; color: var(--faint); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
-.editor-mode[data-mode='Insert'], .editor-mode[data-mode='Replace'] { color: var(--accent); }
-.editor-mode[data-mode^='Visual'] { color: var(--teal); }
+.display-toggle { position: absolute; z-index: 4; bottom: 20px; right: 20px; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--muted); }
+.display-toggle:hover { color: var(--ink); background-color: color-mix(in srgb, var(--material-tint, var(--raised)) 85%, var(--teal)); }
+.focus-mode .display-toggle { display: none; }
 .caption-controls { position: absolute; z-index: 10; top: 0; right: 0; display: flex; height: 32px; }
 .caption-controls button { display: grid; place-items: center; width: 46px; }
 .caption-controls button:hover { background: var(--teal-wash); }

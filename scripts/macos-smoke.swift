@@ -504,8 +504,11 @@ if noteOnly {
     exit(0)
 }
 quickOpen("Desk Lamp")
-if lookup("Vim off", role: "AXCheckBox") != nil { click("Vim off", role: "AXCheckBox") }
-click("Source", role: "AXCheckBox")
+key(35, [.maskCommand, .maskShift]) // P
+waitFor("Command palette did not open") { lookup("Find a command") }
+paste("vim mode") { lookup("Enable Vim Editing") != nil || lookup("Disable Vim Editing") != nil }
+key(lookup("Enable Vim Editing") != nil ? 36 : 53) // Enable Vim, or dismiss if already enabled.
+if lookup("Switch to Source", role: "AXButton") != nil { click("Switch to Source") }
 key(53); key(5, .maskShift); key(31) // Escape, G, o
 let lines = (1...58).map { "Smoke \(token) project progress \($0)" }.joined(separator: "\n")
 paste(lines + "\nResume here: ")
@@ -521,7 +524,7 @@ let hubBytes = waitFor("Vim edit and inserted wikilink were not saved to Desk La
           let string = String(data: bytes, encoding: .utf8), string.contains(lines), string.contains(wiki) else { return nil }
     return bytes
 }
-click("Live Preview", role: "AXCheckBox")
+click("Switch to Live Preview")
 key(29) // Vim 0 moves away from the link to render its alias.
 // Sample the final viewport, not a frame of the keyboard scroll animation.
 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
@@ -547,7 +550,7 @@ waitFor("Relaunch did not restore the active hub, caret line, and viewport") { (
 }
 print("PASS relaunch restored Desk Lamp at line \(beforeLine) and the same viewport")
 
-click("Source", role: "AXCheckBox")
+click("Switch to Source")
 key(53); key(5, .maskShift); key(31) // Escape, G, o
 let lastEdit = "Smoke \(token) immediate quit"
 paste(lastEdit)

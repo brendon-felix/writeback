@@ -81,12 +81,7 @@ async (page) => page.evaluate(async () => {
     panel().querySelector('[aria-label="Edit properties in Source"]').click();
     await wait(() => editor().classList.contains('wb-source'), 'Source did not activate');
     assert(current() === original.replace('priority: 2', 'priority: "urgent"'), 'Source bytes other than the property changed');
-    const display = document.querySelector('.mode-switch');
-    const live = display.querySelector('[aria-label="Live Preview"]');
-    const source = display.querySelector('[aria-label="Source"]');
-    assert([source, live].every(control => !control.textContent.trim() && control.title === control.getAttribute('aria-label') && control.querySelector('svg')), 'Display modes should be icon-only with tooltips');
-    assert(source.getAttribute('aria-pressed') === 'true', 'Source mode was not marked selected');
-    live.click();
+    document.querySelector('.display-toggle[aria-label="Switch to Live Preview"]').click();
     await wait(panel, 'Properties did not return in Live Preview');
     keypress(',');
     const settings = await wait(() => document.querySelector('.workspace-settings[open]'), 'Missing Settings');

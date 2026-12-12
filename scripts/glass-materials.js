@@ -7,7 +7,7 @@ async (page) => page.evaluate(async () => {
   const workspace = document.createElement('div');
   workspace.className = 'workspace rail-collapsed';
   workspace.style.setProperty('--rail-width', '242px');
-  workspace.innerHTML = '<div class="rail dock-panel"><div class="tab-row active">Selected note</div></div><aside class="rail drawer frosted visible"></aside><main class="note-pane"><div class="top-edge"></div><div class="editor-host"></div><div class="note-actions glass"></div></main><dialog class="picker legible">Test picker</dialog>';
+  workspace.innerHTML = '<div class="rail dock-panel"><div class="tab-row active">Selected note</div></div><aside class="rail drawer frosted visible"></aside><main class="note-pane"><div class="top-edge"></div><div class="editor-host"></div><button class="display-toggle glass"></button></main><dialog class="picker legible">Test picker</dialog>';
   document.body.append(workspace);
   const view = new EditorView({ parent: workspace.querySelector('.editor-host'), state: newEditorState('Test note', { anchor: 0, head: 0 }, false, false, { onUpdate() {}, follow() {} }) });
   const dialog = workspace.querySelector('dialog');
@@ -36,7 +36,7 @@ async (page) => page.evaluate(async () => {
     if (rgb(getComputedStyle(workspace.querySelector('.tab-row'))) !== (light ? '63,101,102' : '136,171,172')) throw new Error('Wrong active tab color');
     const samples = { '.dock-panel': [blur(dock), dock.backgroundColor] };
     for (const [selector, radius, opacity] of [
-      ['.drawer', 30, .97], ['.note-actions', 20, .5],
+      ['.drawer', 30, .97], ['.display-toggle', 20, .5],
       ['.cm-panels-top', 20, .5], ['dialog', 30, .9],
     ]) {
       const node = workspace.querySelector(selector);

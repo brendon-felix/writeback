@@ -39,7 +39,7 @@
   import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
   import { refreshEmbeddedNote } from './note-embed';
   import { embeddedQueries, embeddedQuery } from './fenced-embeds';
-  import { CodeMirror, getCM, Vim } from '@replit/codemirror-vim';
+  import { getCM, Vim } from '@replit/codemirror-vim';
   import { bindVimPrompt, type AppCommand } from './vim-prompt';
   import CommandPalette from './CommandPalette.svelte';
   import HistoryControls from './HistoryControls.svelte';
@@ -207,8 +207,8 @@
   let error = $state('');
   let closeProblem = $state<{ id: string; text: string }>();
   let cursorLine = $state(1);
-  let editorMode = $state('Normal');
-  let unbindVimMode: (() => void) | undefined;
+  const displayAction = $derived(live ? 'Switch to Source' : 'Switch to Live Preview');
+  let removeVimPrompt: (() => void) | undefined;
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
 
   const card = (id: string) => summaries.find(note => note.id === id);
@@ -328,8 +328,8 @@
     if (!editor) return;
     rememberPosition();
     if (tabActivity.has(active)) markTabUsed(active);
-    unbindVimMode?.();
-    unbindVimMode = undefined;
+    removeVimPrompt?.();
+    removeVimPrompt = undefined;
     editor.destroy();
     editor = undefined;
   }
@@ -571,7 +571,7 @@
       if (ordinal === openOrdinal) {
         error = session.error ?? '';
         status = session.error ? 'Not saved' : session.text === session.saved ? 'Saved locally' : 'Unsaved changes';
-        bindVimMode();
+        configureVimPrompt();
       }
       const hasHeading = heading ? gotoHeading(view, heading) : false;
       if (heading && !hasHeading) message = `Heading not found: ${heading}`;
@@ -795,6 +795,7 @@
       { id: 'search-all', label: 'Search All Notes', run: showSearch },
       { id: 'new-note', label: 'New Note', run: createNote },
       ...noteCommands,
+      { id: 'vim-mode', label: modal ? 'Disable Vim Editing' : 'Enable Vim Editing', run: toggleVim },
       { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
       { id: 'browse-tags', label: 'Browse Tags', run: () => { void showTags(); } },
       ...(editor && activePath && !galleryVisible ? [
@@ -846,33 +847,21 @@
     propertyDialog = { view: editor, initial, aliasSource: editor.state.doc };
   }
 
-  function bindVimMode() {
-    unbindVimMode?.();
+  function configureVimPrompt() {
+    removeVimPrompt?.();
     const cm = editor && getCM(editor);
-    const sync = () => {
-      const mode = cm?.state.vim?.mode;
-      editorMode = mode ? mode[0].toUpperCase() + mode.slice(1) : 'Normal';
-    };
-    sync();
-    if (cm) {
-      const unbindPrompt = bindVimPrompt(cm, appCommands, () => { if (active) void flush(active); }, (all, discard) => {
-        if (all) void quitAfterSaving(discard);
-        else if (active) void closeTab(active, discard);
-      });
-      CodeMirror.on(cm, 'vim-mode-change', sync);
-      unbindVimMode = () => {
-        unbindPrompt();
-        CodeMirror.off(cm, 'vim-mode-change', sync);
-      };
-    } else unbindVimMode = undefined;
+    removeVimPrompt = cm ? bindVimPrompt(cm, appCommands, () => { if (active) void flush(active); }, (all, discard) => {
+      if (all) void quitAfterSaving(discard);
+      else if (active) void closeTab(active, discard);
+    }) : undefined;
   }
 
   function toggleVim() {
     modal = !modal;
     if (editor) configureView(editor);
-    bindVimMode();
+    configureVimPrompt();
     persistLayout();
-    editor?.focus();
+    if (!galleryVisible) editor?.focus();
   }
 
   async function createNote() {
@@ -2183,20 +2172,12 @@
           onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={createNote} />
       </div>
     {/if}
-    {#if active && !galleryVisible}<div class="note-actions glass" role="group" aria-label="Note tools">
-      <div class="mode-switch" role="group" aria-label="Markdown display">
-        <button type="button" class:chosen={live} aria-pressed={live} aria-label="Live Preview" title="Live Preview" onclick={() => switchLive(true)}><BookOpen size={15} aria-hidden="true" /></button>
-        <button type="button" class:chosen={!live} aria-pressed={!live} aria-label="Source" title="Source" onclick={() => switchLive(false)}><Braces size={15} aria-hidden="true" /></button>
-      </div>
-      {#if knownAliases.get(active)?.length}
-        <span class="tool-divider" aria-hidden="true"></span>
-        <button class="icon-button" title="Unlinked alias mentions" aria-label="Unlinked alias mentions" onclick={showAliasMentions}><CornerDownRight size={16} /></button>
-      {/if}
-      <span class="tool-divider" aria-hidden="true"></span>
-      <button class="editor-mode" data-mode={modal ? editorMode : 'Off'} aria-label={`Vim ${modal ? 'on' : 'off'}`} aria-pressed={modal}
-        title={modal ? `Vim · ${editorMode} — click to disable` : 'Enable Vim'} onclick={toggleVim}>{modal ? editorMode : 'Vim off'}</button>
-    </div>
-    <div class="sr-only" role="status">{status}</div><span class="sr-only">Ln {cursorLine}</span>{/if}
+    {#if active && !galleryVisible}
+      <button type="button" class="display-toggle glass" aria-label={displayAction} title={displayAction} onclick={() => switchLive(!live)}>
+        {#if live}<Braces size={17} aria-hidden="true" />{:else}<BookOpen size={17} aria-hidden="true" />{/if}
+      </button>
+      <div class="sr-only" role="status">{status}</div><span class="sr-only">Ln {cursorLine}</span>
+    {/if}
   </main>
 
 </div>

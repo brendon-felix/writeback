@@ -61,7 +61,9 @@ async (page) => page.evaluate(async () => {
     const alias = await wait(() => [...picker.querySelectorAll('.picker-items button')].find(e => e.querySelector('span')?.textContent === 'AI'), 'Quick Open did not find the alias');
     alias.click();
     await wait(() => view()?.state.sliceDoc().includes('# Artificial Intelligence'), 'Quick Open did not resolve alias to the real note');
-    document.querySelector('.note-actions [aria-label="Unlinked alias mentions"]').click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'P', code: 'KeyP', shiftKey: true, [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true }));
+    const commands = await wait(() => document.querySelector('.command-palette[open]'), 'Missing command palette');
+    button('Find Unlinked Alias Mentions', commands).click();
     const dialog = await wait(() => document.querySelector('dialog[open][aria-label="Unlinked alias mentions"]'), 'Missing mentions dialog');
     (await wait(() => button('Link', dialog), 'Missing link action')).click();
     await wait(() => dialog.querySelector('[role="alert"]')?.textContent.includes('changed'), 'Stale selection was not rejected');
