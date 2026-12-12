@@ -173,8 +173,10 @@
   .tree-list { list-style: none; padding: 0; margin: 0; }
   .tree-list .tree-list { padding-inline-start: 10px; margin-inline-start: 6px; border-inline-start: 1px solid var(--line); }
   .tree-row { display: flex; align-items: stretch; position: relative; border-radius: 7px; }
-  .tree-row:hover, .tree-row:focus-within { background: color-mix(in srgb, currentColor 7%, transparent); }
-  .tree-row.current { background: color-mix(in srgb, var(--teal) 15%, transparent); }
+  .tree-row:hover, .tree-row:focus-within { background: var(--rail-hover); }
+  .tree-row.current { background: var(--rail-selected); }
+  .tree-row.current:is(:hover, :focus-within) { background: var(--rail-selected-hover); }
+  .tree-row:has(.tree-main:active) { background: var(--rail-pressed); }
   .tree-row.drop { outline: 1px solid var(--teal); background: color-mix(in srgb, var(--teal) 21%, transparent); }
   .tree-main, .tree-more { background: none; border: 0; color: inherit; font: inherit; border-radius: 7px; cursor: pointer; }
   .tree-main { min-width: 0; flex: 1; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 4px; text-align: start; }
