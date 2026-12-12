@@ -31,7 +31,6 @@
   import NewTab from './NewTab.svelte';
   import VaultTree from './VaultTree.svelte';
   import VaultGallery from './VaultGallery.svelte';
-  import { captureGallery, moveGallery } from './gallery-motion';
   import { ancestors, baseName, batchMoveProblem, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
@@ -109,11 +108,9 @@
   let galleryVisible = $state(false);
   let galleryPath = $state('');
   let galleryFrame = $state<HTMLDivElement>();
-  let galleryPane = $state<HTMLElement>();
-  let galleryOpening = $state.raw<HTMLElement>();
+  let galleryOpening = $state<symbol>();
   let galleryChanging = $state(false);
   const galleryScroll = new Map<string, number>();
-  let galleryMotion: Animation | undefined;
   $effect(() => {
     // External removals can invalidate the location while the gallery is open.
     if (!loaded || workspaceInfo.kind !== 'folder') return;
@@ -482,7 +479,7 @@
     if ((update.docChanged || update.selectionSet) && active === id && editor === update.view) rememberView(id, update.view);
   }
 
-  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean; historyEntry?: NoteLocation; galleryCard?: HTMLElement }) {
+  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean; historyEntry?: NoteLocation; galleryRequest?: symbol }) {
     if (!id || discarding.has(id)) return;
     const ordinal = ++openOrdinal;
     openingNote = { id, ordinal };
@@ -493,7 +490,7 @@
       if (!attachment && (!session || options?.reload)) {
         const previousText = session?.text;
         const note = options?.created ?? await desktop.read(id);
-        if (ordinal !== openOrdinal || (options?.galleryCard && galleryOpening !== options.galleryCard)) return;
+        if (ordinal !== openOrdinal || (options?.galleryRequest && galleryOpening !== options.galleryRequest)) return;
         if (options?.reload && session) {
           if (session.text !== previousText || session.text !== session.saved) return;
           if (note.revision === session.revision) { replaceSummary(note.summary); return; }
@@ -549,7 +546,7 @@
           }
         }
       }
-      if (ordinal !== openOrdinal || (options?.galleryCard && galleryOpening !== options.galleryCard)) return;
+      if (ordinal !== openOrdinal || (options?.galleryRequest && galleryOpening !== options.galleryRequest)) return;
       const historyIndex = options?.historyEntry ? noteHistory.entries.indexOf(options.historyEntry) : -1;
       if (options?.historyEntry && historyIndex < 0) return;
       const destination = options?.historyEntry?.position ?? options?.hit;
@@ -579,13 +576,7 @@
         } else tabs = [...tabs, id];
       }
       if (galleryVisible) {
-        galleryMotion?.cancel();
-        const source = options?.galleryCard;
-        if (source && galleryFrame && galleryPane) {
-          const bounds = galleryFrame.getBoundingClientRect();
-          animateGallery(bounds, captureGallery(source), bounds);
-          railView = 'tabs';
-        }
+        if (options?.galleryRequest) railView = 'tabs';
         dismissGallery();
       }
       active = id;
@@ -640,7 +631,7 @@
           if (cm && !cm.state.vim?.insertMode) Vim.handleKey(cm, 'i', 'user');
         }
       }
-    } catch (e) { if (ordinal === openOrdinal && (!options?.galleryCard || galleryOpening === options.galleryCard)) error = String(e); }
+    } catch (e) { if (ordinal === openOrdinal && (!options?.galleryRequest || galleryOpening === options.galleryRequest)) error = String(e); }
     finally { if (openingNote?.ordinal === ordinal) openingNote = undefined; }
   }
 
@@ -659,21 +650,12 @@
     galleryOpening = undefined;
   }
 
-  function animateGallery(bounds: DOMRect, shot: ReturnType<typeof captureGallery>, target: DOMRect, reverse = false) {
-    if (!galleryPane) return;
-    const motion = moveGallery(galleryPane, bounds, shot, target, reverse);
-    galleryMotion = motion;
-    const clear = () => { if (galleryMotion === motion) galleryMotion = undefined; };
-    void motion?.finished.then(clear, clear);
-  }
-
   function focusGallery() {
     galleryFrame?.querySelector<HTMLElement>('[data-gallery-heading]')?.focus({ preventScroll: true });
   }
 
   async function toggleGallery() {
     if (!loaded || workspaceInfo.kind !== 'folder' || quitting || switchingWorkspace || vaultChanging) return;
-    galleryMotion?.cancel();
     if (galleryVisible) {
       dismissGallery();
       await tick();
@@ -688,35 +670,32 @@
     focusGallery();
   }
 
-  async function travelGallery(next: string, source?: HTMLElement) {
+  async function travelGallery(next: string, goingUp = false) {
     const frame = galleryFrame;
-    if (!frame || !galleryPane || galleryChanging || galleryOpening || next === galleryPath) return;
+    if (!frame || galleryChanging || galleryOpening || next === galleryPath) return;
     galleryChanging = true;
-    galleryMotion?.cancel();
     const previous = galleryPath;
-    const shot = captureGallery(source ?? frame);
     galleryScroll.set(previous, frame.scrollTop);
     galleryPath = next;
     try {
       await tick();
-      if (galleryFrame !== frame || galleryPath !== next || !galleryPane) return;
+      if (galleryFrame !== frame || galleryPath !== next) return;
       frame.scrollTop = galleryScroll.get(next) ?? 0;
-      const target = !source && [...frame.querySelectorAll<HTMLElement>('[data-gallery-folder]')]
+      const target = goingUp && [...frame.querySelectorAll<HTMLElement>('[data-gallery-folder]')]
         .find(card => card.dataset.galleryFolder === previous);
       if (target) {
         target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
         target.focus({ preventScroll: true });
       } else focusGallery();
-      const bounds = frame.getBoundingClientRect();
-      if (source || target) animateGallery(bounds, shot, target ? target.getBoundingClientRect() : bounds, !source);
     } finally { galleryChanging = false; }
   }
 
-  async function openGalleryNote(id: string, source: HTMLElement) {
+  async function openGalleryNote(id: string) {
     if (galleryChanging || galleryOpening) return;
-    galleryOpening = source;
-    try { await openNote(id, undefined, true, { galleryCard: source }); }
-    finally { if (galleryOpening === source) galleryOpening = undefined; }
+    const request = Symbol();
+    galleryOpening = request;
+    try { await openNote(id, undefined, true, { galleryRequest: request }); }
+    finally { if (galleryOpening === request) galleryOpening = undefined; }
   }
 
   async function readGalleryPreview(id: string) {
@@ -731,7 +710,6 @@
 
   function showNewTab(create = false) {
     if (!loaded || quitting) return;
-    galleryMotion?.cancel();
     if (galleryVisible) dismissGallery();
     const previous = active;
     leaveEditor();
@@ -930,7 +908,6 @@
     readyForFiles = false;
     loaded = false;
     ++openOrdinal;
-    galleryMotion?.cancel();
     dismissGallery();
     galleryPath = '';
     galleryScroll.clear();
@@ -2189,7 +2166,6 @@
     return () => {
       mounted = false;
       ++openOrdinal;
-      galleryMotion?.cancel();
       pendingMenu = undefined;
       readyForFiles = false;
       listeners.forEach(unlisten => unlisten());
@@ -2296,7 +2272,7 @@
   {/if}
 
   <span class="sr-only" role="status">{tabAnnouncement}</span>
-  <main class="note-pane" bind:this={galleryPane} aria-label="Note workspace" style:--wb-editor-width={`${editorWidth}px`}>
+  <main class="note-pane" aria-label="Note workspace" style:--wb-editor-width={`${editorWidth}px`}>
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
@@ -2340,7 +2316,7 @@
     {#if galleryVisible && workspaceInfo.kind === 'folder'}
       <div class="gallery-frame" id="vault-gallery" data-gallery-scroll bind:this={galleryFrame}>
         <VaultGallery name={workspaceInfo.name} path={galleryPath} folders={vaultFolders} notes={summaries.filter(note => !note.attachment)} readPreview={readGalleryPreview}
-          busy={galleryChanging || !!galleryOpening} onFolder={travelGallery} onUp={() => travelGallery(parentPath(galleryPath))} onNote={openGalleryNote} />
+          busy={galleryChanging || !!galleryOpening} onFolder={travelGallery} onUp={() => travelGallery(parentPath(galleryPath), true)} onNote={openGalleryNote} />
       </div>
     {:else if activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
       {#key active}

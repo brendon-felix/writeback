@@ -29,8 +29,7 @@ async (page) => page.evaluate(async () => {
   const folder = path => gallery()?.querySelector(`[data-gallery-folder="${path}"]`);
   const up = () => gallery().querySelector('[aria-label="Up one level"]');
   const content = () => document.querySelector('#note-editor .cm-content');
-  const shot = () => document.querySelector('.gallery-motion > *');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const pane = () => document.querySelector('.note-pane');
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   const wait = async (test, message) => {
     for (let i = 0; i < 100; i++) {
@@ -40,18 +39,9 @@ async (page) => page.evaluate(async () => {
     }
     throw new Error(message);
   };
-  const checkMotion = async (startWidth, endWidth) => {
-    if (reduced) { assert(!shot(), 'Reduced motion still animated'); return; }
-    const proxy = await wait(shot, 'Transition did not start');
-    const animation = proxy.getAnimations().find(item => item.effect.getKeyframes().some(frame => frame.transform));
-    assert(animation, 'Transition copy did not animate its geometry');
-    animation.pause();
-    animation.currentTime = 0;
-    assert(Math.abs(proxy.getBoundingClientRect().width - startWidth) < 2, 'Transition started at the wrong width');
-    animation.currentTime = animation.effect.getTiming().duration;
-    assert(Math.abs(proxy.getBoundingClientRect().width - endWidth) < 2, 'Transition did not reach its destination');
-    animation.finish();
-    await wait(() => !shot(), 'Transition copy was not removed');
+  const checkNoMotion = () => {
+    assert(!pane().querySelector('.gallery-motion'), 'Gallery created a transition overlay');
+    assert(!gallery()?.getAnimations({ subtree: true }).length, 'Gallery content animated');
   };
 
   try {
@@ -66,11 +56,11 @@ async (page) => page.evaluate(async () => {
     assert(content() === home && !home.closest('.editor-frame').inert, 'Closing Gallery replaced or hid the prior editor');
     button().click();
     await wait(() => folder('Trips'), 'Gallery did not reopen');
-    const paneWidth = gallery().getBoundingClientRect().width;
-    const rootCardWidth = folder('Trips').getBoundingClientRect().width;
+    assert(getComputedStyle(folder('Trips')).transitionDuration === '0s', 'Gallery cards still have hover transitions');
     folder('Trips').click();
     await wait(() => heading() === 'Trips', 'Folder did not open');
-    await checkMotion(rootCardWidth, paneWidth);
+    checkNoMotion();
+    assert(document.activeElement === gallery().querySelector('h1'), 'Opening a folder did not focus its heading');
     const note = await wait(() => {
       const card = gallery().querySelector('[data-gallery-note="field"]');
       return card?.textContent.includes('Pack water and a map.') && card;
@@ -78,7 +68,7 @@ async (page) => page.evaluate(async () => {
     assert(note.textContent.includes('Lunch') && !note.textContent.includes('# Lunch'), 'Note card rendered Markdown source instead of an excerpt');
     up().click();
     await wait(() => heading() === 'Synthetic Vault', 'Up did not restore the parent');
-    await checkMotion(paneWidth, rootCardWidth);
+    checkNoMotion();
     assert(document.activeElement === folder('Trips'), 'Up did not restore focus to the folder card');
     folder('Empty').click();
     await wait(() => heading() === 'Empty' && gallery().textContent.includes('This folder is empty'), 'Empty folder had no empty state');
@@ -87,15 +77,14 @@ async (page) => page.evaluate(async () => {
     folder('Trips').click();
     await wait(() => heading() === 'Trips', 'Could not open folder again');
     const field = gallery().querySelector('[data-gallery-note="field"]');
-    const noteWidth = field.getBoundingClientRect().width;
     field.click();
     await wait(() => !gallery() && content()?.textContent.includes('Pack'), 'Note did not open in the editor');
-    await checkMotion(noteWidth, paneWidth);
+    checkNoMotion();
     const tab = id => rail.querySelector(`[data-tab-id="${id}"] .tab-main`);
     assert(tab('home') && tab('field')?.getAttribute('aria-current') === 'page', 'Opening a gallery note did not preserve the old tab');
     tab('home').click();
     await wait(() => content()?.textContent.includes('Start here'), 'Could not return to the original tab');
-    return { reduced, result: 'Gallery previews, nested navigation, tab opening, focus, and motion passed' };
+    return { result: 'Gallery previews, animation-free navigation, tab opening, and focus passed' };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key);

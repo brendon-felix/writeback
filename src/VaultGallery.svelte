@@ -8,8 +8,8 @@
   let { name, path, folders, notes, readPreview, onFolder, onNote, onUp, busy }: {
     name: string; path: string; folders: string[]; notes: NoteSummary[];
     readPreview: (id: string) => Promise<string>;
-    onFolder: (path: string, card: HTMLElement) => void;
-    onNote: (id: string, card: HTMLElement) => void;
+    onFolder: (path: string) => void;
+    onNote: (id: string) => void;
     onUp: () => void; busy: boolean;
   } = $props();
 
@@ -89,7 +89,7 @@
     <div class="gallery-grid">
       {#each current.folders as folder (folder.path)}
         <button class="gallery-card folder-card" type="button" data-gallery-folder={folder.path} aria-label={`Open folder ${baseName(folder.path)}`}
-          onclick={event => { if (!busy) onFolder(folder.path, event.currentTarget); }}>
+          onclick={() => { if (!busy) onFolder(folder.path); }}>
           <span class="card-label"><Folder size={17} /><strong>{baseName(folder.path)}</strong><ChevronRight size={14} /></span>
           <span class="folder-preview" aria-hidden="true">
             {#if size(folder)}{@render miniature(folder, 0)}{:else}<span class="placeholder">Empty folder</span>{/if}
@@ -99,7 +99,7 @@
       {#each current.notes as note (previewKey(note))}
         {@const excerpt = snippets.get(previewKey(note))}
         <button class="gallery-card note-card" type="button" data-gallery-note={note.id} aria-label={`Open note ${note.title}`}
-          use:loadVisible={note} onclick={event => { if (!busy) onNote(note.id, event.currentTarget); }}>
+          use:loadVisible={note} onclick={() => { if (!busy) onNote(note.id); }}>
           <span class="card-label"><FileText size={17} /><strong>{note.title}</strong></span>
           <span class="note-preview" aria-hidden="true">
             {#if excerpt?.length}
@@ -129,7 +129,7 @@
   .gallery-up { order: -1; display: grid; place-items: center; align-self: end; width: 38px; height: 38px; flex: none; border: 1px solid var(--line); background: var(--raised); border-radius: 12px; }
   .gallery-up:hover { background: var(--teal-wash); }
   .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 208px), 1fr)); gap: 14px; }
-  .gallery-card { display: flex; flex-direction: column; min-width: 0; height: 192px; padding: 13px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; transition: border-color .14s, box-shadow .14s; }
+  .gallery-card { display: flex; flex-direction: column; min-width: 0; height: 192px; padding: 13px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
   .gallery-card:hover { border-color: var(--ring); box-shadow: 0 4px 10px #0002; }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
   .card-label strong { flex: 1; font-size: 13px; font-weight: 650; }
@@ -159,5 +159,4 @@
   .preview-skeleton i { margin-block: 9px; height: 3px; }
   .empty { display: grid; justify-items: center; gap: 8px; padding: 56px 10px; border: 1px dashed var(--line); border-radius: 16px; color: var(--muted); text-align: center; }
   .empty strong { color: var(--ink); }
-  @media (prefers-reduced-motion: reduce) { .gallery-card { transition: none; } }
 </style>
