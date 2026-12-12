@@ -4,7 +4,7 @@ async (page) => page.evaluate(async () => {
   const { EditorView, mount, unmount } = await import('/scripts/editor-smoke.ts');
   mockWindows('main');
   const root = '/Synthetic test/Attachment tabs';
-  const original = '# Index\n\n![[Assets/Diagram.png]]\n\n[Read the report](Assets/Report.pdf#page=2)\n';
+  const original = '# Index\n\n![[Assets/Diagram.png]]\n\n![[Assets/Report.pdf#page=2]]\n';
   const note = { summary: { id: 'vault-index', title: 'Index', path: 'Index.md', group: 'Workspace', modifiedMs: 0 }, text: original, revision: '1' };
   let files = ['Assets/Diagram.png', 'Assets/Report.pdf'];
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLrtAAAAABJRU5ErkJggg=='), c => c.charCodeAt(0)).buffer;
@@ -51,7 +51,9 @@ async (page) => page.evaluate(async () => {
   const button = (text, selector = '.rail-dock button') => [...document.querySelectorAll(selector)].find(el => el.textContent.trim() === text);
   try {
     (await wait(() => button('Index.md'), 'Missing note')).click();
-    (await wait(() => find('#note-editor [aria-label="Open Diagram.png in a tab"]'), 'Missing image link')).click();
+    const embed = await wait(() => find('#note-editor [aria-label="Open Diagram.png in a tab"]'), 'Missing image link');
+    embed.focus();
+    embed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await wait(() => find('.attachment-pane img')?.naturalWidth, 'Dedicated image did not load');
     find('.attachment-pane [aria-label="Zoom in"]').click();
     await wait(() => find('.attachment-pane .attachment-fit')?.textContent === '125%', 'Image zoom did not change');
@@ -66,8 +68,10 @@ async (page) => page.evaluate(async () => {
     (await wait(() => button('Index', '.rail-dock .tab-main'), 'The original note was not kept open')).click();
     const view = EditorView.findFromDOM(await wait(() => find('#note-editor .cm-editor'), 'Missing note editor'));
     if (!view.state.sliceDoc().includes('![[Assets/Overview.png]]')) throw Error('Open note did not receive the link rewrite');
-    const link = await wait(() => find('#note-editor [data-note="Assets/Report.pdf"]'), 'Missing PDF link');
-    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+    const at = view.state.sliceDoc().indexOf('![[Assets/Report.pdf');
+    view.dispatch({ selection: { anchor: at } });
+    view.focus();
+    view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true }));
     const pageInput = () => find('.attachment-pane [aria-label="PDF page"]');
     await wait(() => pageInput()?.value === '2' && !!find('.pdfViewer [data-page-number="2"] canvas'), 'PDF.js did not open to the embedded page');
     find('.attachment-pane [aria-label="Previous page"]').click();
@@ -75,7 +79,7 @@ async (page) => page.evaluate(async () => {
     const before = find('.attachment-pane .attachment-fit').textContent;
     find('.attachment-pane [aria-label="Zoom out"]').click();
     await wait(() => find('.attachment-pane .attachment-fit').textContent !== before, 'PDF zoom did not change');
-    return { image: true, rename: true, linkUpdate: true, pdf: true };
+    return { image: true, rename: true, linkUpdate: true, pdf: true, keyboard: true };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key); else localStorage.setItem(key, backup);

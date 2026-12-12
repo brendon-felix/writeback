@@ -12,7 +12,7 @@ import { styleTags, Tag, tags } from '@lezer/highlight';
 import { Autolink, Strikethrough, Table } from '@lezer/markdown';
 import type { MarkdownConfig } from '@lezer/markdown';
 import { getCM, vim } from '@replit/codemirror-vim';
-import { livePreview, selectionAt, sourceLinkPreview, wikiAt, wikiMarkdown } from './preview';
+import { linkAt, livePreview, selectionAt, sourceLinkPreview, wikiMarkdown } from './preview';
 import { wikiCatalog, wikiContext, type WikiContext } from './wiki-links';
 import { textSelection } from './selection';
 import { listEditing } from './lists';
@@ -286,9 +286,9 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     EditorView.updateListener.of(hooks.onUpdate),
     keymap.of([
       { key: 'Mod-Enter', run(view) {
-        const link = wikiAt(view.state, view.state.selection.main.head);
-        if (!link || (!link.id && !link.heading)) return false;
-        hooks.follow(link.id, link.heading);
+        const link = linkAt(view.state, view.state.selection.main.head);
+        if (!link) return false;
+        hooks.follow(link.id, link.heading, link.relative, link.inNewTab);
         return true;
       } },
       ...searchKeymap, ...defaultKeymap, ...historyKeymap,

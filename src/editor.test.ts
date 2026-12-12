@@ -49,6 +49,28 @@ it.each(['desktop', 'browser'])('copies Vim yanks in %s without changing Vim reg
   }
 });
 
+it.each([
+  ['![[Assets/Diagram.png|320]]', 'Diagram', 'Assets/Diagram.png', undefined, false],
+  ['![[Report.pdf#page=3&height=400|Report]]', 'page=3', 'Report.pdf', 'page=3&height=400', false],
+  ['![Chart](/Chart%20%231.png)', 'Chart', '/Chart #1.png', undefined, true],
+  ['![Page][report]\n\n[report]: <Assets/Final Report.pdf#page=2>', 'Page', 'Assets/Final Report.pdf', 'page=2', true],
+  ['[Report](Assets/Report.pdf#page=3)', 'Report', 'Assets/Report.pdf', 'page=3', true],
+  ['[[Report.pdf#page=3|Report]]', '#page', 'Report.pdf', 'page=3', false],
+] as const)('opens %s in a new tab with Mod+Enter in either mode, including Vim', (source, marker, target, fragment, relative) => {
+  for (const live of [false, true]) for (const vim of [false, true]) {
+    const follow = vi.fn();
+    const at = source.indexOf(marker) + 1;
+    const view = new EditorView({ state: newEditorState(source, { anchor: at, head: at }, live, vim, { onUpdate() {}, follow }) });
+    try {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true });
+      view.contentDOM.dispatchEvent(event);
+      expect(follow).toHaveBeenCalledExactlyOnceWith(target, fragment, relative, true);
+      expect(event.defaultPrevented).toBe(true);
+      expect(view.state.sliceDoc()).toBe(source);
+    } finally { view.destroy(); }
+  }
+});
+
 it('edits several ranges in one undo step and preserves them across preview changes', () => {
   const text = 'first old\r\nsecond old';
   const view = new EditorView({ state: newEditorState(text, { anchor: 0, head: 0 }, true, false, { onUpdate() {}, follow() {} }) });

@@ -12,6 +12,7 @@ import { inlineFootnoteElement, inMarkdownLink, linkParts, mathElement, previewL
 import { unresolvedWiki, wikiContext } from './wiki-links';
 import { embedRevisions, NoteEmbedWidget, openNoteEmbed, renderNoteEmbed } from './note-embed';
 import { attachmentSpec, AttachmentWidget } from './attachment-preview';
+import { attachmentTab } from './attachment-tab';
 import { iframeEmbed, providerEmbed, webEmbedElement } from './web-embed';
 import { fenceContent, runEmbeddedQuery } from './fenced-embeds';
 import type { Extension } from '@codemirror/state';
@@ -50,12 +51,23 @@ export function wikiParts(state: EditorState, from: number, to: number) {
   return { id, heading, incomplete, labelFrom: from + 2 + (pipe < 0 ? 0 : pipe + 1), labelTo: to - 2 };
 }
 
-export function wikiAt(state: EditorState, position: number) {
-  let match: ReturnType<typeof wikiParts> | undefined;
-  syntaxTree(state).iterate({ from: position, to: position, enter(node) {
-    if (node.name === 'WikiLink' && position >= node.from && position <= node.to) match = wikiParts(state, node.from, node.to);
+export function linkAt(state: EditorState, position: number) {
+  if (position < frontmatterEnd(state.doc)) return;
+  let match: { id: string; heading?: string; relative?: boolean; inNewTab?: boolean } | undefined;
+  const text = (from: number, to: number) => state.doc.sliceString(from, to);
+  syntaxTree(state).iterate({ from: position, to: position, enter({ name, from, to, node }) {
+    if (position < from || position > to) return;
+    if (name === 'WikiLink' || name === 'WikiEmbed') {
+      const embed = name === 'WikiEmbed';
+      const { id, heading, incomplete } = wikiParts(state, from + (embed ? 1 : 0), to);
+      if (!incomplete && (id || heading)) match = { id, heading, relative: false, inNewTab: embed || !!attachmentTab(id) };
+    } else if (name === 'Link' || name === 'Image') {
+      const parts = linkParts(node, text, node.getChild('URL') ? undefined : noteMetadata(state).linkReferences);
+      const link = parts && relativeLink(parts.target);
+      if (link?.id && attachmentTab(link.id)) match = { ...link, relative: true, inNewTab: true };
+    }
   } });
-  return match?.incomplete ? undefined : match;
+  return match;
 }
 
 const unresolvedSource = Decoration.mark({ class: 'wb-wiki-source wb-wiki-unresolved' });

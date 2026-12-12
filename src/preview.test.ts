@@ -6,7 +6,7 @@ import { getCM, Vim } from '@replit/codemirror-vim';
 import { newEditorState, previewMode, sourceDisplay } from './editor';
 import type { NoteSummary } from './native';
 import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
-import { livePreview, wikiAt } from './preview';
+import { linkAt, livePreview } from './preview';
 
 const fixture = '# Heading\n\nKeep **bold**, and [[course|shown alias]] follows.\n\n- [ ] A task\n';
 const hooks = { onUpdate() {}, follow: vi.fn() };
@@ -52,7 +52,7 @@ describe('one-document Live Preview', () => {
     const alias = fixture.indexOf('shown') + 1;
     view.dispatch({ selection: { anchor: alias } });
     expect(view.contentDOM.textContent).toContain('Keep bold, and [[course|shown alias]] follows.');
-    expect(wikiAt(view.state, alias)?.id).toBe('course');
+    expect(linkAt(view.state, alias)?.id).toBe('course');
     view.dispatch({ selection: { anchor: 0 } });
     expect(view.contentDOM.textContent).toContain('Keep bold, and shown alias follows.');
     expect(view.state.sliceDoc()).toBe(fixture);
