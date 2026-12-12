@@ -1,1 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect x="58" y="58" width="908" height="908" rx="204" fill="#242125"/><rect x="149" y="149" width="726" height="726" rx="149" fill="#2e292d" stroke="#494045" stroke-width="4"/><path d="M304 409h421M304 522h327M304 635h419" stroke="#88abac" stroke-width="38" stroke-linecap="round"/><path d="m609 394 93 90-93 90m93-90H477" fill="none" stroke="#ee964b" stroke-linecap="round" stroke-linejoin="round" stroke-width="49"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Writeback</title>
+  <!-- The suite's cream field and centered, flat brand mark. -->
+  <rect width="1024" height="1024" fill="#faf0ca"/>
+  <path d="M308 232h298l154 154v362a44 44 0 0 1-44 44H308a44 44 0 0 1-44-44V276a44 44 0 0 1 44-44Z" fill="#a95727"/>
+  <path d="M606 232v110a44 44 0 0 0 44 44h110Z" fill="#d7934e"/>
+  <path d="M364 457h296M364 546h296M364 635h190" fill="none" stroke="#faf0ca" stroke-width="44" stroke-linecap="round"/>
+</svg>
