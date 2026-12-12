@@ -154,7 +154,7 @@ async (page) => page.evaluate(async () => {
     document.querySelector('.new-tab .open-vault').click();
     await wait(() => button('Alpha', rail()) && !document.querySelector('.workspace').inert, 'Vault name not visible');
     assert(hasRailView('files'), 'A new vault should show Files without the tabs list');
-    assert(![...document.querySelectorAll('.rail button')].some(row => /^(Open Folder as Vault|Open File|Search All Notes)…$/i.test(row.textContent.trim())), 'Global open and search buttons should not be in either sidebar');
+    assert(![...document.querySelectorAll('.rail button')].some(row => /^(New note|Quick open|(Open Folder as Vault|Open File|Search All Notes)…)$/.test(row.getAttribute('aria-label') ?? row.textContent.trim())), 'Global note actions should not be in either sidebar');
     assert(button('Topics', tree()) && button('Empty', tree()) && !button('Topic.md', tree()) && !editor(), 'Vault should show collapsed folders including empty ones');
     press('o', { code: 'KeyO', [accel]: true });
     const closeFilePicker = await wait(() => document.querySelector('.file-picker[open] [aria-label="Close Open File"]'), 'Open File shortcut did not reveal the picker');
@@ -165,7 +165,7 @@ async (page) => page.evaluate(async () => {
     assert(!JSON.parse(localStorage.getItem(`writeback.layout.1.vault:${alpha.root}.expanded`) ?? '[]').includes('Topics'), 'Folder expansion wrote to storage on the interaction path');
     clickFolder('Topics');
     await wait(() => !button('Topic.md', tree()), 'Closing a folder did not hide its note');
-    rail().querySelector('[aria-label="Quick open"]').click();
+    press('p', { code: 'KeyP', [accel]: true });
     const input = await wait(() => document.querySelector('dialog[open] [aria-label="Find a note"]'), 'Quick Open did not open');
     input.value = 'Topics/Topic';
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -346,7 +346,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => !button('Empty', tree()) && !document.querySelector('.vault-dialog[open]'), 'Removing a folder did not update the tree');
     button('Index.md', rail()).click();
     await wait(() => editor()?.querySelector('[data-note="Topics/Renamed note"].wb-wiki-unresolved'), 'A renamed destination should fade the old wikilink');
-    button('New note', rail()).click();
+    press('n', { code: 'KeyN', [accel]: true });
     await wait(() => editor() && currentText() === '', 'New note did not open at the vault root');
     const view = EditorView.findFromDOM(editor());
     view.dispatch({ changes: { from: 0, insert: '# Exact Markdown\n' } });

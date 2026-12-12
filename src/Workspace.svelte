@@ -1941,12 +1941,6 @@
         <button type="button" aria-label="Show tabs" aria-pressed={railView === 'tabs'} aria-controls={`rail-${panel}-tabs`} onclick={() => setRailView('tabs')}><Layers2 size={14} aria-hidden="true" /> Tabs</button>
         <button type="button" aria-label="Show files" aria-pressed={railView === 'files'} aria-controls={`rail-${panel}-files`} onclick={() => setRailView('files')}><FolderOpen size={14} aria-hidden="true" /> Files</button>
       </div>
-      {#if workspaceInfo.kind !== 'none'}
-        <div class="rail-actions">
-          <button class="new-note" title={`New note (${mod} N)`} disabled={creatingNote} onclick={createNote}><Plus size={15} />New note</button>
-          <button class="rail-quick-open" aria-label="Quick open" title={`Quick open (${mod} P)`} onclick={() => showPicker('open')}><Search size={15} /></button>
-        </div>
-      {/if}
       <div class="rail-inner rail-tabs-view" id={`rail-${panel}-tabs`} hidden={railView !== 'tabs'}>
         <div class="rail-tabs-heading"><div class="rail-heading">Open tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={() => showNewTab(true)}><Plus size={14} /></button></div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs" ondragover={(event) => tabDragOver(event, floating)}

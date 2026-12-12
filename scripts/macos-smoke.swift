@@ -219,6 +219,10 @@ let bundleURL = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true
 require(Bundle(url: bundleURL)?.bundleIdentifier == smokeID, "Use the isolated \(smokeID) bundle, not your normal app")
 require(running(smokeID) == nil, "Quit the smoke bundle before starting a new run")
 
+func readyWorkspace() -> AXUIElement? {
+    lookup("Markdown note", role: "AXTextArea") ?? lookup("Create or open a note", role: "AXGroup")
+}
+
 func launch() {
     let open = Process()
     open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -228,11 +232,11 @@ func launch() {
     waitFor("The smoke bundle did not start") { running(smokeID) }
     activate(smokeID)
     waitFor("The workspace did not load") {
-        lookup("Quick open", role: "AXButton") ?? lookup("Use Preview Workspace", role: "AXButton")
+        readyWorkspace() ?? lookup("Use Preview Workspace", role: "AXButton")
     }
     if !vaultOnly, lookup("Use Preview Workspace", role: "AXButton") != nil {
         click("Use Preview Workspace")
-        waitFor("The preview workspace did not open") { lookup("Quick open", role: "AXButton") }
+        waitFor("The preview workspace did not open") { readyWorkspace() }
     }
 }
 

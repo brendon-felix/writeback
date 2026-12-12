@@ -53,7 +53,7 @@ async (page) => page.evaluate(async () => {
   const type = (input, value) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); };
   const accel = /Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
   const quickOpen = async (id, separate = false) => {
-    dock('[aria-label="Quick open"]').click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', code: 'KeyP', [accel]: true, bubbles: true, cancelable: true }));
     const input = await wait(() => document.querySelector('dialog[open] [aria-label="Find a note"]'), 'Quick Open did not appear');
     type(input, id);
     await wait(() => document.querySelector('dialog[open] #choice-0')?.textContent.includes(id), `No Quick Open match for ${id}`);
@@ -119,7 +119,7 @@ async (page) => page.evaluate(async () => {
     assert(layout().tabActivity.search.pinned === false, 'Unpin was not saved');
     dock('[aria-label="New tab"]').click();
     await wait(() => layout().tabs.includes(''), 'Explicit New Tab did not open a launcher');
-    dock('.new-note').click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', code: 'KeyN', [accel]: true, bubbles: true, cancelable: true }));
     await show('new');
     assert(!layout().tabs.includes('') && layout().tabs.at(-1) === 'new', 'New Note left an unused launcher tab behind');
     return { startup: true, singleEditor: true, pins: true, quickOpen: true, search: true, deduplicate: true, reopen: true, inFlight: true, failedDraft: true, launcher: true };

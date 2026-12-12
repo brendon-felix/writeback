@@ -7,7 +7,7 @@ async (page) => page.evaluate(async () => {
   const workspace = document.createElement('div');
   workspace.className = 'workspace rail-collapsed';
   workspace.style.setProperty('--rail-width', '242px');
-  workspace.innerHTML = '<div class="rail dock-panel"><div class="rail-actions"><button>New note</button><button>Quick open</button></div><div class="tab-row active">Selected note</div></div><aside class="rail drawer frosted visible"></aside><main class="note-pane"><div class="top-edge"></div><div class="editor-host"></div><div class="note-actions glass"></div></main><dialog class="picker legible">Test picker</dialog>';
+  workspace.innerHTML = '<div class="rail dock-panel"><div class="tab-row active">Selected note</div></div><aside class="rail drawer frosted visible"></aside><main class="note-pane"><div class="top-edge"></div><div class="editor-host"></div><div class="note-actions glass"></div></main><dialog class="picker legible">Test picker</dialog>';
   document.body.append(workspace);
   const view = new EditorView({ parent: workspace.querySelector('.editor-host'), state: newEditorState('Test note', { anchor: 0, head: 0 }, false, false, { onUpdate() {}, follow() {} }) });
   const dialog = workspace.querySelector('dialog');
@@ -33,8 +33,6 @@ async (page) => page.evaluate(async () => {
       throw new Error(`The dock should match Subthread's settled canvas: ${dock.backgroundColor}, ${blur(dock)}`);
     }
     if (rgb(drawerStyle) !== (light ? '255,254,250' : '28,26,28')) throw new Error(`Wrong drawer tint: ${drawerStyle.backgroundColor}`);
-    const buttons = [...workspace.querySelectorAll('.rail-actions button')].map(button => rgb(getComputedStyle(button)));
-    if (buttons.some(color => color !== (light ? '179,90,36' : '238,150,75'))) throw new Error(`Wrong sidebar action color: ${buttons}`);
     if (rgb(getComputedStyle(workspace.querySelector('.tab-row'))) !== (light ? '63,101,102' : '136,171,172')) throw new Error('Wrong active tab color');
     const samples = { '.dock-panel': [blur(dock), dock.backgroundColor] };
     for (const [selector, radius, opacity] of [
