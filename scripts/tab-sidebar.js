@@ -54,7 +54,17 @@ async (page) => page.evaluate(async () => {
       assert(blank.isConnected && blank.getAnimations().length, 'Closing a tab did not slide out');
     }
     await wait(() => rows().length === 3, 'Closed tab did not leave the sidebar');
-    return { drag: true, keyboard: true, persisted: true, addAndRemove: true };
+    document.querySelector('.sidebar-toggle').click();
+    await wait(() => dock.inert, 'Docked sidebar did not close');
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 1, clientY: 100 }));
+    const floating = document.querySelector('.rail.drawer');
+    await wait(() => floating.classList.contains('visible'), 'Hover drawer did not open');
+    assert(!floating.inert && !floating.querySelector('.rail-tabs-view').hidden && floating.querySelector('.rail-files-view').hidden, 'Hover drawer did not inherit the Tabs view');
+    floating.querySelector('[aria-label="Show files"]').click();
+    await wait(() => floating.querySelector('.rail-tabs-view').hidden && !floating.querySelector('.rail-files-view').hidden, 'Hover drawer showed both panels or failed to switch');
+    document.querySelector('.sidebar-toggle').click();
+    await wait(() => !dock.inert && !dock.querySelector('.rail-files-view').hidden && dock.querySelector('.rail-tabs-view').hidden, 'Dock did not inherit the Files view from the drawer');
+    return { drag: true, keyboard: true, persisted: true, addAndRemove: true, drawerViews: true };
   } finally {
     if (saved === null) localStorage.removeItem('writeback.layout.1');
     else localStorage.setItem('writeback.layout.1', saved);

@@ -9,7 +9,7 @@
   import type { DropSide } from './tab-order';
   import { dropZone, leaves, paneBoxes, removePane, replacePane, restorePanes, splitPane, swapPanes } from './panes';
   import type { Branch, Box, Pane, Zone } from './panes';
-  import { Columns2, CornerDownRight, ListPlus, Rows2 } from 'lucide-svelte';
+  import { Columns2, CornerDownRight, Layers2, ListPlus, Rows2 } from 'lucide-svelte';
   import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Paperclip, Pin, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { isTauri } from '@tauri-apps/api/core';
@@ -60,7 +60,8 @@
   type MenuAction = { label: string; run: () => void; danger?: boolean };
   type NoteMenu = { items: (MenuAction | null)[]; x: number; y: number; returnTo?: HTMLElement };
   type Session = { identity: { id: string }; path?: string; state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
-  type Layout = { panes?: Pane; activePane?: string; active: string; tabs: string[]; tabActivity?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
+  type RailView = 'tabs' | 'files';
+  type Layout = { railView?: RailView; panes?: Pane; activePane?: string; active: string; tabs: string[]; tabActivity?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
   const defaultRailWidth = 242;
   const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
@@ -137,6 +138,7 @@
   let modal = $state(initial.modal);
   let lineNumbers = $state(initial.lineNumbers === true);
   let rail = $state(initial.rail);
+  let railView = $state<RailView>('tabs');
   let railWidth = $state(clampRail(initial.railWidth));
   let drawer = $state(false);
   let resizing = $state(false);
@@ -256,7 +258,7 @@
   }
 
   function persistLayout() {
-    try { localStorage.setItem(layoutKey, JSON.stringify({ active, panes, activePane, tabs, tabActivity: Object.fromEntries(tabActivity), recent, positions, live, modal, lineNumbers, rail, railWidth, editorWidth })); }
+    try { localStorage.setItem(layoutKey, JSON.stringify({ active, panes, activePane, tabs, tabActivity: Object.fromEntries(tabActivity), recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
@@ -825,6 +827,7 @@
     modal = layout.modal;
     lineNumbers = layout.lineNumbers === true;
     rail = layout.rail;
+    railView = layout.railView === 'tabs' || layout.railView === 'files' ? layout.railView : info.kind === 'folder' ? 'files' : 'tabs';
     railWidth = clampRail(layout.railWidth);
     try {
       const catalog = info.kind === 'folder' ? await desktop.vaultCatalog() : { notes: await desktop.list(), folders: [] };
@@ -1133,6 +1136,13 @@
     persistLayout();
   }
 
+  function setRailView(view: RailView) {
+    if (railView === view) return;
+    finishTabDrag();
+    railView = view;
+    persistLayout();
+  }
+
   function returnFromFileTree() {
     if (editor) editor.focus();
     else focusLauncher();
@@ -1149,11 +1159,12 @@
     drawer = false;
     focusMode = false;
     rail = true;
+    railView = 'files';
     revealInTree(vaultPath(card(active)));
     persistLayout();
     const info = workspaceInfo;
     void tick().then(() => {
-      if (!railDocked || workspaceInfo !== info || switchingWorkspace) return;
+      if (!railDocked || railView !== 'files' || workspaceInfo !== info || switchingWorkspace) return;
       const tree = document.querySelector('#notes-sidebar .vault-tree');
       const row = tree?.querySelector<HTMLButtonElement>('[aria-current="page"]') ?? tree?.querySelector<HTMLButtonElement>('[data-tree-path]');
       row?.focus();
@@ -1976,7 +1987,7 @@
     }
     if (event.isComposing || !['j', 'k', 'ArrowDown', 'ArrowUp'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) return;
     if (!(event.target instanceof HTMLButtonElement) || !event.target.matches('[data-nav]')) return;
-    const panel = event.target.closest('.rail');
+    const panel = event.target.closest('.rail-inner');
     const buttons = [...(panel?.querySelectorAll<HTMLButtonElement>('[data-nav]') ?? [])].filter(item => !item.closest('[inert]'));
     const index = buttons.indexOf(event.target);
     if (index === -1) return;
@@ -2037,7 +2048,12 @@
 </script>
 
 {#snippet sidebar(floating: boolean)}
+      {@const panel = floating ? 'drawer' : 'dock'}
       <div class="rail-titlebar" data-tauri-drag-region></div>
+      <div class="rail-view-switch" role="group" aria-label="Sidebar view">
+        <button type="button" aria-label="Show tabs" aria-pressed={railView === 'tabs'} aria-controls={`rail-${panel}-tabs`} onclick={() => setRailView('tabs')}><Layers2 size={14} aria-hidden="true" /> Tabs</button>
+        <button type="button" aria-label="Show files" aria-pressed={railView === 'files'} aria-controls={`rail-${panel}-files`} onclick={() => setRailView('files')}><FolderOpen size={14} aria-hidden="true" /> Files</button>
+      </div>
       {#if workspaceInfo.kind !== 'none'}
         <div class="rail-actions">
           <button class="new-note" title={`New note (${mod} N)`} disabled={creatingNote} onclick={createNote}><Plus size={15} />New note</button>
@@ -2047,8 +2063,8 @@
       <button class="open-file-action" title={workspaceInfo.kind === 'folder' ? workspaceInfo.root : 'Choose a folder for your notes'} onclick={() => openWorkspace()}><FolderOpen size={15} /> Open Folder as Vault…</button>
       <button class="open-file-action" title={`Open File (${mod} O)`} onclick={showFiles}><FolderOpen size={15} /> Open File…</button>
       <button class="open-file-action" title={`Search All Notes (${mod} Shift F)`} onclick={() => showSearch()}><Search size={15} /> Search All Notes…</button>
-      <div class="rail-inner">
-        <div class="rail-tabs-heading"><div class="rail-heading">Tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={() => showNewTab(true)}><Plus size={14} /></button></div>
+      <div class="rail-inner rail-tabs-view" id={`rail-${panel}-tabs`} hidden={railView !== 'tabs'}>
+        <div class="rail-tabs-heading"><div class="rail-heading">Open tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={() => showNewTab(true)}><Plus size={14} /></button></div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs" ondragover={(event) => tabDragOver(event, floating)}
           ondragleave={(event) => { if (tabDrag?.floating === floating && !event.currentTarget.contains(event.relatedTarget as Node | null)) tabDrop = undefined; }}
           ondrop={(event) => tabDropOn(event, floating)}>
@@ -2064,23 +2080,27 @@
             </div>
           {/each}
         </nav>
-        <div class="rail-rule"></div>
+        {#if !tabs.length}<p class="rail-empty">No open tabs</p>{/if}
+      </div>
+      <div class="rail-inner rail-files-view" id={`rail-${panel}-files`} hidden={railView !== 'files'}>
         {#if workspaceInfo.kind === 'folder'}
           <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} expanded={vaultExpanded}
             busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id, inNewTab) => navigateNote(id, undefined, inNewTab)}
             onAction={requestVaultAction} onNoteDrag={(event, id) => startTabDrag(event, id, floating, false)}
             onDragEnd={finishTabDrag} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
+        {:else if workspaceInfo.kind === 'none' && !summaries.length}
+          <p class="rail-empty">Open a vault or file to browse it here.</p>
         {/if}
         {#each groups.filter(group => group === 'Workspace' ? workspaceInfo.kind === 'preview' : summaries.some(note => note.group === group)) as group (group)}
           {@const items = summaries.filter(note => note.group === group)}
           <div class="file-section">
             <button class="section-heading" data-nav onkeydown={(event) => railKeys(event)} aria-expanded={expanded[group]}
-              aria-controls={`rail-${floating ? 'drawer' : 'dock'}-${group}`} onclick={() => expanded[group] = !expanded[group]}>
+              aria-controls={`rail-${panel}-${group}`} onclick={() => expanded[group] = !expanded[group]}>
               <ChevronRight class="section-chevron" size={13} />
               {#if group === 'Capture'}<Inbox size={14} />{:else}<BookOpen size={14} />{/if}
               <span title={workspaceInfo.kind === 'folder' && group === 'Workspace' ? workspaceInfo.root : undefined}>{group === 'Workspace' ? workspaceName : group}</span>
             </button>
-            <div id={`rail-${floating ? 'drawer' : 'dock'}-${group}`} class="rail-accordion" class:open={expanded[group]} inert={!expanded[group]} aria-hidden={!expanded[group]}>
+            <div id={`rail-${panel}-${group}`} class="rail-accordion" class:open={expanded[group]} inert={!expanded[group]} aria-hidden={!expanded[group]}>
               <div class="rail-accordion-body">
                 {#each items.slice(0, sidebarLimit) as note (note.id)}
                   <button class="file-row" class:current={active === note.id} draggable="true" ondragstart={(event) => startTabDrag(event, note.id, floating, false)} ondragend={finishTabDrag} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={(event) => navigateNote(note.id, undefined, event.metaKey || event.ctrlKey)}><FileText size={14} /><span>{note.title}</span></button>

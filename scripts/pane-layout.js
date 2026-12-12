@@ -63,6 +63,8 @@ async (page) => page.evaluate(async () => {
     assert(editor() === original, `Closing replaced the other editor (connected: ${original.isConnected}, content: ${editor()?.textContent})`);
     assert(button('course'), 'Closing a pane must not close its tab');
     await wait(() => initial.getBoundingClientRect().width > bounds.width - 2, 'Remaining pane did not expand');
+    document.querySelector('.rail-dock [aria-label="Show files"]').click();
+    await wait(() => !document.querySelector('.rail-dock .rail-files-view').hidden, 'Files view did not appear');
     const file = [...document.querySelectorAll('.rail-dock .file-row')].find(row => row.textContent.trim() === 'extra');
     const nextTransfer = new DataTransfer();
     const full = initial.getBoundingClientRect();

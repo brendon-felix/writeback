@@ -99,6 +99,16 @@ async (page) => page.evaluate(async () => {
   const button = (text, scope = document) => [...scope.querySelectorAll('button')].find(button => button.textContent.trim() === text);
   const rail = () => document.querySelector('.rail-dock');
   const tree = () => rail().querySelector('[aria-label="Vault files"]');
+  const hasRailView = mode => {
+    const other = mode === 'tabs' ? 'files' : 'tabs';
+    return rail().querySelector(`.rail-${mode}-view`)?.getClientRects().length > 0
+      && rail().querySelector(`.rail-${other}-view`)?.getClientRects().length === 0
+      && rail().querySelector(`[aria-label="Show ${mode}"]`)?.getAttribute('aria-pressed') === 'true';
+  };
+  const showRail = async mode => {
+    rail().querySelector(`[aria-label="Show ${mode}"]`).click();
+    await wait(() => hasRailView(mode), `Sidebar did not show only ${mode}`);
+  };
   const editor = () => document.querySelector('.current-pane .cm-editor');
   const treeAction = async (label, text) => {
     const rows = [...tree().querySelectorAll('[data-tree-path]')];
@@ -141,6 +151,7 @@ async (page) => page.evaluate(async () => {
     next = alpha;
     document.querySelector('.new-tab .open-vault').click();
     await wait(() => button('Alpha', rail()) && !document.querySelector('.workspace').inert, 'Vault name not visible');
+    assert(hasRailView('files'), 'A new vault should show Files without the tabs list');
     assert(button('Topics', tree()) && button('Empty', tree()) && !button('Topic.md', tree()) && !editor(), 'Vault should show collapsed folders including empty ones');
     clickFolder('Topics');
     await wait(() => button('Topic.md', tree()), 'Opening a folder did not show its note');
@@ -157,10 +168,12 @@ async (page) => page.evaluate(async () => {
     result.click();
     await wait(() => currentText() === 'Synthetic topic text', 'Quick Open did not open the nested note');
     assert(button('Topic.md', tree()), 'Quick Open did not reveal the active note’s ancestors');
+    await showRail('tabs');
+    assert(currentText() === 'Synthetic topic text', 'Changing the sidebar view changed the note');
     document.querySelector('.sidebar-toggle').click();
     await wait(() => rail().inert, 'Sidebar did not hide');
     focusTree();
-    await wait(() => !rail().inert && focusedPath() === 'Topics/Topic.md', 'Focus shortcut did not reopen the sidebar at the active note');
+    await wait(() => !rail().inert && hasRailView('files') && focusedPath() === 'Topics/Topic.md', 'Focus shortcut did not switch to Files at the active note');
     press('h');
     await wait(() => focusedPath() === 'Topics' && !button('Topic.md', tree()), 'h did not collapse the containing folder');
     press('l');
@@ -186,6 +199,7 @@ async (page) => page.evaluate(async () => {
     press('G', { shiftKey: true });
     press('t');
     await wait(() => currentText()?.startsWith('Start here') && tabCount() === 2, 't did not open the selected note in a new tab');
+    await showRail('tabs');
     rail().querySelector('[aria-label="Close Index"]').click();
     await wait(() => currentText() === 'Synthetic topic text' && tabCount() === 1, 'Closing Index did not return to Topic');
     focusTree();
@@ -240,6 +254,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => currentText()?.endsWith('Navigation draft') && tabCount() === 2, 'Tree menu did not open a new tab');
     modifierClick(button('Embedded.md', tree()), 'ctrlKey');
     await wait(() => currentText()?.startsWith('An **embedded** paragraph') && tabCount() === 3, 'Ctrl-clicking a tree row did not open a new tab');
+    await showRail('tabs');
     rail().querySelector('[aria-label="Close Embedded"]').click();
     await wait(() => currentText()?.endsWith('Navigation draft') && tabCount() === 2, 'Closing a tab did not return to Index');
     rail().querySelector('[aria-label="Close Topic"]').click();
@@ -253,6 +268,7 @@ async (page) => page.evaluate(async () => {
     link = await wait(() => editor()?.querySelector('[data-note="Topics/Topic"]'), 'Closing Topic did not return to Index');
     modifierClick(link, 'metaKey');
     await wait(() => currentText() === 'Synthetic topic text' && tabCount() === 2, 'Cmd-clicking a link did not open a new tab');
+    await showRail('files');
     const topicView = EditorView.findFromDOM(editor());
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
     const renameTopic = await wait(() => document.querySelector('.vault-dialog[open]'), 'F2 did not open Rename');
@@ -308,6 +324,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => editor() && currentText() === '', 'New note did not open at the vault root');
     const view = EditorView.findFromDOM(editor());
     view.dispatch({ changes: { from: 0, insert: '# Exact Markdown\n' } });
+    await showRail('tabs');
     next = beta;
     failSave = true;
     button('Open Folder as Vault…', rail()).click();
@@ -315,17 +332,18 @@ async (page) => page.evaluate(async () => {
     assert(chosen === 2 && selected === alpha, 'Vault switching proceeded after a failed save');
     failSave = false;
     button('Open Folder as Vault…', rail()).click();
-    await wait(() => button('Beta', rail()) && !document.querySelector('.workspace').inert, 'Second vault did not open');
+    await wait(() => hasRailView('files') && button('Beta', rail()) && !document.querySelector('.workspace').inert, 'Second vault did not open in its own Files view');
     assert(folders.Alpha.at(-1).text === '# Exact Markdown\n', 'Switch did not flush pending edits');
     await wait(() => !button('Renamed topics', tree()) && !editor(), 'Previous vault notes leaked into this vault');
     next = alpha;
     button('Open Folder as Vault…', rail()).click();
-    await wait(() => currentText() === '# Exact Markdown\n', 'Switching back did not restore the vault’s layout');
+    await wait(() => currentText() === '# Exact Markdown\n' && hasRailView('tabs'), 'Switching back did not restore the vault’s editor and Tabs view');
     await unmount(app);
     app = mount(Workspace, { target });
-    await wait(() => currentText() === '# Exact Markdown\n', 'Relaunch did not reopen the selected vault and tab');
+    await wait(() => currentText() === '# Exact Markdown\n' && hasRailView('tabs'), 'Relaunch did not restore the selected vault, tab, and sidebar view');
+    await showRail('files');
     assert(button('Renamed topics', tree())?.getAttribute('aria-expanded') === 'true', 'Folder expansion did not survive relaunch');
-    return { onboarding: true, folders: true, quickOpen: true, treeFocus: true, treeMotions: true, overlayMenus: true, wiki: true, replaceTab: true, openInNewTab: true, namedNote: true, move: true, folderRename: true, noteRename: true, linkUpdate: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, restore: true };
+    return { onboarding: true, folders: true, quickOpen: true, treeFocus: true, treeMotions: true, overlayMenus: true, wiki: true, replaceTab: true, openInNewTab: true, namedNote: true, move: true, folderRename: true, noteRename: true, linkUpdate: true, dragToRoot: true, trash: true, failedSave: true, flush: true, isolatedLayouts: true, sidebarViews: true, restore: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);

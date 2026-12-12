@@ -113,6 +113,10 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail-grip { position: absolute; z-index: 9; inset: 10px auto 10px calc(var(--rail-width) - 4px); width: 9px; display: grid; place-items: center; cursor: col-resize; touch-action: none; }
 .rail-grip span { width: 3px; height: 42px; border-radius: 2px; }
 .rail-grip:hover span, .rail-grip:focus-visible span, .resizing .rail-grip span { background: var(--faint); }
+.rail-view-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: none; gap: 3px; margin: 0 10px 9px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--inset); }
+.rail-view-switch > button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 570; }
+.rail-view-switch > button:hover { color: var(--ink); }
+.rail-view-switch > button[aria-pressed='true'] { background: var(--teal-wash); color: var(--teal); }
 .rail-tabs-heading { display: flex; align-items: center; justify-content: space-between; padding-right: 4px; }
 .rail-tabs-heading .icon-button { min-width: 24px; height: 24px; }
 .rail-inner { flex: 1; min-height: 0; overflow: auto; padding: 2px 8px 12px; }
@@ -131,7 +135,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .tab-main span, .file-row span, .breadcrumbs strong, .picker-items button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-close { color: var(--faint); display: grid; place-items: center; width: 25px; height: 25px; flex: 0 0 25px; border-radius: 6px; margin-right: 4px; opacity: 0; }
 .tab-row:hover .tab-close, .tab-row:focus-within .tab-close { opacity: .83; }
-.rail-rule { background: var(--line); height: 1px; margin: 15px 6px 12px; }
+.rail-empty { color: var(--muted); font-size: 12px; margin: 9px; }
 .file-section { padding-bottom: 12px; }
 .section-heading { gap: 6px; padding: 5px 6px; color: var(--muted); font-size: 12px; font-weight: 620; width: 100%; border-radius: 7px; }
 .section-heading:hover { color: var(--ink); }
