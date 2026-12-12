@@ -1,14 +1,16 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
+  import { restoreTabActivity, tabsToKeep, type TabActivity } from './tab-lifecycle';
   import { reorderTabs } from './tab-order';
   import type { DropSide } from './tab-order';
   import { dropZone, leaves, paneBoxes, removePane, replacePane, restorePanes, splitPane, swapPanes } from './panes';
   import type { Branch, Box, Pane, Zone } from './panes';
   import { Columns2, CornerDownRight, ListPlus, Rows2 } from 'lucide-svelte';
-  import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, X } from 'lucide-svelte';
+  import { BookOpen, Braces, ChevronRight, Circle, FileText, Hash, Inbox, Link2, PanelLeftClose, PanelLeftOpen, Paperclip, Pin, Plus, Search, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { isTauri } from '@tauri-apps/api/core';
   import WindowControls from './WindowControls.svelte';
@@ -58,7 +60,7 @@
   type MenuAction = { label: string; run: () => void; danger?: boolean };
   type NoteMenu = { items: (MenuAction | null)[]; x: number; y: number; returnTo?: HTMLElement };
   type Session = { identity: { id: string }; path?: string; state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
-  type Layout = { panes?: Pane; activePane?: string; active: string; tabs: string[]; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
+  type Layout = { panes?: Pane; activePane?: string; active: string; tabs: string[]; tabActivity?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
   const defaultRailWidth = 242;
   const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
@@ -123,6 +125,7 @@
   let vaultTrigger: HTMLElement | undefined;
   let catalogOrdinal = 0;
   let tabs = $state<string[]>([]);
+  const tabActivity = new SvelteMap<string, TabActivity>();
   let tabDrag = $state<{ id: string; floating: boolean; tab: boolean }>();
   let tabDrop = $state<{ id: string; side: DropSide }>();
   let tabAnnouncement = $state('');
@@ -253,8 +256,43 @@
   }
 
   function persistLayout() {
-    try { localStorage.setItem(layoutKey, JSON.stringify({ active, panes, activePane, tabs, recent, positions, live, modal, lineNumbers, rail, railWidth, editorWidth })); }
+    try { localStorage.setItem(layoutKey, JSON.stringify({ active, panes, activePane, tabs, tabActivity: Object.fromEntries(tabActivity), recent, positions, live, modal, lineNumbers, rail, railWidth, editorWidth })); }
     catch { /* Layout is optional; it never holds note text. */ }
+  }
+
+  function markTabUsed(id: string) {
+    if (id) tabActivity.set(id, { lastUsed: Date.now(), pinned: tabActivity.get(id)?.pinned ?? false });
+  }
+
+  function visitTab(id: string) {
+    markTabUsed(id);
+    recent = [id, ...recent.filter(note => note !== id)].slice(0, 24);
+  }
+
+  function toggleTabPin(id: string) {
+    if (!tabs.includes(id)) return;
+    tabActivity.set(id, { lastUsed: Date.now(), pinned: !tabActivity.get(id)?.pinned });
+    persistLayout();
+  }
+
+  function pruneTabs(protectedTabs: ReadonlySet<string>) {
+    const kept = tabsToKeep(tabs, tabActivity, Date.now(), id => {
+      const session = sessions.get(id);
+      return protectedTabs.has(id) || closingTabs.has(id) || (!!session &&
+        (session.text !== session.saved || !!session.pending || !!session.error));
+    });
+    if (kept === tabs) return false;
+    const ids = new Set(kept);
+    for (const id of tabs) if (!ids.has(id)) tabActivity.delete(id);
+    // Only remove sidebar entries, not notes or cached editor state (undo, etc).
+    tabs = kept;
+    return true;
+  }
+
+  function checkIdleTabs() {
+    if (!loaded || switchingWorkspace || vaultChanging || quitting || tabDrag || noteMenu || nativeMenuOpen) return;
+    const focused = document.activeElement?.closest<HTMLElement>('[data-tab-id]')?.dataset.tabId;
+    if (pruneTabs(new Set([active, focused ?? '', ...leaves(panes).map(pane => pane.note)]))) persistLayout();
   }
 
   function rememberView(note: string, view: EditorView) {
@@ -276,6 +314,7 @@
     const entry = paneEditors.get(id);
     if (!entry) return;
     rememberView(entry.note, entry.view);
+    if (tabActivity.has(entry.note)) markTabUsed(entry.note);
     if (editor === entry.view) {
       unbindVimMode?.();
       unbindVimMode = undefined;
@@ -303,6 +342,7 @@
     rememberPosition();
     activePane = id;
     active = entry.note;
+    visitTab(active);
     revealInTree(vaultPath(card(active)));
     editor = entry.view;
     const session = sessions.get(active)!;
@@ -425,7 +465,6 @@
     const shown = leaves(panes).find(pane => pane.note === id);
     const target = shown?.id ?? options?.pane ?? activePane;
     const from = active;
-    const replacing = options?.replaceTab && from && from !== id && tabs.includes(from) && !tabs.includes(id);
     try {
       let session = sessions.get(id);
       if (!session || options?.reload) {
@@ -474,9 +513,11 @@
         draftAliases = new Map([...draftAliases, [id, aliasesIn(note.text)]]);
         replaceSummary(note.summary);
       }
+      const replacing = options?.replaceTab && from && from !== id && tabs.includes(from) && !tabs.includes(id)
+        && !tabActivity.get(from)?.pinned && !closingTabs.has(from);
       if (replacing) {
         const previous = sessions.get(from);
-        while (previous && previous.text !== previous.saved) {
+        while (previous && (previous.text !== previous.saved || previous.pending)) {
           const saved = await flush(from);
           if (ordinal !== openOrdinal) return;
           if (!saved) {
@@ -499,12 +540,19 @@
       }
       const scroll = positions[id]?.scroll ?? 0;
       if (!tabs.includes(id)) {
-        if (replacing && tabs.includes(from)) tabs = tabs.map(tab => tab === from ? id : tab);
-        else if (!options?.created && active === newTab && tabs.includes(newTab)) tabs = tabs.map(tab => tab === newTab ? id : tab);
-        else tabs = [...tabs, id];
+        if (replacing && tabs.includes(from) && !tabActivity.get(from)?.pinned && !closingTabs.has(from)) {
+          tabs = tabs.map(tab => tab === from ? id : tab);
+          tabActivity.delete(from);
+        } else if (!options?.background && from === newTab && target === activePane && tabs.includes(newTab)) {
+          tabs = tabs.map(tab => tab === newTab ? id : tab);
+        } else tabs = [...tabs, id];
       }
-      if (!options?.background) { activePane = dest; active = id; revealInTree(vaultPath(card(id))); }
-      recent = [id, ...recent.filter(note => note !== id)].slice(0, 24);
+      if (!options?.background) {
+        activePane = dest;
+        active = id;
+        visitTab(id);
+        revealInTree(vaultPath(card(id)));
+      } else markTabUsed(id);
       await tick();
       if (!leaves(panes).some(pane => pane.id === dest && pane.note === id)) return;
       const host = paneHosts.get(dest);
@@ -625,6 +673,7 @@
         aliasCatalogFor = undefined;
       }
       tabs = tabs.filter(tab => tab !== id);
+      tabActivity.delete(id);
       persistLayout();
       if (wasActive && !active) {
         if (next !== undefined) activateTab(next);
@@ -737,6 +786,7 @@
     activePane = 'main';
     panes = { id: 'main', note: '' };
     tabs = [];
+    tabActivity.clear();
     summaries = [];
     vaultFolders = [];
     vaultExpanded = new Set();
@@ -784,7 +834,9 @@
       vaultFolders = catalog.folders;
       const known = new Set(notes.map(note => note.id));
       tabs = layout.tabs.filter(id => id === newTab || known.has(id));
+      for (const [id, entry] of restoreTabActivity(tabs, layout.tabActivity, Date.now())) tabActivity.set(id, entry);
       const restored = restorePanes(layout.panes, tabs);
+      pruneTabs(new Set([layout.active, ...(restored ? leaves(restored).map(pane => pane.note) : [])]));
       if (restored) {
         panes = restored;
         const leavesToRestore = leaves(restored);
@@ -798,6 +850,7 @@
         const id = tabs.includes(layout.active) ? layout.active : tabs[0];
         if (id) await openNote(id, undefined, false);
       }
+      if (isCurrent()) persistLayout();
     } catch (e) {
       if (isCurrent()) error = `Could not list notes: ${e}`;
     } finally {
@@ -944,6 +997,12 @@
       delete positions[old];
     }
     tabs = tabs.map(map).filter((id): id is string => id !== undefined);
+    const activity = [...tabActivity];
+    tabActivity.clear();
+    for (const [id, entry] of activity) {
+      const next = map(id);
+      if (next !== undefined) tabActivity.set(next, entry);
+    }
     recent = recent.map(map).filter((id): id is string => id !== undefined);
     active = map(active) ?? '';
     if (!active) {
@@ -1142,7 +1201,9 @@
       { label: 'Open in new tab', run: () => navigateNote(id, heading, true) },
     ];
     if (card(id)?.group !== 'Files') items.push({ label: 'Copy wikilink', run: () => void copyNoteLink(id, heading) });
-    if (tabs.includes(id)) items.push(null, { label: 'Close tab', run: () => void closeTab(id) });
+    if (tabs.includes(id)) items.push(null,
+      { label: tabActivity.get(id)?.pinned ? 'Unpin tab' : 'Pin tab', run: () => toggleTabPin(id) },
+      { label: 'Close tab', run: () => void closeTab(id) });
     void showContextMenu(event, items);
   }
 
@@ -1309,7 +1370,7 @@
     editor?.focus();
   }
 
-  function choose(choice: AliasChoice | undefined) {
+  function choose(choice: AliasChoice | undefined, inNewTab = false) {
     if (!choice) return;
     const { note, alias } = choice;
     const kind = picker;
@@ -1318,7 +1379,7 @@
     if (kind === 'link' && editor) {
       const text = alias ? linkWithAlias(note, alias, active, resolveWiki) : wikiText(note.id);
       if (text) insertAtSelection(editor, text);
-    } else void openNote(note.id, undefined, true, { zone });
+    } else void openNote(note.id, undefined, true, { zone, replaceTab: !zone && !inNewTab });
   }
 
   function pickerKey(event: KeyboardEvent) {
@@ -1327,7 +1388,7 @@
       event.preventDefault();
       choice = Math.max(0, Math.min(results.length - 1, choice + (event.key === 'ArrowDown' ? 1 : -1)));
       document.getElementById(`choice-${choice}`)?.scrollIntoView({ block: 'nearest' });
-    } else if (event.key === 'Enter') { event.preventDefault(); choose(results[choice]); }
+    } else if (event.key === 'Enter') { event.preventDefault(); choose(results[choice], mod === '⌘' ? event.metaKey : event.ctrlKey); }
     else if (event.key === 'Escape') { event.preventDefault(); dismissPicker(); }
   }
 
@@ -1350,14 +1411,14 @@
   function openAliasMention(hit: AliasMention) {
     const group = card(hit.id)?.group ?? 'Workspace';
     dismissAliasMentions();
-    void openNote(hit.id, undefined, true, { hit: { ...hit, group } });
+    void openNote(hit.id, undefined, true, { hit: { ...hit, group }, replaceTab: true });
   }
 
   async function linkAliasMention(hit: AliasMention) {
     const target = aliasMentionTarget;
     const workspace = workspaceInfo;
     if (!target) return false;
-    await openNote(hit.id, undefined, false);
+    await openNote(hit.id, undefined, false, { replaceTab: true });
     const view = editor;
     if (!view || active !== hit.id || aliasMentionTarget !== target || workspaceInfo !== workspace) return false;
     const snapshot = view.state.doc;
@@ -1548,9 +1609,10 @@
     if (workspaceInfo === current && !switchingWorkspace) searchInitial = initial ?? (!selected.includes('\n') ? selected.slice(0, 240) : '');
   }
 
-  function chooseSearchHit(hit: NoteHit) {
+  function chooseSearchHit(hit: NoteHit, event: MouseEvent | KeyboardEvent) {
+    const inNewTab = mod === '⌘' ? event.metaKey : event.ctrlKey;
     searchInitial = undefined;
-    void tick().then(() => openNote(hit.id, undefined, true, { hit }));
+    void tick().then(() => openNote(hit.id, undefined, true, { hit, replaceTab: !inNewTab }));
   }
 
   function searchDrafts() {
@@ -1931,6 +1993,9 @@
     window.addEventListener('dragover', dragAttachment, true);
     window.addEventListener('drop', dragAttachment, true);
     window.addEventListener('pagehide', persistLayout);
+    window.addEventListener('focus', checkIdleTabs);
+    document.addEventListener('visibilitychange', checkIdleTabs);
+    const idleTimer = setInterval(checkIdleTabs, 60_000);
     void (async () => {
       try {
         const exitUnsub = await desktop.onExitRequested(() => { void quitAfterSaving(); });
@@ -1960,6 +2025,9 @@
       window.removeEventListener('dragover', dragAttachment, true);
       window.removeEventListener('drop', dragAttachment, true);
       window.removeEventListener('pagehide', persistLayout);
+      window.removeEventListener('focus', checkIdleTabs);
+      document.removeEventListener('visibilitychange', checkIdleTabs);
+      clearInterval(idleTimer);
       clearTimeout(positionTimer);
       clearTimeout(drawerTimer);
       for (const id of paneEditors.keys()) destroyPaneEditor(id);
@@ -1990,7 +2058,7 @@
                 class:drop-before={tabDrag?.floating === floating && tabDrop?.id === id && tabDrop.side === 'before'}
                 class:drop-after={tabDrag?.floating === floating && tabDrop?.id === id && tabDrop.side === 'after'}>
                 <button class="tab-main" draggable="true" ondragstart={(event) => startTabDrag(event, id, floating)} ondragend={finishTabDrag}
-                  aria-keyshortcuts="Alt+Shift+ArrowUp Alt+Shift+ArrowDown" aria-current={active === id ? 'page' : undefined} data-nav onkeydown={(event) => tabKeys(event, id)} oncontextmenu={(event) => { if (id) void showNoteMenu(event, id); }} onclick={() => activateTab(id)}><FileText size={15} /><span>{id ? card(id)?.title ?? id : 'New tab'}</span></button>
+                  aria-keyshortcuts="Alt+Shift+ArrowUp Alt+Shift+ArrowDown" aria-current={active === id ? 'page' : undefined} data-nav onkeydown={(event) => tabKeys(event, id)} oncontextmenu={(event) => { if (id) void showNoteMenu(event, id); }} onclick={() => activateTab(id)}>{#if tabActivity.get(id)?.pinned}<Pin size={15} aria-label="Pinned" role="img" />{:else}<FileText size={15} />{/if}<span>{id ? card(id)?.title ?? id : 'New tab'}</span></button>
                 <button class="tab-close" title="Close tab" aria-label={`Close ${id ? card(id)?.title ?? id : 'new tab'}`} onclick={() => closeTab(id)}><X size={13} /></button>
               </div>
             </div>
@@ -2258,7 +2326,7 @@
       <div class="picker-items" id="picker-items">
         {#each results as item, i (JSON.stringify([item.note.id, item.alias]))}
           {@const note = item.note}
-          <button id={`choice-${i}`} class:current={i === choice} onclick={() => choose(item)} onfocus={() => choice = i} onkeydown={pickerKey}>
+          <button id={`choice-${i}`} class:current={i === choice} onclick={(event) => choose(item, mod === '⌘' ? event.metaKey : event.ctrlKey)} onfocus={() => choice = i} onkeydown={pickerKey}>
             {#if item.alias}<CornerDownRight size={15} /><span>{item.alias}</span><small title={vaultPath(note)}>{vaultPath(note) ?? note.title}</small>
             {:else}<FileText size={15} /><span>{note.title}</span><small title={vaultPath(note)}>{vaultPath(note) ?? note.group}</small>{/if}
           </button>

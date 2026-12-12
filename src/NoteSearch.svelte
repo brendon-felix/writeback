@@ -6,7 +6,7 @@
   import type { NoteHit, NoteSearchResults } from './native';
 
   let { initial, drafts, choose, dismiss }: {
-    initial: string; drafts: () => Record<string, string>; choose: (hit: NoteHit) => void; dismiss: () => void;
+    initial: string; drafts: () => Record<string, string>; choose: (hit: NoteHit, event: MouseEvent | KeyboardEvent) => void; dismiss: () => void;
   } = $props();
   let dialog: HTMLDialogElement;
   let input: HTMLInputElement;
@@ -58,7 +58,7 @@
       dialog.querySelector(`#note-hit-${active}`)?.scrollIntoView({ block: 'nearest' });
     } else if (event.key === 'Enter' && hits[active]) {
       event.preventDefault();
-      choose(hits[active]);
+      choose(hits[active], event);
     }
   }
 
@@ -89,7 +89,7 @@
   <div id="note-search-hits" class="note-search-hits" role="listbox" aria-label="Search results" aria-busy={busy}>
     {#each hits as hit, index (`${hit.id}:${hit.line}:${!!hit.snippet}`)}
       <button id={`note-hit-${index}`} role="option" tabindex="-1" aria-selected={index === active}
-        onclick={() => choose(hit)}>
+        onclick={(event) => choose(hit, event)}>
         <FileText size={15} />
         <span><strong>{hit.title}</strong>{#if hit.snippet}<small>{hit.snippet}</small>{/if}</span>
         <samp>{hit.snippet ? `Ln ${hit.line}` : hit.group}</samp>
