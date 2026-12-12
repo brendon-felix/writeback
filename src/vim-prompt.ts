@@ -11,7 +11,7 @@ const exEntries: Entry[] = [
   ['registers', 'Show registers', 'reg'], ['marks', 'Show marks', 'marks'],
 ].map(([command, label, alias]) => ({ label, command, kind: 'Vim', aliases: [alias] }));
 type Quit = (all: boolean, discard: boolean) => void;
-const bindings = new WeakMap<object, { commands: readonly AppCommand[]; save: () => void; quit?: Quit }>();
+const bindings = new WeakMap<object, { commands: () => readonly AppCommand[]; save: () => void; quit?: Quit }>();
 const quitEntries: Entry[] = [
   { command: 'q', label: 'Close tab', kind: 'Vim', aliases: ['quit'] },
   { command: 'q!', label: 'Discard unsaved changes and close tab', kind: 'Vim', aliases: ['quit!'] },
@@ -45,7 +45,7 @@ CodeMirror.commands.save = (cm: CodeMirror) => {
 };
 Vim.defineEx('writeback', 'writeback', (cm, params) => {
   const binding = bindings.get(cm);
-  const command = binding?.commands.find(item => item.id === params.argString?.trim());
+  const command = binding?.commands().find(item => item.id === params.argString?.trim());
   // Let the adapter finish cleaning up the Ex prompt before opening another UI.
   if (command) queueMicrotask(() => { if (bindings.get(cm) === binding) command.run(); });
 });
@@ -61,18 +61,19 @@ function score(entry: Entry, input: string) {
 }
 
 let promptId = 0;
-export function bindVimPrompt(cm: CodeMirror, commands: readonly AppCommand[], save: () => void, quit?: Quit) {
-  bindings.set(cm, { commands, save, quit });
+export function bindVimPrompt(cm: CodeMirror, commands: readonly AppCommand[] | (() => readonly AppCommand[]), save: () => void, quit?: Quit) {
+  const available = typeof commands === 'function' ? commands : () => commands;
+  bindings.set(cm, { commands: available, save, quit });
   const openDialog = cm.openDialog;
-  const entries: Entry[] = [exEntries[0], ...(quit ? quitEntries : []), ...commands.map(item => ({
-    label: item.label, command: `writeback ${item.id}`, kind: 'Writeback' as const,
-  })), ...exEntries.slice(1)];
   cm.openDialog = function (template, callback, options) {
     // Enhance only the adapter's colon dialog. Searches and confirmations still use the stock path.
     const input = template.querySelector('input');
     if (!input || input.previousSibling?.textContent !== ':' || !callback) {
       return openDialog.call(this, template, callback, options);
     }
+    const entries: Entry[] = [exEntries[0], ...(quit ? quitEntries : []), ...available().map(item => ({
+      label: item.label, command: `writeback ${item.id}`, kind: 'Writeback' as const,
+    })), ...exEntries.slice(1)];
     const runEx = callback;
     const doc = template.ownerDocument;
     const list = doc.createElement('div');

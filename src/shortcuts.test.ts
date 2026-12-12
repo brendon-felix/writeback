@@ -23,6 +23,15 @@ it('distinguishes selecting a vault from opening an individual file', () => {
   }
 });
 
+it('opens the command palette without replacing Quick Open', () => {
+  for (const mac of [true, false]) {
+    const p = { key: 'p', code: 'KeyP', metaKey: mac, ctrlKey: !mac };
+    expect(workspaceShortcut(key(p), mac)).toBe('quick-open');
+    expect(workspaceShortcut(key({ ...p, shiftKey: true }), mac)).toBe('command-palette');
+    expect(workspaceShortcut(key({ ...p, shiftKey: true, isComposing: true }), mac)).toBeUndefined();
+  }
+});
+
 it('focuses the file tree only with the platform modifier and Shift+E', () => {
   for (const mac of [true, false]) {
     const e = { key: 'E', code: 'KeyE', shiftKey: true, metaKey: mac, ctrlKey: !mac };

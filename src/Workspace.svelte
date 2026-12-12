@@ -38,11 +38,13 @@
   import { refreshEmbeddedNote } from './note-embed';
   import { embeddedQueries, embeddedQuery } from './fenced-embeds';
   import { CodeMirror, getCM, Vim } from '@replit/codemirror-vim';
-  import { bindVimPrompt } from './vim-prompt';
+  import { bindVimPrompt, type AppCommand } from './vim-prompt';
+  import CommandPalette from './CommandPalette.svelte';
+  import { insertMarkdownLink } from './markdown-link';
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet, snippetLimit } from './html-style';
   import PropertyEditor from './PropertyEditor.svelte';
-  import { propertyBlock, propertyTypes as supportedPropertyTypes } from './properties';
+  import { propertyBlock, readProperties, propertyTypes as supportedPropertyTypes } from './properties';
   import AliasMentions from './AliasMentions.svelte';
   import { aliasChoices, aliasesIn, linkWithAlias, wikilinkCompletion } from './aliases';
   import type { AliasChoice, AliasMap } from './aliases';
@@ -143,9 +145,11 @@
   const pendingAttachments = new Map<EditorView, InsertRange>();
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
+  let palette = $state.raw<AppCommand[]>();
+  let paletteTrigger: HTMLElement | undefined;
   let propertiesMode = $state<PropertyDisplay>('visible');
   let propertySchema = $state.raw<PropertyTypes>({});
-  let propertyDialog = $state.raw<{ view: EditorView; initial?: Property }>();
+  let propertyDialog = $state.raw<{ view: EditorView; initial?: Property; aliasSource?: EditorState['doc'] }>();
   const propertyActions: PropertyControls = {
     edit: (view, initial) => { if (!view.state.readOnly) propertyDialog = { view, initial }; },
     source: () => switchLive(false),
@@ -170,7 +174,7 @@
   let readyForFiles = false;
   let picker = $state<'' | 'open' | 'link'>('');
   $effect(() => {
-    if (picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || attachmentPicker || propertyDialog || aliasMentionTarget || vaultAction || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
+    if (palette || picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || attachmentPicker || propertyDialog || aliasMentionTarget || vaultAction || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
   });
   let query = $state('');
   let choice = $state(0);
@@ -648,6 +652,72 @@
     persistLayout();
   }
 
+  function appCommands(): AppCommand[] {
+    const noteCommands: AppCommand[] = editor ? [
+      { id: 'find', label: 'Find in Current Note', run: () => runShortcut('find') },
+      { id: 'add-property', label: 'Add File Property', run: () => runShortcut('add-property') },
+      { id: 'add-alias', label: 'Add Alias', run: editAliases },
+      { id: 'insert-wikilink', label: 'Insert Wikilink', run: () => runShortcut('link') },
+      { id: 'insert-markdown-link', label: 'Insert Markdown Link', run: () => { if (editor) insertMarkdownLink(editor); } },
+      { id: 'alias-mentions', label: 'Find Unlinked Alias Mentions', run: showAliasMentions },
+      { id: 'live-preview', label: 'Switch to Live Preview', run: () => switchLive(true) },
+      { id: 'source', label: 'Switch to Source Mode', run: () => switchLive(false) },
+      { id: 'save-note', label: 'Save Current Note', run: () => runShortcut('save') },
+      { id: 'refresh-note', label: 'Refresh Note from Disk', run: () => runShortcut('refresh') },
+    ] : [];
+    return [
+      { id: 'quick-open', label: 'Quick Open', run: () => runShortcut('quick-open') },
+      { id: 'search-all', label: 'Search All Notes', run: showSearch },
+      { id: 'new-note', label: 'New Note', run: createNote },
+      ...noteCommands,
+      { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
+      { id: 'browse-tags', label: 'Browse Tags', run: () => { void showTags(); } },
+      ...(editor && activePath ? [
+        { id: 'rename-note', label: 'Rename Current Note', run: () => { renameActiveNote(); } },
+        { id: 'insert-attachment', label: 'Insert Attachment', run: showAttachments },
+      ] : []),
+      { id: 'settings', label: 'Settings', run: () => { void showSettings(); } },
+      { id: 'focus-mode', label: 'Toggle Focus Mode', run: toggleFocusMode },
+      { id: 'open-file', label: 'Open File', run: showFiles },
+      { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
+      { id: 'open-vault', label: 'Open Folder as Vault', run: () => { void openWorkspace(); } },
+      { id: 'sidebar', label: 'Toggle Sidebar', run: toggleRail },
+      ...(workspaceInfo.kind === 'folder' ? [{ id: 'file-tree', label: 'Focus File Tree', run: toggleFileTreeFocus }] : []),
+      { id: 'new-tab', label: 'New Tab', run: () => showNewTab(true) },
+      ...(tabs.length ? [{ id: 'close-tab', label: 'Close Tab', run: closeTabOrWindow }] : []),
+    ];
+  }
+
+  function showCommandPalette() {
+    if (palette) { dismissCommandPalette(); return; }
+    if (!loaded || browsing || nativeMenuOpen || document.querySelector('dialog[open]')) return;
+    paletteTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    palette = appCommands();
+  }
+
+  function dismissCommandPalette() {
+    palette = undefined;
+    const trigger = paletteTrigger;
+    paletteTrigger = undefined;
+    return tick().then(() => { if (trigger?.isConnected) trigger.focus(); else editor?.focus(); });
+  }
+
+  async function chooseCommand(command: AppCommand) {
+    await dismissCommandPalette();
+    if (!quitting && !switchingWorkspace && !vaultChanging) command.run();
+  }
+
+  function editAliases() {
+    if (!editor || editor.state.readOnly) return;
+    const properties = readProperties(editor.state.doc.sliceString(0, 64_001));
+    const initial = properties.rows.find(row => row.name.toLowerCase() === 'aliases');
+    if (properties.error || (initial && (!initial.editable || (initial.value !== null && !Array.isArray(initial.value))))) {
+      error = properties.error ?? 'This aliases property must be edited in Source.';
+      return;
+    }
+    propertyDialog = { view: editor, initial, aliasSource: editor.state.doc };
+  }
+
   function bindVimMode() {
     unbindVimMode?.();
     const cm = editor && getCM(editor);
@@ -657,29 +727,7 @@
     };
     sync();
     if (cm) {
-      const unbindPrompt = bindVimPrompt(cm, [
-        { id: 'quick-open', label: 'Quick Open', run: () => { void showPicker('open'); } },
-        { id: 'search-all', label: 'Search All Notes', run: showSearch },
-        { id: 'find', label: 'Find in Current Note', run: () => runShortcut('find') },
-        { id: 'settings', label: 'Settings', run: () => { void showSettings(); } },
-        { id: 'focus-mode', label: 'Toggle Focus Mode', run: toggleFocusMode },
-        { id: 'open-file', label: 'Open File', run: showFiles },
-        { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
-        { id: 'new-note', label: 'New Note', run: createNote },
-        { id: 'rename-note', label: 'Rename Current Note', run: () => { renameActiveNote(); } },
-        { id: 'add-property', label: 'Add File Property', run: () => { if (editor) propertyActions.edit(editor); } },
-        { id: 'insert-wikilink', label: 'Insert Wikilink', run: () => { void showPicker('link'); } },
-        { id: 'alias-mentions', label: 'Find Unlinked Alias Mentions', run: showAliasMentions },
-        { id: 'browse-tags', label: 'Browse Tags', run: () => { void showTags(); } },
-        ...(activePath ? [{ id: 'insert-attachment', label: 'Insert Attachment', run: showAttachments }] : []),
-        { id: 'live-preview', label: 'Live Preview', run: () => switchLive(true) },
-        { id: 'source', label: 'Source Mode', run: () => switchLive(false) },
-        { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
-        { id: 'sidebar', label: 'Toggle Sidebar', run: toggleRail },
-        ...(workspaceInfo.kind === 'folder' ? [{ id: 'file-tree', label: 'Focus File Tree', run: toggleFileTreeFocus }] : []),
-        { id: 'new-tab', label: 'New Tab', run: () => showNewTab(true) },
-        { id: 'close-tab', label: 'Close Tab', run: closeTabOrWindow },
-      ], () => { if (active) void flush(active); }, (all, discard) => {
+      const unbindPrompt = bindVimPrompt(cm, appCommands, () => { if (active) void flush(active); }, (all, discard) => {
         if (all) void quitAfterSaving(discard);
         else if (active) void closeTab(active, discard);
       });
@@ -1576,6 +1624,7 @@
 
   function saveProperty(next?: PropertyInput) {
     if (!propertyDialog || editor !== propertyDialog.view) return 'The note is no longer open.';
+    if (propertyDialog.aliasSource && propertyDialog.aliasSource !== editor.state.doc) return 'The note changed. Reopen Add Alias and try again.';
     const problem = updateProperty(propertyDialog.view, propertyDialog.initial?.name, next);
     if (problem) return problem;
     if (next) {
@@ -1625,6 +1674,12 @@
   function runShortcut(command: WorkspaceShortcut): boolean {
     if (quitting || switchingWorkspace) return false;
     if (vaultChanging) return true;
+    if (palette) {
+      if (command === 'command-palette' || command === 'close-tab') void dismissCommandPalette();
+      else if (command === 'quit') void quitAfterSaving();
+      else return false;
+      return true;
+    }
     if (propertyDialog) {
       if (command === 'close-tab') closeProperty();
       else if (command === 'quit') void quitAfterSaving();
@@ -1656,6 +1711,7 @@
       case 'minimize': void nativeWindow.minimize().catch(() => {}); return true;
       case 'fullscreen': void nativeWindow.isFullscreen().then(value => nativeWindow.setFullscreen(!value)).catch(() => {}); return true;
       case 'settings': void showSettings(); return true;
+      case 'command-palette': showCommandPalette(); return true;
       case 'search-all': void showSearch(); return true;
       case 'open-vault': void openWorkspace(); return true;
     }
@@ -1701,7 +1757,7 @@
       return;
     }
     const command = workspaceShortcut(event, mod === '⌘');
-    if (event.repeat && (command === 'close-tab' || command === 'new-tab' || command === 'new-note' || command === 'file-tree')) {
+    if (event.repeat && (command === 'close-tab' || command === 'new-tab' || command === 'new-note' || command === 'file-tree' || command === 'command-palette')) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -1996,8 +2052,10 @@
 
 </div>
 
+{#if palette}<CommandPalette commands={palette} choose={chooseCommand} dismiss={dismissCommandPalette} />{/if}
+
 {#if propertyDialog}
-  <PropertyEditor initial={propertyDialog.initial} schema={propertySchema} onsave={saveProperty} onclose={closeProperty} />
+  <PropertyEditor aliases={!!propertyDialog.aliasSource} initial={propertyDialog.initial} schema={propertySchema} onsave={saveProperty} onclose={closeProperty} />
 {/if}
 
 {#if attachmentPicker}
@@ -2069,6 +2127,7 @@
       <label><input type="checkbox" checked={modal} onchange={toggleVim} /> Vim editing</label>
       <label><input type="checkbox" checked={lineNumbers} onchange={toggleLineNumbers} /> Line numbers</label>
       <label><input type="checkbox" checked={focusMode} onchange={toggleFocusMode} /> Focus mode</label>
+      <button class="settings-reset" onclick={async () => { dismissSettings(); await tick(); showCommandPalette(); }}>Command palette…</button>
       <button class="settings-reset" onclick={() => { dismissSettings(); void showTags(); }}>Browse tags</button>
       {#if workspaceInfo.kind === 'folder' && active.startsWith('vault-')}
         <button class="settings-reset" onclick={() => { dismissSettings(); showAttachments(); }}>Insert attachment</button>
@@ -2084,6 +2143,7 @@
       </details>
       <h3>Keyboard shortcuts</h3>
       <dl>
+        <dt>Command palette</dt><dd><kbd>{mod} Shift P</kbd></dd>
         <dt>Search all notes</dt><dd><kbd>{mod} Shift F</kbd></dd>
         <dt>Find in note</dt><dd><kbd>{mod} F</kbd></dd>
         <dt>Find next / previous</dt><dd><kbd>{mod} G</kbd> / <kbd>{mod} Shift G</kbd></dd>
