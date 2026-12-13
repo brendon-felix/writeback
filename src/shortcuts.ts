@@ -25,12 +25,12 @@ export function workspaceShortcut(event: Key, mac: boolean): WorkspaceShortcut |
   if (letter === 'o') return shift ? 'browse-file' : 'open-file';
   if (shift && letter === 'e') return 'file-tree';
   if (shift && letter === 'p') return 'command-palette';
+  if (letter === 'k') return shift ? 'link' : 'command-palette';
   if (shift) return;
   switch (letter) {
     case ',': return 'settings';
     case ';': return 'add-property';
     case 'p': return 'quick-open';
-    case 'k': return 'link';
     case 's': return 'save';
     case 'r': return 'refresh';
     case 'b': return 'sidebar';

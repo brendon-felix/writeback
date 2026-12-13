@@ -44,7 +44,8 @@
   import { refreshEmbeddedNote } from './note-embed';
   import { embeddedQueries, embeddedQuery } from './fenced-embeds';
   import { getCM, Vim } from '@replit/codemirror-vim';
-  import { bindVimPrompt, type AppCommand } from './vim-prompt';
+  import { bindVimPrompt } from './vim-prompt';
+  import type { AppCommand, VimPalettePrompt } from './command-palette';
   import CommandPalette from './CommandPalette.svelte';
   import HistoryControls from './HistoryControls.svelte';
   import { emptyViewHistory, historyTarget, remapViewHistory, visitView, type ViewHistory, type ViewLocation, type ViewPosition as Position } from './view-history';
@@ -163,7 +164,7 @@
   let attachmentNames = $state.raw<{ names: string[]; resolve: (names: string[] | null) => void }>();
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
-  let palette = $state.raw<AppCommand[]>();
+  let palette = $state.raw<{ commands: AppCommand[]; context: string; vim?: VimPalettePrompt }>();
   let paletteTrigger: HTMLElement | undefined;
   let propertiesMode = $state<PropertyDisplay>('visible');
   let propertySchema = $state.raw<PropertyTypes>({});
@@ -886,60 +887,74 @@
     const noteCommands: AppCommand[] = activeNote?.attachment && !galleryVisible ? [
       { id: 'rename-note', label: 'Rename Attachment', run: renameActiveNote },
     ] : editor && !galleryVisible ? [
-      { id: 'find', label: 'Find in Current Note', run: () => runShortcut('find') },
-      { id: 'add-property', label: 'Add File Property', run: () => runShortcut('add-property') },
-      { id: 'add-alias', label: 'Add Alias', run: editAliases },
-      { id: 'insert-wikilink', label: 'Insert Wikilink', run: () => runShortcut('link') },
-      { id: 'insert-markdown-link', label: 'Insert Markdown Link', run: () => { if (editor) insertMarkdownLink(editor); } },
+      { id: 'find', label: 'Find in Current Note', icon: Search, shortcut: `${mod} F`, run: () => runShortcut('find') },
+      { id: 'add-property', label: 'Add File Property', icon: Braces, shortcut: `${mod} ;`, keywords: 'frontmatter metadata', run: () => runShortcut('add-property') },
+      { id: 'add-alias', label: 'Add Alias', icon: Plus, run: editAliases },
+      { id: 'insert-wikilink', label: 'Insert Wikilink', icon: CornerDownRight, shortcut: `${mod} Shift K`, keywords: 'wiki link internal', run: () => runShortcut('link') },
+      { id: 'insert-markdown-link', label: 'Insert Markdown Link', icon: CornerDownRight, keywords: 'url hyperlink', run: () => { if (editor) insertMarkdownLink(editor); } },
       { id: 'alias-mentions', label: 'Find Unlinked Alias Mentions', run: showAliasMentions },
       { id: 'live-preview', label: 'Switch to Live Preview', run: () => switchLive(true) },
       { id: 'source', label: 'Switch to Source Mode', run: () => switchLive(false) },
-      { id: 'save-note', label: 'Save Current Note', run: () => runShortcut('save') },
+      { id: 'save-note', label: 'Save Current Note', icon: FileText, shortcut: `${mod} S`, run: () => runShortcut('save') },
       { id: 'refresh-note', label: 'Refresh Note from Disk', run: () => runShortcut('refresh') },
     ] : [];
     return [
-      { id: 'quick-open', label: 'Quick Open', run: () => runShortcut('quick-open') },
-      { id: 'search-all', label: 'Search All Notes', run: showSearch },
-      { id: 'new-note', label: 'New Note', run: createNote },
+      { id: 'quick-open', label: 'Quick Open', icon: Search, shortcut: `${mod} P`, keywords: 'jump switch note', run: () => runShortcut('quick-open') },
+      { id: 'search-all', label: 'Search All Notes', icon: Search, shortcut: `${mod} Shift F`, keywords: 'text vault workspace', run: showSearch },
+      { id: 'new-note', label: 'New Note', icon: Plus, shortcut: `${mod} N`, run: createNote },
       ...noteCommands,
       { id: 'vim-mode', label: modal ? 'Disable Vim Editing' : 'Enable Vim Editing', run: toggleVim },
       { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
       { id: 'browse-tags', label: 'Browse Tags', run: () => { void showTags(); } },
       ...(editor && activePath && !galleryVisible ? [
         { id: 'rename-note', label: 'Rename Current Note', run: () => { renameActiveNote(); } },
-        { id: 'insert-attachment', label: 'Insert Attachment', run: showAttachments },
+        { id: 'insert-attachment', label: 'Insert Attachment', icon: Paperclip, run: showAttachments },
       ] : []),
-      { id: 'settings', label: 'Settings', run: () => { void showSettings(); } },
+      { id: 'settings', label: 'Settings', shortcut: `${mod} ,`, keywords: 'preferences options', run: () => { void showSettings(); } },
       { id: 'focus-mode', label: 'Toggle Focus Mode', run: toggleFocusMode },
       { id: 'open-file', label: 'Open File', run: showFiles },
       { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
       { id: 'open-vault', label: 'Open Folder as Vault', run: () => { void openWorkspace(); } },
-      { id: 'sidebar', label: 'Toggle Sidebar', run: toggleRail },
+      { id: 'sidebar', label: 'Toggle Sidebar', icon: PanelLeftOpen, shortcut: `${mod} B`, run: toggleRail },
       ...(workspaceInfo.kind === 'folder' ? [
         { id: 'file-tree', label: 'Focus File Tree', run: toggleFileTreeFocus },
         { id: 'gallery', label: galleryVisible ? 'Close Vault Gallery' : 'Open Vault Gallery', run: toggleGallery },
       ] : []),
-      { id: 'new-tab', label: 'New Tab', run: showNewTab },
-      ...(tabs.length ? [{ id: 'close-tab', label: 'Close Tab', run: closeTabOrWindow }] : []),
+      { id: 'new-tab', label: 'New Tab', icon: Plus, shortcut: `${mod} T`, run: showNewTab },
+      ...(tabs.length ? [{ id: 'close-tab', label: 'Close Tab', icon: X, shortcut: `${mod} W`, run: closeTabOrWindow }] : []),
     ];
   }
 
-  function showCommandPalette() {
-    if (palette) { dismissCommandPalette(); return; }
-    if (!loaded || browsing || nativeMenuOpen || document.querySelector('dialog[open]')) return;
+  function showCommandPalette(vim?: VimPalettePrompt) {
+    if (palette || !loaded || quitting || switchingWorkspace || vaultChanging || browsing || nativeMenuOpen) return false;
     paletteTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    palette = appCommands();
+    const context = galleryVisible ? 'Vault Gallery' : activeNote?.attachment ? 'Attachment' : editor ? 'Note' : 'Workspace';
+    palette = { commands: appCommands(), context, vim };
+    return true;
   }
 
-  function dismissCommandPalette() {
+  function dismissCommandPalette(submittingEx = false) {
+    const vim = palette?.vim;
     palette = undefined;
     const trigger = paletteTrigger;
     paletteTrigger = undefined;
-    return tick().then(() => { if (trigger?.isConnected) trigger.focus(); else editor?.focus(); });
+    return tick().then(() => {
+      if (!submittingEx) vim?.cancel();
+      if (trigger?.isConnected) trigger.focus(); else editor?.focus();
+    });
   }
 
   async function chooseCommand(command: AppCommand) {
-    await dismissCommandPalette();
+    if (!palette) return;
+    const previous = paletteTrigger?.closest<HTMLDialogElement>('dialog[open]');
+    await dismissCommandPalette(command.id.startsWith('vim:'));
+    // Escape returns to the previous dialog. Running an action dismisses it via
+    // its usual cancel path rather than silently bypassing any busy guard.
+    if (previous?.isConnected && previous.open) {
+      if (previous.dispatchEvent(new Event('cancel', { cancelable: true }))) previous.close();
+      await tick();
+      if (previous.isConnected && previous.open) return;
+    }
     if (!quitting && !switchingWorkspace && !vaultChanging) command.run();
   }
 
@@ -961,7 +976,7 @@
     removeVimPrompt = cm ? bindVimPrompt(cm, appCommands, () => { if (active) void flush(active); }, (all, discard) => {
       if (all) void quitAfterSaving(discard);
       else if (activeTab) void closeTab(activeTab, discard);
-    }) : undefined;
+    }, showCommandPalette) : undefined;
   }
 
   function toggleVim() {
@@ -2129,6 +2144,7 @@
       else return false;
       return true;
     }
+    if (command === 'command-palette') return showCommandPalette();
     if (attachmentNames) {
       if (command === 'close-tab') finishAttachmentNames(null);
       else if (command === 'quit') void quitAfterSaving();
@@ -2158,7 +2174,6 @@
       case 'minimize': void nativeWindow.minimize().catch(() => {}); return true;
       case 'fullscreen': void nativeWindow.isFullscreen().then(value => nativeWindow.setFullscreen(!value)).catch(() => {}); return true;
       case 'settings': void showSettings(); return true;
-      case 'command-palette': showCommandPalette(); return true;
       case 'search-all': void showSearch(); return true;
       case 'open-vault': void openWorkspace(); return true;
     }
@@ -2530,7 +2545,7 @@
 
 </div>
 
-{#if palette}<CommandPalette commands={palette} choose={chooseCommand} dismiss={dismissCommandPalette} />{/if}
+{#if palette}<CommandPalette {...palette} choose={chooseCommand} dismiss={() => { void dismissCommandPalette(); }} />{/if}
 
 
 {#if attachmentPicker}
@@ -2634,13 +2649,13 @@
       </details>
       <h3>Keyboard shortcuts</h3>
       <dl>
-        <dt>Command palette</dt><dd><kbd>{mod} Shift P</kbd></dd>
+        <dt>Command palette</dt><dd><kbd>{mod} K</kbd>{#if modal} or <kbd>:</kbd> in Vim{/if}</dd>
         <dt>Search all notes</dt><dd><kbd>{mod} Shift F</kbd></dd>
         <dt>Find in note</dt><dd><kbd>{mod} F</kbd></dd>
         <dt>Find next / previous</dt><dd><kbd>{mod} G</kbd> / <kbd>{mod} Shift G</kbd></dd>
         <dt>New note</dt><dd><kbd>{mod} N</kbd></dd>
         <dt>Rename note in vault</dt><dd><kbd>F2</kbd></dd>
-        <dt>Insert wikilink</dt><dd><kbd>{mod} K</kbd></dd>
+        <dt>Insert wikilink</dt><dd><kbd>{mod} Shift K</kbd></dd>
         <dt>Add file property</dt><dd><kbd>{mod} ;</kbd></dd>
         <dt>New tab / Close tab</dt><dd><kbd>{mod} T</kbd> / <kbd>{mod} W</kbd></dd>
         <dt>Cycle tabs</dt><dd><kbd>Ctrl Tab</kbd> / <kbd>Ctrl Shift Tab</kbd></dd>

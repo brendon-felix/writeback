@@ -26,6 +26,11 @@ it('distinguishes selecting a vault from opening an individual file', () => {
 it('opens the command palette without replacing Quick Open', () => {
   for (const mac of [true, false]) {
     const p = { key: 'p', code: 'KeyP', metaKey: mac, ctrlKey: !mac };
+    const k = { ...p, key: 'k', code: 'KeyK' };
+    expect(workspaceShortcut(key(k), mac)).toBe('command-palette');
+    expect(workspaceShortcut(key({ ...k, shiftKey: true }), mac)).toBe('link');
+    expect(workspaceShortcut(key({ ...k, isComposing: true }), mac)).toBeUndefined();
+    expect(workspaceShortcut(key({ ...k, altKey: true }), mac)).toBeUndefined();
     expect(workspaceShortcut(key(p), mac)).toBe('quick-open');
     expect(workspaceShortcut(key({ ...p, shiftKey: true }), mac)).toBe('command-palette');
     expect(workspaceShortcut(key({ ...p, shiftKey: true, isComposing: true }), mac)).toBeUndefined();

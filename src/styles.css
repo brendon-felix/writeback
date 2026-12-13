@@ -349,11 +349,6 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .cm-vim-panel > div { min-inline-size: 0; }
 .editor-host .cm-vim-panel label { display: flex; gap: .5em; align-items: baseline; }
 .editor-host .cm-vim-panel input { flex: 1; min-inline-size: 0; max-inline-size: 100%; color: inherit; font: inherit; }
-.wb-vim-command-prompt { flex-direction: column; min-inline-size: 0; }
-.wb-vim-command-list { margin-block-start: 7px; padding-block-start: 4px; max-block-size: min(212px, 30vh); overflow: auto; border-block-start: 1px solid var(--line); }
-.wb-vim-command-list [role='option'] { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 5px 6px; border-radius: 5px; cursor: pointer; font-family: var(--font); }
-.wb-vim-command-list [role='option']:hover, .wb-vim-command-list [aria-selected='true'] { background: var(--teal-wash); }
-.wb-vim-command-list small { color: var(--muted); font-size: 10px; text-align: end; }
 @media (prefers-reduced-motion: no-preference) {
   .editor-host .cm-vim-panel { animation: wb-vim-toast-in 120ms var(--ease-out); }
   @keyframes wb-vim-toast-in { from { opacity: 0; translate: 0 4px; } }
