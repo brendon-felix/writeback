@@ -50,23 +50,18 @@
   }
 </script>
 
-{#snippet miniature(folder: VaultFolder, depth: number)}
-  {@const limit = depth ? 2 : 4}
-  {@const shownFolders = folder.folders.slice(0, depth ? 1 : 2)}
+{#snippet folderContents(folder: VaultFolder)}
+  {@const limit = 4}
+  {@const shownFolders = folder.folders.slice(0, limit)}
   {@const shownNotes = folder.notes.slice(0, limit - shownFolders.length)}
   {@const remainder = size(folder) - shownFolders.length - shownNotes.length}
-  <span class="mini-grid" class:inner={depth > 0}>
-    {#each shownFolders as child (child.path)}
-      <span class="mini mini-folder">
-        <span class="mini-label"><Folder size={11} /><span>{baseName(child.path)}</span></span>
-        {#if !depth && size(child)}{@render miniature(child, depth + 1)}{/if}
-      </span>
-    {/each}
-    {#each shownNotes as note (note.id)}
-      <span class="mini mini-note"><span class="mini-label"><FileText size={11} /><span>{note.title}</span></span><i></i><i></i></span>
-    {/each}
-    {#if remainder}<span class="mini-more">+{remainder} more</span>{/if}
-  </span>
+  {#each shownFolders as child (child.path)}
+    <span class="folder-entry"><Folder size={13} /><span>{baseName(child.path)}</span></span>
+  {/each}
+  {#each shownNotes as note (note.id)}
+    <span class="folder-entry"><FileText size={13} /><span>{note.title}</span></span>
+  {/each}
+  {#if remainder}<span class="folder-more">+{remainder} more</span>{/if}
 {/snippet}
 
 <section class="gallery" aria-label="Vault gallery" aria-busy={busy}>
@@ -84,7 +79,7 @@
           onclick={() => { if (!busy) onFolder(folder.path); }}>
           <span class="card-label"><Folder size={17} /><strong>{baseName(folder.path)}</strong><ChevronRight size={14} /></span>
           <span class="folder-preview" aria-hidden="true">
-            {#if size(folder)}{@render miniature(folder, 0)}{:else}<span class="placeholder">Empty folder</span>{/if}
+            {#if size(folder)}{@render folderContents(folder)}{:else}<span class="placeholder">Empty folder</span>{/if}
           </span>
         </button>
       {/each}
@@ -92,7 +87,7 @@
         {@const excerpt = snippets.get(previewKey(note))}
         <button class="gallery-card note-card" type="button" data-gallery-note={note.id} aria-label={`Open note ${note.title}`}
           use:loadVisible={note} onclick={() => { if (!busy) onNote(note.id); }}>
-          <span class="card-label"><FileText size={17} /><strong>{note.title}</strong></span>
+          <span class="card-label"><strong>{note.title}</strong></span>
           <span class="note-preview" aria-hidden="true">
             {#if excerpt?.length}
               {#each excerpt as line}<span class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'}>{line.text}</span>{/each}
@@ -111,42 +106,32 @@
 <style>
   .gallery { max-width: 1440px; margin-inline: auto; padding: 21px clamp(16px, 4cqw, 56px) 36px; }
   .gallery-header { display: flex; align-items: end; gap: 12px; margin-bottom: 22px; min-width: 0; }
-  h1, .card-label strong, .mini-label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .card-label :global(svg), .mini-label :global(svg) { flex: none; }
+  h1, .card-label strong, .folder-entry > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .card-label :global(svg), .folder-entry :global(svg) { flex: none; }
   h1 { flex: 1; min-width: 0; margin: 0; font-size: clamp(24px, 4cqw, 38px); line-height: 1.15; letter-spacing: -.035em; }
   h1:focus { outline: none; }
   .gallery-count { color: var(--faint); flex: none; padding-block-end: 3px; font-size: 12px; }
   .gallery-up { order: -1; display: grid; place-items: center; align-self: end; width: 38px; height: 38px; flex: none; border: 1px solid var(--line); background: var(--raised); border-radius: 12px; }
   .gallery-up:hover { background: var(--teal-wash); }
   .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 208px), 1fr)); gap: 14px; }
-  .gallery-card { display: flex; flex-direction: column; min-width: 0; height: 192px; padding: 13px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
+  .gallery-card { display: flex; flex-direction: column; min-width: 0; height: 192px; padding: 15px 16px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
   .gallery-card:hover { border-color: var(--ring); box-shadow: 0 4px 10px #0002; }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
-  .card-label strong { flex: 1; font-size: 13px; font-weight: 650; }
-  .card-label :global(svg) { color: var(--faint); }
-  .folder-card { background: color-mix(in srgb, var(--raised) 90%, var(--teal) 10%); }
+  .card-label strong { flex: 1; font-size: 15px; font-weight: 650; line-height: 1.3; }
+  .card-label :global(svg), .folder-entry :global(svg) { color: var(--faint); }
+  .folder-card { background: color-mix(in srgb, var(--raised) 94%, var(--teal) 6%); }
   .folder-card .card-label :global(svg:first-child) { color: var(--teal); }
-  .folder-preview, .note-preview { display: block; min-height: 0; flex: 1; overflow: hidden; border-radius: 9px; }
-  .folder-preview { padding: 6px; background: color-mix(in srgb, var(--inset) 70%, transparent); }
-  .mini-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-  .mini-grid.inner { gap: 2px; margin-top: 3px; }
-  .mini { display: block; min-width: 0; padding: 4px 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); }
-  .mini-folder { background: color-mix(in srgb, var(--paper) 86%, var(--teal) 14%); }
-  .mini-label { display: flex; align-items: center; gap: 3px; font-size: 10px; color: var(--muted); }
-  .inner .mini { padding: 1px 2px; }
-  .inner .mini-label { font-size: 8px; }
-  .inner .mini-label :global(svg) { display: none; }
-  .mini-more { grid-column: 1 / -1; color: var(--faint); font-size: 10px; }
-  .inner .mini-more { font-size: 8px; }
-  i { display: block; width: 75%; height: 2px; margin-top: 3px; border-radius: 2px; background: var(--line); }
-  i:last-child { width: 48%; }
-  .note-preview { padding: 7px 8px; background: var(--paper); color: var(--muted); font-size: 12px; line-height: 1.45; }
+  .folder-preview, .note-preview { min-height: 0; flex: 1; overflow: hidden; color: var(--muted); }
+  .folder-preview { display: flex; flex-direction: column; gap: 5px; font-size: 12px; line-height: 16px; }
+  .folder-entry { display: flex; align-items: center; gap: 7px; }
+  .folder-more, .placeholder { color: var(--faint); font-size: 11px; }
+  .folder-more { padding-inline-start: 20px; }
+  .note-preview { display: block; font-size: 13px; line-height: 1.45; }
   .note-preview > span { display: block; margin-block-end: 4px; overflow-wrap: anywhere; }
-  .note-preview .heading { color: var(--ink); font-weight: 700; font-size: 13px; }
+  .note-preview .heading { color: var(--ink); font-weight: 650; }
   .quote { border-inline-start: 2px solid var(--teal); padding-inline-start: 6px; }
-  .placeholder { color: var(--faint); font-size: 11px; }
-  .folder-preview .placeholder { display: grid; place-items: center; height: 100%; }
-  .preview-skeleton i { margin-block: 9px; height: 3px; }
+  .preview-skeleton i { display: block; width: 75%; height: 3px; margin-block: 9px; border-radius: 2px; background: var(--line); }
+  .preview-skeleton i:last-child { width: 48%; }
   .empty { display: grid; justify-items: center; gap: 8px; padding: 56px 10px; border: 1px dashed var(--line); border-radius: 16px; color: var(--muted); text-align: center; }
   .empty strong { color: var(--ink); }
 </style>

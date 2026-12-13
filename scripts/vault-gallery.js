@@ -45,6 +45,11 @@ async (page) => page.evaluate(async () => {
     }
     throw new Error(message);
   };
+  const checkFlat = element => {
+    const style = getComputedStyle(element);
+    assert(style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.boxShadow === 'none',
+      'Gallery preview has its own card surface');
+  };
   const checkNoMotion = () => {
     assert(!pane().querySelector('.gallery-motion'), 'Gallery created a transition overlay');
     assert(!gallery()?.getAnimations({ subtree: true }).length, 'Gallery content animated');
@@ -58,7 +63,10 @@ async (page) => page.evaluate(async () => {
     await wait(() => heading() === 'Synthetic Vault', 'Gallery did not open at the vault root');
     assert(breadcrumb() === sharedBreadcrumb && breadcrumb().getAttribute('aria-label') === 'Gallery path', 'Gallery did not reuse the existing breadcrumb');
     assert(!gallery().querySelector('.gallery-path, nav'), 'Gallery rendered a duplicate breadcrumb');
-    assert(folder('Trips').textContent.includes('Plans') && folder('Trips').textContent.includes('Checklist'), 'Folder did not show nested contents');
+    const entries = folder('Trips').querySelector('.folder-preview');
+    checkFlat(entries);
+    assert([...entries.children].map(entry => entry.textContent).join(', ') === 'Plans, Field notes', 'Folder did not list its immediate contents');
+    for (const entry of entries.children) checkFlat(entry);
     assert(currentTab() === first && tabCount() === 1 && !content(), 'Opening Gallery showed an extra tab or left the old editor mounted');
     historyButton('Back').click();
     await wait(() => !gallery() && content()?.textContent.includes('Start here'), 'Back from the Gallery root did not return to the prior note');
@@ -80,6 +88,7 @@ async (page) => page.evaluate(async () => {
       return card?.textContent.includes('Pack water and a map.') && card;
     }, 'Note card did not render its Markdown excerpt');
     assert(note.textContent.includes('Lunch') && !note.textContent.includes('# Lunch'), 'Note card rendered Markdown source instead of an excerpt');
+    checkFlat(note.querySelector('.note-preview'));
     up().click();
     await wait(() => heading() === 'Synthetic Vault', 'Up did not restore the parent');
     checkNoMotion();
