@@ -454,21 +454,19 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   color: inherit; background: var(--inset); font: inherit; text-align: inherit; user-select: text;
   border: 0; outline: 1px solid currentColor; outline-offset: -1px; border-radius: 0;
 }
-.wb-table-editor button, .wb-table-actions summary {
-  font: inherit; font-size: .76em; color: inherit; cursor: pointer;
-  background: var(--inset); border: 1px solid var(--line); border-radius: 4px;
-}
-.wb-table-editor button:hover, .wb-table-actions summary:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.wb-table-editor button, .wb-table-actions summary { font: inherit; font-size: .76em; color: inherit; cursor: pointer; }
+.wb-table-actions :is(button, summary) { background: var(--inset); border: 1px solid var(--line); border-radius: 4px; }
+.wb-table-actions :is(button, summary):hover { background: color-mix(in srgb, currentColor 12%, transparent); }
 .wb-table-editor :is(.wb-table-row-handle, .wb-table-column-handle) {
   position: absolute; display: grid; place-items: center; padding: 0; line-height: 1; opacity: 0;
+  background: transparent; border: 0; outline: 0;
 }
-.wb-table-editor:hover :is(.wb-table-row-handle, .wb-table-column-handle),
-.wb-table-editor:focus-within :is(.wb-table-row-handle, .wb-table-column-handle) { opacity: 1; }
+.wb-table-editor :is(.wb-table-row-handle, .wb-table-column-handle):is(:hover, :focus-visible) { opacity: 1; }
 .wb-table-row-handle { top: 0; bottom: 0; right: calc(100% + 2px); width: 1.1em; }
 .wb-table-column-handle { left: 0; right: 0; bottom: calc(100% + 2px); height: 1.1em; }
 .wb-table-editor button[draggable="true"] { cursor: grab; }
 .wb-table-editor button[draggable="true"]:active { cursor: grabbing; }
-.wb-table-editor button[aria-pressed="true"] { outline: 1px solid var(--ring); outline-offset: -1px; }
+.wb-table-editor :is(.wb-table-row-handle, .wb-table-column-handle):is([aria-pressed="true"], :focus-visible) { color: var(--ring); }
 .wb-table-actions { display: flex; flex-wrap: wrap; gap: .3em; padding: .25em 0 0 1.1em; }
 .wb-table-actions button, .wb-table-actions summary { padding: .12em .5em; }
 .wb-table-menu { display: grid; gap: 2px; padding: .25em 0; }
