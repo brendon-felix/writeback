@@ -47,6 +47,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Audited Obsidian’s configured command palette via two live keyboard walks: 239 entries with a note active, 116 in an empty tab, and 43 further context-gated registry entries. See `docs/obsidian-command-palette.md`.
 - Added direct Writeback counterparts for editing, editable-table actions, file and tab management, and Outline / Outgoing Links / bounded Backlinks. The audit records skipped Obsidian-only commands and pending product decisions. Verify with `npm run check`, `npm test`, `cargo test --locked --lib` in `src-tauri`, and `scripts/palette-parity.js`.
 
+- Replaced the flat Settings popup with a Subthread-style, sectioned dialog and a sidebar entry. Editor and Appearance reuse per-workspace preferences; General switches vaults, and Advanced keeps the workspace’s HTML CSS snippet. `scripts/settings.js` covers keyboard navigation, focus restoration, live updates, and persistence across vaults and remounts in Firefox with mock IPC.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.

@@ -4,7 +4,7 @@
   import { restoreTabActivity, tabsToKeep, type TabActivity } from './tab-lifecycle';
   import { reorderTabs } from './tab-order';
   import type { DropSide } from './tab-order';
-  import { BookOpen, Braces, ChevronRight, CornerDownRight, FileText, Grid2X2, Image as ImageIcon, Inbox, Paperclip, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, X } from 'lucide-svelte';
+  import { BookOpen, Braces, ChevronRight, CornerDownRight, FileText, Grid2X2, Image as ImageIcon, Inbox, Paperclip, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, Settings2, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { isTauri } from '@tauri-apps/api/core';
   import WindowControls from './WindowControls.svelte';
@@ -55,7 +55,8 @@
   import { emptyViewHistory, historyTarget, remapViewHistory, visitView, type ViewHistory, type ViewLocation, type ViewPosition as Position } from './view-history';
   import { insertMarkdownLink } from './markdown-link';
   import { scrollEditorHeader } from './smooth-scroll';
-  import { htmlSnippet, snippetLimit } from './html-style';
+  import { htmlSnippet } from './html-style';
+  import Settings, { type SettingsSection } from './Settings.svelte';
   import { propertyBlock, readProperties, propertyTypes as supportedPropertyTypes } from './properties';
   import AliasMentions from './AliasMentions.svelte';
   import { aliasChoices, aliasesIn, linkWithAlias, wikilinkCompletion } from './aliases';
@@ -177,6 +178,8 @@
   let attachmentNames = $state.raw<{ names: string[]; resolve: (names: string[] | null) => void }>();
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
+  let settingsSection = $state<SettingsSection>('general');
+  let settingsTrigger: HTMLElement | undefined;
   let palette = $state.raw<{ commands: AppCommand[]; context: string; vim?: VimPalettePrompt }>();
   let paletteTrigger: HTMLElement | undefined;
   let propertiesMode = $state<PropertyDisplay>('visible');
@@ -930,12 +933,23 @@
     live = value;
     if (editor) configureView(editor);
     persistLayout();
-    editor?.focus();
+    if (!settingsOpen) editor?.focus();
   }
 
   function toggleLineNumbers() {
     lineNumbers = !lineNumbers;
     if (editor) configureView(editor);
+    persistLayout();
+  }
+
+  function toggleSpellcheck() {
+    spellcheck = !spellcheck;
+    if (editor) configureView(editor);
+    persistLayout();
+  }
+
+  function toggleReadableWidth() {
+    readableWidth = !readableWidth;
     persistLayout();
   }
 
@@ -1045,8 +1059,8 @@
       ...(forwardTarget >= 0 ? [{ id: 'navigate-forward', label: 'Navigate Forward', keywords: 'history next view', run: () => goInHistory(forwardTarget) }] : []),
       { id: 'vim-mode', label: modal ? 'Disable Vim Editing' : 'Enable Vim Editing', run: toggleVim },
       { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
-      { id: 'spellcheck', label: spellcheck ? 'Disable Spellcheck' : 'Enable Spellcheck', run: () => { spellcheck = !spellcheck; if (editor) configureView(editor); persistLayout(); } },
-      { id: 'readable-width', label: readableWidth ? 'Use Full Editor Width' : 'Use Readable Editor Width', keywords: 'toggle readable line length', run: () => { readableWidth = !readableWidth; persistLayout(); } },
+      { id: 'spellcheck', label: spellcheck ? 'Disable Spellcheck' : 'Enable Spellcheck', run: toggleSpellcheck },
+      { id: 'readable-width', label: readableWidth ? 'Use Full Editor Width' : 'Use Readable Editor Width', keywords: 'toggle readable line length', run: toggleReadableWidth },
       ...(editorFontSize < 28 ? [{ id: 'font-larger', label: 'Increase Editor Font Size', run: () => setEditorFont(editorFontSize + 1) }] : []),
       ...(editorFontSize > 10 ? [{ id: 'font-smaller', label: 'Decrease Editor Font Size', run: () => setEditorFont(editorFontSize - 1) }] : []),
       ...(editorFontSize !== defaultFontSize ? [{ id: 'font-reset', label: 'Reset Editor Font Size', run: () => setEditorFont(defaultFontSize) }] : []),
@@ -1173,7 +1187,7 @@
     if (editor) configureView(editor);
     configureVimPrompt();
     persistLayout();
-    if (!galleryVisible) editor?.focus();
+    if (!galleryVisible && !settingsOpen) editor?.focus();
   }
 
   async function createNote(inCurrentTab: boolean = false) {
@@ -1738,7 +1752,7 @@
 
   function trackPointer(event: PointerEvent) {
     if (resizing) { railWidth = clampRail(event.clientX); return; }
-    if (rail || focusMode || picker || filesVisible || noteMenu || nativeMenuOpen || tabDrag || event.pointerType !== 'mouse') return;
+    if (rail || focusMode || picker || filesVisible || settingsOpen || noteMenu || nativeMenuOpen || tabDrag || event.pointerType !== 'mouse') return;
     if (!drawer && event.clientX <= 16 && event.clientY >= 54) {
       if (!drawerTimer) drawerTimer = setTimeout(() => { drawer = true; drawerTimer = undefined; }, 145);
     } else if (drawer && event.clientX > railWidth + 24) {
@@ -2297,18 +2311,28 @@
     return Object.fromEntries([...sessions].filter(([, session]) => session.text !== session.saved).map(([id, session]) => [id, session.text]));
   }
 
-  async function showSettings() {
-    if (settingsOpen) { dismissSettings(); return; }
-    if (browsing) return;
-    if (noteMenu) dismissNoteMenu();
-    if (picker) dismissPicker();
-    if (filesVisible) closeFiles();
-    searchInitial = undefined;
-    snippetDraft = snippetSource;
-    snippetMessage = '';
-    settingsOpen = true;
+  async function showSettings(section: SettingsSection = 'general', opener?: HTMLElement) {
+    if (settingsOpen && section === 'general') { dismissSettings(); return; }
+    if (browsing || !loaded || switchingWorkspace || quitting) return;
+    if (!settingsOpen) {
+      if (noteMenu) dismissNoteMenu();
+      if (picker) dismissPicker();
+      if (filesVisible) closeFiles();
+      searchInitial = undefined;
+      const trigger = opener ?? document.activeElement;
+      settingsTrigger = trigger instanceof HTMLElement && trigger !== document.body && !trigger.closest('dialog') ? trigger : undefined;
+      clearTimeout(drawerTimer);
+      drawerTimer = undefined;
+      snippetDraft = snippetSource;
+      snippetMessage = '';
+      settingsOpen = true;
+    }
+    settingsSection = section;
     await tick();
-    if (settingsOpen && !settings?.open) settings?.showModal();
+    if (settingsOpen && settings) {
+      if (!settings.open) settings.showModal();
+      settings.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    }
   }
 
   function setPropertiesMode(mode: PropertyDisplay) {
@@ -2348,7 +2372,16 @@
   function dismissSettings() {
     settings?.close();
     settingsOpen = false;
-    editor?.focus();
+    const trigger = settingsTrigger;
+    settingsTrigger = undefined;
+    if (trigger?.isConnected && !trigger.closest('[inert]')) trigger.focus();
+    if (!trigger || document.activeElement !== trigger) returnFromFileTree();
+  }
+
+  async function fromSettings(action: () => void) {
+    dismissSettings();
+    await tick();
+    action();
   }
 
   async function refreshCurrent() {
@@ -2443,7 +2476,7 @@
 
   function bridgeKeys(event: KeyboardEvent) {
     const inTable = event.target instanceof Element && !!event.target.closest('.wb-table-editor');
-    if (!inTable && !galleryVisible && !(event.target instanceof Element && event.target.closest('.vault-tree')) && event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
+    if (!settingsOpen && !inTable && !galleryVisible && !(event.target instanceof Element && event.target.closest('.vault-tree')) && event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -2457,7 +2490,12 @@
     const help = !inTable && event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
       && !(event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))
       && !picker && !filesVisible && !noteMenu && searchInitial === undefined && !tagsOpen;
-    if (!(command ? runShortcut(command) : help && runShortcut('settings'))) return;
+    if (command) {
+      if (!runShortcut(command)) return;
+    } else {
+      if (!help || !loaded || switchingWorkspace || quitting || browsing || palette || vaultAction || attachmentNames || attachmentPicker || aliasMentionTarget || noteNavigator) return;
+      void showSettings('shortcuts');
+    }
     event.preventDefault();
     event.stopPropagation();
   }
@@ -2669,6 +2707,7 @@
           </div>
         {/each}
       </div>
+      <div class="rail-footer"><button type="button" class="rail-settings" title={`Settings (${mod} ,)`} disabled={!loaded} onclick={(event) => showSettings('general', event.currentTarget)}><Settings2 size={15} aria-hidden="true" /> Settings</button></div>
 {/snippet}
 
 <svelte:window onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
@@ -2853,55 +2892,15 @@
 {/if}
 
 {#if settingsOpen}
-  <dialog class="picker workspace-settings glass" bind:this={settings} use:dismissBackdrop={dismissSettings} aria-label="Writeback settings"
-    oncancel={(event) => { event.preventDefault(); dismissSettings(); }}>
-    <header><h2>Settings</h2><button class="icon-button" aria-label="Close settings" onclick={dismissSettings}><X size={15} /></button></header>
-    <div class="workspace-settings-body">
-      <label><input type="checkbox" checked={live} onchange={() => switchLive(!live)} /> Live Preview</label>
-      <label>Properties in document <select value={propertiesMode} onchange={(event) => setPropertiesMode(event.currentTarget.value as PropertyDisplay)}>
-        <option value="visible">Visible</option><option value="hidden">Hidden</option><option value="source">Source</option>
-      </select></label>
-      <label><input type="checkbox" checked={modal} onchange={toggleVim} /> Vim editing</label>
-      <label><input type="checkbox" checked={lineNumbers} onchange={toggleLineNumbers} /> Line numbers</label>
-      <label><input type="checkbox" checked={focusMode} onchange={toggleFocusMode} /> Focus mode</label>
-      <button class="settings-reset" onclick={async () => { dismissSettings(); await tick(); showCommandPalette(); }}>Command palette…</button>
-      <button class="settings-reset" onclick={() => { dismissSettings(); void showTags(); }}>Browse tags</button>
-      {#if workspaceInfo.kind === 'folder' && active.startsWith('vault-')}
-        <button class="settings-reset" onclick={() => { dismissSettings(); showAttachments(); }}>Insert attachment</button>
-      {/if}
-      <button class="settings-reset" onclick={() => { editorWidth = defaultEditorWidth; persistLayout(); }}>Reset editor width</button>
-      {#if workspaceInfo.kind !== 'preview'}<button class="settings-reset" onclick={() => openWorkspace(true)}>Use Preview Workspace</button>{/if}
-      <details class="html-snippet-settings">
-        <summary>HTML CSS snippet</summary>
-        <label for="html-snippet-css">Paste class styles for this workspace. Writeback applies only supported formatting to HTML in notes.</label>
-        <textarea id="html-snippet-css" rows="4" maxlength={snippetLimit} bind:value={snippetDraft} spellcheck="false" placeholder={'.example { color: teal; }'}></textarea>
-        <button class="settings-reset" onclick={applySnippet}>Apply HTML styles</button>
-        <span role="status">{snippetMessage}</span>
-      </details>
-      <h3>Keyboard shortcuts</h3>
-      <dl>
-        <dt>Command palette</dt><dd><kbd>{mod} K</kbd>{#if modal} or <kbd>:</kbd> in Vim{/if}</dd>
-        <dt>Search all notes</dt><dd><kbd>{mod} Shift F</kbd></dd>
-        <dt>Find in note</dt><dd><kbd>{mod} F</kbd></dd>
-        <dt>Find next / previous</dt><dd><kbd>{mod} G</kbd> / <kbd>{mod} Shift G</kbd></dd>
-        <dt>New note</dt><dd><kbd>{mod} N</kbd></dd>
-        <dt>Rename note in vault</dt><dd><kbd>F2</kbd></dd>
-        <dt>Insert wikilink</dt><dd><kbd>{mod} Shift K</kbd></dd>
-        <dt>Add file property</dt><dd><kbd>{mod} ;</kbd></dd>
-        <dt>New tab / Close tab</dt><dd><kbd>{mod} T</kbd> / <kbd>{mod} W</kbd></dd>
-        <dt>Cycle tabs</dt><dd><kbd>Ctrl Tab</kbd> / <kbd>Ctrl Shift Tab</kbd></dd>
-        <dt>Quick Open / Open File</dt><dd><kbd>{mod} P</kbd> / <kbd>{mod} O</kbd></dd>
-        <dt>Open Folder as Vault</dt><dd><kbd>{mod} {mod === '⌘' ? '⌥' : 'Alt'} O</kbd></dd>
-        <dt>Focus mode / Sidebar</dt><dd><kbd>{mod} {mod === '⌘' ? '⌥' : 'Alt'} F</kbd> / <kbd>{mod} B</kbd></dd>
-        <dt>Focus file tree / return to note</dt><dd><kbd>{mod} ⇧ E</kbd></dd>
-        <dt>File tree: move / collapse / expand</dt><dd><kbd>j</kbd> <kbd>k</kbd> <kbd>h</kbd> <kbd>l</kbd> or arrow keys</dd>
-        <dt>Refresh note</dt><dd><kbd>{mod} R</kbd></dd>
-        <dt>Full screen</dt><dd><kbd>{mod === '⌘' ? '⌃ ⌘ F' : 'F11'}</kbd></dd>
-        {#if mod === '⌘'}<dt>Minimize / Hide</dt><dd><kbd>⌘ M</kbd> / <kbd>⌘ H</kbd></dd>{/if}
-        <dt>Close window (no tabs) / Quit</dt><dd><kbd>{mod} W</kbd> / <kbd>{mod} Q</kbd></dd>
-      </dl>
-    </div>
-  </dialog>
+  <Settings bind:dialog={settings} bind:section={settingsSection} {mod} workspace={workspaceInfo}
+    {live} {modal} {lineNumbers} {spellcheck} {propertiesMode} {editorFontSize} {defaultFontSize} {readableWidth} {focusMode}
+    canResetWidth={editorWidth !== defaultEditorWidth} bind:snippetDraft {snippetMessage}
+    canInsertAttachment={workspaceInfo.kind === 'folder' && !galleryVisible && !activeNote?.attachment && active.startsWith('vault-')}
+    onClose={dismissSettings} onLive={switchLive} onVim={toggleVim} onLineNumbers={toggleLineNumbers} onSpellcheck={toggleSpellcheck}
+    onPropertiesMode={setPropertiesMode} onFontSize={setEditorFont} onReadableWidth={toggleReadableWidth} onFocusMode={toggleFocusMode}
+    onResetWidth={() => { editorWidth = defaultEditorWidth; persistLayout(); }} onApplySnippet={applySnippet}
+    onOpenVault={() => openWorkspace()} onOpenPreview={() => openWorkspace(true)}
+    onPalette={() => fromSettings(showCommandPalette)} onTags={() => fromSettings(showTags)} onInsertAttachment={() => fromSettings(showAttachments)} />
 {/if}
 
 {#if noteMenu}

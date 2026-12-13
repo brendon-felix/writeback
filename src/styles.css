@@ -107,6 +107,9 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .open-file-action:hover { background: var(--teal-wash); color: var(--ink); }
 @media (max-width: 780px) { .breadcrumbs > .path-group, .breadcrumbs > .path-separator { display: none; } }
 .rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 19px; user-select: none; color: var(--rail-ink); }
+.rail-footer { flex: none; margin-block-start: auto; padding: 6px 12px 10px; }
+.rail-settings { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; border-radius: 8px; color: var(--rail-muted); text-align: start; }
+.rail-settings:hover:not(:disabled) { background: var(--rail-hover); color: var(--rail-ink); }
 .dock-panel { position: absolute; top: 8px; bottom: 8px; right: 0; width: calc(var(--rail-width) - 8px); border: 1px solid var(--rail-border); background: var(--rail-dock-fill); box-shadow: 0 1px 2px #0004; }
 /* Only the overlay blurs; the dock is a tinted inset card. */
 .rail.drawer { --frosted-tint: var(--rail-drawer-tint); background-color: var(--material-tint, var(--rail-drawer-fill)); border: 1px solid var(--rail-border); position: fixed; inset: 8px auto 8px 8px; width: calc(var(--rail-width) - 8px); z-index: 12; pointer-events: none; transform: translateX(calc(-100% - 16px)); visibility: hidden; transition: transform .2s var(--ease-out), visibility 0s linear .2s; }
@@ -622,8 +625,6 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .note-search-hits small, .note-search-hits samp { color: var(--muted); font-size: 11px; }
 .note-search-hits svg { flex: none; color: var(--faint); }
 .note-search-status { margin: 0; border-top: 1px solid var(--line); padding: 9px 13px; color: var(--muted); font-size: 11px; }
-.workspace-settings header { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; border-bottom: 1px solid var(--line); }
-.workspace-settings h2 { margin: 0; font-size: 15px; }
 .wb-properties {
   --property-columns: minmax(0, min(34%, 12rem)) minmax(0, 1fr);
   color: var(--ink); font: 13px/1.45 system-ui, sans-serif; white-space: normal;
@@ -670,19 +671,6 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   .wb-property-row, .wb-property-form { grid-template-columns: minmax(0, 1fr); }
   .wb-property-row dt { grid-template-columns: 1rem minmax(0, 1fr); padding-block-end: 0; }
 }
-.workspace-settings-body { max-height: 65vh; overflow: auto; padding: 13px 15px 16px; }
-.workspace-settings label { display: block; margin-block-end: 8px; }
-.workspace-settings input { accent-color: var(--teal); }
-.html-snippet-settings { margin-block-start: 14px; font-size: 12px; }
-.html-snippet-settings summary { cursor: pointer; }
-.html-snippet-settings label { margin-block: 8px; }
-.html-snippet-settings textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; padding: 7px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; font-family: monospace; }
-.html-snippet-settings [role="status"] { margin-inline-start: 6px; }
-.settings-reset { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
-.settings-reset:hover { background: var(--teal-wash); }
-.workspace-settings h3 { margin: 16px 0 7px; font-size: 13px; }
-.workspace-settings dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; margin: 0; font-size: 12px; }
-.workspace-settings dd { margin: 0; text-align: end; }
 .file-picker-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--line); padding: 7px; color: var(--faint); font-size: 11px; }
 .file-picker-actions button { display: flex; align-items: center; gap: 6px; padding: 6px 8px; color: var(--ink); border-radius: 6px; }
 .file-picker-actions button:hover { background: var(--teal-wash); }

@@ -91,7 +91,8 @@ async (page) => page.evaluate(async () => {
     assert(!form() && document.activeElement === panel().querySelector('[aria-label="Add property"]'), 'Escape did not cancel the draft and restore focus');
     keypress(',');
     const settings = await wait(() => document.querySelector('.workspace-settings[open]'), 'Missing Settings');
-    const mode = settings.querySelector('select');
+    settings.querySelector('#settings-tab-editor').click();
+    const mode = await wait(() => settings.querySelector('select'), 'Missing Properties setting');
     for (const option of ['hidden', 'source', 'visible']) {
       mode.value = option;
       mode.dispatchEvent(new Event('change', { bubbles: true }));

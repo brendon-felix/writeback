@@ -47,7 +47,8 @@ async (page) => {
   const settings = async () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true }));
     const dialog = await wait(() => document.querySelector('.workspace-settings[open]'), 'Missing Settings dialog');
-    dialog.querySelector('summary').click();
+    dialog.querySelector('#settings-tab-advanced').click();
+    await wait(() => dialog.querySelector('textarea'), 'Missing HTML styles field');
     return dialog;
   };
   const color = () => styled() && getComputedStyle(styled()).color;
