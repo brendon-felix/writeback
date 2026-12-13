@@ -249,8 +249,11 @@ async (page) => page.evaluate(async () => {
     assert(draftLink?.textContent === '[[still typing' && +getComputedStyle(draftLink).opacity < 1, 'Unfinished links should remain visible but faded');
     const embed = await wait(() => editor()?.querySelector('.wb-note-embed-body .cm-editor'), 'Block embed did not render from the vault catalog');
     assert(embed.querySelector('.wb-strong')?.textContent === 'embedded' && !embed.textContent.includes('Outside this excerpt.'), 'The embedded block lost formatting or included content outside its range');
-    const caption = embed.closest('.wb-note-embed').querySelector('.wb-note-embed-bar .wb-wiki');
-    assert(getComputedStyle(caption).color === getComputedStyle(link).color, 'Embed caption and normal wikilinks should share link color');
+    const frame = embed.closest('.wb-note-embed');
+    assert(frame.children.length === 1 && frame.firstElementChild.classList.contains('wb-note-embed-body'), 'Embedded note should only display its content');
+    const border = getComputedStyle(frame);
+    assert(border.borderTopWidth === '1px' && ['Left', 'Right', 'Bottom'].every(side =>
+      border[`border${side}Width`] === border.borderTopWidth && border[`border${side}Color`] === border.borderTopColor), 'Embedded note did not have one uniform border');
     const indexView = EditorView.findFromDOM(editor());
     failSave = true;
     indexView.dispatch({ changes: { from: indexView.state.doc.length, insert: '\n\nNavigation draft' } });

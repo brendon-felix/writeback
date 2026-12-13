@@ -100,7 +100,7 @@ export class RenderedWidget extends WidgetType {
     const host = doc.createElement(this.block ? 'div' : 'span');
     host.className = `wb-rendered wb-rendered-${this.kind}`;
     host.append(this.render(doc, view));
-    if (this.block && !view.state.readOnly) {
+    if (this.block && this.kind !== 'divider' && !view.state.readOnly) {
       const edit = doc.createElement('button');
       edit.type = 'button';
       edit.className = 'wb-rendered-edit';

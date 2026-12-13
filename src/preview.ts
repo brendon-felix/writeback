@@ -10,7 +10,7 @@ import { highlightColor } from './markdown-extras';
 import { externalImageLink, imageSpec, loadVaultImage, VaultImageWidget } from './image-preview';
 import { inlineFootnoteElement, inMarkdownLink, linkParts, mathElement, previewLimit, referenceKey, relativeLink, RenderedWidget, tableElement, tagAttributes, wikiTarget } from './preview-widgets';
 import { unresolvedWiki, wikiContext } from './wiki-links';
-import { embedRevisions, NoteEmbedWidget, openNoteEmbed, renderNoteEmbed } from './note-embed';
+import { embedRevisions, NoteEmbedWidget, renderNoteEmbed } from './note-embed';
 import { attachmentSpec, AttachmentWidget } from './attachment-preview';
 import { attachmentTab } from './attachment-tab';
 import { iframeEmbed, providerEmbed, webEmbedElement } from './web-embed';
@@ -263,13 +263,12 @@ export function previewDecorations(state: EditorState): DecorationSet {
         if (!image && name === 'WikiEmbed' && context && state.facet(renderNoteEmbed) && embeds < 24) {
           const { id: target, heading, incomplete } = wikiTarget(raw);
           const id = context.resolve(target, context.source);
-          const open = state.facet(openNoteEmbed);
           // Unsupported file embeds stay as source rather than pretending to be notes.
-          if (open && !incomplete && (id || !/\.(?!md$|markdown$)[a-z\d]{2,6}$/i.test(target))) {
+          if (!incomplete && (id || !/\.(?!md$|markdown$)[a-z\d]{2,6}$/i.test(target))) {
             const caption = pipe < 0 ? raw : raw.slice(pipe + 1).trim();
             const spec = { id, heading, caption, context, from, revision: id ? revisions?.get(id) : undefined, sameNoteDoc: id === context.source ? state.doc : undefined };
             const block = state.doc.lineAt(from).text.trim() === text(from, to);
-            decorations.push(Decoration.replace({ widget: new NoteEmbedWidget(spec, open), block }).range(from, to));
+            decorations.push(Decoration.replace({ widget: new NoteEmbedWidget(spec), block }).range(from, to));
             embeds++;
             return false;
           }

@@ -575,7 +575,6 @@
               const draft = sessions.get(target);
               return draft && draft.text !== draft.saved ? draft.text : (await desktop.read(target)).text;
             },
-            open: navigateNote,
             follow: (source, target, heading, inNewTab, relative) => followLink(target, heading, source, inNewTab, relative),
             image: desktop.vaultImage,
           },

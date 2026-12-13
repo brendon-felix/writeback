@@ -22,7 +22,7 @@ import { headingFolding } from './heading-fold';
 import { frontmatterEnd, keepCaretOutsideFrontmatter } from './frontmatter';
 import { notePropertyClasses, propertyView } from './property-preview';
 import { noteTarget } from './note-target';
-import { embedRevisions, openNoteEmbed, renderNoteEmbed, type EmbedRenderer } from './note-embed';
+import { embedRevisions, renderNoteEmbed, type EmbedRenderer } from './note-embed';
 import { runEmbeddedQuery } from './fenced-embeds';
 import { editorScrollMargins, smoothScroll } from './smooth-scroll';
 import { alternateTasks } from './tasks';
@@ -198,7 +198,6 @@ export type EditorHooks = {
   query?: (query: string) => Promise<import('./native').NoteSearchResults>;
   embeds?: {
     read: (id: string) => Promise<string>;
-    open: (id: string, heading?: string, inNewTab?: boolean) => void;
     follow: (source: string, target: string, heading?: string, inNewTab?: boolean, relative?: boolean) => void;
     image?: (source: string, path: string, wiki: boolean) => Promise<ArrayBuffer>;
     trail?: readonly string[];
@@ -272,7 +271,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(hooks.query ? [runEmbeddedQuery.of(hooks.query)] : []),
     ...(hooks.linkCompletion && !hooks.readOnly ? [autocompletion({ override: [hooks.linkCompletion] })] : []),
     ...(hooks.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
-    ...(hooks.embeds ? [renderNoteEmbed.of(embedRenderer(hooks, hooks.embeds)), openNoteEmbed.of(hooks.embeds.open), embedRevisions] : []),
+    ...(hooks.embeds ? [renderNoteEmbed.of(embedRenderer(hooks, hooks.embeds)), embedRevisions] : []),
     wikiCatalog.of(hooks.wiki ? wikiContext.of(hooks.wiki) : []),
     previewMode.of(live ? livePreview : sourceDisplay),
     propertyView.of([]),

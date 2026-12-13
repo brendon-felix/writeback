@@ -38,7 +38,9 @@ async (page) => page.evaluate(async () => {
     const equation = parent.querySelector('.wb-math-display .katex-display');
     assert(equation.getBoundingClientRect().height > 18, 'The display formula was not laid out as math');
     assert(document.fonts.check('16px KaTeX_Main'), 'Packaged math font did not load');
-    assert(parent.querySelector('.wb-rendered-divider hr')?.getBoundingClientRect().width > 100, 'Horizontal rule did not project across the text column');
+    const divider = parent.querySelector('.wb-rendered-divider');
+    assert(divider?.querySelector('hr')?.getBoundingClientRect().width > 100, 'Horizontal rule did not project across the text column');
+    assert(!divider.querySelector('button'), 'Horizontal rule still has an Edit button');
     const summary = parent.querySelector('summary');
     summary.click();
     assert(summary.parentElement.open && !summary.parentElement.querySelector('[src]'), 'Safe details did not expand or retained a remote resource');

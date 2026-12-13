@@ -430,10 +430,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-pdf-scroll canvas { display: block; max-width: 100%; height: auto; }
 .wb-fenced-query ul { margin-block: .35em; padding-inline-start: 1.4em; }
 .wb-diagram-links { display: flex; flex-wrap: wrap; gap: .75em; padding-block: .35em; }
-.wb-note-embed { display: block; min-width: 0; max-width: 100%; margin-block: .45em; border: 1px solid var(--line); border-inline-start: 2px solid var(--teal); border-radius: 7px; }
-.wb-note-embed-bar { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; padding: 4px 10px; border-bottom: 1px solid var(--line); }
-.wb-note-embed-bar button { color: var(--teal); font-size: .85em; }
-.wb-note-embed-body { padding: .3rem .6rem; }
+.wb-note-embed { display: block; min-width: 0; max-width: 100%; margin-block: .45em; border: 1px solid var(--line); border-radius: 7px; }
+.wb-note-embed-body { padding: .5rem .75rem; }
 .wb-note-embed-unavailable { color: var(--muted); font-size: .9em; margin: .25em 0; }
 .editor-host .wb-note-embed .cm-editor, .editor-host .wb-note-embed .cm-scroller { height: auto; }
 .editor-host .wb-note-embed .cm-scroller { max-height: 28rem; overflow: auto; }

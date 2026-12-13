@@ -24,10 +24,9 @@ export const embedRevisions = StateField.define<ReadonlyMap<string, number>>({
 });
 
 const lifetimes = new WeakMap<HTMLElement, AbortController>();
-type OpenNote = (id: string, heading?: string, inNewTab?: boolean) => void;
 
 export class NoteEmbedWidget extends WidgetType {
-  constructor(readonly spec: EmbedSpec, readonly open: OpenNote) { super(); }
+  constructor(readonly spec: EmbedSpec) { super(); }
 
   eq(other: NoteEmbedWidget) {
     const a = this.spec, b = other.spec;
@@ -40,28 +39,9 @@ export class NoteEmbedWidget extends WidgetType {
     const card = doc.createElement('section');
     card.className = 'wb-note-embed';
     card.setAttribute('aria-label', `Embedded note: ${this.spec.caption}`);
-    const bar = doc.createElement('div');
-    bar.className = 'wb-note-embed-bar';
-    const title = doc.createElement(this.spec.id ? 'button' : 'span');
-    title.className = this.spec.id ? 'wb-wiki' : 'wb-wiki-source wb-wiki-unresolved';
-    title.textContent = this.spec.caption;
-    if (title instanceof HTMLButtonElement) {
-      title.type = 'button';
-      title.title = 'Open embedded note';
-      title.onclick = (event) => this.open(this.spec.id!, this.spec.heading, event.metaKey || event.ctrlKey);
-    }
-    const edit = doc.createElement('button');
-    edit.type = 'button';
-    edit.textContent = 'Edit';
-    edit.setAttribute('aria-label', 'Edit embed source');
-    edit.onclick = () => {
-      view.dispatch({ selection: { anchor: this.spec.from } });
-      view.focus();
-    };
-    bar.append(title, edit);
     const content = doc.createElement('div');
     content.className = 'wb-note-embed-body';
-    card.append(bar, content);
+    card.append(content);
     const lifetime = new AbortController();
     lifetimes.set(card, lifetime);
     if (typeof ResizeObserver !== 'undefined') {
@@ -78,7 +58,6 @@ export class NoteEmbedWidget extends WidgetType {
         if (!lifetime.signal.aborted) view.requestMeasure();
       }).catch(error => {
         if (lifetime.signal.aborted) return;
-        title.classList.add('wb-wiki-unresolved');
         content.textContent = String(error instanceof Error ? error.message : error);
         content.classList.add('wb-note-embed-unavailable');
         view.requestMeasure();
@@ -91,5 +70,3 @@ export class NoteEmbedWidget extends WidgetType {
     lifetimes.get(dom)?.abort();
   }
 }
-
-export const openNoteEmbed = Facet.define<OpenNote, OpenNote | undefined>({ combine: values => values[0] });

@@ -22,7 +22,7 @@ it('previews whole notes, sections, and structured blocks without changing eithe
     { id: 'neighbor', title: 'Neighbor', path: 'Folder/Neighbor.md', group: 'Workspace', modifiedMs: 0 },
   ], true);
   const view = new EditorView({ parent: document.body, state: newEditorState(source, { anchor: 0, head: 0 }, true, false, {
-    onUpdate() {}, follow() {}, wiki: { resolve, source: 'host' }, embeds: { read, open, follow },
+    onUpdate() {}, follow: open, wiki: { resolve, source: 'host' }, embeds: { read, follow },
   }) });
   try {
     const bodies = () => [...view.dom.querySelectorAll('.wb-note-embed-body')].filter(body => !body.parentElement?.parentElement?.closest('.wb-note-embed-body'));
@@ -44,10 +44,15 @@ it('previews whole notes, sections, and structured blocks without changing eithe
     expect(follow).toHaveBeenCalledWith('target', 'Neighbor', undefined, undefined, undefined);
     section.querySelector('[data-note="Neighbor"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }));
     expect(follow).toHaveBeenLastCalledWith('target', 'Neighbor', undefined, true, false);
-    section.parentElement?.querySelector<HTMLButtonElement>('.wb-note-embed-bar .wb-wiki')?.click();
-    expect(open).toHaveBeenCalledWith('target', 'Top#Child', false);
-    section.parentElement?.querySelector('.wb-note-embed-bar .wb-wiki')?.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
-    expect(open).toHaveBeenLastCalledWith('target', 'Top#Child', true);
+    expect([...section.parentElement!.children]).toEqual([section]);
+    expect(section.parentElement?.getAttribute('aria-label')).toBe('Embedded note: Target#Top#Child');
+    expect(section.parentElement?.textContent).not.toContain('Target#Top#Child');
+    const sectionAt = source.indexOf('![[Target#Top#Child]]');
+    view.dispatch({ selection: { anchor: sectionAt + 2 } });
+    view.focus();
+    view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true }));
+    expect(open).toHaveBeenCalledWith('Target', 'Top#Child', false, true);
+    view.dispatch({ selection: { anchor: 0 } });
     target = target.replace('A bold section.', 'Updated section.');
     view.dispatch({ effects: refreshEmbeddedNote.of('target') });
     await vi.waitFor(() => expect(bodies()[1].textContent).toContain('Updated section.'));
