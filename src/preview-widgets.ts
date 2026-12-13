@@ -167,6 +167,7 @@ function appendInline(doc: Document, output: Node, node: SyntaxNode, text: Sourc
     }
     if (child.name === 'MathInline') { output.appendChild(mathElement(doc, source.slice(1, -1), false)); continue; }
     if (child.name === 'InlineHtmlSpan') { output.appendChild(renderSafeHtml(doc, source, { noteFormatting: true })); continue; }
+    if (child.name === 'HTMLTag' && /^<br\s*\/?>$/i.test(source)) { output.appendChild(doc.createElement('br')); continue; }
     if (child.name === 'Escape' || child.name === 'Entity') {
       output.appendChild(doc.createTextNode(child.name === 'Escape' ? source.slice(1) : decodeEntity(doc, source)));
       continue;
@@ -253,20 +254,28 @@ export function tableElement(doc: Document, node: SyntaxNode, text: Source, refe
   const header = node.getChild('TableHeader');
   const delimiter = node.getChild('TableDelimiter');
   if (!header || !delimiter) return table;
-  const columns = header.getChildren('TableCell');
   const alignment = text(delimiter.from, delimiter.to).trim().replace(/^\||\|$/g, '').split('|')
     .map(cell => { const marker = cell.trim(); return marker.endsWith(':') ? marker.startsWith(':') ? 'center' : 'right' : 'left'; });
   const body = table.createTBody();
   const heading = table.createTHead();
   for (const row of [header, ...node.getChildren('TableRow')].slice(0, 400)) {
     const isHeader = row === header;
+    // Lezer skips empty TableCell nodes, including empty headers. Use the
+    // delimiter positions to place the rendered inline content in its column.
+    const dividers = row.getChildren('TableDelimiter');
+    if (dividers[0] && !text(row.from, dividers[0].from).trim()) dividers.shift();
     const cells = row.getChildren('TableCell');
     const tr = (isHeader ? heading : body).insertRow();
-    for (let i = 0; i < columns.length; i++) {
+    let next = 0;
+    for (let i = 0; i < alignment.length; i++) {
       const td = doc.createElement(isHeader ? 'th' : 'td');
       if (isHeader) td.setAttribute('scope', 'col');
-      td.style.textAlign = alignment[i] ?? 'left';
-      if (cells[i]) appendInline(doc, td, cells[i], text, references, context);
+      td.style.textAlign = alignment[i];
+      const cell = cells[next];
+      if (cell && cell.to <= (dividers[i]?.from ?? row.to)) {
+        appendInline(doc, td, cell, text, references, context);
+        next++;
+      }
       tr.append(td);
     }
   }

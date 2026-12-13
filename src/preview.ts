@@ -14,6 +14,8 @@ import { embedRevisions, NoteEmbedWidget, openNoteEmbed, renderNoteEmbed } from 
 import { attachmentSpec, AttachmentWidget } from './attachment-preview';
 import { attachmentTab } from './attachment-tab';
 import { iframeEmbed, providerEmbed, webEmbedElement } from './web-embed';
+import { EditableTable } from './table-editor';
+import { readTable } from './table-model';
 import { fenceContent, runEmbeddedQuery } from './fenced-embeds';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
@@ -294,10 +296,21 @@ export function previewDecorations(state: EditorState): DecorationSet {
       if (!touched(from, to)) widget(from, to, 'divider', doc => doc.createElement('hr'), true);
       return false;
     }
-    if (name === 'Table' && !touched(from, to) && to - from <= previewLimit && node.node.getChildren('TableRow').length < 400) {
+    if (name === 'Table' && to - from <= previewLimit && node.node.getChildren('TableRow').length < 400) {
       const table = node.node;
-      widget(from, to, 'table', doc => tableElement(doc, table, text, linkReferences, context), true, text(from, to), [linkReferences.size ? linkReferences : undefined, context]);
-      return false;
+      const source = text(from, to);
+      // Nested tables carry quote/list prefixes; do not rewrite those as
+      // top-level Markdown. Lossy or oversized tables keep the source fallback.
+      const model = !state.readOnly && table.parent?.name === 'Document' && readTable(source);
+      if (model && model.alignments.length <= 100) {
+        decorations.push(Decoration.replace({ block: true, inclusive: false,
+          widget: new EditableTable(table, source, model, linkReferences, context) }).range(from, to));
+        return false;
+      }
+      if (!touched(from, to)) {
+        widget(from, to, 'table', doc => tableElement(doc, table, text, linkReferences, context), true, source, [linkReferences.size ? linkReferences : undefined, context]);
+        return false;
+      }
     }
     if (['ObsidianComment', 'ObsidianCommentBlock', 'Comment', 'CommentBlock', 'BlockId', 'LinkReference'].includes(name)) {
       if (!touched(from, to)) {

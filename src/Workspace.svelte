@@ -1788,6 +1788,7 @@
   }
 
   function pasteAttachment(event: ClipboardEvent) {
+    if (event.target instanceof Element && event.target.closest('.wb-table-editor')) return;
     const view = editorAt(event.target);
     if (!view || !vaultEditor(view) || switchingWorkspace) return;
     const data = event.clipboardData;
@@ -2060,7 +2061,8 @@
   }
 
   function bridgeKeys(event: KeyboardEvent) {
-    if (!galleryVisible && !(event.target instanceof Element && event.target.closest('.vault-tree')) && event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
+    const inTable = event.target instanceof Element && !!event.target.closest('.wb-table-editor');
+    if (!inTable && !galleryVisible && !(event.target instanceof Element && event.target.closest('.vault-tree')) && event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -2071,7 +2073,7 @@
       event.stopPropagation();
       return;
     }
-    const help = event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
+    const help = !inTable && event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
       && !(event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))
       && !picker && !filesVisible && !noteMenu && searchInitial === undefined && !tagsOpen;
     if (!(command ? runShortcut(command) : help && runShortcut('settings'))) return;

@@ -446,6 +446,44 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-rendered-table th, .wb-rendered-html th { background: var(--inset); font-weight: 650; }
 .wb-rendered-table td, .wb-rendered-html td { white-space: normal; }
 .wb-rendered-table code, .wb-rendered-html :is(code, kbd, pre) { font-family: var(--mono); background: var(--inset); }
+.wb-table-editor { overflow: visible; position: relative; }
+.wb-table-scroll { overflow-x: auto; padding: 1.1em 2px 2px 1.1em; }
+.wb-table-editor :is(td, th) { position: relative; cursor: text; outline: none; user-select: none; }
+.wb-table-editor:focus-within [aria-selected="true"] { background: var(--selection-fill); }
+.wb-table-editor :is(td, th):focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+.wb-table-cell-editing .wb-table-cell-content { visibility: hidden; min-height: 1.3em; }
+.wb-table-editor textarea {
+  position: absolute; inset: 0; width: 100%; height: 100%; padding: .26em .65em; resize: none;
+  color: inherit; background: var(--inset); font: inherit; text-align: inherit; user-select: text;
+  border: 0; outline: 1px solid currentColor; outline-offset: -1px; border-radius: 0;
+}
+.wb-table-editor button, .wb-table-actions summary {
+  font: inherit; font-size: .76em; color: inherit; cursor: pointer;
+  background: var(--inset); border: 1px solid var(--line); border-radius: 4px;
+}
+.wb-table-editor button:hover, .wb-table-actions summary:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.wb-table-editor :is(.wb-table-row-handle, .wb-table-column-handle) {
+  position: absolute; display: grid; place-items: center; padding: 0; line-height: 1; opacity: 0;
+}
+.wb-table-editor:hover :is(.wb-table-row-handle, .wb-table-column-handle),
+.wb-table-editor:focus-within :is(.wb-table-row-handle, .wb-table-column-handle) { opacity: 1; }
+.wb-table-row-handle { top: 0; bottom: 0; right: calc(100% + 2px); width: 1.1em; }
+.wb-table-column-handle { left: 0; right: 0; bottom: calc(100% + 2px); height: 1.1em; }
+.wb-table-editor button[draggable="true"] { cursor: grab; }
+.wb-table-editor button[draggable="true"]:active { cursor: grabbing; }
+.wb-table-editor button[aria-pressed="true"] { outline: 1px solid var(--ring); outline-offset: -1px; }
+.wb-table-actions { display: flex; flex-wrap: wrap; gap: .3em; padding: .25em 0 0 1.1em; }
+.wb-table-actions button, .wb-table-actions summary { padding: .12em .5em; }
+.wb-table-menu { display: grid; gap: 2px; padding: .25em 0; }
+.wb-table-context > summary { display: none; }
+.wb-table-context .wb-table-menu {
+  position: absolute; z-index: 4; left: var(--table-menu-left); top: var(--table-menu-top);
+  max-height: var(--table-menu-height); min-width: 10em; overflow-y: auto;
+  padding: .25em; background: var(--raised); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 .25em .9em #0003;
+}
+.wb-table-menu-above .wb-table-menu { transform: translateY(-100%); }
+.wb-table-menu button { text-align: left; }
 .wb-rendered-html:is(div) { min-height: 1.65em; overflow-x: auto; white-space: normal; }
 .wb-rendered-html :is(p, pre, blockquote, ul, ol, dl, details) { margin: .35em 0; }
 .wb-rendered-html pre { white-space: pre-wrap; }
