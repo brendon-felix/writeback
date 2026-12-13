@@ -228,9 +228,16 @@ class TableEditor {
   }
   private paint() {
     const { top, bottom, left, right } = this.range;
+    const multiple = top !== bottom || left !== right;
+    this.host.classList.toggle('wb-table-range', multiple);
     for (const row of this.table.rows) for (const cell of row.cells) {
-      cell.tabIndex = row.rowIndex === this.head.row && cell.cellIndex === this.head.column && !this.input ? 0 : -1;
-      cell.setAttribute('aria-selected', String(row.rowIndex >= top && row.rowIndex <= bottom && cell.cellIndex >= left && cell.cellIndex <= right));
+      const r = row.rowIndex, c = cell.cellIndex;
+      const selected = r >= top && r <= bottom && c >= left && c <= right;
+      cell.tabIndex = r === this.head.row && c === this.head.column && !this.input ? 0 : -1;
+      cell.setAttribute('aria-selected', String(selected));
+      const edges = multiple && selected ? [r === top && 'top', r === bottom && 'bottom', c === left && 'left', c === right && 'right'].filter(Boolean).join(' ') : '';
+      if (edges) cell.dataset.selectionEdge = edges;
+      else delete cell.dataset.selectionEdge;
     }
     this.rowHandles.forEach((handle, i) => handle.setAttribute('aria-pressed', String(this.selection === 'rows' && i >= top && i <= bottom)));
     this.columnHandles.forEach((handle, i) => handle.setAttribute('aria-pressed', String(this.selection === 'columns' && i >= left && i <= right)));

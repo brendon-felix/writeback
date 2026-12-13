@@ -31,7 +31,19 @@ async (page) => page.evaluate(async () => {
   try {
     for (let n = 0; n < 20 && !table(); n++) await new Promise(resolve => setTimeout(resolve, 16));
     assert(table() && view.state.sliceDoc() === source, 'A cursor in the table should not reveal or reformat raw source');
+    const grid = getComputedStyle(table());
+    const gridCell = getComputedStyle(cell(1, 1));
+    assert(grid.borderCollapse === 'separate' && grid.borderSpacing === '0px' &&
+      gridCell.borderTopWidth === '0px' && gridCell.borderLeftWidth === '0px' &&
+      gridCell.borderRightWidth === '1px' && gridCell.borderBottomWidth === '1px', 'Internal grid edges should be drawn exactly once');
+    cell(2, 2).dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+    const stroke = (r, c) => getComputedStyle(cell(r, c), '::after');
+    assert(stroke(0, 0).borderTopLeftRadius === '5px' && stroke(0, 2).borderTopRightRadius === '5px' &&
+      stroke(2, 0).borderBottomLeftRadius === '5px' && stroke(2, 2).borderBottomRightRadius === '5px', 'The selection did not round its four outside corners');
+    assert(stroke(0, 1).borderTopWidth === '1px' && stroke(0, 1).borderLeftWidth === '0px' &&
+      stroke(0, 1).borderTopLeftRadius === '0px' && stroke(1, 1).content === 'none', 'Selection outlined an internal edge');
     cell(1, 0).click();
+    assert(stroke(0, 0).content === 'none', 'Opening a single cell left a multi-cell outline behind');
     const input = active();
     assert(input?.tagName === 'TEXTAREA' && input.value === 'longer', 'Click did not open the cell editor');
     input.value = '!';

@@ -438,16 +438,45 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .wb-note-embed .cm-scroller > .cm-content { min-height: 0; max-width: none; padding: 0; }
 .wb-math-error { color: var(--danger); font-family: var(--mono); white-space: pre-wrap; }
 .wb-rendered-table { overflow-x: auto; padding: .3em 0; }
-.wb-rendered-table table, .wb-rendered-html table { border-collapse: collapse; width: max-content; min-width: min(100%, 22rem); max-width: 100%; }
-.wb-rendered-table :is(th, td), .wb-rendered-html :is(th, td) { border: 1px solid var(--line); padding: .26em .65em; min-width: 3em; }
+.wb-rendered-table table, .wb-rendered-html table { width: max-content; min-width: min(100%, 22rem); max-width: 100%; }
+.wb-rendered-html table { border-collapse: collapse; }
+.wb-rendered-table table {
+  /* Each cell owns only its bottom and right edges; intersections never stack translucent strokes. */
+  --wb-table-grid: color-mix(in srgb, var(--ink) 12%, var(--paper));
+  border-collapse: separate; border-spacing: 0;
+  border: solid var(--wb-table-grid); border-width: 1px 0 0 1px;
+}
+.wb-rendered-table :is(th, td), .wb-rendered-html :is(th, td) { padding: .26em .65em; min-width: 3em; }
+.wb-rendered-table :is(th, td) { border: solid var(--wb-table-grid); border-width: 0 1px 1px 0; }
+.wb-rendered-html :is(th, td) { border: 1px solid var(--line); }
 .wb-rendered-table th, .wb-rendered-html th { background: var(--inset); font-weight: 650; }
 .wb-rendered-table td, .wb-rendered-html td { white-space: normal; }
 .wb-rendered-table code, .wb-rendered-html :is(code, kbd, pre) { font-family: var(--mono); background: var(--inset); }
 .wb-table-editor { overflow: visible; position: relative; }
 .wb-table-scroll { overflow-x: auto; padding: 1.1em 2px 2px 1.1em; }
 .wb-table-editor :is(td, th) { position: relative; cursor: text; outline: none; user-select: none; }
-.wb-table-editor:focus-within [aria-selected="true"] { background: var(--selection-fill); }
-.wb-table-editor :is(td, th):focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+.wb-table-editor:not(.wb-table-range):focus-within [aria-selected="true"] { background: var(--selection-fill); }
+.wb-table-editor:not(.wb-table-range) :is(td, th):focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+/* Contour segments meet at the cell edges. Only the four outer corners round. */
+.wb-table-range:focus-within [aria-selected="true"]::before,
+.wb-table-range:focus-within [data-selection-edge]::after {
+  content: ''; position: absolute; pointer-events: none;
+  border-radius: var(--wb-range-tl, 0) var(--wb-range-tr, 0) var(--wb-range-br, 0) var(--wb-range-bl, 0);
+}
+.wb-table-range:focus-within [aria-selected="true"]::before { inset: 0; background: var(--selection-fill); }
+.wb-table-range .wb-table-cell-content { position: relative; }
+.wb-table-range:focus-within [data-selection-edge]::after {
+  inset: 0 -1px -1px 0; z-index: 1;
+  border: solid var(--ring); border-width: var(--wb-range-top, 0) var(--wb-range-right, 0) var(--wb-range-bottom, 0) var(--wb-range-left, 0);
+}
+[data-selection-edge~="top"] { --wb-range-top: 1px; }
+[data-selection-edge~="right"] { --wb-range-right: 1px; }
+[data-selection-edge~="bottom"] { --wb-range-bottom: 1px; }
+[data-selection-edge~="left"] { --wb-range-left: 1px; }
+[data-selection-edge~="top"][data-selection-edge~="left"] { --wb-range-tl: 5px; }
+[data-selection-edge~="top"][data-selection-edge~="right"] { --wb-range-tr: 5px; }
+[data-selection-edge~="bottom"][data-selection-edge~="right"] { --wb-range-br: 5px; }
+[data-selection-edge~="bottom"][data-selection-edge~="left"] { --wb-range-bl: 5px; }
 .wb-table-cell-editing .wb-table-cell-content { visibility: hidden; min-height: 1.3em; }
 .wb-table-editor textarea {
   position: absolute; inset: 0; width: 100%; height: 100%; padding: .26em .65em; resize: none;
