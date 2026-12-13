@@ -10,6 +10,30 @@ Availability is a snapshot: tab count, caret position, selection, reading/editin
 
 Enabled community plugins: Hide Folders, Line Commands, Neighbouring Files, Note Definitions, Filename Heading Sync, Heading Shifter, Quick Archive, Quick Switch Tab, Vimrc Support, Templater, Unicode Search, Vim Yank Highlight, and Virtual Linker / Glossary. Vimrc Support and Vim Yank Highlight had no registered commands in these walks or the remaining registry entries.
 
+## Writeback decisions
+
+### Added or already covered
+
+- **Editing:** Bold, italic, strikethrough, inline code and math, comments, six highlight colors, clear inline formatting, headings 1–6, promotion/demotion and relative headings, bullet/numbered lists, blockquotes, checklist and checkbox status, indent/outdent, code/math blocks, callouts, dividers, inline footnotes, tables, tags, links, embeds, and local date/time insertion. Line actions include selection, copy/cut, duplicate, move, and delete; paragraph deletion, multicursor, undo/redo, and fold/unfold are available as editor actions. Fold commands target editor folds; callout disclosure is separate.
+- **Tables:** Row and column insert, delete, duplicate, move and alignment appear when the palette is opened from an editable table cell. Source and nested read-only table previews do not offer cell actions.
+- **Navigation:** Find and Replace, Outline, outgoing local links, backlinks, navigation history, alphabetical and modified-time neighbors within a folder, follow internal link, and Gallery parent/containing-folder navigation. Backlinks are a bounded scan, not a complete vault index: the dialog shows its limits and does not claim that unchecked notes contain no matches.
+- **Tabs and workspace:** Quick Open (including a dedicated new-tab action), New Note and New Note in Current Tab, named notes and folders, tab pinning, next/previous/numbered/last tab, close other unpinned tabs, reopen recently closed tabs in the session, focus note/file tree, vault switching and refresh, and settings. Existing Source/Live Preview, properties/aliases, attachment picker, vault-wide search and tags stay in the palette.
+- **File actions:** Copy wikilink and vault-relative or absolute paths, duplicate a Markdown note, rename, move, recoverable Trash, reveal in the tree, and open/reveal managed files in the OS. Existing vault Trash can be opened in the file manager. Loose files opened outside a managed workspace are intentionally excluded from native open/reveal IPC.
+- **Editor preferences:** Font size, readable/full editor width, line numbers and spellcheck. Native window zoom is distinct from editor font size.
+
+### Not carrying over
+
+- Obsidian-specific URI, paid Sync/log/version history, sandbox vault, diagnostic/release/help commands, unsafe reload without saving, mobile Quick Action, migration tooling, and Obsidian ribbon/right-sidebar commands. No command to open the palette from inside itself.
+- Obsidian's graph animation, community-plugin management/runtime behavior, and individual local Templater shortcuts. Do not copy vault-local templates, run their scripts, or reproduce their command IDs in Writeback. The Heading Shifter's duplicate set-level commands and Neighbouring Files' duplicate aliases map to a single native action, not separate entries. Writeback keeps its own Vim bindings.
+
+### Decisions to make together
+
+- **Daily notes and templates:** Today/previous/next note, template insert/new-note workflows, placeholders, and unique-note IDs. Decide vault folder, naming/date rules, and whether to support only declarative templates. The ordinary date/time insertions do not assume any vault layout.
+- **Bookmarks, archive and navigation depth:** Bookmark notes/headings/blocks/searches/all tabs; Quick Archive destination and rule; neighboring folders and creation-time order; local recovery/version history; full indexed or inline backlinks (versus the current bounded navigator).
+- **Document operations:** Export to PDF/reading view, merge/extract notes or headings, rename headings with link rewrites, filename↔heading sync and excluded files, clear all properties, vault-wide Properties, download remote attachments, and linewise paste above/below. These need policies for output, overwrites, content scope, or clipboard access.
+- **UI and specialized views:** Multi-window/split/tab-group actions, stacked tabs, theme overrides, global zoom and always-on-top, incremental fold levels, Canvas authoring, Bases, or a full link graph. Existing HTML/Canvas rendering and the vault Gallery are not replacements for all of those workflows.
+- **Specialized plugin workflows:** Note Definitions, Virtual Linker/Glossary auto-linking, folder visibility filters, and Unicode Search. Decide whether to build native equivalents or leave them to Obsidian/the OS.
+
 ## Commands offered by the palette
 
 ```text

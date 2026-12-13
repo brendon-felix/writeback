@@ -202,6 +202,45 @@ impl Workspace {
         Err("Unknown note ID.".into())
     }
 
+    pub fn desktop_file(&self, id: &str) -> Result<PathBuf> {
+        // Loose files are deliberately excluded: registering a path through
+        // open_local_file must not grant access to native OS open actions.
+        let (root, path) = if let Some(root) = self.folder() {
+            if let Some(relative) = id.strip_prefix("attachment:") {
+                if !self.vault_attachments.iter().any(|path| path == relative) {
+                    return Err("Unknown vault attachment.".into());
+                }
+                return vault::attachment_file(root, relative);
+            }
+            let path = self.vault_files.get(id).ok_or("Unknown vault note ID.")?;
+            (root.to_owned(), path.clone())
+        } else if matches!(self.selection, Selection::Preview) && !self.external.contains_key(id) {
+            let path = self.path(id)?;
+            // Canonicalize the app-data parent (which may have system aliases),
+            // but never resolve a symlink replacing the preview directory itself.
+            let parent = self.root.parent().ok_or("Missing preview workspace.")?;
+            let name = self.root.file_name().ok_or("Missing preview workspace.")?;
+            let root = parent.canonicalize().map_err(io)?.join(name);
+            let relative = path.strip_prefix(&self.root).map_err(io)?;
+            let path = root.join(relative);
+            (root, path)
+        } else {
+            return Err("Choose a managed note in the current workspace.".into());
+        };
+        if !vault::markdown_path(&root, &path) || !vault::exact_entry(&path)?.is_file() {
+            return Err("Choose an existing Markdown note in the current workspace.".into());
+        }
+        Ok(path)
+    }
+
+    pub fn desktop_trash(&self, expected: &Path) -> Result<PathBuf> {
+        let root = self
+            .folder()
+            .filter(|root| *root == expected)
+            .ok_or("The active vault changed before opening its trash.")?;
+        vault::trash_directory(root)
+    }
+
     fn managed_ids(&self, directory: &str, accept: impl Fn(&str) -> bool) -> Result<Vec<String>> {
         let mut ids = Vec::new();
         for entry in fs::read_dir(self.root.join(directory)).map_err(io)? {
@@ -717,6 +756,86 @@ fn write_file(path: &Path, text: &str, replace: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_actions_require_indexed_items_in_the_current_workspace() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().canonicalize().unwrap().join("vault");
+        fs::create_dir(&root).unwrap();
+        let note = root.join("Note.md");
+        let attachment = root.join("Image.png");
+        let loose = data.path().join("Loose.md");
+        fs::write(&note, "# Note").unwrap();
+        fs::write(&attachment, "image").unwrap();
+        fs::write(&loose, "# Loose").unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(&root).unwrap()).unwrap();
+        let note_id = vault::id(&note);
+        assert!(ws.desktop_file(&note_id).is_err());
+        ws.refresh_vault();
+        assert_eq!(ws.desktop_file(&note_id).unwrap(), note);
+        assert_eq!(ws.desktop_file("attachment:Image.png").unwrap(), attachment);
+        assert!(ws.desktop_file(note.to_str().unwrap()).is_err());
+        assert!(ws.desktop_file("attachment:../Loose.md").is_err());
+        assert!(ws.desktop_file("attachment:Note.md").is_err());
+        let loose_id = ws.open_file(&loose).unwrap().summary.id;
+        assert!(ws.desktop_file(&loose_id).is_err());
+
+        fs::remove_file(&note).unwrap();
+        fs::create_dir(&note).unwrap();
+        assert!(ws.desktop_file(&note_id).is_err());
+        assert!(ws.desktop_trash(&root).is_err());
+        assert!(!root.join(".writeback-trash").exists());
+        fs::write(root.join(".writeback-trash"), "not a directory").unwrap();
+        assert!(ws.desktop_trash(&root).is_err());
+        fs::remove_file(root.join(".writeback-trash")).unwrap();
+        fs::create_dir(root.join(".writeback-trash")).unwrap();
+        assert_eq!(
+            ws.desktop_trash(&root).unwrap(),
+            root.join(".writeback-trash")
+        );
+        assert!(ws.desktop_trash(data.path()).is_err());
+
+        ws.select(Selection::Preview).unwrap();
+        assert!(ws.desktop_file(&note_id).is_err());
+        assert!(ws.desktop_file("attachment:Image.png").is_err());
+        assert!(ws.desktop_trash(&root).is_err());
+        assert_eq!(
+            ws.desktop_file("welcome").unwrap().file_name().unwrap(),
+            "welcome.md"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn desktop_actions_reject_symlink_replacements() {
+        use std::os::unix::fs::symlink;
+
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().canonicalize().unwrap().join("vault");
+        let nested = root.join("Nested");
+        fs::create_dir_all(&nested).unwrap();
+        let note = nested.join("Note.md");
+        fs::write(&note, "# Note").unwrap();
+        fs::write(nested.join("Image.png"), "image").unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(&root).unwrap()).unwrap();
+        ws.refresh_vault();
+
+        let outside = data.path().join("Outside");
+        fs::rename(&nested, &outside).unwrap();
+        symlink(&outside, &nested).unwrap();
+        symlink(&outside, root.join(".writeback-trash")).unwrap();
+        assert!(ws.desktop_file(&vault::id(&note)).is_err());
+        assert!(ws.desktop_file("attachment:Nested/Image.png").is_err());
+        assert!(ws.desktop_trash(&root).is_err());
+
+        ws.select(Selection::Preview).unwrap();
+        let welcome = ws.desktop_file("welcome").unwrap();
+        fs::remove_file(&welcome).unwrap();
+        symlink(outside.join("Note.md"), &welcome).unwrap();
+        assert!(ws.desktop_file("welcome").is_err());
+    }
 
     #[test]
     fn selecting_a_vault_keeps_files_in_place_and_restores_the_catalog() {

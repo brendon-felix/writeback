@@ -1,6 +1,7 @@
 mod aliases;
 #[cfg(target_os = "macos")]
 mod chrome;
+mod desktop_files;
 mod local_files;
 mod rename_links;
 mod search;
@@ -338,6 +339,46 @@ async fn open_web_link(window: tauri::WebviewWindow, url: String) -> Result<()> 
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+async fn desktop_file_action(
+    window: tauri::WebviewWindow,
+    resolve: impl FnOnce(&Workspace) -> Result<PathBuf> + Send + 'static,
+    action: fn(&std::path::Path) -> Result<()>,
+) -> Result<()> {
+    main_window(&window)?;
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = with_workspace(app.state::<Desktop>(), resolve)?;
+        action(&path)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn open_file_in_default_app(window: tauri::WebviewWindow, id: String) -> Result<()> {
+    desktop_file_action(window, move |ws| ws.desktop_file(&id), desktop_files::open).await
+}
+
+#[tauri::command]
+async fn reveal_file_in_manager(window: tauri::WebviewWindow, id: String) -> Result<()> {
+    desktop_file_action(
+        window,
+        move |ws| ws.desktop_file(&id),
+        desktop_files::reveal,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn show_vault_trash(window: tauri::WebviewWindow, root: PathBuf) -> Result<()> {
+    desktop_file_action(
+        window,
+        move |ws| ws.desktop_trash(&root),
+        desktop_files::open,
+    )
+    .await
 }
 
 fn file_roots(
@@ -1103,6 +1144,9 @@ pub fn run() {
             save_note,
             open_local_file,
             open_web_link,
+            open_file_in_default_app,
+            reveal_file_in_manager,
+            show_vault_trash,
             read_vault_image,
             popup_context_menu,
             youtube::youtube_available,

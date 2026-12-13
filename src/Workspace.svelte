@@ -32,14 +32,18 @@
   import VaultTree from './VaultTree.svelte';
   import { createVaultDrag, vaultDragType } from './vault-drag';
   import VaultGallery from './VaultGallery.svelte';
+  import NoteNavigator from './NoteNavigator.svelte';
+  import type { NavigatorMode } from './note-navigator';
+  import { editorPaletteCommands } from './editor-palette-commands';
+  import { tablePaletteCommands } from './table-editor';
   import { ancestors, baseName, batchMoveProblem, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
   import EditorWidthHandle from './EditorWidthHandle.svelte';
   import { defaultEditorWidth, readEditorWidth } from './editor-width';
-  import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, vimEditing, vimMode } from './editor';
-  import { insertAtSelection, livePreview } from './preview';
+  import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, spellcheckMode, spellcheckOff, spellcheckOn, vimEditing, vimMode } from './editor';
+  import { insertAtSelection, linkAt, livePreview } from './preview';
   import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
   import { refreshEmbeddedNote } from './note-embed';
   import { embeddedQueries, embeddedQuery } from './fenced-embeds';
@@ -64,7 +68,11 @@
   type NoteMenu = { items: (MenuAction | null)[]; x: number; y: number; returnTo?: HTMLElement };
   type Session = { identity: { id: string }; path?: string; state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
   type RailView = 'tabs' | 'files';
-  type Layout = { railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; activeTab?: string; tabViews?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
+  type PickerKind = 'open' | 'open-new' | 'link' | 'embed';
+  type ClosedTab = { history: ViewHistory; pinned: boolean };
+  const defaultFontSize = 15;
+  const clampFontSize = (size: number) => Number.isFinite(size) ? Math.min(28, Math.max(10, Math.round(size))) : defaultFontSize;
+  type Layout = { railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; activeTab?: string; tabViews?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number; editorFontSize?: number; spellcheck?: boolean; readableWidth?: boolean };
   const defaultRailWidth = 242;
   const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
@@ -96,6 +104,11 @@
   let editorFrame = $state<HTMLDivElement>();
   let editorAvailable = $state(0);
   let editorWidth = $state(readEditorWidth(initial.editorWidth));
+  let editorFontSize = $state(clampFontSize(initial.editorFontSize ?? defaultFontSize));
+  let spellcheck = $state(initial.spellcheck === true);
+  let readableWidth = $state(initial.readableWidth !== false);
+  let closedTabs = $state.raw<ClosedTab[]>([]);
+  let noteNavigator = $state.raw<{ mode: NavigatorMode; id: string; text: string }>();
   let pickerInput = $state<HTMLInputElement>();
   let pickerDialog = $state<HTMLDialogElement>();
   let noteMenu = $state.raw<NoteMenu>();
@@ -190,9 +203,9 @@
   });
   let browsing = false;
   let readyForFiles = false;
-  let picker = $state<'' | 'open' | 'link'>('');
+  let picker = $state<'' | PickerKind>('');
   $effect(() => {
-    if (palette || picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || attachmentPicker || attachmentNames || aliasMentionTarget || vaultAction || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
+    if (palette || picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || noteNavigator || attachmentPicker || attachmentNames || aliasMentionTarget || vaultAction || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
   });
   let query = $state('');
   let choice = $state(0);
@@ -238,7 +251,8 @@
   });
   const recentNotes = $derived(recent.map(card).filter((note): note is NoteSummary => !!note).slice(0, 6));
   const sidebarLimit = 200;
-  const results = $derived(aliasChoices(summaries.filter(note => picker !== 'link' || (note.id !== active && note.group !== 'Files')), knownAliases, query, picker === 'link'));
+  const noteInsertionPicker = $derived(picker === 'link' || picker === 'embed');
+  const results = $derived(aliasChoices(summaries.filter(note => !noteInsertionPicker || (note.id !== active && note.group !== 'Files')), knownAliases, query, noteInsertionPicker));
 
   function loadAliasCatalog(force = false) {
     const workspace = workspaceInfo;
@@ -356,7 +370,7 @@
     // tabs can show the same note or gallery without sharing their history.
     const tabViews = tabs.map(tab => ({ key: tab, view: tab === activeTab ? captureView(tabView(tab)) : tabView(tab), activity: tabActivity.get(tab) }));
     const ids = tabViews.map(({ view }) => 'id' in view ? view.id : '');
-    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs: ids, tabActivity: Object.fromEntries(tabViews.map(({ activity }, i) => [ids[i], activity])), activeTab, tabViews, recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth })); }
+    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs: ids, tabActivity: Object.fromEntries(tabViews.map(({ activity }, i) => [ids[i], activity])), activeTab, tabViews, recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth, editorFontSize, spellcheck, readableWidth })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
@@ -418,6 +432,8 @@
     if ((previewMode.get(view.state) === livePreview) !== live) effects.push(previewMode.reconfigure(live ? livePreview : sourceDisplay));
     if ((vimMode.get(view.state) === vimEditing) !== modal) effects.push(vimMode.reconfigure(modal ? vimEditing : []));
     if ((lineNumberMode.get(view.state) === numberedGutter) !== lineNumbers) effects.push(lineNumberMode.reconfigure(lineNumbers ? numberedGutter : []));
+    const spellcheckExtension = spellcheck ? spellcheckOn : spellcheckOff;
+    if (spellcheckMode.get(view.state) !== spellcheckExtension) effects.push(spellcheckMode.reconfigure(spellcheckExtension));
     if (effects.length) view.dispatch({ effects });
   }
 
@@ -529,21 +545,22 @@
     if ((update.docChanged || update.selectionSet) && active === id && editor === update.view) rememberView(id, update.view);
   }
 
-  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean; tab?: string; historyIndex?: number }) {
+  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; offset?: number; reload?: boolean; created?: Note; replaceTab?: boolean; tab?: string; historyIndex?: number }) {
     if (!id || discarding.has(id)) return;
+    noteNavigator = undefined;
     const from = active;
     const sourceTab = activeTab;
     const existing = options?.tab ?? tabWithNote(id);
     const reuse = sourceTab && (!from && !galleryVisible || options?.replaceTab && !tabActivity.get(sourceTab)?.pinned);
     const tab = existing ?? (reuse ? sourceTab : nextTabKey());
     const oldHistory = historyFor(tab);
-    const index = options?.historyIndex ?? (existing && !heading && !options?.hit && tabNote(tab) === id ? oldHistory.index : undefined);
+    const index = options?.historyIndex ?? (existing && !heading && !options?.hit && options?.offset === undefined && tabNote(tab) === id ? oldHistory.index : undefined);
     const savedLocation = index === undefined ? undefined : oldHistory.entries[index];
     if (index !== undefined && (!savedLocation || !('id' in savedLocation) || savedLocation.id !== id)) return;
     const restoring = tab !== sourceTab || index !== oldHistory.index || from !== id;
     const replay = restoring && savedLocation && 'id' in savedLocation ? savedLocation : undefined;
     const resume = !options?.reload ? replay?.resume : undefined;
-    const destination = replay?.position ?? options?.hit;
+    let destination = replay?.position ?? options?.hit;
     heading ??= replay?.heading;
     const ordinal = ++openOrdinal;
     openingNote = { tab, ordinal };
@@ -607,6 +624,11 @@
         }
       }
       if (ordinal !== openOrdinal) return;
+      if (options?.offset !== undefined && session) {
+        const offset = Math.min(session.state.doc.length, Math.max(0, options.offset));
+        const line = session.state.doc.lineAt(offset);
+        destination = { line: line.number, column: offset - line.from };
+      }
       if (restoring) snapshotTab();
       const history = historyFor(tab);
       const leavingGallery = galleryVisible;
@@ -692,6 +714,7 @@
   }
 
   function leaveEditor(save = true) {
+    noteNavigator = undefined;
     const ordinal = ++openOrdinal;
     const previous = active;
     destroyEditor();
@@ -803,6 +826,37 @@
     }
   }
 
+  function rememberClosedTab(history: ViewHistory, pinned: boolean) {
+    const view = history.entries[history.index];
+    if (!view || ('id' in view && !view.id)) return;
+    closedTabs = [{ history, pinned }, ...closedTabs].slice(0, 20);
+  }
+
+  function reopenClosedTab() {
+    while (closedTabs.length) {
+      const [closed, ...remaining] = closedTabs;
+      closedTabs = remaining;
+      const view = closed.history.entries[closed.history.index];
+      if (!view || !viewExists(view)) continue;
+      const tab = nextTabKey();
+      addTab(tab);
+      tabHistories.set(tab, remapViewHistory(closed.history, item => viewExists(item) ? item : undefined));
+      tabActivity.set(tab, { pinned: closed.pinned, lastUsed: Date.now() });
+      void activateTab(tab);
+      return;
+    }
+  }
+
+  async function closeOtherTabs() {
+    const keep = activeTab;
+    if (!keep) return;
+    for (const tab of [...tabs]) {
+      if (tab === keep || tabActivity.get(tab)?.pinned || !tabs.includes(tab)) continue;
+      await closeTab(tab);
+      if (tabs.includes(tab) || activeTab !== keep) return;
+    }
+  }
+
   async function closeTab(tab: string, discard = false) {
     const index = tabs.indexOf(tab);
     if (quitting || closingTabs.has(tab) || index < 0) return;
@@ -845,7 +899,7 @@
         let saved: boolean;
         do { saved = await flush(id); }
         while (saved && session.text !== session.saved && !discarding.has(id));
-        if (saved) return;
+        if (saved) { rememberClosedTab(history, activity?.pinned ?? false); return; }
         if (!tabs.includes(tab)) {
           const afterIndex = after === undefined ? -1 : tabs.indexOf(after);
           const beforeIndex = before === undefined ? -1 : tabs.indexOf(before);
@@ -857,7 +911,9 @@
           persistLayout();
         }
         closeProblem = { id, text: `Could not save ${card(id)?.title ?? 'the note'}. The tab is still available. ${session.error ?? ''}` };
+        return;
       }
+      if (!discard) rememberClosedTab(history, activity?.pinned ?? false);
     } finally {
       closingTabs.delete(tab);
       if (discard && !quitting) discarding.delete(id);
@@ -883,11 +939,84 @@
     persistLayout();
   }
 
+  function setEditorFont(size: number) {
+    editorFontSize = clampFontSize(size);
+    persistLayout();
+  }
+
+  function insertLocalDateOrTime(view: EditorView, time: boolean) {
+    const now = new Date();
+    const two = (n: number) => String(n).padStart(2, '0');
+    insertAtSelection(view, time ? `${two(now.getHours())}:${two(now.getMinutes())}` : `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`);
+  }
+
+  function nativeFilePath(root: string, path: string) {
+    return isWindows ? `${root.replace(/[\\/]+$/, '')}\\${path.replace(/\//g, '\\')}` : `${root.replace(/\/+$/, '')}/${path}`;
+  }
+
+  function neighborNotes(path: string) {
+    const folder = parentPath(path);
+    return summaries.filter(note => !note.attachment && vaultPath(note) && parentPath(note.path!) === folder)
+      .sort((a, b) => baseName(a.path!).localeCompare(baseName(b.path!), undefined, { numeric: true }) || a.path!.localeCompare(b.path!));
+  }
+
+  async function openManagedFile(id: string) {
+    const workspace = workspaceInfo;
+    try {
+      while (sessions.get(id)?.text !== sessions.get(id)?.saved) {
+        if (!await flush(id)) { error = 'Save pending edits before opening this file in another app.'; return; }
+      }
+      if (workspaceInfo === workspace && !switchingWorkspace && !quitting) await desktop.openFileInDefaultApp(id);
+    } catch (reason) { error = String(reason); }
+  }
+
   function appCommands(): AppCommand[] {
+    const view = !galleryVisible ? editor : undefined;
+    const id = active;
+    const note = activeNote;
+    const path = !galleryVisible ? activePath : undefined;
+    const tab = activeTab;
+    const trigger = paletteTrigger ?? document.activeElement;
+    const table = view ? tablePaletteCommands(trigger, view) : [];
+    const editorCommands = view && !trigger?.closest('.wb-table-editor')
+      ? editorPaletteCommands(view, { write: writeClipboard, error: () => { error = 'Could not copy the selected lines.'; } }) : [];
+    const target = view && !table.length ? linkAt(view.state, view.state.selection.main.head) : undefined;
+    const withView = (run: (view: EditorView) => void) => () => { if (view && editor === view && active === id && !galleryVisible) run(view); };
+    const vaultRoot = workspaceInfo.kind === 'folder' ? workspaceInfo.root : undefined;
+    const fileActions = path && vaultRoot ? { path, root: vaultRoot } : undefined;
+    const managedFile = fileActions || (workspaceInfo.kind === 'preview' && note && note.group !== 'Files');
+    const folder = galleryVisible ? galleryPath : path ? parentPath(path) : '';
+    const adjacent = path && view ? neighborNotes(path) : [];
+    const here = adjacent.findIndex(note => note.id === id);
+    const previous = here > 0 ? adjacent[here - 1] : undefined;
+    const next = here >= 0 ? adjacent[here + 1] : undefined;
+    const chronological = [...adjacent].sort((a, b) => a.modifiedMs - b.modifiedMs);
+    const dated = chronological.findIndex(note => note.id === id);
+    const older = dated > 0 ? chronological[dated - 1] : undefined;
+    const newer = dated >= 0 ? chronological[dated + 1] : undefined;
+    const lastNote = recentNotes.find(note => !note.attachment);
+    const atCursor = (newTab: boolean) => { if (target) followLink(target.id, target.heading, id, newTab, target.relative); };
     const noteCommands: AppCommand[] = activeNote?.attachment && !galleryVisible ? [
       { id: 'rename-note', label: 'Rename Attachment', run: renameActiveNote },
-    ] : editor && !galleryVisible ? [
+    ] : view ? [
       { id: 'find', label: 'Find in Current Note', icon: Search, shortcut: `${mod} F`, run: () => runShortcut('find') },
+      { id: 'find-replace', label: 'Find and Replace in Current Note', keywords: 'search replace', run: withView(view => {
+        openSearchPanel(view);
+        view.dom.querySelector<HTMLInputElement>('.cm-search input[name="replace"]')?.focus();
+      }) },
+      { id: 'find-next', label: 'Find Next', run: () => runShortcut('find-next') },
+      { id: 'find-previous', label: 'Find Previous', run: () => runShortcut('find-previous') },
+      { id: 'insert-embed', label: 'Insert Embed', keywords: 'transclude note attachment', run: () => { void showPicker('embed'); } },
+      { id: 'insert-date', label: 'Insert Current Date', run: withView(view => insertLocalDateOrTime(view, false)) },
+      { id: 'insert-time', label: 'Insert Current Time', run: withView(view => insertLocalDateOrTime(view, true)) },
+      ...(target ? [
+        { id: 'follow-link', label: 'Follow Internal Link Under Cursor', run: () => atCursor(false) },
+        { id: 'follow-link-tab', label: 'Open Internal Link Under Cursor in New Tab', run: () => atCursor(true) },
+      ] : []),
+      { id: 'outline', label: 'Show Note Outline', keywords: 'headings go to section', run: withView(view => showNavigator('outline', view)) },
+      { id: 'outgoing-links', label: 'Show Outgoing Links', run: withView(view => showNavigator('outgoing', view)) },
+      ...(workspaceInfo.kind === 'folder' ? [{ id: 'backlinks', label: 'Show Backlinks', keywords: 'incoming links', run: withView(view => showNavigator('backlinks', view)) }] : []),
+      { id: 'toggle-properties', label: propertiesMode === 'visible' ? 'Hide File Properties' : 'Show File Properties', keywords: 'frontmatter fold', run: withView(() => setPropertiesMode(propertiesMode === 'visible' ? 'hidden' : 'visible')) },
       { id: 'add-property', label: 'Add File Property', icon: Braces, shortcut: `${mod} ;`, keywords: 'frontmatter metadata', run: () => runShortcut('add-property') },
       { id: 'add-alias', label: 'Add Alias', icon: Plus, run: editAliases },
       { id: 'insert-wikilink', label: 'Insert Wikilink', icon: CornerDownRight, shortcut: `${mod} Shift K`, keywords: 'wiki link internal', run: () => runShortcut('link') },
@@ -897,14 +1026,30 @@
       { id: 'source', label: 'Switch to Source Mode', run: () => switchLive(false) },
       { id: 'save-note', label: 'Save Current Note', icon: FileText, shortcut: `${mod} S`, run: () => runShortcut('save') },
       { id: 'refresh-note', label: 'Refresh Note from Disk', run: () => runShortcut('refresh') },
+      ...(path ? [{ id: 'duplicate-note', label: 'Duplicate Current Note', run: withView(view => { void duplicateCurrentNote(view, path); }) }] : []),
+      ...(previous ? [{ id: 'previous-note-in-folder', label: 'Previous Note in Folder', keywords: 'neighbouring alphabetical', run: () => navigateNote(previous.id) }] : []),
+      ...(next ? [{ id: 'next-note-in-folder', label: 'Next Note in Folder', keywords: 'neighbouring alphabetical', run: () => navigateNote(next.id) }] : []),
+      ...(older ? [{ id: 'older-note-in-folder', label: 'Go to Older Note in Folder', keywords: 'neighbouring modified', run: () => navigateNote(older.id) }] : []),
+      ...(newer ? [{ id: 'newer-note-in-folder', label: 'Go to Newer Note in Folder', keywords: 'neighbouring modified', run: () => navigateNote(newer.id) }] : []),
     ] : [];
     return [
       { id: 'quick-open', label: 'Quick Open', icon: Search, shortcut: `${mod} P`, keywords: 'jump switch note', run: () => runShortcut('quick-open') },
+      { id: 'quick-open-new-tab', label: 'Quick Open in New Tab', keywords: 'switcher open file', run: () => { void showPicker('open-new'); } },
       { id: 'search-all', label: 'Search All Notes', icon: Search, shortcut: `${mod} Shift F`, keywords: 'text vault workspace', run: showSearch },
-      { id: 'new-note', label: 'New Note', icon: Plus, shortcut: `${mod} N`, run: createNote },
+      { id: 'new-note', label: 'New Note', icon: Plus, shortcut: `${mod} N`, run: () => { void createNote(); } },
+      ...(tab ? [{ id: 'new-note-current-tab', label: 'New Note in Current Tab', run: () => { void createNote(true); } }] : []),
       ...noteCommands,
+      ...table.map(command => ({ ...command, run: withView(command.run) })),
+      ...editorCommands.map(command => ({ ...command, run: withView(command.run) })),
+      ...(backTarget >= 0 ? [{ id: 'navigate-back', label: 'Navigate Back', keywords: 'history previous view', run: () => goInHistory(backTarget) }] : []),
+      ...(forwardTarget >= 0 ? [{ id: 'navigate-forward', label: 'Navigate Forward', keywords: 'history next view', run: () => goInHistory(forwardTarget) }] : []),
       { id: 'vim-mode', label: modal ? 'Disable Vim Editing' : 'Enable Vim Editing', run: toggleVim },
       { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
+      { id: 'spellcheck', label: spellcheck ? 'Disable Spellcheck' : 'Enable Spellcheck', run: () => { spellcheck = !spellcheck; if (editor) configureView(editor); persistLayout(); } },
+      { id: 'readable-width', label: readableWidth ? 'Use Full Editor Width' : 'Use Readable Editor Width', keywords: 'toggle readable line length', run: () => { readableWidth = !readableWidth; persistLayout(); } },
+      ...(editorFontSize < 28 ? [{ id: 'font-larger', label: 'Increase Editor Font Size', run: () => setEditorFont(editorFontSize + 1) }] : []),
+      ...(editorFontSize > 10 ? [{ id: 'font-smaller', label: 'Decrease Editor Font Size', run: () => setEditorFont(editorFontSize - 1) }] : []),
+      ...(editorFontSize !== defaultFontSize ? [{ id: 'font-reset', label: 'Reset Editor Font Size', run: () => setEditorFont(defaultFontSize) }] : []),
       { id: 'browse-tags', label: 'Browse Tags', run: () => { void showTags(); } },
       ...(editor && activePath && !galleryVisible ? [
         { id: 'rename-note', label: 'Rename Current Note', run: () => { renameActiveNote(); } },
@@ -916,12 +1061,42 @@
       { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
       { id: 'open-vault', label: 'Open Folder as Vault', run: () => { void openWorkspace(); } },
       { id: 'sidebar', label: 'Toggle Sidebar', icon: PanelLeftOpen, shortcut: `${mod} B`, run: toggleRail },
+      ...(view ? [{ id: 'focus-note', label: 'Focus Current Note', run: withView(view => view.focus()) }]
+        : lastNote ? [{ id: 'focus-last-note', label: 'Focus Last Note', run: () => navigateNote(lastNote.id) }] : []),
+      ...(note && note.group !== 'Files' ? [{ id: 'copy-note-link', label: note.attachment ? 'Copy Attachment Link' : 'Copy Wikilink', run: () => { void copyNoteLink(id); } }] : []),
+      ...(managedFile ? [
+        { id: 'open-default-app', label: 'Open Current File in Default App', run: () => { void openManagedFile(id); } },
+        { id: 'reveal-in-file-manager', label: 'Reveal Current File in File Manager', keywords: 'Finder Explorer OS system',
+          run: () => { void desktop.revealFileInManager(id).catch(reason => { error = String(reason); }); } },
+      ] : []),
+      ...(fileActions ? [
+        { id: 'copy-vault-path', label: 'Copy Vault-Relative Path', run: () => { void copyWorkspaceText(fileActions.path, 'file path'); } },
+        { id: 'copy-full-path', label: 'Copy Full File Path', run: () => { void copyWorkspaceText(nativeFilePath(fileActions.root, fileActions.path), 'file path'); } },
+        { id: 'reveal-in-tree', label: 'Reveal Current File in File Tree', run: () => { void focusFileTree(fileActions.path); } },
+        { id: 'gallery-current-folder', label: 'Open Containing Folder in Gallery', run: () => { void showGallery(folder); } },
+        { id: 'move-current-file', label: 'Move Current File to Folder', run: () => { void requestVaultAction({ kind: 'move', path: fileActions.path, entry: 'note' }); } },
+        { id: 'trash-current-file', label: 'Move Current File to Trash', keywords: 'delete remove', run: () => { void requestVaultAction({ kind: 'remove', path: fileActions.path, entry: 'note' }); } },
+      ] : []),
       ...(workspaceInfo.kind === 'folder' ? [
         { id: 'file-tree', label: 'Focus File Tree', run: toggleFileTreeFocus },
         { id: 'gallery', label: galleryVisible ? 'Close Vault Gallery' : 'Open Vault Gallery', run: toggleGallery },
+        { id: 'refresh-vault-files', label: 'Refresh Vault Files', run: () => { void refreshCatalog(); } },
+        ...(vaultRoot ? [{ id: 'show-vault-trash', label: 'Show Vault Trash in File Manager', run: () => { void desktop.showVaultTrash(vaultRoot).catch(reason => { error = String(reason); }); } }] : []),
+        { id: 'new-folder', label: 'New Folder', run: () => { void requestVaultAction({ kind: 'new-folder', parent: folder }); } },
+        { id: 'new-note-in-folder', label: 'New Named Note in Current Folder', run: () => { void requestVaultAction({ kind: 'new-note', parent: folder }); } },
+        ...(galleryVisible && galleryPath ? [{ id: 'gallery-parent', label: 'Go to Parent Folder in Gallery', run: () => { void showGallery(parentPath(galleryPath)); } }] : []),
       ] : []),
       { id: 'new-tab', label: 'New Tab', icon: Plus, shortcut: `${mod} T`, run: showNewTab },
+      ...(tab ? [{ id: 'pin-tab', label: tabActivity.get(tab)?.pinned ? 'Unpin Current Tab' : 'Pin Current Tab', run: () => toggleTabPin(tab) }] : []),
       ...(tabs.length ? [{ id: 'close-tab', label: 'Close Tab', icon: X, shortcut: `${mod} W`, run: closeTabOrWindow }] : []),
+      ...(tab && tabs.some(other => other !== tab && !tabActivity.get(other)?.pinned) ? [{ id: 'close-other-tabs', label: 'Close Other Unpinned Tabs', run: () => { void closeOtherTabs(); } }] : []),
+      ...(closedTabs.some(({ history }) => viewExists(history.entries[history.index])) ? [{ id: 'reopen-closed-tab', label: 'Reopen Closed Tab', keywords: 'undo close', run: reopenClosedTab }] : []),
+      ...(tabs.length > 1 ? [
+        { id: 'next-tab', label: 'Next Tab', run: () => runShortcut('next-tab') },
+        { id: 'previous-tab', label: 'Previous Tab', run: () => runShortcut('previous-tab') },
+        { id: 'last-tab', label: 'Go to Last Tab', run: () => { void activateTab(tabs.at(-1)!); } },
+        ...tabs.slice(0, 8).map((key, index) => ({ id: `tab-${index + 1}`, label: `Go to Tab #${index + 1}`, keywords: tabTitle(key), run: () => { void activateTab(key); } })),
+      ] : []),
     ];
   }
 
@@ -958,6 +1133,20 @@
     if (!quitting && !switchingWorkspace && !vaultChanging) command.run();
   }
 
+  function showNavigator(mode: NavigatorMode, view: EditorView) {
+    noteNavigator = { mode, id: active, text: view.state.sliceDoc() };
+  }
+
+  function dismissNavigator() {
+    noteNavigator = undefined;
+    const view = editor;
+    void tick().then(() => { if (view === editor && !document.querySelector('dialog[open]')) view?.focus(); });
+  }
+
+  async function readNavigatorNote(id: string) {
+    return sessions.get(id)?.text ?? (await desktop.read(id)).text;
+  }
+
   function editAliases() {
     if (!editor || editor.state.readOnly) return;
     const properties = readProperties(editor.state.doc.sliceString(0, 64_001));
@@ -987,19 +1176,38 @@
     if (!galleryVisible) editor?.focus();
   }
 
-  async function createNote() {
+  async function createNote(inCurrentTab: boolean = false) {
     if (!loaded || quitting || creatingNote || switchingWorkspace) return;
     if (workspaceInfo.kind === 'none') await openWorkspace();
     if (workspaceInfo.kind === 'none' || quitting || !loaded) return;
     creatingNote = true;
+    const tab = inCurrentTab === true ? activeTab : undefined;
     try {
       const note = await desktop.createNote();
       replaceSummary(note.summary);
       if (!quitting) {
         expanded.Workspace = true;
-        await openNote(note.summary.id, undefined, true, { created: note });
+        await openNote(note.summary.id, undefined, true, { created: note, tab: tab && tabs.includes(tab) ? tab : undefined });
       }
     } catch (e) { error = `Could not create a note: ${e}`; }
+    finally { creatingNote = false; }
+  }
+
+  async function duplicateCurrentNote(view: EditorView, path: string) {
+    if (editor !== view || activePath !== path || creatingNote || vaultChanging || switchingWorkspace || quitting) return;
+    const parent = parentPath(path);
+    const basename = baseName(path);
+    const extension = /\.(?:md|markdown)$/i.exec(basename)?.[0] ?? '.md';
+    const stem = basename.slice(0, basename.length - extension.length);
+    const used = new Set([...summaries.map(file => vaultPath(file)), ...vaultFolders].map(path => path?.toLowerCase()));
+    let name = `${stem} copy${extension}`;
+    for (let n = 2; used.has(joinPath(parent, name).toLowerCase()); n++) name = `${stem} copy ${n}${extension}`;
+    creatingNote = true;
+    try {
+      const copy = await desktop.createNote(view.state.sliceDoc(), parent, name);
+      replaceSummary(copy.summary);
+      if (!quitting) await openNote(copy.summary.id, undefined, true, { created: copy, tab: nextTabKey() });
+    } catch (reason) { error = `Could not duplicate the note: ${reason}`; }
     finally { creatingNote = false; }
   }
 
@@ -1092,6 +1300,11 @@
     positions = { ...layout.positions };
     recent = layout.recent;
     editorWidth = readEditorWidth(layout.editorWidth);
+    editorFontSize = clampFontSize(layout.editorFontSize ?? defaultFontSize);
+    spellcheck = layout.spellcheck === true;
+    readableWidth = layout.readableWidth !== false;
+    closedTabs = [];
+    noteNavigator = undefined;
     live = layout.live;
     modal = layout.modal;
     lineNumbers = layout.lineNumbers === true;
@@ -1126,6 +1339,7 @@
     if (settingsOpen) dismissSettings();
     searchInitial = undefined;
     tagsOpen = false;
+    noteNavigator = undefined;
     attachmentPicker = undefined;
     finishAttachmentNames(null);
     readyForFiles = false;
@@ -1687,12 +1901,18 @@
     items[next]?.focus();
   }
 
-  async function copyNoteLink(id: string, heading?: string) {
-    const text = wikiText(id, heading);
-    try {
-      if (isTauri()) await desktop.copyText(text);
-      else await navigator.clipboard.writeText(text);
-    } catch { error = 'Could not copy the wikilink.'; }
+  async function writeClipboard(text: string) {
+    if (isTauri()) await desktop.copyText(text);
+    else await navigator.clipboard.writeText(text);
+  }
+
+  async function copyWorkspaceText(text: string, meaning: string) {
+    try { await writeClipboard(text); }
+    catch { error = `Could not copy the ${meaning}.`; }
+  }
+
+  function copyNoteLink(id: string, heading?: string) {
+    return copyWorkspaceText(wikiText(id, heading), 'link');
   }
 
   function showFiles() {
@@ -1737,9 +1957,9 @@
     } catch (e) { error = String(e); }
   }
 
-  async function showPicker(kind: 'open' | 'link') {
-    if (!loaded || switchingWorkspace || (kind === 'link' && !editor)) return;
-    if (kind === 'open' && workspaceInfo.kind === 'none' && !summaries.length) {
+  async function showPicker(kind: PickerKind) {
+    if (!loaded || switchingWorkspace || ((kind === 'link' || kind === 'embed') && !editor)) return;
+    if ((kind === 'open' || kind === 'open-new') && workspaceInfo.kind === 'none' && !summaries.length) {
       await openWorkspace();
       if (workspaceInfo.kind === 'none') return;
     }
@@ -1763,10 +1983,14 @@
     const { note, alias } = choice;
     const kind = picker;
     dismissPicker();
-    if (kind === 'link' && editor) {
-      const text = alias ? linkWithAlias(note, alias, active, resolveWiki) : wikiText(note.id);
+    if (kind === 'link' || kind === 'embed') {
+      if (!editor || editor.state.readOnly) return;
+      const link = alias ? linkWithAlias(note, alias, active, resolveWiki) : wikiText(note.id);
+      const path = vaultPath(note);
+      const text = kind === 'embed' ? note.attachment && path ? attachmentMarkup(path) : link && `!${link}` : link;
       if (text) insertAtSelection(editor, text);
-    } else void openNote(note.id, undefined, true, { replaceTab: !inNewTab });
+    } else if (kind === 'open-new') void openNote(note.id, undefined, true, { tab: nextTabKey() });
+    else void openNote(note.id, undefined, true, { replaceTab: !inNewTab });
   }
 
   function pickerKey(event: KeyboardEvent) {
@@ -2165,6 +2389,7 @@
         else if (noteMenu) dismissNoteMenu();
         else if (searchInitial !== undefined) dismissSearch();
         else if (aliasMentionTarget) dismissAliasMentions();
+        else if (noteNavigator) dismissNavigator();
         else if (tagsOpen) dismissTags();
         else if (attachmentPicker) dismissAttachments();
         else if (filesVisible) closeFiles();
@@ -2177,7 +2402,7 @@
       case 'search-all': void showSearch(); return true;
       case 'open-vault': void openWorkspace(); return true;
     }
-    if (noteMenu || settingsOpen || searchInitial !== undefined || aliasMentionTarget || tagsOpen || attachmentPicker || browsing) return false;
+    if (noteMenu || settingsOpen || searchInitial !== undefined || aliasMentionTarget || noteNavigator || tagsOpen || attachmentPicker || browsing) return false;
     if (filesVisible && command !== 'open-file' && command !== 'browse-file') return false;
     switch (command) {
       case 'new-tab': if (!picker) showNewTab(); return true;
@@ -2469,7 +2694,7 @@
   {/if}
 
   <span class="sr-only" role="status">{tabAnnouncement}</span>
-  <main class="note-pane" aria-label="Note workspace" style:--wb-editor-width={`${editorWidth}px`}>
+  <main class="note-pane" aria-label="Note workspace" style:--wb-editor-width={`${readableWidth ? editorWidth : editorAvailable || editorWidth}px`} style:--wb-editor-font-size={`${editorFontSize}px`}>
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
@@ -2516,7 +2741,7 @@
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
     <div class="editor-frame" hidden={!active || !!activeNote?.attachment} bind:this={editorFrame}>
       <div id="note-editor" class="editor-host" bind:this={editorHost} bind:clientWidth={editorAvailable}></div>
-      {#if active && !activeNote?.attachment && editorAvailable && editorFrame}
+      {#if active && !activeNote?.attachment && readableWidth && editorAvailable && editorFrame}
         <EditorWidthHandle bind:width={editorWidth} available={editorAvailable} frame={editorFrame} oncommit={persistLayout} />
       {/if}
     </div>
@@ -2532,7 +2757,7 @@
     {:else if !active && loaded}
       <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
         <NewTab notes={recentNotes} {mod} needsVault={workspaceInfo.kind === 'none'} onOpenVault={() => openWorkspace()} onPreview={() => openWorkspace(true)}
-          onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={createNote} />
+          onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={() => createNote()} />
       </div>
     {/if}
     {#if active && !activeNote?.attachment && !galleryVisible}
@@ -2544,6 +2769,12 @@
   </main>
 
 </div>
+
+{#if noteNavigator && activeNote && noteNavigator.id === active && !galleryVisible}
+  <NoteNavigator mode={noteNavigator.mode} noteId={active} noteTitle={activeNote.title} text={noteNavigator.text} notes={summaries}
+    resolve={fileLink} read={readNavigatorNote} jump={(id, offset) => { void openNote(id, undefined, true, { offset, replaceTab: true }); }}
+    follow={navigateNote} dismiss={dismissNavigator} />
+{/if}
 
 {#if palette}<CommandPalette {...palette} choose={chooseCommand} dismiss={() => { void dismissCommandPalette(); }} />{/if}
 
@@ -2695,8 +2926,8 @@
 {/if}
 
 {#if picker}
-  <dialog class="picker legible" bind:this={pickerDialog} use:dismissBackdrop={dismissPicker} aria-label={picker === 'link' ? 'Insert wikilink' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
-      <div class="picker-input"><Search size={18} /><input aria-label="Find a note" bind:this={pickerInput} bind:value={query} placeholder={picker === 'link' ? 'Find a note to link…' : 'Find a note…'} oninput={() => choice = 0} onkeydown={pickerKey} aria-controls="picker-items" /><button class="icon-button" aria-label="Close picker" onclick={dismissPicker}><X size={16} /></button></div>
+  <dialog class="picker legible" bind:this={pickerDialog} use:dismissBackdrop={dismissPicker} aria-label={picker === 'embed' ? 'Insert embed' : noteInsertionPicker ? 'Insert wikilink' : picker === 'open-new' ? 'Quick open in new tab' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
+      <div class="picker-input"><Search size={18} /><input aria-label="Find a note" bind:this={pickerInput} bind:value={query} placeholder={picker === 'embed' ? 'Find a note or file to embed…' : noteInsertionPicker ? 'Find a note to link…' : 'Find a note…'} oninput={() => choice = 0} onkeydown={pickerKey} aria-controls="picker-items" /><button class="icon-button" aria-label="Close picker" onclick={dismissPicker}><X size={16} /></button></div>
       <div class="picker-items" id="picker-items">
         {#each results as item, i (JSON.stringify([item.note.id, item.alias]))}
           {@const note = item.note}

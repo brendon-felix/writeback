@@ -379,7 +379,7 @@ fn part(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn exact_entry(path: &Path) -> Result<fs::Metadata, String> {
+pub(crate) fn exact_entry(path: &Path) -> Result<fs::Metadata, String> {
     let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     if metadata.file_type().is_symlink() || path.canonicalize().ok().as_deref() != Some(path) {
         return Err(
@@ -432,6 +432,14 @@ fn managed_entry(root: &Path, relative: &str, folder: bool) -> Result<PathBuf, S
     } else {
         Err("Choose an existing folder, Markdown note, or supported attachment.".into())
     }
+}
+
+pub fn attachment_file(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let (path, metadata) = entry(root, relative)?;
+    if metadata.is_file() && image_extension(&path).is_some() {
+        return Ok(path);
+    }
+    Err("Choose an existing supported vault attachment.".into())
 }
 
 pub fn relocate(
@@ -490,9 +498,24 @@ pub fn relocate(
     rename_new(&source, &destination)
 }
 
+const TRASH_DIRECTORY: &str = ".writeback-trash";
+
+pub fn trash_directory(root: &Path) -> Result<PathBuf, String> {
+    let root = directory(root, "")?;
+    let recovery = root.join(TRASH_DIRECTORY);
+    match fs::symlink_metadata(&recovery) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err("The vault trash is created when you first delete a vault item.".into())
+        }
+        Err(error) => Err(error.to_string()),
+        Ok(_) if exact_entry(&recovery)?.is_dir() => Ok(recovery),
+        Ok(_) => Err("The vault trash is not a folder.".into()),
+    }
+}
+
 pub fn trash(root: &Path, relative: &str, folder: bool) -> Result<String, String> {
     let source = managed_entry(root, relative, folder)?;
-    let recovery = root.join(".writeback-trash");
+    let recovery = root.join(TRASH_DIRECTORY);
     match fs::create_dir(&recovery) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}

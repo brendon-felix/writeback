@@ -1,6 +1,7 @@
 import { isolateHistory, redo, undo } from '@codemirror/commands';
 import type { SyntaxNode } from '@lezer/common';
 import { WidgetType, type EditorView } from '@codemirror/view';
+import type { AppCommand } from './command-palette';
 import { tableElement } from './preview-widgets';
 import { cellMarkdown, formatTable, readTableClipboard, type MarkdownTable, type TableAlignment } from './table-model';
 import type { WikiContext } from './wiki-links';
@@ -35,7 +36,21 @@ export class EditableTable extends WidgetType {
   }
 }
 const editors = new WeakMap<HTMLElement, TableEditor>();
+
+/** Offer table commands only for the editable widget that owned focus. */
+export function tablePaletteCommands(trigger: Element | null, view: EditorView): AppCommand[] {
+  const host = trigger?.closest<HTMLElement>('.wb-table-editor');
+  const editor = host && editors.get(host);
+  return editor?.view === view && trigger ? editor.paletteCommands(trigger) : [];
+}
+
 type Cell = { row: number; column: number };
+type Axis = 'row' | 'column';
+type Operation = 'before' | 'after' | 'delete' | 'copy' | -1 | 1;
+const cellRange = (anchor: Cell, head: Cell) => ({
+  top: Math.min(anchor.row, head.row), bottom: Math.max(anchor.row, head.row),
+  left: Math.min(anchor.column, head.column), right: Math.max(anchor.column, head.column),
+});
 const same = (a: Cell, b: Cell) => a.row === b.row && a.column === b.column;
 const clamp = (n: number, length: number) => Math.min(Math.max(n, 0), length - 1);
 
@@ -212,19 +227,63 @@ class TableEditor {
     return { row: clamp(at.row, this.model.rows.length), column: clamp(at.column, this.model.alignments.length) };
   }
   private cell(at: Cell) { return this.table.rows[at.row].cells[at.column]; }
-  private hit(event: Event): Cell | undefined {
-    const cell = (event.target as Element).closest<HTMLTableCellElement>('td, th');
+  private hit(event: Event) { return this.cellAt(event.target as Element); }
+  private cellAt(target: Element): Cell | undefined {
+    const cell = target.closest<HTMLTableCellElement>('td, th');
     if (!cell || cell.closest('table') !== this.table) return;
     return { row: (cell.parentElement as HTMLTableRowElement).rowIndex, column: cell.cellIndex };
   }
   private interactive(event: Event) {
     return (event.target as Element).closest('textarea, button, a, [data-note], [data-web-link], [data-tag]');
   }
-  private get range() {
-    return {
-      top: Math.min(this.anchor.row, this.head.row), bottom: Math.max(this.anchor.row, this.head.row),
-      left: Math.min(this.anchor.column, this.head.column), right: Math.max(this.anchor.column, this.head.column),
-    };
+  private get range() { return cellRange(this.anchor, this.head); }
+
+  paletteCommands(trigger: Element): AppCommand[] {
+    const { from, source } = this.widget;
+    const current = () => this.host.isConnected && this.view.contentDOM.contains(this.host) && !this.view.state.readOnly &&
+      this.widget.from === from && this.widget.source === source &&
+      this.view.state.doc.sliceString(from, from + source.length) === source;
+    if (!current()) return [];
+
+    // Opening the palette can blur a cell input or close the table's own menu.
+    // Capture the intended selection now without touching focus or the document.
+    let { anchor, head, selection } = this;
+    const at = this.cellAt(trigger);
+    const { top, bottom, left, right } = this.range;
+    if (at && (at.row < top || at.row > bottom || at.column < left || at.column > right)) {
+      anchor = head = at;
+      selection = 'cells';
+    }
+    const range = cellRange(anchor, head);
+    const command = (suffix: string, label: string, run: () => void): AppCommand => ({
+      id: `editor:table-${suffix}`, label: `Table: ${label}`, run: () => {
+        if (!current()) return;
+        this.saveCell();
+        this.finish();
+        this.select(anchor, head, selection);
+        run();
+      },
+    });
+    const commands: AppCommand[] = [];
+    for (const axis of ['row', 'column'] as const) {
+      const row = axis === 'row';
+      const id = row ? 'row' : 'col';
+      const previous = row ? 'up' : 'left';
+      const next = row ? 'down' : 'right';
+      const add = (operation: Operation, suffix: string, label: string) => {
+        if (this.canChange(axis, operation, range)) commands.push(command(`${id}-${suffix}`, label, () => this.change(axis, operation)));
+      };
+      add('before', 'before', row ? 'Add row above' : 'Add column to the left');
+      add('after', 'after', row ? 'Add row below' : 'Add column to the right');
+      add('delete', 'delete', `Delete ${axis}`);
+      add('copy', 'copy', `Duplicate ${axis}`);
+      add(-1, previous, `Move ${axis} ${previous}`);
+      add(1, next, `Move ${axis} ${next}`);
+    }
+    for (const alignment of ['left', 'center', 'right'] as const) {
+      commands.push(command(`col-align-${alignment}`, `Align ${alignment}`, () => this.align(alignment)));
+    }
+    return commands;
   }
   private paint() {
     const { top, bottom, left, right } = this.range;
@@ -306,27 +365,36 @@ class TableEditor {
     } finally { this.writing = false; }
     return true;
   }
-  private change(axis: 'row' | 'column', operation: 'before' | 'after' | 'delete' | -1 | 1) {
+  private canChange(axis: Axis, operation: Operation, { top, bottom, left, right } = this.range) {
+    const row = axis === 'row';
+    const start = row ? top : left, end = row ? bottom : right;
+    const length = row ? this.model.rows.length : this.model.alignments.length;
+    const count = end - start + 1;
+    if (typeof operation === 'number') return start >= (row ? 1 : 0) && start + operation >= (row ? 1 : 0) && end + operation < length;
+    if (operation === 'delete') return count < length;
+    return length + (operation === 'copy' ? count : 1) <= (row ? 400 : 100);
+  }
+  private change(axis: Axis, operation: Operation) {
     this.finish();
-    const next = this.clone();
+    if (!this.canChange(axis, operation)) { this.cell(this.head).focus(); return; }
     const { top, bottom, left, right } = this.range;
     const row = axis === 'row';
     const start = row ? top : left, end = row ? bottom : right;
-    const length = row ? next.rows.length : next.alignments.length;
     if (typeof operation === 'number') { this.move(axis, start, end, start + operation); return; }
-    if (operation === 'delete' && end - start + 1 === length) { this.cell(this.head).focus(); return; }
-    const at = operation === 'after' ? end + 1 : operation === 'before' && row ? Math.max(1, start) : start;
-    const modify = <T>(items: T[], blank: T) => {
+    const next = this.clone();
+    const at = operation === 'after' || operation === 'copy' ? end + 1 : operation === 'before' && row ? Math.max(1, start) : start;
+    const modify = <T>(items: T[], blank: T, copy = (item: T) => item) => {
       if (operation === 'delete') items.splice(start, end - start + 1);
+      else if (operation === 'copy') items.splice(at, 0, ...items.slice(start, end + 1).map(copy));
       else items.splice(at, 0, blank);
     };
-    if (row) modify(next.rows, next.alignments.map(() => ''));
+    if (row) modify(next.rows, next.alignments.map(() => ''), cells => [...cells]);
     else { modify(next.alignments, ''); next.rows.forEach(cells => modify(cells, '')); }
     if (!this.commit(next)) return;
     const target = { row: row ? at : this.head.row, column: row ? this.head.column : at };
     this.select(target, target);
   }
-  private move(axis: 'row' | 'column', start: number, end: number, target: number) {
+  private move(axis: Axis, start: number, end: number, target: number) {
     const next = this.clone();
     const row = axis === 'row';
     const length = row ? next.rows.length : next.alignments.length;
@@ -375,6 +443,7 @@ class TableEditor {
         action(`Insert ${axis} ${axis === 'row' ? 'below' : 'right'}`, () => this.change(axis, 'after')),
         action(`Move ${axis} ${axis === 'row' ? 'up' : 'left'}`, () => this.change(axis, -1)),
         action(`Move ${axis} ${axis === 'row' ? 'down' : 'right'}`, () => this.change(axis, 1)),
+        action(`Duplicate ${axis}`, () => this.change(axis, 'copy')),
         action(`Delete ${axis}`, () => this.change(axis, 'delete')),
       );
     }

@@ -73,6 +73,9 @@ const multipleCursors = [
 ];
 
 export const lineNumberMode = new Compartment();
+export const spellcheckMode = new Compartment();
+export const spellcheckOn = EditorView.contentAttributes.of({ spellcheck: 'true' });
+export const spellcheckOff = EditorView.contentAttributes.of({ spellcheck: 'false' });
 export const numberedGutter = [lineNumbers(), EditorView.editorAttributes.of({ class: 'wb-numbered' })];
 
 // Window activation can change without moving DOM focus out of the editor.
@@ -281,7 +284,8 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     lineNumberMode.of([]),
     headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, ...(hooks.readOnly ? [] : [multipleCursors, drawSelection(), textSelection, history()]), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
     EditorView.scrollMargins.of(() => editorScrollMargins),
-    EditorView.contentAttributes.of({ 'aria-label': hooks.readOnly ? 'Embedded Markdown' : 'Markdown note', spellcheck: 'false' }),
+    EditorView.contentAttributes.of({ 'aria-label': hooks.readOnly ? 'Embedded Markdown' : 'Markdown note' }),
+    spellcheckMode.of(spellcheckOff),
     EditorView.updateListener.of(hooks.onUpdate),
     keymap.of([
       { key: 'Mod-Enter', run(view) {
