@@ -258,9 +258,8 @@
   .tree-list .tree-list { padding-inline-start: 10px; margin-inline-start: 6px; border-inline-start: 1px solid var(--line); }
   .tree-row { display: flex; align-items: stretch; position: relative; border-radius: 7px; }
   .tree-row:hover, .tree-row:focus-within { background: var(--rail-hover); }
-  .tree-row.current { background: var(--rail-selected); }
-  .tree-row.current:is(:hover, :focus-within) { background: var(--rail-selected-hover); }
-  .tree-row.marked { background: color-mix(in srgb, var(--rail-selected) 80%, var(--teal) 20%); box-shadow: inset 2px 0 var(--teal); }
+  .tree-row:is(.current, .marked) { background: var(--rail-selected); }
+  .tree-row:is(.current, .marked):is(:hover, :focus-within) { background: var(--rail-selected-hover); }
   .tree-selection.shown { color: var(--rail-muted); font-size: 11px; padding: 3px 7px 5px; }
   .tree-row:has(.tree-main:active) { background: var(--rail-pressed); }
   .tree-row.drop { outline: 1px solid var(--teal); background: color-mix(in srgb, var(--teal) 21%, transparent); }
