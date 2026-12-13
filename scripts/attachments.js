@@ -7,13 +7,14 @@ async (page) => page.evaluate(async () => {
   const vault = { kind: 'folder', root: '/Synthetic test/Attachments', name: 'Attachments' };
   const original = 'Original text.';
   const note = { summary: { id: 'vault-index', title: 'Index', path: 'Index.md', group: 'Workspace', modifiedMs: 0 }, text: original, revision: '1' };
+  const linked = { ...note.summary, id: 'vault-guide', title: 'Guide', path: 'Downloads/Guide.md' };
   const copied = [];
-  const onDisk = ['Downloads/Chart #1.png'];
+  const onDisk = ['Downloads/Chart #1.png', 'Downloads/Map.png'];
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLrtAAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
   mockIPC((command, args) => {
     if (command === 'get_workspace') return vault;
     if (command === 'list_notes') return [note.summary];
-    if (command === 'vault_catalog') return { notes: [note.summary], folders: ['Downloads'], attachments: [...onDisk, ...copied, 'Native.png'] };
+    if (command === 'vault_catalog') return { notes: [note.summary, linked], folders: ['Downloads'], attachments: [...onDisk, ...copied, 'Native.png'] };
     if (command === 'read_note') return note;
     if (command === 'save_note') return { ...note, text: args.text };
     if (command === 'pending_local_files') return { notes: [], errors: [] };
@@ -92,7 +93,36 @@ async (page) => page.evaluate(async () => {
     const keyUndo = new KeyboardEvent('keydown', { key: 'z', [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true });
     view.contentDOM.dispatchEvent(keyUndo);
     await wait(() => !view.state.sliceDoc().includes('Chart%20%231.png'), 'Attachment insertion was not independently undoable');
-    return { paste: true, drop: true, nativeDrop: true, downloaded: true, undo: true };
+    const tree = () => find('.rail-dock .vault-tree');
+    const row = path => [...tree().querySelectorAll('[data-tree-path]')].find(button => button.dataset.treePath === path);
+    find('.rail-dock [aria-label="Show files"]').click();
+    await wait(() => row('Downloads'), 'Missing attachment folder');
+    if (!row(onDisk[0])) row('Downloads').click();
+    await wait(() => row(onDisk[0]) && row(onDisk[1]) && row(linked.path), 'Missing tree files');
+    for (const path of ['Downloads', linked.path, ...onDisk]) {
+      row(path).dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    }
+    await wait(() => tree().querySelectorAll('[aria-pressed=true]').length === 4, 'Files were not multi-selected');
+    selectionToEnd();
+    const before = view.state.sliceDoc();
+    const at = view.coordsAtPos(1);
+    const drag = (target, type, dataTransfer) => target.dispatchEvent(new DragEvent(type, {
+      dataTransfer, clientX: at.left, clientY: (at.top + at.bottom) / 2, bubbles: true, cancelable: true,
+    }));
+    const internal = new DataTransfer();
+    drag(row(onDisk[0]), 'dragstart', internal);
+    if (drag(view.contentDOM, 'dragover', internal)) throw new Error('Editor did not accept vault file drag');
+    drag(view.contentDOM, 'drop', internal);
+    const inserted = await wait(() => {
+      const text = view.state.sliceDoc();
+      return text.includes('![](/Downloads/Chart%20%231.png)') && text.includes('![[/Downloads/Map.png]]') && text.includes('[[/Downloads/Guide.md|Guide]]') && text;
+    }, 'Multi-selection did not insert attachment embeds and a note link');
+    if (!inserted.includes('\n\n![](/Downloads/Chart%20%231.png)') || !inserted.startsWith(before.slice(0, 1) + '\n\n') || nameDialog() || copied.length !== 2) throw new Error('Tree drop did not use the drop point or tried to import existing files');
+    drag(view.contentDOM, 'drop', internal);
+    if (view.state.sliceDoc() !== inserted) throw new Error('A consumed drag could be replayed');
+    view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true }));
+    await wait(() => view.state.sliceDoc() === before, 'Tree drop was not undoable in one step');
+    return { paste: true, drop: true, nativeDrop: true, downloaded: true, undo: true, vaultSelectionDrop: true };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key); else localStorage.setItem(key, backup);

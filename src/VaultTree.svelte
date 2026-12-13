@@ -1,23 +1,25 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { ChevronRight, FileText, Folder, FolderOpen, Paperclip } from 'lucide-svelte';
-  import { baseName, buildVaultTree, canMove, containsPath, parentPath, topLevelTargets, treeRange, visibleTargets, type VaultEntry, type VaultFolder, type VaultTarget, type VaultTreeAction } from './vault-tree';
+  import { baseName, buildVaultTree, canMove, containsPath, parentPath, treeRange, visibleTargets, type VaultEntry, type VaultFolder, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import type { NoteSummary } from './native';
+  import type { VaultDrag } from './vault-drag';
 
-  let { folders, notes, name, active, expanded, busy, onToggle, onOpen, onAction, vim, onExit, onMenu }: {
+  let { folders, notes, name, active, expanded, busy, onToggle, onOpen, onAction, vim, onExit, onMenu, vaultDrag }: {
     folders: string[]; notes: NoteSummary[]; name: string; active: string; expanded: ReadonlySet<string>; busy: boolean;
     onToggle: (path: string) => void; onOpen: (id: string, newTab?: boolean, focus?: boolean) => void; onAction: (action: VaultTreeAction) => void;
-    vim: boolean; onExit: () => void;
+    vim: boolean; onExit: () => void; vaultDrag: VaultDrag;
     onMenu: (event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string, selection?: VaultTarget[]) => void;
   } = $props();
   const tree = $derived(buildVaultTree(folders, notes));
   const visible = $derived(visibleTargets(tree, expanded));
   const mac = /Mac/.test(navigator.platform);
-  const mime = 'application/x-writeback-vault-entry';
   let selected = $state.raw<ReadonlySet<string>>(new Set());
   const selectedItems = $derived(visible.filter(item => selected.has(item.path)));
   let anchor = $state('');
   let visual = $state(false);
-  let dragging = $state.raw<VaultTarget[]>();
+  let dragToken: string | undefined;
+  let expandTimer: ReturnType<typeof setTimeout> | undefined;
   let over = $state<string>();
 
   // Never apply an operation to a selection the user can no longer see.
@@ -175,32 +177,43 @@
       }
     }
   }
-  function start(event: DragEvent, path: string, entry: VaultEntry) {
+  function start(event: DragEvent, path: string, entry: VaultEntry, noteId?: string) {
     if (busy || !event.dataTransfer) { event.preventDefault(); return; }
-    event.dataTransfer.setData(mime, 'vault');
-    event.dataTransfer.effectAllowed = 'move';
+    finish();
     if (!selected.has(path)) clearSelection(path);
-    dragging = topLevelTargets(targets(path, entry));
+    dragToken = vaultDrag.start(event.dataTransfer, targets(path, entry, noteId));
   }
-  function finish() { dragging = undefined; over = undefined; }
-  function canDrop(parent: string) {
-    return dragging?.some(item => canMove(item.path, item.entry, parent)) && !dragging.some(item => item.entry === 'folder' && containsPath(item.path, parent));
+  function clearDropTarget() { clearTimeout(expandTimer); expandTimer = undefined; over = undefined; }
+  function finish() { vaultDrag.finish(dragToken); dragToken = undefined; clearDropTarget(); }
+  onDestroy(finish);
+  function moveSelection(transfer: DataTransfer | null, parent: string) {
+    const selection = vaultDrag.peek(transfer);
+    if (busy || !selection) return;
+    const items = selection.moveItems;
+    if (items.some(item => canMove(item.path, item.entry, parent)) && !items.some(item => item.entry === 'folder' && containsPath(item.path, parent))) return selection;
   }
   function dragOver(event: DragEvent, parent: string) {
-    if (busy || !canDrop(parent) || !event.dataTransfer?.types.includes(mime)) {
-      over = undefined;
-      return;
-    }
+    const transfer = event.dataTransfer;
+    const selection = moveSelection(transfer, parent);
+    if (!transfer || !selection) { clearDropTarget(); return; }
     event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
+    transfer.dropEffect = 'move';
+    if (over === parent) return;
+    clearDropTarget();
     over = parent;
+    if (parent && !expanded.has(parent)) expandTimer = setTimeout(() => {
+      if (!busy && over === parent && !expanded.has(parent) && vaultDrag.isCurrent(selection)) onToggle(parent);
+    }, 550);
+  }
+  function dragLeave(event: DragEvent, parent: string) {
+    if (over === parent && !(event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget))) clearDropTarget();
   }
   function drop(event: DragEvent, parent: string) {
-    if (!dragging || busy || !canDrop(parent) || !event.dataTransfer?.types.includes(mime)) return;
+    const items = moveSelection(event.dataTransfer, parent)?.moveItems;
+    clearDropTarget();
+    if (!items || !vaultDrag.take(event.dataTransfer)) return;
     event.preventDefault();
     event.stopPropagation();
-    const items = dragging;
-    finish();
     onAction(items.length > 1 ? { kind: 'move-many', items, parent } : { kind: 'move', path: items[0].path, entry: items[0].entry, parent });
   }
 </script>
@@ -216,7 +229,7 @@
             onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, item.path, 'folder')} onclick={(event) => activate(event, item.path, 'folder')}
             aria-haspopup="menu" oncontextmenu={(event) => showMenu(event, item.path, 'folder')}
             ondragstart={(event) => start(event, item.path, 'folder')} ondragend={finish}
-            ondragover={(event) => dragOver(event, item.path)} ondragleave={() => { if (over === item.path) over = undefined; }} ondrop={(event) => drop(event, item.path)}>
+            ondragover={(event) => dragOver(event, item.path)} ondragleave={(event) => dragLeave(event, item.path)} ondrop={(event) => drop(event, item.path)}>
             <span class="disclosure" class:opened><ChevronRight size={12} /></span>
             {#if opened}<FolderOpen size={15} />{:else}<Folder size={15} />{/if}<span class="tree-label">{label}</span>
           </button>
@@ -231,7 +244,7 @@
         <div class="tree-row" class:current={active === note.id} class:marked={selected.has(path)}>
           <button class="tree-main tree-note file-row" data-tree-path={path} type="button" title={path} draggable={!busy} aria-pressed={selected.size ? selected.has(path) : undefined}
             aria-current={active === note.id ? 'page' : undefined} onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, path, 'note', note.id)}
-            aria-haspopup="menu" oncontextmenu={(event) => showMenu(event, path, 'note', note.id)} ondragstart={(event) => start(event, path, 'note')}
+            aria-haspopup="menu" oncontextmenu={(event) => showMenu(event, path, 'note', note.id)} ondragstart={(event) => start(event, path, 'note', note.id)}
             ondragend={finish} onclick={(event) => activate(event, path, 'note', note.id)}>{#if note.attachment}<Paperclip size={14} />{:else}<FileText size={14} />{/if}<span class="tree-label">{label}</span></button>
         </div>
       </li>
@@ -244,7 +257,7 @@
   <div class="tree-row root" class:drop={over === ''}>
     <button class="tree-main" data-tree-path="" data-tree-folder type="button" title={`${name} (vault root)`} onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, '', 'folder')}
       oncontextmenu={(event) => showMenu(event, '', 'folder')}
-      aria-haspopup="menu" ondragover={(event) => dragOver(event, '')} ondragleave={() => { if (over === '') over = undefined; }} ondrop={(event) => drop(event, '')}>
+      aria-haspopup="menu" ondragover={(event) => dragOver(event, '')} ondragleave={(event) => dragLeave(event, '')} ondrop={(event) => drop(event, '')}>
       <FolderOpen size={15} /><span class="tree-label">{name}</span>
     </button>
   </div>

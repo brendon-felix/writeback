@@ -27,11 +27,15 @@ export function mapAttachmentRange(range: InsertRange, changes: ChangeDesc): Ins
 }
 
 export function attachmentInsertion(doc: Text, range: InsertRange, paths: string[]) {
+  return fileBlockInsertion(doc, range, [...new Set(paths)].map(attachmentMarkup));
+}
+
+export function fileBlockInsertion(doc: Text, range: InsertRange, markup: string[]) {
   const before = doc.lineAt(range.from);
   const after = doc.lineAt(range.to);
   const start = range.from > before.from ? '\n\n' : '';
   const end = range.to < after.to ? '\n\n' : '\n';
-  return start + [...new Set(paths)].map(attachmentMarkup).join('\n\n') + end;
+  return start + markup.join('\n\n') + end;
 }
 
 export function containsFiles(transfer: DataTransfer | null) {

@@ -10,7 +10,7 @@
   import WindowControls from './WindowControls.svelte';
   import { EditorView } from '@codemirror/view';
   import { isolateHistory } from '@codemirror/commands';
-  import { attachmentFilename, attachmentInsertion, containsFiles, mapAttachmentRange, type InsertRange } from './attachment-input';
+  import { attachmentFilename, attachmentInsertion, attachmentMarkup, containsFiles, fileBlockInsertion, mapAttachmentRange, type InsertRange } from './attachment-input';
   import { hiddenFrontmatter } from './frontmatter';
   import { foldedRanges, unfoldEffect } from '@codemirror/language';
   import { findNext, findPrevious, openSearchPanel } from '@codemirror/search';
@@ -30,6 +30,7 @@
   import { stopInlineYouTube } from './youtube-player';
   import NewTab from './NewTab.svelte';
   import VaultTree from './VaultTree.svelte';
+  import { createVaultDrag, vaultDragType } from './vault-drag';
   import VaultGallery from './VaultGallery.svelte';
   import { ancestors, baseName, batchMoveProblem, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import { dismissBackdrop } from './dismiss-backdrop';
@@ -82,6 +83,7 @@
   const nativeWindow = getCurrentWindow();
   const clampRail = (width: number) => Number.isFinite(width) ? Math.min(310, Math.max(190, width)) : defaultRailWidth;
   const sessions = new Map<string, Session>();
+  const vaultDrag = createVaultDrag();
   const closingTabs = new Set<string>();
   const discarding = new Set<string>();
   // The launcher has no document. Tab keys are independent of document IDs.
@@ -1921,8 +1923,43 @@
     }
   }
 
+  function dropVaultFiles(event: DragEvent, transfer: DataTransfer) {
+    const view = editorAt(event.target);
+    // Let folder rows handle moves; only intercept drops over this note.
+    if (!view || !vaultEditor(view)) return;
+    if (switchingWorkspace || vaultChanging || quitting || view.state.readOnly) return;
+    const items = vaultDrag.peek(transfer)?.items;
+    if (!items?.some(item => item.noteId && item.noteId !== active)) return;
+    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+    if (pos === null) return;
+    event.preventDefault();
+    transfer.dropEffect = 'copy';
+    if (event.type !== 'drop') return;
+    event.stopPropagation();
+    const files = vaultDrag.take(transfer)?.items;
+    if (!files) return;
+    const catalog = new Map(summaries.map(file => [file.id, file]));
+    const markup = files.flatMap(item => {
+      const file = item.noteId && item.noteId !== active ? catalog.get(item.noteId) : undefined;
+      const path = vaultPath(file);
+      if (!file || !path || path !== item.path) return [];
+      if (file.attachment) return [attachmentMarkup(path)];
+      const label = file.title.replace(/[\[\]|\r\n]/g, '').trim() || 'Note';
+      const target = /[#\[\]|\r\n]/.test(path) || path.split('/').some(part => part.trim() !== part) ? file.id : `/${path}`;
+      return [`[[${target}|${label}]]`];
+    });
+    if (!markup.length) return;
+    const at = Math.max(pos, view.state.facet(hiddenFrontmatter));
+    const insert = fileBlockInsertion(view.state.doc, { from: at, to: at }, markup);
+    view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length },
+      userEvent: 'input.drop', annotations: isolateHistory.of('full'), scrollIntoView: true });
+    view.focus();
+  }
+
   function dragAttachment(event: DragEvent) {
-    if (!containsFiles(event.dataTransfer)) return;
+    const transfer = event.dataTransfer;
+    if (transfer && Array.from(transfer.types).includes(vaultDragType)) return dropVaultFiles(event, transfer);
+    if (!containsFiles(transfer)) return;
     event.preventDefault();
     const view = editorAt(event.target);
     if (event.dataTransfer) event.dataTransfer.dropEffect = view && vaultEditor(view) ? 'copy' : 'none';
@@ -2365,7 +2402,7 @@
       <div class="rail-inner rail-files-view" id={`rail-${panel}-files`} hidden={railView !== 'files'}>
         {#if workspaceInfo.kind === 'folder'}
           {#key workspaceInfo.root}
-            <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} expanded={vaultExpanded}
+            <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} {vaultDrag} expanded={vaultExpanded}
               busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id, inNewTab, focus) => openNote(id, undefined, focus, { replaceTab: !inNewTab })}
               onAction={requestVaultAction} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
           {/key}
