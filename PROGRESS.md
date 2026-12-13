@@ -44,7 +44,10 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Gave tabs stable identities and independent Back/Forward histories. Gallery folders and cards navigate in the same tab; separate tabs can show separate folders or the same note without sharing history. Current tab views are durable; history is session-local. Verify with `scripts/note-history.js` and `scripts/vault-gallery.js`.
 
+- Audited Obsidian’s configured command palette via two live keyboard walks: 239 entries with a note active, 116 in an empty tab, and 43 further context-gated registry entries. See `docs/obsidian-command-palette.md`.
+
 ## Next
+- Implement and test direct Writeback counterparts from the palette audit; classify product decisions separately from Obsidian-only commands.
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.
 - Build richer Markdown workflows beyond the extension syntax: configurable attachment locations and richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
