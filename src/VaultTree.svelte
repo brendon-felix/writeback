@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Paperclip } from 'lucide-svelte';
+  import { ChevronRight, FileText, Folder, FolderOpen, Paperclip } from 'lucide-svelte';
   import { baseName, buildVaultTree, canMove, containsPath, parentPath, topLevelTargets, treeRange, visibleTargets, type VaultEntry, type VaultFolder, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import type { NoteSummary } from './native';
 
@@ -205,11 +205,6 @@
   }
 </script>
 
-{#snippet actions(path: string, entry: VaultEntry, label: string, noteId?: string)}
-  <button class="tree-more" type="button" title={`Actions for ${label}`} aria-label={`Actions for ${label}`}
-    aria-haspopup="menu" disabled={busy} onclick={(event) => showMenu(event, path, entry, noteId)}><Ellipsis size={15} /></button>
-{/snippet}
-
 {#snippet branch(node: VaultFolder)}
   <ul class="tree-list">
     {#each node.folders as item (item.path)}
@@ -219,13 +214,12 @@
         <div class="tree-row" class:marked={selected.has(item.path)} class:drop={over === item.path}>
           <button class="tree-main" data-tree-path={item.path} data-tree-folder type="button" title={item.path} draggable={!busy} aria-expanded={opened} aria-pressed={selected.size ? selected.has(item.path) : undefined}
             onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, item.path, 'folder')} onclick={(event) => activate(event, item.path, 'folder')}
-            oncontextmenu={(event) => showMenu(event, item.path, 'folder')}
+            aria-haspopup="menu" oncontextmenu={(event) => showMenu(event, item.path, 'folder')}
             ondragstart={(event) => start(event, item.path, 'folder')} ondragend={finish}
             ondragover={(event) => dragOver(event, item.path)} ondragleave={() => { if (over === item.path) over = undefined; }} ondrop={(event) => drop(event, item.path)}>
             <span class="disclosure" class:opened><ChevronRight size={12} /></span>
             {#if opened}<FolderOpen size={15} />{:else}<Folder size={15} />{/if}<span class="tree-label">{label}</span>
           </button>
-          {@render actions(item.path, 'folder', label)}
         </div>
         {#if opened}{@render branch(item)}{/if}
       </li>
@@ -237,9 +231,8 @@
         <div class="tree-row" class:current={active === note.id} class:marked={selected.has(path)}>
           <button class="tree-main tree-note file-row" data-tree-path={path} type="button" title={path} draggable={!busy} aria-pressed={selected.size ? selected.has(path) : undefined}
             aria-current={active === note.id ? 'page' : undefined} onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, path, 'note', note.id)}
-            oncontextmenu={(event) => showMenu(event, path, 'note', note.id)} ondragstart={(event) => start(event, path, 'note')}
+            aria-haspopup="menu" oncontextmenu={(event) => showMenu(event, path, 'note', note.id)} ondragstart={(event) => start(event, path, 'note')}
             ondragend={finish} onclick={(event) => activate(event, path, 'note', note.id)}>{#if note.attachment}<Paperclip size={14} />{:else}<FileText size={14} />{/if}<span class="tree-label">{label}</span></button>
-          {@render actions(path, 'note', label, note.id)}
         </div>
       </li>
     {/each}
@@ -250,11 +243,10 @@
 <nav aria-label="Vault files" class="vault-tree">
   <div class="tree-row root" class:drop={over === ''}>
     <button class="tree-main" data-tree-path="" data-tree-folder type="button" title={`${name} (vault root)`} onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, '', 'folder')}
-      oncontextmenu={(event) => showMenu(event, '', 'folder')} onclick={(event) => showMenu(event, '', 'folder')}
+      oncontextmenu={(event) => showMenu(event, '', 'folder')}
       aria-haspopup="menu" ondragover={(event) => dragOver(event, '')} ondragleave={() => { if (over === '') over = undefined; }} ondrop={(event) => drop(event, '')}>
       <FolderOpen size={15} /><span class="tree-label">{name}</span>
     </button>
-    {@render actions('', 'folder', name)}
   </div>
   <div class="tree-selection" class:shown={selectedItems.length > 0} role="status">{#if selectedItems.length}{visual ? 'Visual · ' : ''}{selectedItems.length} selected{/if}</div>
   {@render branch(tree)}
@@ -272,17 +264,14 @@
   .tree-selection.shown { color: var(--rail-muted); font-size: 11px; padding: 3px 7px 5px; }
   .tree-row:has(.tree-main:active) { background: var(--rail-pressed); }
   .tree-row.drop { outline: 1px solid var(--teal); background: color-mix(in srgb, var(--teal) 21%, transparent); }
-  .tree-main, .tree-more { background: none; border: 0; color: inherit; font: inherit; border-radius: 7px; cursor: pointer; }
+  .tree-main { background: none; border: 0; color: inherit; font: inherit; border-radius: 7px; cursor: pointer; }
   .tree-main { min-width: 0; flex: 1; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 4px; text-align: start; }
-  .tree-main :global(svg), .tree-more :global(svg) { flex-shrink: 0; }
+  .tree-main :global(svg) { flex-shrink: 0; }
   .tree-main.tree-note { padding-inline-start: 19px; width: auto; }
   .root { font-weight: 600; }
-  .root .tree-main { padding-inline-start: 7px; }
+  .root .tree-main { padding-inline-start: 7px; cursor: default; }
   .tree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .disclosure { display: inline-flex; }
   .disclosure.opened { rotate: 90deg; }
-  .tree-more { display: grid; place-items: center; width: 25px; padding: 0; opacity: 0; flex: none; }
-  .root .tree-more, .tree-row:hover .tree-more, .tree-row:focus-within .tree-more { opacity: 1; }
-  .tree-more:hover, .tree-more:focus-visible { background: color-mix(in srgb, currentColor 12%, transparent); }
   .tree-empty { padding: 5px 8px; opacity: .7; font-size: .9em; }
 </style>

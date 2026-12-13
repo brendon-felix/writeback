@@ -77,15 +77,16 @@ func position(_ element: AXUIElement) -> CGPoint? {
     return AXValueGetValue(value as! AXValue, .cgPoint, &point) ? point : nil
 }
 
-func click(_ title: String, role: String = "AXButton") {
+func click(_ title: String, role: String = "AXButton", right: Bool = false) {
     let e = waitFor("Could not find \(title) (\(role))") { lookup(title, role: role) }
     guard inFront(smokeID), let point = position(e), let value = attribute(e, "AXSize"),
           CFGetTypeID(value) == AXValueGetTypeID() else { fail("Could not click \(title)") }
     var size = CGSize.zero
     require(AXValueGetValue(value as! AXValue, .cgSize, &size), "Missing size of \(title)")
     let center = CGPoint(x: point.x + size.width / 2, y: point.y + size.height / 2)
-    for type: CGEventType in [.mouseMoved, .leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: center, mouseButton: .left)?.post(tap: .cghidEventTap)
+    let types: [CGEventType] = right ? [.mouseMoved, .rightMouseDown, .rightMouseUp] : [.mouseMoved, .leftMouseDown, .leftMouseUp]
+    for type in types {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: center, mouseButton: right ? .right : .left)?.post(tap: .cghidEventTap)
     }
     Thread.sleep(forTimeInterval: 0.14)
 }
@@ -335,21 +336,21 @@ func exerciseVault() throws {
     waitFor("The packaged search embed did not find the other note") { lookup("1 matching note") }
     waitFor("The packaged Mermaid diagram did not render") { lookup("Mermaid diagram", role: "AXImage") }
 
-    click("Actions for Nested")
+    click("Nested", right: true)
     click("New folder…")
     waitFor("New folder did not offer a name field") { lookup("Name", role: "AXTextField") }
     paste("Ideas") { lookup("Ideas", role: "AXTextField") != nil }
     click("Create")
     let ideas = nested.appendingPathComponent("Ideas")
     waitFor("New folder was not created on disk") { files.fileExists(atPath: ideas.path) ? true : nil }
-    click("Actions for Ideas")
+    click("Ideas", right: true)
     click("New note here…")
     waitFor("New note did not offer a name field") { lookup("Name", role: "AXTextField") }
     paste("Draft") { lookup("Draft", role: "AXTextField") != nil }
     click("Create")
     let draft = ideas.appendingPathComponent("Draft.md")
     waitFor("Named note was not created in Ideas") { files.fileExists(atPath: draft.path) ? true : nil }
-    click("Actions for Draft.md")
+    click("Draft.md", right: true)
     click("Rename…")
     waitFor("Rename did not offer the original filename") { lookup("Draft.md", role: "AXTextField") }
     key(0, .maskCommand) // Select filename
@@ -359,7 +360,7 @@ func exerciseVault() throws {
     waitFor("Renaming the note did not move it on disk") {
         !files.fileExists(atPath: draft.path) && files.fileExists(atPath: updated.path) ? true : nil
     }
-    click("Actions for Ideas")
+    click("Ideas", right: true)
     click("Move to Trash…")
     click("Move to Trash")
     let trash = folder.appendingPathComponent(".writeback-trash")

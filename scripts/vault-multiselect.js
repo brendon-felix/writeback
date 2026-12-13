@@ -113,18 +113,20 @@ async (page) => page.evaluate(async () => {
     click('A.md', mod);
     await wait(() => current() === 'A.md', 'Cmd/Ctrl-click no longer opens notes in a tab');
     assert(document.querySelector('[data-tab-id="Home.md"]'), 'Cmd/Ctrl-click replaced the previous tab');
-    keydown('A.md', ' ');
-    click('C.md', option);
+    click('C.md', mod);
+    await wait(() => current() === 'C.md', 'Could not open the note used for the pending-save check');
+    keydown('C.md', ' ');
+    click('A.md', option);
     await expectSelection(['A.md', 'C.md']);
-    keydown('C.md', 'F10', shift);
-    await choice('Open 2 notes in new tabs');
-    await wait(() => current() === 'C.md' && document.querySelector('[data-tab-id="A.md"]'), 'Group open did not preserve tabs');
 
     const editor = EditorView.findFromDOM(document.querySelector('#note-editor .cm-editor'));
     failSave = true;
     editor.dispatch({ changes: { from: editor.state.doc.length, insert: ' updated' }, userEvent: 'input.type' });
     row('C.md').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
-    await choice('Move 2 selected items to folder…');
+    const groupMenu = await wait(menu, 'Right-click did not open the multi-selection menu');
+    assert([...groupMenu.querySelectorAll('button')].map(item => item.textContent.trim()).join('|') === 'Move 2 items to folder…|Move 2 items to Trash…',
+      'Multi-selection menu should offer only the two concise move actions');
+    await choice('Move 2 items to folder…');
     await wait(dialog, 'Missing group move dialog');
     destination('Archive');
     button('Move', dialog()).click();
@@ -168,12 +170,12 @@ async (page) => page.evaluate(async () => {
     click('Archive/Projects', option);
     click('Archive/B.md', option);
     keydown('Archive/B.md', 'F10', shift);
-    await choice('Move 2 selected items to Trash…');
+    await choice('Move 2 items to Trash…');
     await wait(dialog, 'Missing group Trash dialog');
     button('Move to Trash', dialog()).click();
     await wait(() => !dialog() && !row('Archive/Projects') && !row('Archive/B.md'), 'Group Trash did not finish');
     assert(calls.slice(5).every(call => call.kind === 'remove') && calls.length === 7, 'Trash did not use recoverable removal for both items');
-    return { pointer: true, keyboard: true, visual: true, openTabs: true, preflight: true, retry: true, drag: true, trash: true };
+    return { pointer: true, keyboard: true, visual: true, contextMenu: true, preflight: true, retry: true, drag: true, trash: true };
   } finally {
     await unmount(app);
     for (const [key, value] of saved) if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value);

@@ -1454,27 +1454,15 @@
     void showContextMenu(event, items);
   }
 
-  async function openVaultSelection(ids: string[]) {
-    const info = workspaceInfo;
-    for (const [index, id] of ids.entries()) {
-      if (workspaceInfo !== info || switchingWorkspace || vaultChanging || quitting) return;
-      const expected = openOrdinal + 1;
-      await openNote(id, undefined, index === ids.length - 1);
-      if (openOrdinal !== expected || active !== id) return;
-    }
-  }
-
   function showVaultMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string, selection?: VaultTarget[]) {
     const change = (label: string, action: VaultTreeAction, danger = false): MenuAction => ({
       label, danger, run: () => void requestVaultAction(action),
     });
     if (selection?.length) {
-      const ids = selection.flatMap(item => item.noteId ? [item.noteId] : []);
       const qty = selection.length;
       void showContextMenu(event, [
-        ...(ids.length ? [{ label: ids.length === 1 ? 'Open note in new tab' : `Open ${ids.length} notes in new tabs`, run: () => void openVaultSelection(ids) }, null] : []),
-        change(`Move ${qty} selected items to folder…`, { kind: 'move-many', items: selection }),
-        change(`Move ${qty} selected items to Trash…`, { kind: 'remove-many', items: selection }, true),
+        change(`Move ${qty} items to folder…`, { kind: 'move-many', items: selection }),
+        change(`Move ${qty} items to Trash…`, { kind: 'remove-many', items: selection }, true),
       ]);
       return;
     }

@@ -117,7 +117,7 @@ async (page) => page.evaluate(async () => {
       return rows.map(row => row.getBoundingClientRect().top - top);
     };
     const before = positions();
-    tree().querySelector(`[aria-label="Actions for ${label}"]`).click();
+    button(label, tree()).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
     const menu = await wait(() => document.querySelector('.note-menu[open]'), `Missing overlay menu for ${label}`);
     assert(positions().every((top, i) => Math.abs(top - before[i]) < 0.1), `Opening ${label}'s menu moved the file rows`);
     return wait(() => button(text, menu), `Missing ${text} action for ${label}`);
@@ -165,6 +165,10 @@ async (page) => page.evaluate(async () => {
     assert(hasRailView('files'), 'A new vault should show Files without the tabs list');
     assert(![...document.querySelectorAll('.rail button')].some(row => /^(New note|Quick open|(Open Folder as Vault|Open File|Search All Notes)…)$/.test(row.getAttribute('aria-label') ?? row.textContent.trim())), 'Global note actions should not be in either sidebar');
     assert(button('Topics', tree()) && button('Empty', tree()) && !button('Topic.md', tree()) && !editor(), 'Vault should show collapsed folders including empty ones');
+    assert(!tree().querySelector('button:not([data-tree-path])'), 'The vault tree showed a separate row actions button');
+    button('Alpha', tree()).click();
+    await Promise.resolve();
+    assert(!document.querySelector('.note-menu[open]'), 'Primary click on the vault root opened its context menu');
     press('o', { code: 'KeyO', [accel]: true });
     const closeFilePicker = await wait(() => document.querySelector('.file-picker[open] [aria-label="Close Open File"]'), 'Open File shortcut did not reveal the picker');
     closeFilePicker.click();
