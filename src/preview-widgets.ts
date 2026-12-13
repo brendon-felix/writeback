@@ -88,10 +88,12 @@ export class RenderedWidget extends WidgetType {
     readonly kind: string, readonly from: number, readonly source: string,
     readonly render: (doc: Document, view: EditorView) => Node,
     readonly block = false, readonly renderKey: readonly unknown[] = [],
+    readonly callout?: { class: string; 'data-callout': string; style: string },
   ) { super(); }
 
   eq(other: RenderedWidget) {
-    return this.kind === other.kind && this.from === other.from && this.source === other.source
+    return this.kind === other.kind && this.from === other.from && this.source === other.source && this.block === other.block
+      && this.callout?.class === other.callout?.class && this.callout?.style === other.callout?.style
       && this.renderKey.length === other.renderKey.length && this.renderKey.every((key, index) => key === other.renderKey[index]);
   }
 
@@ -114,7 +116,13 @@ export class RenderedWidget extends WidgetType {
         if (!(event.target as Element).closest('[data-note], [data-web-link]')) this.reveal(view);
       });
     }
-    return host;
+    if (!this.callout) return host;
+    // Block widgets are siblings of editor lines, not children of them.
+    const surface = doc.createElement('div');
+    for (const [name, value] of Object.entries(this.callout)) surface.setAttribute(name, value);
+    surface.classList.add('wb-callout-block');
+    surface.append(host);
+    return surface;
   }
 
   destroy(dom: HTMLElement) {

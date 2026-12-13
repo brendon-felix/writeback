@@ -367,7 +367,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-strike { text-decoration: line-through; }
 .wb-inline-code { background: var(--inset); border-radius: 4px; color: var(--teal); font: .84em/1.3 var(--mono); }
 .editor-host .wb-code-line { position: relative; font: .9em/1.65 var(--mono); padding-inline: 12px; }
-.editor-host .wb-code-line::after { content: ''; position: absolute; z-index: -2; inset: 0; border-radius: inherit; background: var(--inset); pointer-events: none; }
+.editor-host .wb-code-line::before { content: ''; position: absolute; z-index: -2; inset: 0; border-radius: inherit; background: var(--inset); pointer-events: none; }
 .editor-host .wb-code-line.wb-list-line { padding-inline-start: var(--wb-list-padding); }
 .editor-host .wb-code-first { position: relative; border-radius: 8px 8px 0 0; padding-block-start: 4px; padding-inline-end: 6rem; }
 .editor-host .wb-code-last { border-end-start-radius: 8px; border-end-end-radius: 8px; padding-block-end: 4px; }
@@ -410,6 +410,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-rendered:hover > .wb-rendered-edit, .wb-rendered-edit:focus-visible { opacity: 1; }
 @media (hover: none) { .wb-rendered-edit { opacity: .8; } }
 .wb-rendered-divider { min-height: 1.65em; display: grid; align-items: center; }
+.wb-callout span.wb-rendered-divider { display: inline-grid; vertical-align: top; width: 100%; }
 .wb-rendered-divider hr, .wb-rendered-html hr { width: 100%; margin: 0; border: 0; border-block-start: 1px solid var(--line); }
 .wb-math-display { overflow-x: auto; padding-inline: 8px; }
 .wb-math-display .katex-display { margin: .55em 0; }
@@ -543,6 +544,10 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   padding-inline: var(--wb-callout-inset);
   margin-inline: calc(var(--wb-callout-depth, 0) * var(--wb-callout-step));
 }
+.editor-host .wb-callout-block { display: flow-root; min-width: 0; }
+.editor-host .wb-callout.wb-code-line { padding-inline: calc(var(--wb-callout-inset) + 10px); }
+.editor-host .wb-callout.wb-code-line::before { inset-inline: var(--wb-callout-inset); }
+.wb-callout .wb-code-copy { inset-inline-end: calc(var(--wb-callout-inset) + 5px); }
 .editor-host .wb-callout-nested { position: relative; }
 .wb-callout-nested::after {
   content: ''; pointer-events: none; position: absolute; inset-block: 0;

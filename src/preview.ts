@@ -179,14 +179,59 @@ export function previewDecorations(state: EditorState): DecorationSet {
   };
   const lineStyle = (at: number, cls: string) => decorations.push(Decoration.line({ class: cls }).range(state.doc.lineAt(at).from));
   const text = (from: number, to: number) => state.doc.sliceString(from, to);
-  const widget = (from: number, to: number, kind: string, render: RenderedWidget['render'], block = false, source = text(from, to), renderKey?: readonly unknown[]) =>
-    decorations.push(Decoration.replace({ widget: new RenderedWidget(kind, from, source, render, block, renderKey), block, inclusive: false }).range(from, to));
+  const calloutLines = new Map<number, CalloutLine>();
+  const calloutSkins = new Map<string, string>();
+  const calloutAttributes = ({ kind, parents, head, end }: CalloutLine) => {
+    const key = `${kind}:${parents.join(',')}`;
+    let style = calloutSkins.get(key);
+    if (!style) {
+      style = `--wb-callout-depth:${parents.length};--wb-callout-color:var(--wb-callout-${kind}-tone)`;
+      if (parents.length) {
+        const gutters = parents.flatMap((parent, i) => {
+          const tint = `color-mix(in srgb, var(--wb-callout-${parent}-tone) var(--wb-callout-tint), transparent)`;
+          const offset = `${i} * var(--wb-callout-step)`;
+          return [`calc(${offset})`, `calc(100% - ${offset})`].map(x =>
+            `linear-gradient(${tint}, ${tint}) ${x} 0 / var(--wb-callout-step) 100% no-repeat`);
+        });
+        style += `;--wb-callout-gutters:${gutters.join(',')}`;
+      }
+      calloutSkins.set(key, style);
+    }
+    return {
+      class: `wb-callout wb-callout-${kind}${parents.length ? ' wb-callout-nested' : ''}${head ? ' wb-callout-head' : ''}${end ? ' wb-callout-end' : ''}`,
+      'data-callout': kind,
+      style,
+    };
+  };
+  const calloutBlock = (from: number, to: number) => {
+    const first = state.doc.lineAt(from), last = state.doc.lineAt(to);
+    const skin = calloutLines.get(first.number);
+    // Include the quote prefix and trailing whitespace in whole-line block
+    // replacements so CodeMirror doesn't leave separate empty text lines.
+    if (skin && !skin.head && /^[\t ]*(?:>[\t ]*)+$/.test(text(first.from, from)) && !text(to, last.to).trim()) {
+      return { from: first.from, to: last.to, skin: { ...skin, end: !!calloutLines.get(last.number)?.end } };
+    }
+  };
+  const blockTouched = (from: number, to: number) => {
+    const block = calloutBlock(from, to);
+    return block ? touched(block.from, block.to) : touched(from, to);
+  };
+  const widget = (from: number, to: number, kind: string, render: RenderedWidget['render'], block = false, source = text(from, to), renderKey?: readonly unknown[]) => {
+    const callout = block ? calloutBlock(from, to) : undefined;
+    const attributes = callout && calloutAttributes(callout.skin);
+    decorations.push(Decoration.replace({ widget: new RenderedWidget(kind, from, source, render, block, renderKey, attributes), block, inclusive: !!callout })
+      .range(callout?.from ?? from, callout?.to ?? to));
+  };
+  const quoteEnd = (to: number) => to + (/^[\t ]$/.test(text(to, to + 1)) ? 1 : 0);
+  const hideQuoteMark = (from: number, to: number) => {
+    const line = state.doc.lineAt(from);
+    if (!touched(from, line.to)) hide(from, calloutLines.has(line.number) ? quoteEnd(to) : to);
+  };
   const tree = syntaxTree(state);
   const { footnotes, inlineFootnotes, linkReferences } = noteMetadata(state);
   let embeds = 0, attachments = 0, fencedEmbeds = 0;
   const revisions = state.field(embedRevisions, false);
   const context = state.facet(wikiContext);
-  const calloutLines = new Map<number, CalloutLine>();
   const calloutPrefixes: { from: number; to: number }[] = [];
   const collapsedCallouts: { from: number; to: number }[] = [];
 
@@ -208,7 +253,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
       const info = node.node.getChild('CodeInfo');
       const kind = info && text(info.from, info.to).trim().toLowerCase();
       const run = state.facet(runEmbeddedQuery);
-      if ((kind === 'mermaid' || (kind === 'query' && run)) && !touched(from, to) && fencedEmbeds < 12) {
+      if ((kind === 'mermaid' || (kind === 'query' && run)) && !blockTouched(from, to) && fencedEmbeds < 12) {
         const marks = node.node.getChildren('CodeMark');
         const source = node.node.getChildren('CodeText').map(part => text(part.from, part.to)).join('\n').trim();
         if (marks.length === 2 && source && source.length <= (kind === 'query' ? 1000 : 24_000)) {
@@ -218,10 +263,14 @@ export function previewDecorations(state: EditorState): DecorationSet {
         }
       }
       decorateCode(state, node.node, decorations);
-      return false;
     }
-    if (name === 'CodeBlock') {
-      for (let i = state.doc.lineAt(from).number; i <= state.doc.lineAt(to).number; i++) lineStyle(state.doc.line(i).from, 'wb-code-line');
+    if (name === 'FencedCode' || name === 'CodeBlock') {
+      if (name === 'CodeBlock') {
+        for (let i = state.doc.lineAt(from).number; i <= state.doc.lineAt(to).number; i++) lineStyle(state.doc.line(i).from, 'wb-code-line');
+      }
+      for (const quote of node.node.getChildren('QuoteMark')) {
+        if (calloutLines.has(state.doc.lineAt(quote.from).number)) hideQuoteMark(quote.from, quote.to);
+      }
       return false;
     }
     if (name === 'MathInline' || name === 'MathDisplay') {
@@ -232,7 +281,8 @@ export function previewDecorations(state: EditorState): DecorationSet {
       return false;
     }
     if (name === 'Image' || name === 'WikiEmbed') {
-      if (!touched(from, to)) {
+      if (!blockTouched(from, to)) {
+        const standalone = state.doc.lineAt(from).text.trim() === text(from, to) || !!calloutBlock(from, to);
         const parts = name === 'Image' ? linkParts(node.node, text, linkReferences) : undefined;
         const raw = name === 'WikiEmbed' ? text(from + 3, to - 2).replace(/\\\|/g, '|') : '';
         const pipe = raw.indexOf('|');
@@ -240,8 +290,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
         const info = parts ? text(parts.labelFrom, parts.labelTo) : pipe < 0 ? '' : raw.slice(pipe + 1);
         const web = parts && providerEmbed(rawPath, info);
         if (web) {
-          const block = state.doc.lineAt(from).text.trim() === text(from, to);
-          widget(from, to, 'page', (doc, view) => webEmbedElement(doc, web, () => view.requestMeasure()), block);
+          widget(from, to, 'page', (doc, view) => webEmbedElement(doc, web, () => view.requestMeasure()), standalone);
           return false;
         }
         const image = imageSpec(rawPath, info, name === 'WikiEmbed');
@@ -254,9 +303,8 @@ export function previewDecorations(state: EditorState): DecorationSet {
         } else if (!image) {
           const attachment = attachmentSpec(rawPath, info, name === 'WikiEmbed');
           if (attachment && state.facet(loadVaultImage) && attachments < 4) {
-            const block = state.doc.lineAt(from).text.trim() === text(from, to);
             // Block-styled previews still need an editable line in the height map.
-            decorations.push(Decoration.replace({ widget: new AttachmentWidget(attachment, from, block) }).range(from, to));
+            decorations.push(Decoration.replace({ widget: new AttachmentWidget(attachment, from, standalone) }).range(from, to));
             attachments++;
             return false;
           }
@@ -278,21 +326,35 @@ export function previewDecorations(state: EditorState): DecorationSet {
       return false;
     }
     if (name === 'HTMLBlock' || name === 'InlineHtmlSpan') {
-      if (!touched(from, to) && to - from <= previewLimit) {
-        const source = text(from, to);
-        if (name === 'HTMLBlock' && !completeHtmlBlock(source)) return false;
+      const block = name === 'HTMLBlock';
+      if (!(block ? blockTouched(from, to) : touched(from, to)) && to - from <= previewLimit) {
+        let source = text(from, to);
+        if (block && calloutBlock(from, to)) {
+          // The parser exposes continuation quote markers inside HTML blocks.
+          // Remove just those markers, not literal `>` characters in the HTML.
+          let start = from;
+          const parts = [];
+          for (const quote of node.node.getChildren('QuoteMark')) {
+            parts.push(text(start, quote.from));
+            start = quoteEnd(quote.to);
+          }
+          parts.push(text(start, to));
+          source = parts.join('');
+        }
+        if (block && !completeHtmlBlock(source)) return false;
         widget(from, to, 'html', (doc, view) => renderSafeHtml(doc, source, {
           noteFormatting: true,
           previewFrame(element) {
             const spec = iframeEmbed(element);
             return spec && webEmbedElement(doc, spec, () => view.requestMeasure());
           },
-        }), name === 'HTMLBlock', source);
+        }), block, source);
       }
       return false;
     }
     if (name === 'HorizontalRule') {
-      if (!touched(from, to)) widget(from, to, 'divider', doc => doc.createElement('hr'), true);
+      // Retain a real editor line so arrowing onto the rule reveals its source.
+      if (!blockTouched(from, to)) widget(from, to, 'divider', doc => doc.createElement('hr'), !calloutBlock(from, to));
       return false;
     }
     if (name === 'Table' && to - from <= previewLimit && node.node.getChildren('TableRow').length < 400) {
@@ -306,7 +368,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
           widget: new EditableTable(table, source, model, linkReferences, context) }).range(from, to));
         return false;
       }
-      if (!touched(from, to)) {
+      if (!blockTouched(from, to)) {
         widget(from, to, 'table', doc => tableElement(doc, table, text, linkReferences, context), true, source, [linkReferences.size ? linkReferences : undefined, context]);
         return false;
       }
@@ -423,38 +485,12 @@ export function previewDecorations(state: EditorState): DecorationSet {
       decorations.push(Decoration.replace({ widget: new TaskCheckbox(marker, from) }).range(from, to));
     } else if (name === 'QuoteMark') {
       lineStyle(from, 'wb-quote');
-      const line = state.doc.lineAt(from);
-      if (!touched(from, line.to)) {
-        const padding = calloutLines.has(line.number) && to < line.to && /^[\t ]$/.test(text(to, to + 1));
-        hide(from, to + (padding ? 1 : 0));
-      }
+      hideQuoteMark(from, to);
     }
     // CodeMirror owns line breaking/scroll mapping. No DOM-only hacks: every replacement maps to its source range.
   } });
-  // The text and surface use the innermost type; parent tints continue
-  // through the gutters so nested cards don't cut a hole in the outer card.
-  const calloutSkins = new Map<string, string>();
-  for (const [number, { kind, parents, head, end }] of calloutLines) {
-    const key = `${kind}:${parents.join(',')}`;
-    let style = calloutSkins.get(key);
-    if (!style) {
-      style = `--wb-callout-depth:${parents.length};--wb-callout-color:var(--wb-callout-${kind}-tone)`;
-      if (parents.length) {
-        const gutters = parents.flatMap((parent, i) => {
-          const tint = `color-mix(in srgb, var(--wb-callout-${parent}-tone) var(--wb-callout-tint), transparent)`;
-          const offset = `${i} * var(--wb-callout-step)`;
-          return [`calc(${offset})`, `calc(100% - ${offset})`].map(x =>
-            `linear-gradient(${tint}, ${tint}) ${x} 0 / var(--wb-callout-step) 100% no-repeat`);
-        });
-        style += `;--wb-callout-gutters:${gutters.join(',')}`;
-      }
-      calloutSkins.set(key, style);
-    }
-    decorations.push(Decoration.line({ attributes: {
-      class: `wb-callout wb-callout-${kind}${parents.length ? ' wb-callout-nested' : ''}${head ? ' wb-callout-head' : ''}${end ? ' wb-callout-end' : ''}`,
-      'data-callout': kind,
-      style,
-    } }).range(state.doc.line(number).from));
+  for (const [number, skin] of calloutLines) {
+    decorations.push(Decoration.line({ attributes: calloutAttributes(skin) }).range(state.doc.line(number).from));
   }
   return Decoration.set(decorations, true);
 }
