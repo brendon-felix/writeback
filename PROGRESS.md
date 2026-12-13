@@ -42,6 +42,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added Live Preview editing for top-level Markdown tables: cell and range selection, row/column handles, context actions, rectangular clipboard editing, and undo. Matched Obsidian 1.15.1 source padding using scratch-note fixtures. Verify with `npm test` and `scripts/table-editing.js`.
 
+- Gave tabs stable identities and independent Back/Forward histories. Gallery folders and cards navigate in the same tab; separate tabs can show separate folders or the same note without sharing history. Current tab views are durable; history is session-local. Verify with `scripts/note-history.js` and `scripts/vault-gallery.js`.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.

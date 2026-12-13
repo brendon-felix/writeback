@@ -46,7 +46,7 @@
   import { bindVimPrompt, type AppCommand } from './vim-prompt';
   import CommandPalette from './CommandPalette.svelte';
   import HistoryControls from './HistoryControls.svelte';
-  import { emptyViewHistory, historyTarget, remapViewHistory, visitView, type NoteLocation, type ViewLocation } from './view-history';
+  import { emptyViewHistory, historyTarget, remapViewHistory, visitView, type ViewHistory, type ViewLocation, type ViewPosition as Position } from './view-history';
   import { insertMarkdownLink } from './markdown-link';
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet, snippetLimit } from './html-style';
@@ -58,12 +58,11 @@
   import { propertyControls, propertyDisplay, propertyTypes, propertyView, startPropertyDraft, updateProperty } from './property-preview';
   import type { PropertyControls, PropertyDisplay } from './property-preview';
 
-  type Position = { anchor: number; head: number; scroll: number };
   type MenuAction = { label: string; run: () => void; danger?: boolean };
   type NoteMenu = { items: (MenuAction | null)[]; x: number; y: number; returnTo?: HTMLElement };
   type Session = { identity: { id: string }; path?: string; state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
   type RailView = 'tabs' | 'files';
-  type Layout = { railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
+  type Layout = { railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; activeTab?: string; tabViews?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number };
   const defaultRailWidth = 242;
   const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
@@ -85,9 +84,10 @@
   const sessions = new Map<string, Session>();
   const closingTabs = new Set<string>();
   const discarding = new Set<string>();
-  // Note IDs are non-empty. An empty ID in the tab list is a real New Tab;
-  // an empty list shows the same launcher without leaving a tab open.
+  // The launcher has no document. Tab keys are independent of document IDs.
   const newTab = '';
+  const launcherLocation = { id: newTab };
+  let tabSerial = 0;
   let positions = { ...initial.positions };
   let editorHost: HTMLDivElement;
   let editorFrame = $state<HTMLDivElement>();
@@ -101,23 +101,11 @@
   let pendingMenu: { request: number; menu: NoteMenu; workspace: WorkspaceInfo } | undefined;
   let noteMenuDialog = $state<HTMLDialogElement>();
   let editor: EditorView | undefined;
-  let openOrdinal = 0;
-  let openingNote: { id: string; ordinal: number } | undefined;
+  let openOrdinal = $state(0);
+  let openingNote = $state.raw<{ tab: string; ordinal: number }>();
   let summaries = $state<NoteSummary[]>([]);
   let vaultFolders = $state<string[]>([]);
-  let galleryVisible = $state(false);
-  let galleryPath = $state('');
   let galleryFrame = $state<HTMLDivElement>();
-  let galleryOpening = $state<symbol>();
-  let galleryChanging = $state(false);
-  const galleryScroll = new Map<string, number>();
-  $effect(() => {
-    // External removals can invalidate the location while the gallery is open.
-    if (!loaded || workspaceInfo.kind !== 'folder') return;
-    let path = galleryPath;
-    while (path && !vaultFolders.includes(path)) path = parentPath(path);
-    if (path !== galleryPath) relocateGallery(path);
-  });
   let vaultExpanded = $state.raw(new Set<string>());
   let expandedTimer: ReturnType<typeof setTimeout> | undefined;
   let vaultChanging = $state(false);
@@ -135,9 +123,14 @@
   let tabDrop = $state<{ id: string; side: DropSide }>();
   let tabAnnouncement = $state('');
   let active = $state(newTab);
-  let viewHistory = $state.raw(emptyViewHistory);
-  const backTarget = $derived(historyTarget(viewHistory, -1, galleryVisible || !!active, viewExists));
-  const forwardTarget = $derived(historyTarget(viewHistory, 1, galleryVisible || !!active, viewExists));
+  let activeTab = $state<string>();
+  const tabHistories = new SvelteMap<string, ViewHistory>();
+  const viewHistory = $derived(historyFor(activeTab));
+  const activeLocation = $derived(tabView(activeTab));
+  const galleryVisible = $derived('galleryPath' in activeLocation);
+  const galleryPath = $derived('galleryPath' in activeLocation ? activeLocation.galleryPath : '');
+  const backTarget = $derived(historyTarget(viewHistory, -1, true, viewExists));
+  const forwardTarget = $derived(historyTarget(viewHistory, 1, true, viewExists));
   let recent = $state(initial.recent);
   let loaded = $state(false);
   let launcher = $state<HTMLDivElement>();
@@ -294,32 +287,78 @@
     else message = `No unique vault file found for “${target}”.`;
   }
 
+  function historyFor(tab?: string) { return tab === undefined ? emptyViewHistory : tabHistories.get(tab) ?? emptyViewHistory; }
+  function tabView(tab?: string): ViewLocation {
+    const history = historyFor(tab);
+    return history.entries[history.index] ?? launcherLocation;
+  }
+  function tabNote(tab: string) {
+    const view = tabView(tab);
+    return 'id' in view ? view.id : '';
+  }
+  function tabWithNote(id: string) {
+    return id ? tabs.find(tab => tab === activeTab && tabNote(tab) === id) ?? tabs.find(tab => tabNote(tab) === id) : undefined;
+  }
+  function tabTitle(tab: string) {
+    const view = tabView(tab);
+    return 'galleryPath' in view ? baseName(view.galleryPath) || 'Gallery' : card(view.id)?.title ?? 'New tab';
+  }
+  function nextTabKey() {
+    let key: string;
+    do { key = `tab-${++tabSerial}`; } while (tabs.includes(key) || closingTabs.has(key));
+    return key;
+  }
+  function addTab(tab: string) {
+    if (!tabs.includes(tab)) tabs = [...tabs, tab];
+  }
+  function currentPosition(view: EditorView): Position {
+    const { anchor, head } = view.state.selection.main;
+    return { anchor, head, scroll: view.scrollDOM.scrollTop };
+  }
+  function captureView(location: ViewLocation): ViewLocation {
+    if ('galleryPath' in location && galleryFrame) return { ...location, scroll: galleryFrame.scrollTop };
+    if ('id' in location && location.id && location.id === active && editor) return { ...location, resume: currentPosition(editor) };
+    return location;
+  }
+  function snapshotTab() {
+    const tab = activeTab;
+    const history = historyFor(tab);
+    const current = history.entries[history.index];
+    if (tab === undefined || !current) return;
+    const saved = captureView(current);
+    if (saved !== current) {
+      const entries = history.entries.slice();
+      entries[history.index] = saved;
+      tabHistories.set(tab, { ...history, entries });
+    }
+  }
   function viewExists(entry: ViewLocation) {
     return 'galleryPath' in entry
       ? workspaceInfo.kind === 'folder' && (!entry.galleryPath || vaultFolders.includes(entry.galleryPath))
-      : summaries.some(note => note.id === entry.id);
+      : !entry.id || summaries.some(note => note.id === entry.id);
+  }
+  function nearestGalleryPath(path: string) {
+    while (path && !vaultFolders.includes(path)) path = parentPath(path);
+    return path;
   }
 
   function goInHistory(index: number) {
-    if (!loaded || quitting || switchingWorkspace || vaultChanging || index < 0) return;
+    if (!loaded || quitting || switchingWorkspace || vaultChanging || index < 0 || !activeTab) return;
     const entry = viewHistory.entries[index];
-    if (!entry || !viewExists(entry)) return;
-    if ('galleryPath' in entry) void showGallery(entry.galleryPath, index);
-    else void openNote(entry.id, entry.heading, true, { historyEntry: entry, replaceTab: !galleryVisible });
+    if (entry && viewExists(entry)) void activateTab(activeTab, true, index);
   }
 
   function persistLayout() {
-    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs, tabActivity: Object.fromEntries(tabActivity), recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth })); }
+    // Keep the legacy projection readable, but restore by stable keys so two
+    // tabs can show the same note or gallery without sharing their history.
+    const tabViews = tabs.map(tab => ({ key: tab, view: tab === activeTab ? captureView(tabView(tab)) : tabView(tab), activity: tabActivity.get(tab) }));
+    const ids = tabViews.map(({ view }) => 'id' in view ? view.id : '');
+    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs: ids, tabActivity: Object.fromEntries(tabViews.map(({ activity }, i) => [ids[i], activity])), activeTab, tabViews, recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
   function markTabUsed(id: string) {
     if (id) tabActivity.set(id, { lastUsed: Date.now(), pinned: tabActivity.get(id)?.pinned ?? false });
-  }
-
-  function visitTab(id: string) {
-    markTabUsed(id);
-    recent = [id, ...recent.filter(note => note !== id)].slice(0, 24);
   }
 
   function toggleTabPin(id: string) {
@@ -330,13 +369,13 @@
 
   function pruneTabs(protectedTabs: ReadonlySet<string>) {
     const kept = tabsToKeep(tabs, tabActivity, Date.now(), id => {
-      const session = sessions.get(id);
+      const session = sessions.get(tabNote(id));
       return protectedTabs.has(id) || closingTabs.has(id) || (!!session &&
         (session.text !== session.saved || !!session.pending || !!session.error));
     });
     if (kept === tabs) return false;
     const ids = new Set(kept);
-    for (const id of tabs) if (!ids.has(id)) tabActivity.delete(id);
+    for (const id of tabs) if (!ids.has(id)) { tabActivity.delete(id); tabHistories.delete(id); }
     // Only remove sidebar entries, not notes or cached editor state (undo, etc).
     tabs = kept;
     return true;
@@ -344,14 +383,14 @@
 
   function checkIdleTabs() {
     if (!loaded || switchingWorkspace || vaultChanging || quitting || tabDrag || noteMenu || nativeMenuOpen) return;
-    const focused = document.activeElement?.closest<HTMLElement>('[data-tab-id]')?.dataset.tabId;
-    if (pruneTabs(new Set([active, focused ?? '']))) persistLayout();
+    const focused = document.activeElement?.closest<HTMLElement>('[data-tab-key]')?.dataset.tabKey;
+    if (pruneTabs(new Set([activeTab ?? '', focused ?? '', openingNote?.tab ?? '']))) persistLayout();
   }
 
   function rememberView(note: string, view: EditorView) {
-    const { anchor, head } = view.state.selection.main;
-    positions[note] = { anchor, head, scroll: view.scrollDOM.scrollTop };
-    if (note === active) cursorLine = view.state.doc.lineAt(head).number;
+    const position = currentPosition(view);
+    positions[note] = position;
+    if (note === active) cursorLine = view.state.doc.lineAt(position.head).number;
     clearTimeout(positionTimer);
     positionTimer = setTimeout(persistLayout, 110);
   }
@@ -361,7 +400,7 @@
   function destroyEditor() {
     if (!editor) return;
     rememberPosition();
-    if (tabActivity.has(active)) markTabUsed(active);
+    if (activeTab && tabActivity.has(activeTab)) markTabUsed(activeTab);
     removeVimPrompt?.();
     removeVimPrompt = undefined;
     editor.destroy();
@@ -487,18 +526,31 @@
     if ((update.docChanged || update.selectionSet) && active === id && editor === update.view) rememberView(id, update.view);
   }
 
-  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean; historyEntry?: NoteLocation; galleryRequest?: symbol }) {
+  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; reload?: boolean; created?: Note; replaceTab?: boolean; tab?: string; historyIndex?: number }) {
     if (!id || discarding.has(id)) return;
-    const ordinal = ++openOrdinal;
-    openingNote = { id, ordinal };
     const from = active;
+    const sourceTab = activeTab;
+    const existing = options?.tab ?? tabWithNote(id);
+    const reuse = sourceTab && (!from && !galleryVisible || options?.replaceTab && !tabActivity.get(sourceTab)?.pinned);
+    const tab = existing ?? (reuse ? sourceTab : nextTabKey());
+    const oldHistory = historyFor(tab);
+    const index = options?.historyIndex ?? (existing && !heading && !options?.hit && tabNote(tab) === id ? oldHistory.index : undefined);
+    const savedLocation = index === undefined ? undefined : oldHistory.entries[index];
+    if (index !== undefined && (!savedLocation || !('id' in savedLocation) || savedLocation.id !== id)) return;
+    const restoring = tab !== sourceTab || index !== oldHistory.index || from !== id;
+    const replay = restoring && savedLocation && 'id' in savedLocation ? savedLocation : undefined;
+    const resume = !options?.reload ? replay?.resume : undefined;
+    const destination = replay?.position ?? options?.hit;
+    heading ??= replay?.heading;
+    const ordinal = ++openOrdinal;
+    openingNote = { tab, ordinal };
     const attachment = card(id)?.attachment;
     try {
       let session = sessions.get(id);
       if (!attachment && (!session || options?.reload)) {
         const previousText = session?.text;
         const note = options?.created ?? await desktop.read(id);
-        if (ordinal !== openOrdinal || (options?.galleryRequest && galleryOpening !== options.galleryRequest)) return;
+        if (ordinal !== openOrdinal) return;
         if (options?.reload && session) {
           if (session.text !== previousText || session.text !== session.saved) return;
           if (note.revision === session.revision) { replaceSummary(note.summary); return; }
@@ -541,9 +593,7 @@
         draftAliases = new Map([...draftAliases, [id, aliasesIn(note.text)]]);
         replaceSummary(note.summary);
       }
-      const replacing = options?.replaceTab && from && from !== id && tabs.includes(from) && !tabs.includes(id)
-        && !tabActivity.get(from)?.pinned && !closingTabs.has(from);
-      if (replacing) {
+      if (tab === sourceTab && from && from !== id) {
         const previous = sessions.get(from);
         while (previous && (previous.text !== previous.saved || previous.pending)) {
           const saved = await flush(from);
@@ -554,41 +604,31 @@
           }
         }
       }
-      if (ordinal !== openOrdinal || (options?.galleryRequest && galleryOpening !== options.galleryRequest)) return;
-      const historyIndex = options?.historyEntry ? viewHistory.entries.indexOf(options.historyEntry) : -1;
-      if (options?.historyEntry && historyIndex < 0) return;
-      const destination = options?.historyEntry?.position ?? options?.hit;
-      if (historyIndex >= 0) viewHistory = { ...viewHistory, index: historyIndex };
-      else if (!options?.reload) {
-        let previous: NoteLocation | undefined;
-        if (from === id && editor && (heading || destination)) {
-          const head = editor.state.selection.main.head;
-          const line = editor.state.doc.lineAt(head);
-          previous = { id, position: { line: line.number, column: head - line.from } };
-        }
-        viewHistory = visitView(viewHistory, { id, heading, position: destination && { line: destination.line, column: destination.column } }, previous);
+      if (ordinal !== openOrdinal) return;
+      if (restoring) snapshotTab();
+      const history = historyFor(tab);
+      const leavingGallery = galleryVisible;
+      if (from && from !== id) { destroyEditor(); void flush(from); }
+      addTab(tab);
+      if (index !== undefined) tabHistories.set(tab, { ...history, index });
+      else {
+        // Opening a note on a fresh launcher fills it; a launcher reached
+        // through Gallery history remains a normal Back/Forward stop.
+        const origin = history.entries.length === 1 && tabNote(tab) === newTab && !('galleryPath' in tabView(tab))
+          ? emptyViewHistory : history;
+        tabHistories.set(tab, visitView(origin, { id, heading, position: destination && { line: destination.line, column: destination.column } }));
       }
       if (attachment) {
         const page = heading && new URLSearchParams(heading).get('page');
         attachmentPage = page && /^[1-9]\d{0,6}$/.test(page) ? Number(page) : undefined;
         if (from === id && attachmentPage) attachmentViewer?.goToPage(attachmentPage);
       }
-      if (from && from !== id) { destroyEditor(); void flush(from); }
-      const scroll = positions[id]?.scroll ?? 0;
-      if (!tabs.includes(id)) {
-        if (replacing && tabs.includes(from) && !tabActivity.get(from)?.pinned && !closingTabs.has(from)) {
-          tabs = tabs.map(tab => tab === from ? id : tab);
-          tabActivity.delete(from);
-        } else if (from === newTab && tabs.includes(newTab)) {
-          tabs = tabs.map(tab => tab === newTab ? id : tab);
-        } else tabs = [...tabs, id];
-      }
-      if (galleryVisible) {
-        if (options?.galleryRequest) railView = 'tabs';
-        dismissGallery();
-      }
+      const scroll = resume?.scroll ?? positions[id]?.scroll ?? 0;
+      if (leavingGallery && options?.tab === sourceTab && index === undefined) railView = 'tabs';
+      activeTab = tab;
       active = id;
-      visitTab(id);
+      markTabUsed(tab);
+      recent = [id, ...recent.filter(note => note !== id)].slice(0, 24);
       revealInTree(vaultPath(card(id)));
       await tick();
       if (ordinal !== openOrdinal || active !== id) return;
@@ -615,18 +655,24 @@
         status = session.error ? 'Not saved' : session.text === session.saved ? 'Saved locally' : 'Unsaved changes';
         configureVimPrompt();
       }
-      const hasHeading = heading ? gotoHeading(view, heading) : false;
-      if (heading && !hasHeading) message = `Heading not found: ${heading}`;
-      if (destination) {
+      const hasHeading = !resume && heading ? gotoHeading(view, heading) : false;
+      if (!resume && heading && !hasHeading) message = `Heading not found: ${heading}`;
+      if (resume) {
+        const anchor = Math.min(view.state.doc.length, resume.anchor);
+        const head = Math.min(view.state.doc.length, resume.head);
+        const selected = view.state.selection.main;
+        if (selected.anchor !== anchor || selected.head !== head) view.dispatch({ selection: { anchor, head } });
+      } else if (destination) {
         const line = view.state.doc.line(Math.min(view.state.doc.lines, destination.line));
         const anchor = Math.min(line.to, line.from + destination.column);
         const folds: ReturnType<typeof unfoldEffect.of>[] = [];
         foldedRanges(view.state).between(anchor, anchor, (from, to) => { if (anchor > from && anchor <= to) folds.push(unfoldEffect.of({ from, to })); });
         view.dispatch({ selection: { anchor }, effects: [...folds, EditorView.scrollIntoView(anchor, { y: 'center' })] });
-      } else if (switching && !hasHeading) {
+      }
+      if (resume || switching && !hasHeading && !destination) {
         view.scrollDOM.scrollTop = scroll;
         requestAnimationFrame(() => {
-          if (editor === view) { view.scrollDOM.scrollTop = scroll; rememberView(session.identity.id, view); }
+          if (ordinal === openOrdinal && editor === view) { view.scrollDOM.scrollTop = scroll; rememberView(session.identity.id, view); }
         });
       }
       if (active === id) cursorLine = view.state.doc.lineAt(view.state.selection.main.head).number;
@@ -639,83 +685,84 @@
           if (cm && !cm.state.vim?.insertMode) Vim.handleKey(cm, 'i', 'user');
         }
       }
-    } catch (e) { if (ordinal === openOrdinal && (!options?.galleryRequest || galleryOpening === options.galleryRequest)) error = String(e); }
+    } catch (e) { if (ordinal === openOrdinal) error = String(e); }
     finally { if (openingNote?.ordinal === ordinal) openingNote = undefined; }
   }
 
-  function leaveEditor() {
-    ++openOrdinal;
+  function leaveEditor(save = true) {
+    const ordinal = ++openOrdinal;
+    const previous = active;
     destroyEditor();
+    if (previous && save) void flush(previous);
     active = newTab;
     status = '';
     error = '';
     message = '';
-  }
-
-  function dismissGallery() {
-    if (galleryFrame) galleryScroll.set(galleryPath, galleryFrame.scrollTop);
-    galleryVisible = false;
-    galleryOpening = undefined;
+    return ordinal;
   }
 
   function focusGallery() {
     galleryFrame?.querySelector<HTMLElement>('[data-gallery-heading]')?.focus({ preventScroll: true });
   }
 
-  async function toggleGallery() {
+  function toggleGallery() {
     if (!loaded || workspaceInfo.kind !== 'folder' || quitting || switchingWorkspace || vaultChanging) return;
-    if (!galleryVisible) { await showGallery(galleryPath); return; }
-    dismissGallery();
-    if (active) viewHistory = visitView(viewHistory, { id: active });
-    await tick();
-    if (galleryVisible) return;
-    if (editor) editor.focus();
-    else if (attachmentViewer) void attachmentViewer.focus();
-    else focusLauncher();
-  }
-
-  async function showGallery(next: string, historyIndex?: number) {
-    if (galleryChanging || (historyIndex === undefined && (galleryOpening || (galleryVisible && next === galleryPath)))) return;
-    galleryChanging = true;
-    ++openOrdinal;
-    galleryOpening = undefined;
-    const previous = galleryVisible ? galleryPath : undefined;
-    if (galleryFrame && previous !== undefined) galleryScroll.set(previous, galleryFrame.scrollTop);
-    if (historyIndex !== undefined) viewHistory = { ...viewHistory, index: historyIndex };
-    else viewHistory = visitView(viewHistory, { galleryPath: next });
-    drawer = false;
-    galleryPath = next;
-    galleryVisible = true;
-    try {
-      await tick();
-      const frame = galleryFrame;
-      if (!galleryVisible || !frame || galleryPath !== next) return;
-      frame.scrollTop = galleryScroll.get(next) ?? 0;
-      const target = previous && parentPath(previous) === next && [...frame.querySelectorAll<HTMLElement>('[data-gallery-folder]')]
-        .find(card => card.dataset.galleryFolder === previous);
-      if (target) {
-        target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-        target.focus({ preventScroll: true });
-      } else focusGallery();
-    } finally { galleryChanging = false; }
-  }
-
-  function relocateGallery(next: string) {
-    const current = viewHistory.entries[viewHistory.index];
-    if (galleryVisible && current && 'galleryPath' in current && current.galleryPath === galleryPath) {
-      const entries = viewHistory.entries.slice();
-      entries[viewHistory.index] = { galleryPath: next };
-      viewHistory = { ...viewHistory, entries };
+    if (!galleryVisible) {
+      const last = viewHistory.entries.slice(0, viewHistory.index + 1).reverse().find(entry => 'galleryPath' in entry);
+      void showGallery(last && 'galleryPath' in last ? nearestGalleryPath(last.galleryPath) : '');
+      return;
     }
-    galleryPath = next;
+    let index = viewHistory.index - 1;
+    for (; index >= 0; index--) {
+      const entry = viewHistory.entries[index];
+      if ('id' in entry && viewExists(entry)) break;
+    }
+    if (index >= 0) goInHistory(index);
+    else if (activeTab) {
+      // A gallery restored from disk has no earlier session history.
+      const history = viewHistory;
+      tabHistories.set(activeTab, { entries: [launcherLocation, ...history.entries], index: history.index + 1 });
+      goInHistory(0);
+    }
   }
 
-  async function openGalleryNote(id: string) {
-    if (galleryChanging || galleryOpening) return;
-    const request = Symbol();
-    galleryOpening = request;
-    try { await openNote(id, undefined, true, { galleryRequest: request }); }
-    finally { if (galleryOpening === request) galleryOpening = undefined; }
+  async function showGallery(next: string, tab = activeTab ?? nextTabKey(), index?: number, focus = true) {
+    if (workspaceInfo.kind !== 'folder' || (tab === activeTab && galleryVisible && next === galleryPath && index === undefined)) return;
+    const previous = tab === activeTab && galleryVisible ? galleryPath : undefined;
+    snapshotTab();
+    const ordinal = leaveEditor();
+    const history = historyFor(tab);
+    const origin = history.entries.length ? history : visitView(emptyViewHistory, launcherLocation);
+    const previousVisit = [...origin.entries].reverse().find(entry => 'galleryPath' in entry && entry.galleryPath === next);
+    const location = { galleryPath: next, scroll: previousVisit && 'galleryPath' in previousVisit ? previousVisit.scroll : undefined };
+    addTab(tab);
+    if (index === undefined) tabHistories.set(tab, visitView(origin, location));
+    else {
+      const entries = history.entries.slice();
+      const entry = entries[index];
+      if (entry && 'galleryPath' in entry && entry.galleryPath !== next) entries[index] = { galleryPath: next };
+      tabHistories.set(tab, { entries, index });
+    }
+    activeTab = tab;
+    markTabUsed(tab);
+    drawer = false;
+    await tick();
+    const frame = galleryFrame;
+    if (ordinal !== openOrdinal || !frame) return;
+    const saved = tabView(tab);
+    frame.scrollTop = 'galleryPath' in saved ? saved.scroll ?? 0 : 0;
+    persistLayout();
+    if (!focus) return;
+    const target = previous && parentPath(previous) === next && [...frame.querySelectorAll<HTMLElement>('[data-gallery-folder]')]
+      .find(card => card.dataset.galleryFolder === previous);
+    if (target) {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      target.focus({ preventScroll: true });
+    } else focusGallery();
+  }
+
+  function openGalleryNote(id: string) {
+    if (activeTab) void openNote(id, undefined, true, { tab: activeTab });
   }
 
   async function readGalleryPreview(id: string) {
@@ -725,44 +772,59 @@
   }
 
   function focusLauncher() {
-    void tick().then(() => { if (!active) launcher?.focus(); });
+    void tick().then(() => { if (!active && !galleryVisible) launcher?.focus(); });
   }
 
-  function showNewTab(create = false) {
+  function showNewTab() {
     if (!loaded || quitting) return;
-    if (galleryVisible) dismissGallery();
-    const previous = active;
-    leaveEditor();
-    if (previous) void flush(previous);
-    if (create && !tabs.includes(newTab)) tabs = [...tabs, newTab];
-    persistLayout();
-    focusLauncher();
+    const blank = tabs.find(tab => !historyFor(tab).entries.length);
+    const tab = blank ?? nextTabKey();
+    addTab(tab);
+    void activateTab(tab);
   }
 
-  function activateTab(id: string) {
-    if (id === newTab) showNewTab();
-    else void openNote(id);
+  async function activateTab(tab: string, focus = true, replayIndex?: number) {
+    if (!tabs.includes(tab)) return;
+    const history = historyFor(tab);
+    const index = replayIndex ?? history.index;
+    const view = history.entries[index] ?? launcherLocation;
+    if ('galleryPath' in view) await showGallery(nearestGalleryPath(view.galleryPath), tab, index, focus);
+    else if (view.id) await openNote(view.id, undefined, focus, { tab, historyIndex: index });
+    else {
+      snapshotTab();
+      leaveEditor();
+      activeTab = tab;
+      if (replayIndex !== undefined) tabHistories.set(tab, { ...historyFor(tab), index });
+      markTabUsed(tab);
+      persistLayout();
+      if (focus) focusLauncher();
+    }
   }
 
-  async function closeTab(id: string, discard = false) {
-    const index = tabs.indexOf(id);
-    if (quitting || closingTabs.has(id) || index < 0) return;
+  async function closeTab(tab: string, discard = false) {
+    const index = tabs.indexOf(tab);
+    if (quitting || closingTabs.has(tab) || index < 0) return;
     const before = tabs[index - 1], after = tabs[index + 1];
+    const id = tabNote(tab);
     const session = sessions.get(id);
-    const wasActive = active === id;
-    const wasOpening = openingNote?.id === id && openingNote.ordinal === openOrdinal;
-    closingTabs.add(id);
+    const wasActive = activeTab === tab;
+    const wasOpening = openingNote?.tab === tab && openingNote.ordinal === openOrdinal;
+    // Note buffers are shared; do not discard edits underneath another tab.
+    discard = discard && !tabs.some(other => other !== tab && tabNote(other) === id);
+    closingTabs.add(tab);
     if (discard) discarding.add(id);
     if (closeProblem?.id === id) closeProblem = undefined;
-    if (wasActive) leaveEditor();
+    if (wasActive) { snapshotTab(); leaveEditor(false); activeTab = undefined; }
     else if (wasOpening) ++openOrdinal;
-    const activity = tabActivity.get(id);
-    tabs = tabs.filter(tab => tab !== id);
-    tabActivity.delete(id);
+    const activity = tabActivity.get(tab);
+    const history = historyFor(tab);
+    tabs = tabs.filter(key => key !== tab);
+    tabActivity.delete(tab);
+    tabHistories.delete(tab);
     persistLayout();
-    if (wasActive || (wasOpening && !active && !tabs.includes(newTab))) {
+    if (wasActive || (wasOpening && !activeTab)) {
       const next = after ?? before;
-      if (next !== undefined) activateTab(next);
+      if (next !== undefined) void activateTab(next);
       else focusLauncher();
     }
     try {
@@ -782,26 +844,27 @@
         do { saved = await flush(id); }
         while (saved && session.text !== session.saved && !discarding.has(id));
         if (saved) return;
-        if (!tabs.includes(id)) {
+        if (!tabs.includes(tab)) {
           const afterIndex = after === undefined ? -1 : tabs.indexOf(after);
           const beforeIndex = before === undefined ? -1 : tabs.indexOf(before);
           const slot = afterIndex >= 0 ? afterIndex : beforeIndex >= 0 ? beforeIndex + 1 : Math.min(index, tabs.length);
-          tabs = [...tabs.slice(0, slot), id, ...tabs.slice(slot)];
-          if (activity) tabActivity.set(id, activity);
-          else markTabUsed(id);
+          tabs = [...tabs.slice(0, slot), tab, ...tabs.slice(slot)];
+          tabHistories.set(tab, history);
+          if (activity) tabActivity.set(tab, activity);
+          else markTabUsed(tab);
           persistLayout();
         }
         closeProblem = { id, text: `Could not save ${card(id)?.title ?? 'the note'}. The tab is still available. ${session.error ?? ''}` };
       }
     } finally {
-      closingTabs.delete(id);
+      closingTabs.delete(tab);
       if (discard && !quitting) discarding.delete(id);
     }
   }
 
   function closeTabOrWindow() {
     if (!loaded) return;
-    if (tabs.length) void closeTab(tabs.includes(active) ? active : tabs[0]);
+    if (tabs.length) void closeTab(activeTab ?? tabs[0]);
     else void nativeWindow.close().catch(e => { error = String(e); });
   }
 
@@ -855,8 +918,8 @@
         { id: 'file-tree', label: 'Focus File Tree', run: toggleFileTreeFocus },
         { id: 'gallery', label: galleryVisible ? 'Close Vault Gallery' : 'Open Vault Gallery', run: toggleGallery },
       ] : []),
-      { id: 'new-tab', label: 'New Tab', run: () => showNewTab(true) },
-      ...(tabs.length && !galleryVisible ? [{ id: 'close-tab', label: 'Close Tab', run: closeTabOrWindow }] : []),
+      { id: 'new-tab', label: 'New Tab', run: showNewTab },
+      ...(tabs.length ? [{ id: 'close-tab', label: 'Close Tab', run: closeTabOrWindow }] : []),
     ];
   }
 
@@ -896,7 +959,7 @@
     const cm = editor && getCM(editor);
     removeVimPrompt = cm ? bindVimPrompt(cm, appCommands, () => { if (active) void flush(active); }, (all, discard) => {
       if (all) void quitAfterSaving(discard);
-      else if (active) void closeTab(active, discard);
+      else if (activeTab) void closeTab(activeTab, discard);
     }) : undefined;
   }
 
@@ -924,20 +987,54 @@
     finally { creatingNote = false; }
   }
 
+  function restoreTabs(layout: Layout) {
+    if (Array.isArray(layout.tabViews)) {
+      const activities = new Map<string, unknown>();
+      for (const record of layout.tabViews) {
+        if (!record || typeof record.key !== 'string' || !record.key || tabs.includes(record.key) || !record.view) continue;
+        const { key, view } = record;
+        let location: ViewLocation;
+        if (typeof view.galleryPath === 'string' && workspaceInfo.kind === 'folder') {
+          location = { galleryPath: nearestGalleryPath(view.galleryPath), scroll: Number.isFinite(view.scroll) && view.scroll >= 0 ? view.scroll : undefined };
+        } else if (typeof view.id === 'string' && viewExists({ id: view.id })) {
+          const resume = view.resume;
+          location = { id: view.id, heading: typeof view.heading === 'string' ? view.heading : undefined,
+            resume: resume && Number.isInteger(resume.anchor) && resume.anchor >= 0 && Number.isInteger(resume.head) && resume.head >= 0
+              && Number.isFinite(resume.scroll) && resume.scroll >= 0 ? { anchor: resume.anchor, head: resume.head, scroll: resume.scroll } : undefined };
+        } else continue;
+        addTab(key);
+        if (!('id' in location && !location.id)) tabHistories.set(key, visitView(emptyViewHistory, location));
+        activities.set(key, record.activity);
+      }
+      for (const [tab, activity] of restoreTabActivity(tabs, Object.fromEntries(activities), Date.now())) tabActivity.set(tab, activity);
+      return layout.activeTab;
+    }
+    const ids = [...new Set(layout.tabs)].filter(id => viewExists({ id }));
+    const activities = restoreTabActivity(ids, layout.tabActivity, Date.now());
+    let preferred: string | undefined;
+    for (const id of ids) {
+      const tab = nextTabKey();
+      addTab(tab);
+      if (id) tabHistories.set(tab, visitView(emptyViewHistory, { id }));
+      const activity = activities.get(id);
+      if (activity) tabActivity.set(tab, activity);
+      if (layout.active === id) preferred = tab;
+    }
+    return preferred;
+  }
+
   async function loadWorkspace(info: WorkspaceInfo, isCurrent = () => true) {
     readyForFiles = false;
     loaded = false;
     ++openOrdinal;
-    dismissGallery();
-    galleryPath = '';
-    galleryScroll.clear();
     finishTabDrag();
     persistVaultExpanded();
     destroyEditor();
     clearTimeout(positionTimer);
     sessions.clear();
     workspaceInfo = info;
-    viewHistory = emptyViewHistory;
+    tabHistories.clear();
+    activeTab = undefined;
     catalogAliases = new Map();
     draftAliases = new Map();
     aliasCatalogFor = undefined;
@@ -991,13 +1088,10 @@
       const notes = catalogFiles(catalog);
       summaries = notes;
       vaultFolders = catalog.folders;
-      const known = new Set(notes.map(note => note.id));
-      tabs = layout.tabs.filter(id => id === newTab || known.has(id));
-      for (const [id, entry] of restoreTabActivity(tabs, layout.tabActivity, Date.now())) tabActivity.set(id, entry);
-      // Older layouts also stored split geometry; the active tab is enough.
-      pruneTabs(new Set([layout.active]));
-      const id = layout.active === newTab || tabs.includes(layout.active) ? layout.active : tabs[0];
-      if (id) await openNote(id, undefined, false);
+      const preferred = restoreTabs(layout);
+      pruneTabs(new Set(preferred ? [preferred] : []));
+      const tab = preferred && tabs.includes(preferred) ? preferred : tabs[0];
+      if (tab) await activateTab(tab, false);
       if (isCurrent()) persistLayout();
     } catch (e) {
       if (isCurrent()) error = `Could not list notes: ${e}`;
@@ -1054,6 +1148,10 @@
       if (workspaceInfo === current && !switchingWorkspace && ordinal === catalogOrdinal) {
         summaries = catalogFiles(catalog);
         vaultFolders = catalog.folders;
+        if (activeTab && galleryVisible) {
+          const nearest = nearestGalleryPath(galleryPath);
+          if (nearest !== galleryPath) await showGallery(nearest, activeTab, viewHistory.index, false);
+        }
       }
     } catch (e) {
       if (workspaceInfo === current && !switchingWorkspace && ordinal === catalogOrdinal) error = `Could not refresh the vault: ${e}`;
@@ -1128,12 +1226,22 @@
   function remapVaultEntries(mapping: Map<string, string | undefined>) {
     if (!mapping.size) return;
     const map = (id: string) => mapping.has(id) ? mapping.get(id) : id;
-    viewHistory = remapViewHistory(viewHistory, entry => {
-      if ('galleryPath' in entry) return entry;
-      const id = map(entry.id);
-      return id === undefined ? undefined : id === entry.id ? entry : { ...entry, id };
+    tabs = tabs.filter(tab => {
+      const id = tabNote(tab);
+      if (id && map(id) === undefined) {
+        if (tab === activeTab) { ++openOrdinal; destroyEditor(); activeTab = undefined; }
+        tabHistories.delete(tab);
+        tabActivity.delete(tab);
+        return false;
+      }
+      const history = historyFor(tab);
+      if (history.entries.length) tabHistories.set(tab, remapViewHistory(history, entry => {
+        if ('galleryPath' in entry) return entry;
+        const id = map(entry.id);
+        return id === undefined ? undefined : id === entry.id ? entry : { ...entry, id };
+      }));
+      return true;
     });
-    if (map(active) === undefined) { ++openOrdinal; destroyEditor(); }
     const remapAliases = (entries: AliasMap) => new Map([...entries].flatMap(([id, aliases]) => {
       const next = map(id);
       return next === undefined ? [] : [[next, aliases] as const];
@@ -1155,13 +1263,6 @@
       }
       if (next !== undefined && positions[old]) positions[next] = positions[old];
       delete positions[old];
-    }
-    tabs = tabs.map(map).filter((id): id is string => id !== undefined);
-    const activity = [...tabActivity];
-    tabActivity.clear();
-    for (const [id, entry] of activity) {
-      const next = map(id);
-      if (next !== undefined) tabActivity.set(next, entry);
     }
     recent = recent.map(map).filter((id): id is string => id !== undefined);
     active = map(active) ?? '';
@@ -1193,13 +1294,17 @@
     summaries = files;
     vaultFolders = catalog.folders;
     if (entry === 'folder') {
-      // Remap past and future visits, but keep the visible gallery at the parent when its folder is deleted.
-      if (destination === undefined && containsPath(path, galleryPath)) relocateGallery(parentPath(path));
-      viewHistory = remapViewHistory(viewHistory, location => {
-        if (!('galleryPath' in location) || !containsPath(path, location.galleryPath)) return location;
-        return destination === undefined ? undefined : { galleryPath: destination + location.galleryPath.slice(path.length) };
-      });
-      if (destination !== undefined && containsPath(path, galleryPath)) galleryPath = destination + galleryPath.slice(path.length);
+      // Keep every tab displaying a deleted folder at its surviving parent.
+      for (const tab of tabs) {
+        const history = historyFor(tab);
+        if (!history.entries.length) continue;
+        const current = history.entries[history.index];
+        tabHistories.set(tab, remapViewHistory(history, location => {
+          if (!('galleryPath' in location) || !containsPath(path, location.galleryPath)) return location;
+          if (destination !== undefined) return { ...location, galleryPath: destination + location.galleryPath.slice(path.length) };
+          return location === current ? { galleryPath: nearestGalleryPath(parentPath(path)) } : undefined;
+        }));
+      }
     }
     const nextExpanded = [...vaultExpanded].flatMap(folder => entry !== 'folder' || !containsPath(path, folder)
       ? [folder] : destination === undefined ? [] : [destination + folder.slice(path.length)]);
@@ -1437,10 +1542,10 @@
     if (!galleryVisible && editor) scrollEditorHeader(editor, event);
   }
 
-  function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string) {
+  function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string, tab?: string) {
     const file = card(id);
     const items: (MenuAction | null)[] = [
-      { label: file?.attachment ? 'Open attachment' : 'Open note', run: () => navigateNote(id, heading) },
+      { label: file?.attachment ? 'Open attachment' : 'Open note', run: () => tab ? void activateTab(tab) : navigateNote(id, heading) },
       { label: 'Open in new tab', run: () => navigateNote(id, heading, true) },
     ];
     if (file?.group !== 'Files') items.push({ label: file?.attachment ? 'Copy link' : 'Copy wikilink', run: () => void copyNoteLink(id, heading) });
@@ -1448,10 +1553,22 @@
       const path = file.path;
       items.push({ label: 'Rename attachment…', run: () => void requestVaultAction({ kind: 'rename', path, entry: 'note' }) });
     }
-    if (tabs.includes(id)) items.push(null,
-      { label: tabActivity.get(id)?.pinned ? 'Unpin tab' : 'Pin tab', run: () => toggleTabPin(id) },
-      { label: 'Close tab', run: () => void closeTab(id) });
+    const target = tab ?? tabWithNote(id);
+    if (target) items.push(null, ...tabMenuActions(target));
     void showContextMenu(event, items);
+  }
+
+  function tabMenuActions(tab: string): MenuAction[] {
+    return [
+      { label: tabActivity.get(tab)?.pinned ? 'Unpin tab' : 'Pin tab', run: () => toggleTabPin(tab) },
+      { label: 'Close tab', run: () => void closeTab(tab) },
+    ];
+  }
+
+  function showTabMenu(event: MouseEvent | KeyboardEvent, tab: string) {
+    const id = tabNote(tab);
+    if (id) showNoteMenu(event, id, undefined, tab);
+    else void showContextMenu(event, tabMenuActions(tab));
   }
 
   function showVaultMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string, selection?: VaultTarget[]) {
@@ -1999,7 +2116,6 @@
         else if (attachmentPicker) dismissAttachments();
         else if (filesVisible) closeFiles();
         else if (picker) dismissPicker();
-        else if (galleryVisible) void toggleGallery();
         else closeTabOrWindow();
         return true;
       case 'minimize': void nativeWindow.minimize().catch(() => {}); return true;
@@ -2012,10 +2128,10 @@
     if (noteMenu || settingsOpen || searchInitial !== undefined || aliasMentionTarget || tagsOpen || attachmentPicker || browsing) return false;
     if (filesVisible && command !== 'open-file' && command !== 'browse-file') return false;
     switch (command) {
-      case 'new-tab': if (!picker) showNewTab(true); return true;
+      case 'new-tab': if (!picker) showNewTab(); return true;
       case 'next-tab': case 'previous-tab': {
         if (picker || tabs.length < 2) return false;
-        const index = tabs.indexOf(active);
+        const index = activeTab ? tabs.indexOf(activeTab) : -1;
         const next = index < 0 ? 0 : (index + (command === 'next-tab' ? 1 : -1) + tabs.length) % tabs.length;
         activateTab(tabs[next]);
         return true;
@@ -2074,7 +2190,7 @@
     if (next === tabs) return;
     tabs = next;
     persistLayout();
-    tabAnnouncement = `${card(id)?.title ?? 'New tab'} moved to position ${tabs.indexOf(id) + 1} of ${tabs.length}.`;
+    tabAnnouncement = `${tabTitle(id)} moved to position ${tabs.indexOf(id) + 1} of ${tabs.length}.`;
   }
 
   function startTabDrag(event: DragEvent, id: string, floating: boolean) {
@@ -2095,13 +2211,13 @@
 
   function tabDropTarget(event: DragEvent, floating: boolean) {
     if (!tabDrag || tabDrag.floating !== floating || !(event.target instanceof Element)) return;
-    const row = event.target.closest<HTMLElement>('[data-tab-id]');
+    const row = event.target.closest<HTMLElement>('[data-tab-key]');
     const nav = event.currentTarget as HTMLElement;
-    const rows = [...nav.querySelectorAll<HTMLElement>('[data-tab-id]:not([inert])')];
+    const rows = [...nav.querySelectorAll<HTMLElement>('[data-tab-key]:not([inert])')];
     const target = row && rows.includes(row) ? row : rows.find(item => event.clientY <= item.getBoundingClientRect().bottom) ?? rows.at(-1);
     if (!target) return;
     const { top, height } = target.getBoundingClientRect();
-    return { id: target.dataset.tabId!, side: (event.clientY < top + height / 2 ? 'before' : 'after') as DropSide };
+    return { id: target.dataset.tabKey!, side: (event.clientY < top + height / 2 ? 'before' : 'after') as DropSide };
   }
 
   function tabDragOver(event: DragEvent, floating: boolean) {
@@ -2133,7 +2249,8 @@
       }
       return;
     }
-    railKeys(event, id);
+    if (!event.isComposing && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) showTabMenu(event, id);
+    else railKeys(event);
   }
 
   function railKeys(event: KeyboardEvent, id?: string) {
@@ -2219,18 +2336,26 @@
           onclick={toggleGallery}><Grid2X2 size={14} aria-hidden="true" /> Gallery</button>
       {/if}
       <div class="rail-inner rail-tabs-view" id={`rail-${panel}-tabs`} hidden={railView !== 'tabs'}>
-        <div class="rail-tabs-heading"><div class="rail-heading">Open tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={() => showNewTab(true)}><Plus size={14} /></button></div>
+        <div class="rail-tabs-heading"><div class="rail-heading">Open tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={showNewTab}><Plus size={14} /></button></div>
         <nav aria-label="Vertical note tabs" class="vertical-tabs" ondragover={(event) => tabDragOver(event, floating)}
           ondragleave={(event) => { if (tabDrag?.floating === floating && !event.currentTarget.contains(event.relatedTarget as Node | null)) tabDrop = undefined; }}
           ondrop={(event) => tabDropOn(event, floating)}>
-          {#each tabs as id (id)}
-            <div class="tab-slot" data-tab-id={id}>
-              <div class="tab-row" class:active={active === id} class:dragging={tabDrag?.id === id && tabDrag.floating === floating}
-                class:drop-before={tabDrag?.floating === floating && tabDrop?.id === id && tabDrop.side === 'before'}
-                class:drop-after={tabDrag?.floating === floating && tabDrop?.id === id && tabDrop.side === 'after'}>
-                <button class="tab-main" draggable="true" ondragstart={(event) => startTabDrag(event, id, floating)} ondragend={finishTabDrag}
-                  aria-keyshortcuts="Alt+Shift+ArrowUp Alt+Shift+ArrowDown" aria-current={active === id ? 'page' : undefined} data-nav onkeydown={(event) => tabKeys(event, id)} oncontextmenu={(event) => { if (id) void showNoteMenu(event, id); }} onclick={() => activateTab(id)}>{#if tabActivity.get(id)?.pinned}<Pin size={15} aria-label="Pinned" role="img" />{:else if card(id)?.attachment}{#if attachmentTab(card(id)?.path ?? '')?.kind === 'image'}<ImageIcon size={15} />{:else}<Paperclip size={15} />{/if}{:else}<FileText size={15} />{/if}<span>{id ? card(id)?.title ?? id : 'New tab'}</span></button>
-                <button class="tab-close" title="Close tab" aria-label={`Close ${id ? card(id)?.title ?? id : 'new tab'}`} onclick={() => closeTab(id)}><X size={13} /></button>
+          {#each tabs as tab (tab)}
+            {@const location = tabView(tab)}
+            {@const id = 'id' in location ? location.id : undefined}
+            {@const note = id ? card(id) : undefined}
+            {@const title = tabTitle(tab)}
+            <div class="tab-slot" data-tab-key={tab} data-tab-id={id ?? 'gallery'}>
+              <div class="tab-row" class:active={activeTab === tab} class:dragging={tabDrag?.id === tab && tabDrag.floating === floating}
+                class:drop-before={tabDrag?.floating === floating && tabDrop?.id === tab && tabDrop.side === 'before'}
+                class:drop-after={tabDrag?.floating === floating && tabDrop?.id === tab && tabDrop.side === 'after'}>
+                <button class="tab-main" draggable="true" ondragstart={(event) => startTabDrag(event, tab, floating)} ondragend={finishTabDrag}
+                  aria-keyshortcuts="Alt+Shift+ArrowUp Alt+Shift+ArrowDown" aria-current={activeTab === tab ? 'page' : undefined} data-nav onkeydown={(event) => tabKeys(event, tab)} oncontextmenu={(event) => showTabMenu(event, tab)} onclick={() => activateTab(tab)}>
+                  {#if tabActivity.get(tab)?.pinned}<Pin size={15} aria-label="Pinned" role="img" />
+                  {:else if id === undefined}<Grid2X2 size={15} aria-label="Gallery" role="img" />
+                  {:else if note?.attachment}{#if attachmentTab(note.path ?? '')?.kind === 'image'}<ImageIcon size={15} />{:else}<Paperclip size={15} />{/if}
+                  {:else}<FileText size={15} />{/if}<span>{title}</span></button>
+                <button class="tab-close" title="Close tab" aria-label={`Close ${id === '' ? 'new tab' : title}`} onclick={() => closeTab(tab)}><X size={13} /></button>
               </div>
             </div>
           {/each}
@@ -2337,7 +2462,7 @@
       </div>
     {/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
-    <div class="editor-frame" hidden={!active || !!activeNote?.attachment} inert={galleryVisible} class:behind-gallery={galleryVisible} bind:this={editorFrame}>
+    <div class="editor-frame" hidden={!active || !!activeNote?.attachment} bind:this={editorFrame}>
       <div id="note-editor" class="editor-host" bind:this={editorHost} bind:clientWidth={editorAvailable}></div>
       {#if active && !activeNote?.attachment && editorAvailable && editorFrame}
         <EditorWidthHandle bind:width={editorWidth} available={editorAvailable} frame={editorFrame} oncommit={persistLayout} />
@@ -2346,7 +2471,7 @@
     {#if galleryVisible && workspaceInfo.kind === 'folder'}
       <div class="gallery-frame" id="vault-gallery" data-gallery-scroll bind:this={galleryFrame}>
         <VaultGallery name={workspaceInfo.name} path={galleryPath} folders={vaultFolders} notes={summaries.filter(note => !note.attachment)} readPreview={readGalleryPreview}
-          busy={galleryChanging || !!galleryOpening} onFolder={showGallery} onUp={() => showGallery(parentPath(galleryPath))} onNote={openGalleryNote} />
+          busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onUp={() => showGallery(parentPath(galleryPath))} onNote={openGalleryNote} />
       </div>
     {:else if activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
       {#key active}

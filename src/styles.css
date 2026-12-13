@@ -205,7 +205,6 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .status-banner.error { color: var(--danger); }
 .editor-frame { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; --wb-editor-edge: min(calc(50% - 14px), calc(var(--wb-editor-width, 798px) / 2)); }
 .editor-frame[hidden] { display: none; }
-.editor-frame.behind-gallery { position: absolute; inset: 0; visibility: hidden; }
 .gallery-frame { position: relative; flex: 1; min-height: 0; margin-top: 56px; overflow: auto; overscroll-behavior: contain; background: var(--paper); }
 .launcher-frame { display: flex; flex: 1; min-height: 0; }
 .launcher-frame:focus { outline: none; }
