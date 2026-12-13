@@ -1,22 +1,17 @@
 <script lang="ts">
-  import { ArrowUp, ChevronRight, FileText, Folder } from 'lucide-svelte';
+  import { ChevronRight, FileText, Folder } from 'lucide-svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { NoteSummary } from './native';
-  import { ancestors, baseName, buildVaultTree, type VaultFolder } from './vault-tree';
+  import { baseName, type VaultFolder } from './vault-tree';
   import { galleryExcerpt, type GalleryLine } from './gallery-preview';
 
-  let { name, path, folders, notes, readPreview, onFolder, onNote, onUp, busy }: {
-    name: string; path: string; folders: string[]; notes: NoteSummary[];
+  let { folder: current, readPreview, onFolder, onNote, busy }: {
+    folder: VaultFolder;
     readPreview: (id: string) => Promise<string>;
     onFolder: (path: string) => void;
     onNote: (id: string) => void;
-    onUp: () => void; busy: boolean;
+    busy: boolean;
   } = $props();
-
-  const tree = $derived(buildVaultTree(folders, notes));
-  const current = $derived([...ancestors(path).reverse(), ...(path ? [path] : [])]
-    .reduce((node, child) => node.folders.find(folder => folder.path === child) ?? node, tree));
-  const title = $derived(path ? baseName(path) : name);
   const snippets = new SvelteMap<string, GalleryLine[] | null>();
   const pending = new Map<Element, () => void>();
   let observer: IntersectionObserver | undefined;
@@ -65,13 +60,6 @@
 {/snippet}
 
 <section class="gallery" aria-label="Vault gallery" aria-busy={busy}>
-  <header class="gallery-header">
-    <h1 tabindex="-1" data-gallery-heading>{title}</h1>
-    {#if path}
-      <button class="gallery-up" aria-label="Up one level" title="Up one level" onclick={() => { if (!busy) onUp(); }}><ArrowUp size={17} /></button>
-    {/if}
-    <span class="gallery-count">{size(current)} {size(current) === 1 ? 'item' : 'items'}</span>
-  </header>
   {#if size(current)}
     <div class="gallery-grid">
       {#each current.folders as folder (folder.path)}
@@ -104,15 +92,9 @@
 </section>
 
 <style>
-  .gallery { max-width: 1440px; margin-inline: auto; padding: 21px clamp(16px, 4cqw, 56px) 36px; }
-  .gallery-header { display: flex; align-items: end; gap: 12px; margin-bottom: 22px; min-width: 0; }
-  h1, .card-label strong, .folder-entry > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .gallery { max-width: 1440px; margin-inline: auto; padding: 16px clamp(16px, 4cqw, 56px) 36px; }
+  .card-label strong, .folder-entry > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .card-label :global(svg), .folder-entry :global(svg) { flex: none; }
-  h1 { flex: 1; min-width: 0; margin: 0; font-size: clamp(24px, 4cqw, 38px); line-height: 1.15; letter-spacing: -.035em; }
-  h1:focus { outline: none; }
-  .gallery-count { color: var(--faint); flex: none; padding-block-end: 3px; font-size: 12px; }
-  .gallery-up { order: -1; display: grid; place-items: center; align-self: end; width: 38px; height: 38px; flex: none; border: 1px solid var(--line); background: var(--raised); border-radius: 12px; }
-  .gallery-up:hover { background: var(--teal-wash); }
   .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 208px), 1fr)); gap: 14px; }
   .gallery-card { display: flex; flex-direction: column; min-width: 0; height: 192px; padding: 15px 16px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
   .gallery-card:hover { border-color: var(--ring); box-shadow: 0 4px 10px #0002; }

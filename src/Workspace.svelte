@@ -36,7 +36,7 @@
   import type { NavigatorMode } from './note-navigator';
   import { editorPaletteCommands } from './editor-palette-commands';
   import { tablePaletteCommands } from './table-editor';
-  import { ancestors, baseName, batchMoveProblem, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
+  import { ancestors, baseName, batchMoveProblem, buildVaultTree, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
@@ -123,6 +123,7 @@
   let summaries = $state<NoteSummary[]>([]);
   let vaultFolders = $state<string[]>([]);
   let galleryFrame = $state<HTMLDivElement>();
+  let galleryCrumb = $state<HTMLElement>();
   let vaultExpanded = $state.raw(new Set<string>());
   let expandedTimer: ReturnType<typeof setTimeout> | undefined;
   let vaultChanging = $state(false);
@@ -146,6 +147,10 @@
   const activeLocation = $derived(tabView(activeTab));
   const galleryVisible = $derived('galleryPath' in activeLocation);
   const galleryPath = $derived('galleryPath' in activeLocation ? activeLocation.galleryPath : '');
+  const galleryTree = $derived(buildVaultTree(vaultFolders, summaries.filter(note => !note.attachment)));
+  const galleryFolder = $derived([...ancestors(galleryPath).reverse(), ...(galleryPath ? [galleryPath] : [])]
+    .reduce((node, child) => node.folders.find(folder => folder.path === child) ?? node, galleryTree));
+  const galleryCount = $derived(galleryFolder.folders.length + galleryFolder.notes.length);
   const backTarget = $derived(historyTarget(viewHistory, -1, true, viewExists));
   const forwardTarget = $derived(historyTarget(viewHistory, 1, true, viewExists));
   let recent = $state(initial.recent);
@@ -730,7 +735,7 @@
   }
 
   function focusGallery() {
-    galleryFrame?.querySelector<HTMLElement>('[data-gallery-heading]')?.focus({ preventScroll: true });
+    galleryCrumb?.focus({ preventScroll: true });
   }
 
   function toggleGallery() {
@@ -2748,11 +2753,9 @@
               <ChevronRight size={13} aria-hidden="true" />
               <button type="button" class="path-folder" title={folder} onclick={() => showGallery(folder)}>{baseName(folder)}</button>
             {/each}
-            <ChevronRight size={13} aria-hidden="true" /><strong aria-current="page" title={galleryPath}>{baseName(galleryPath)}</strong>
-          {:else}
-            <span class="path-group">{workspaceName}</span><ChevronRight size={13} class="path-separator" aria-hidden="true" />
-            <strong aria-current="page">Gallery</strong>
+            <ChevronRight size={13} aria-hidden="true" />
           {/if}
+          <strong aria-current="page" tabindex="-1" bind:this={galleryCrumb} title={galleryPath || workspaceInfo.root}>{galleryPath ? baseName(galleryPath) : workspaceName}</strong>
         {:else}
           {#if workspaceInfo.kind === 'folder' && (!active || activePath)}
             <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => showGallery('')}>{workspaceInfo.name}</button>
@@ -2771,6 +2774,9 @@
           {/if}
         {/if}
       </nav>
+      {#if galleryVisible && workspaceInfo.kind === 'folder'}
+        <span class="gallery-count">{galleryCount} {galleryCount === 1 ? 'item' : 'items'}</span>
+      {/if}
     </header>
     {#if closeProblem || error}
       <div class="status-banner error" role="alert"><span>{closeProblem?.text ?? error}</span>
@@ -2786,8 +2792,8 @@
     </div>
     {#if galleryVisible && workspaceInfo.kind === 'folder'}
       <div class="gallery-frame" id="vault-gallery" data-gallery-scroll bind:this={galleryFrame}>
-        <VaultGallery name={workspaceInfo.name} path={galleryPath} folders={vaultFolders} notes={summaries.filter(note => !note.attachment)} readPreview={readGalleryPreview}
-          busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onUp={() => showGallery(parentPath(galleryPath))} onNote={openGalleryNote} />
+        <VaultGallery folder={galleryFolder} readPreview={readGalleryPreview}
+          busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote} />
       </div>
     {:else if activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
       {#key active}
