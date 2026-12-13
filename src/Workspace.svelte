@@ -1486,7 +1486,7 @@
     else void focusFileTree(vaultPath(card(active)) ?? '');
   }
 
-  async function focusFileTree(path: string, folder = false) {
+  async function focusFileTree(path: string) {
     if (!loaded || workspaceInfo.kind !== 'folder' || switchingWorkspace || vaultChanging || quitting) return;
     clearTimeout(drawerTimer);
     drawerTimer = undefined;
@@ -1495,7 +1495,6 @@
     rail = true;
     railView = 'files';
     revealInTree(path);
-    if (folder && path && !vaultExpanded.has(path)) setVaultExpanded(new Set([...vaultExpanded, path]));
     persistLayout();
     const info = workspaceInfo;
     await tick();
@@ -1583,6 +1582,8 @@
       return;
     }
     const items: (MenuAction | null)[] = entry === 'folder' ? [
+      { label: 'Open in Gallery', run: () => void showGallery(path) },
+      null,
       change('New note here…', { kind: 'new-note', parent: path }),
       change('New folder…', { kind: 'new-folder', parent: path }),
     ] : noteId ? [
@@ -2424,24 +2425,24 @@
         canForward={loaded && !switchingWorkspace && !vaultChanging && forwardTarget >= 0}
         onBack={() => goInHistory(backTarget)} onForward={() => goInHistory(forwardTarget)} />
       <nav class="breadcrumbs" aria-label={galleryVisible ? 'Gallery path' : 'Note path'}>
-        {#if galleryVisible}
-          <span class="path-group">{workspaceName}</span><ChevronRight size={13} class="path-separator" aria-hidden="true" />
+        {#if galleryVisible && workspaceInfo.kind === 'folder'}
           {#if galleryPath}
-            <button type="button" class="path-folder" onclick={() => showGallery('')}>Gallery</button>
+            <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => showGallery('')}>{workspaceName}</button>
             {#each ancestors(galleryPath).reverse() as folder (folder)}
               <ChevronRight size={13} aria-hidden="true" />
               <button type="button" class="path-folder" title={folder} onclick={() => showGallery(folder)}>{baseName(folder)}</button>
             {/each}
             <ChevronRight size={13} aria-hidden="true" /><strong aria-current="page" title={galleryPath}>{baseName(galleryPath)}</strong>
           {:else}
+            <span class="path-group">{workspaceName}</span><ChevronRight size={13} class="path-separator" aria-hidden="true" />
             <strong aria-current="page">Gallery</strong>
           {/if}
         {:else}
           {#if workspaceInfo.kind === 'folder' && (!active || activePath)}
-            <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => focusFileTree('', true)}>{workspaceInfo.name}</button>
+            <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => showGallery('')}>{workspaceInfo.name}</button>
             {#each ancestors(activePath ?? '').reverse() as folder (folder)}
               <ChevronRight size={13} aria-hidden="true" />
-              <button type="button" class="path-folder" title={folder} onclick={() => focusFileTree(folder, true)}>{baseName(folder)}</button>
+              <button type="button" class="path-folder" title={folder} onclick={() => showGallery(folder)}>{baseName(folder)}</button>
             {/each}
           {:else}
             <span class="path-group">{activeNote?.group === 'Files' ? 'Files' : activeNote?.group === 'Capture' ? 'Capture' : workspaceName}</span>
