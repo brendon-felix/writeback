@@ -255,7 +255,8 @@ export function previewDecorations(state: EditorState): DecorationSet {
           const attachment = attachmentSpec(rawPath, info, name === 'WikiEmbed');
           if (attachment && state.facet(loadVaultImage) && attachments < 4) {
             const block = state.doc.lineAt(from).text.trim() === text(from, to);
-            decorations.push(Decoration.replace({ widget: new AttachmentWidget(attachment, from, block), block }).range(from, to));
+            // Block-styled previews still need an editable line in the height map.
+            decorations.push(Decoration.replace({ widget: new AttachmentWidget(attachment, from, block) }).range(from, to));
             attachments++;
             return false;
           }
@@ -267,8 +268,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
           if (!incomplete && (id || !/\.(?!md$|markdown$)[a-z\d]{2,6}$/i.test(target))) {
             const caption = pipe < 0 ? raw : raw.slice(pipe + 1).trim();
             const spec = { id, heading, caption, context, from, revision: id ? revisions?.get(id) : undefined, sameNoteDoc: id === context.source ? state.doc : undefined };
-            const block = state.doc.lineAt(from).text.trim() === text(from, to);
-            decorations.push(Decoration.replace({ widget: new NoteEmbedWidget(spec), block }).range(from, to));
+            decorations.push(Decoration.replace({ widget: new NoteEmbedWidget(spec) }).range(from, to));
             embeds++;
             return false;
           }

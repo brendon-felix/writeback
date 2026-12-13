@@ -420,6 +420,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   .wb-image-invert img { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
 }
 .wb-attachment, .wb-fenced-embed { max-width: 100%; margin-block: .45em; }
+/* These widgets occupy a text line so the caret can reach their Markdown. */
+.cm-line > :is(div.wb-attachment, .wb-note-embed) { display: inline-block; vertical-align: top; width: 100%; }
 .wb-attachment-body { display: block; padding-block: .3em; color: var(--muted); }
 .wb-attachment > button, .wb-pdf-tools button { margin-inline: .5em; color: var(--teal); }
 .wb-attachment video, .wb-attachment audio { max-width: 100%; }
