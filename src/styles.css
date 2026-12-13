@@ -374,7 +374,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-code-fence { opacity: 0; }
 .wb-code-revealed .wb-code-fence, .wb-code-first:focus-within .wb-code-fence { opacity: 1; }
 .wb-code-copy { position: absolute; inset-block-start: 3px; inset-inline-end: 5px; }
-.wb-code-copy button { display: block; opacity: 0; pointer-events: none; cursor: pointer; padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); color: var(--muted); font: 11px/1.45 var(--font); }
+.wb-code-copy button { display: grid; place-items: center; width: 23px; height: 23px; opacity: 0; pointer-events: none; cursor: pointer; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); color: var(--muted); }
 .wb-code-revealed .wb-code-copy button, .wb-code-copy button:focus-visible { opacity: 1; pointer-events: auto; }
 .wb-code-copy button:hover, .wb-code-copy button:focus-visible { color: var(--ink); border-color: var(--ring); }
 .wb-code-copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

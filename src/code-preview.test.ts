@@ -42,9 +42,24 @@ it('copies only the code, preserving its whitespace and leaving the note and car
   const before = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   try {
-    view.dom.querySelector<HTMLButtonElement>('.wb-code-copy button')!.click();
+    const button = view.dom.querySelector<HTMLButtonElement>('.wb-code-copy button')!;
+    const icon = () => button.querySelector('svg[aria-hidden="true"] path')?.getAttribute('d');
+    const status = () => view.dom.querySelector('[role="status"]')?.textContent;
+    const copyIcon = icon();
+    expect(copyIcon).toBeTruthy();
+    expect(button.getAttribute('aria-label')).toBe('Copy code');
+    button.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('  first  \n\n```\n\tlast'));
-    await vi.waitFor(() => expect(view.dom.querySelector('[role="status"]')?.textContent).toBe('Code copied to clipboard'));
+    await vi.waitFor(() => expect(status()).toBe('Code copied to clipboard'));
+    const successIcon = icon();
+    expect(successIcon).toBeTruthy();
+    expect(successIcon).not.toBe(copyIcon);
+    writeText.mockRejectedValueOnce(new Error('Clipboard unavailable'));
+    button.click();
+    await vi.waitFor(() => expect(status()).toBe('Could not copy code to clipboard'));
+    expect(icon()).toBeTruthy();
+    expect([copyIcon, successIcon]).not.toContain(icon());
+    expect(button.textContent).toBe('');
     expect(view.state.selection.main.head).toBe(0);
     expect(view.state.sliceDoc()).toBe(text);
   } finally {
