@@ -7,6 +7,7 @@
   import { FolderOpen, Keyboard, PencilLine, Settings2, SlidersHorizontal, Sparkles, X } from 'lucide-svelte';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { snippetLimit } from './html-style';
+  import { gallerySizes, gallerySizePreset, type GallerySize } from './gallery-size';
   import type { PropertyDisplay } from './property-preview';
   import type { WorkspaceInfo } from './native';
 
@@ -21,6 +22,7 @@
     dialog?: HTMLDialogElement; section: SettingsSection; mod: string; workspace: WorkspaceInfo;
     live: boolean; modal: boolean; lineNumbers: boolean; spellcheck: boolean; propertiesMode: PropertyDisplay;
     editorFontSize: number; defaultFontSize: number; readableWidth: boolean; canResetWidth: boolean; focusMode: boolean;
+    gallerySize: GallerySize; onGallerySize: (size: GallerySize) => void;
     snippetDraft: string; snippetMessage: string; canInsertAttachment: boolean;
     onClose: () => void; onLive: (value: boolean) => void; onVim: () => void; onLineNumbers: () => void;
     onSpellcheck: () => void; onPropertiesMode: (value: PropertyDisplay) => void; onFontSize: (value: number) => void;
@@ -31,7 +33,7 @@
   let {
     dialog = $bindable(), section = $bindable(), mod, workspace, live, modal, lineNumbers, spellcheck, propertiesMode,
     editorFontSize, defaultFontSize, readableWidth, canResetWidth, focusMode, snippetDraft = $bindable(), snippetMessage,
-    canInsertAttachment, onClose, onLive, onVim, onLineNumbers, onSpellcheck, onPropertiesMode, onFontSize,
+    gallerySize, onGallerySize, canInsertAttachment, onClose, onLive, onVim, onLineNumbers, onSpellcheck, onPropertiesMode, onFontSize,
     onReadableWidth, onResetWidth, onFocusMode, onOpenVault, onOpenPreview, onPalette, onTags, onInsertAttachment, onApplySnippet,
   }: Props = $props();
   let body: HTMLDivElement;
@@ -125,6 +127,13 @@
               onchange={(event) => { const input = event.currentTarget; if (Number.isFinite(input.valueAsNumber)) onFontSize(input.valueAsNumber); void tick().then(() => input.value = String(editorFontSize)); }} /> <span aria-hidden="true">px</span></div>
           </div>
           {@render toggle('Readable line width', 'Limit line length instead of filling the pane.', readableWidth, onReadableWidth)}
+          {#if workspace.kind === 'folder'}
+            <div class="row"><div><label for="settings-gallery-size"><strong>Gallery card size</strong></label><small>Size of note and folder cards in this vault.</small></div>
+              <select class="control" id="settings-gallery-size" value={gallerySize} onchange={(event) => onGallerySize(gallerySizePreset(event.currentTarget.value).id)}>
+                {#each gallerySizes as preset (preset.id)}<option value={preset.id}>{preset.label}</option>{/each}
+              </select>
+            </div>
+          {/if}
           {@render toggle('Focus mode', 'Hide the sidebar and the editor’s Source/Live Preview button for this session.', focusMode, onFocusMode)}
           <div class="tools resets"><button class="control" disabled={editorFontSize === defaultFontSize} onclick={() => onFontSize(defaultFontSize)}>Reset text size</button>
             <button class="control" disabled={!canResetWidth} onclick={onResetWidth}>Reset editor width</button></div>

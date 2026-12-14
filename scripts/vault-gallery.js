@@ -71,6 +71,20 @@ async (page) => page.evaluate(async () => {
     assert(breadcrumb() === sharedBreadcrumb && breadcrumb().getAttribute('aria-label') === 'Gallery path', 'Gallery did not reuse the existing breadcrumb');
     assert(breadcrumb().children.length === 1 && currentCrumb().textContent === 'Arrowhead', 'The root breadcrumb should show only the vault name');
     assert(count() === '3 items', 'The root item count was not next to the breadcrumb');
+    const bounds = card => [card.offsetWidth, card.offsetHeight].join('×');
+    const homeCard = () => gallery().querySelector('[data-gallery-note="home"]');
+    assert(bounds(folder('Trips')) === '234×216' && bounds(homeCard()) === '234×216', 'Default cards are not the larger Medium size');
+    rail().querySelector('.rail-settings').click();
+    const settings = await wait(() => document.querySelector('.workspace-settings[open]'), 'Settings did not open');
+    settings.querySelector('#settings-tab-appearance').click();
+    const size = await wait(() => settings.querySelector('#settings-gallery-size'), 'Gallery size control was missing');
+    assert(size.value === 'medium' && size.options.length === 4, 'Expected four presets with Medium selected');
+    for (const [preset, dimensions] of [['small', '208×192'], ['large', '273×252'], ['extra-large', '312×288']]) {
+      size.value = preset;
+      size.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(() => bounds(folder('Trips')) === dimensions && bounds(homeCard()) === dimensions, `Cards did not resize to ${preset}`);
+    }
+    settings.querySelector('[aria-label="Close settings"]').click();
     assert(!gallery().querySelector('header, h1, nav, .gallery-count'), 'The scroll surface still rendered a header');
     const homePreview = await wait(() => {
       const preview = gallery().querySelector('[data-gallery-note="home"] .note-preview');
@@ -182,6 +196,7 @@ async (page) => page.evaluate(async () => {
     await unmount(app);
     app = mount(Workspace, { target });
     await wait(() => location() === 'Plans' && currentTab() === second, 'Relaunch did not restore the active Gallery tab');
+    assert(bounds(gallery().querySelector('[data-gallery-note="checklist"]')) === '312×288', 'Gallery size did not survive relaunch');
     tab(first).click();
     await wait(() => location() === 'Trips' && currentTab() === first, 'Relaunch did not restore the background Gallery tab');
     assert(tabCount() === 2 && historyButton('Back').disabled, 'Relaunch incorrectly restored session history or made a global Gallery tab');

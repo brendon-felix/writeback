@@ -5,13 +5,15 @@
   import { baseName, type VaultFolder } from './vault-tree';
   import { galleryExcerpt, type GalleryInline, type GalleryLine } from './gallery-preview';
   import { highlightGalleryCode } from './gallery-code';
+  import { gallerySizePreset, type GallerySize } from './gallery-size';
   import { mathElement } from './preview-widgets';
   import { sanitizedSvg } from './svg-preview';
 
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string };
 
-  let { folder: current, readPreview, readImage, onFolder, onNote, busy }: {
+  let { folder: current, cardSize, readPreview, readImage, onFolder, onNote, busy }: {
     folder: VaultFolder;
+    cardSize: GallerySize;
     readPreview: (id: string) => Promise<string>;
     readImage: (id: string, path: string, wiki: boolean) => Promise<ArrayBuffer>;
     onFolder: (path: string) => void;
@@ -95,7 +97,7 @@
 
 <section class="gallery" aria-label="Vault gallery" aria-busy={busy}>
   {#if size(current)}
-    <div class="gallery-grid">
+    <div class="gallery-grid" style:--gallery-card-width={`${gallerySizePreset(cardSize).width}px`}>
       {#each current.folders as folder (folder.path)}
         <button class="gallery-card folder-card" type="button" data-gallery-folder={folder.path} aria-label={`Open folder ${baseName(folder.path)}`}
           onclick={() => { if (!busy) onFolder(folder.path); }}>
@@ -150,8 +152,8 @@
   .gallery { max-width: 1440px; margin-inline: auto; padding: 16px clamp(16px, 4cqw, 56px) 36px; }
   .card-label strong, .folder-entry > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .card-label :global(svg), .folder-entry :global(svg) { flex: none; }
-  .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 208px), 1fr)); gap: 14px; }
-  .gallery-card { display: flex; flex-direction: column; min-width: 0; height: 192px; padding: 15px 16px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
+  .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, min(100%, var(--gallery-card-width))); gap: 14px; }
+  .gallery-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; aspect-ratio: 13 / 12; padding: 15px 16px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
   .gallery-card:hover { border-color: var(--ring); box-shadow: 0 4px 10px #0002; }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
   .card-label strong { flex: 1; font-size: 15px; font-weight: 650; line-height: 1.3; }

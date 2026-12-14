@@ -32,6 +32,7 @@
   import VaultTree from './VaultTree.svelte';
   import { createVaultDrag, vaultDragType } from './vault-drag';
   import VaultGallery from './VaultGallery.svelte';
+  import { gallerySizePreset, type GallerySize } from './gallery-size';
   import NoteNavigator from './NoteNavigator.svelte';
   import type { NavigatorMode } from './note-navigator';
   import { editorPaletteCommands } from './editor-palette-commands';
@@ -73,7 +74,7 @@
   type ClosedTab = { history: ViewHistory; pinned: boolean };
   const defaultFontSize = 15;
   const clampFontSize = (size: number) => Number.isFinite(size) ? Math.min(28, Math.max(10, Math.round(size))) : defaultFontSize;
-  type Layout = { railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; activeTab?: string; tabViews?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number; editorFontSize?: number; spellcheck?: boolean; readableWidth?: boolean };
+  type Layout = { railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; activeTab?: string; tabViews?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number; editorFontSize?: number; spellcheck?: boolean; readableWidth?: boolean; gallerySize?: GallerySize };
   const defaultRailWidth = 242;
   const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
@@ -108,6 +109,7 @@
   let editorFontSize = $state(clampFontSize(initial.editorFontSize ?? defaultFontSize));
   let spellcheck = $state(initial.spellcheck === true);
   let readableWidth = $state(initial.readableWidth !== false);
+  let gallerySize = $state<GallerySize>(gallerySizePreset(initial.gallerySize).id);
   let closedTabs = $state.raw<ClosedTab[]>([]);
   let noteNavigator = $state.raw<{ mode: NavigatorMode; id: string; text: string }>();
   let pickerInput = $state<HTMLInputElement>();
@@ -378,7 +380,7 @@
     // tabs can show the same note or gallery without sharing their history.
     const tabViews = tabs.map(tab => ({ key: tab, view: tab === activeTab ? captureView(tabView(tab)) : tabView(tab), activity: tabActivity.get(tab) }));
     const ids = tabViews.map(({ view }) => 'id' in view ? view.id : '');
-    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs: ids, tabActivity: Object.fromEntries(tabViews.map(({ activity }, i) => [ids[i], activity])), activeTab, tabViews, recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth, editorFontSize, spellcheck, readableWidth })); }
+    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs: ids, tabActivity: Object.fromEntries(tabViews.map(({ activity }, i) => [ids[i], activity])), activeTab, tabViews, recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth, editorFontSize, spellcheck, readableWidth, gallerySize })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
@@ -1322,6 +1324,7 @@
     editorFontSize = clampFontSize(layout.editorFontSize ?? defaultFontSize);
     spellcheck = layout.spellcheck === true;
     readableWidth = layout.readableWidth !== false;
+    gallerySize = gallerySizePreset(layout.gallerySize).id;
     closedTabs = [];
     noteNavigator = undefined;
     live = layout.live;
@@ -2792,7 +2795,7 @@
     </div>
     {#if galleryVisible && workspaceInfo.kind === 'folder'}
       <div class="gallery-frame" id="vault-gallery" data-gallery-scroll bind:this={galleryFrame}>
-        <VaultGallery folder={galleryFolder} readPreview={readGalleryPreview} readImage={desktop.vaultImage}
+        <VaultGallery folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage}
           busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote} />
       </div>
     {:else if activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
@@ -2900,6 +2903,7 @@
 {#if settingsOpen}
   <Settings bind:dialog={settings} bind:section={settingsSection} {mod} workspace={workspaceInfo}
     {live} {modal} {lineNumbers} {spellcheck} {propertiesMode} {editorFontSize} {defaultFontSize} {readableWidth} {focusMode}
+    {gallerySize} onGallerySize={(size) => { gallerySize = size; persistLayout(); }}
     canResetWidth={editorWidth !== defaultEditorWidth} bind:snippetDraft {snippetMessage}
     canInsertAttachment={workspaceInfo.kind === 'folder' && !galleryVisible && !activeNote?.attachment && active.startsWith('vault-')}
     onClose={dismissSettings} onLive={switchLive} onVim={toggleVim} onLineNumbers={toggleLineNumbers} onSpellcheck={toggleSpellcheck}
