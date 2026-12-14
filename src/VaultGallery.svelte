@@ -4,29 +4,43 @@
   import type { NoteSummary } from './native';
   import { baseName, type VaultFolder } from './vault-tree';
   import { galleryExcerpt, type GalleryLine } from './gallery-preview';
+  import { sanitizedSvg } from './svg-preview';
 
-  let { folder: current, readPreview, onFolder, onNote, busy }: {
+  type NotePreview = { lines: GalleryLine[]; imageUrl?: string };
+
+  let { folder: current, readPreview, readImage, onFolder, onNote, busy }: {
     folder: VaultFolder;
     readPreview: (id: string) => Promise<string>;
+    readImage: (id: string, path: string, wiki: boolean) => Promise<ArrayBuffer>;
     onFolder: (path: string) => void;
     onNote: (id: string) => void;
     busy: boolean;
   } = $props();
-  const snippets = new SvelteMap<string, GalleryLine[] | null>();
+  const snippets = new SvelteMap<string, NotePreview | null>();
   const pending = new Map<Element, () => void>();
   let observer: IntersectionObserver | undefined;
-  const previewKey = (note: NoteSummary) => `${note.id}:${note.modifiedMs}`;
+  const previewKey = (note: NoteSummary) => `${note.id}:${note.modifiedMs}:${note.title}`;
   const size = (folder: VaultFolder) => folder.folders.length + folder.notes.length;
 
   function loadVisible(node: HTMLElement, note: NoteSummary) {
     let mounted = true;
+    let imageUrl: string | undefined;
     const key = previewKey(note);
     async function read() {
       if (snippets.has(key)) return;
+      let lines: GalleryLine[];
+      try { lines = galleryExcerpt(await readPreview(note.id), note.title); }
+      catch { if (mounted) snippets.set(key, null); return; }
+      if (!mounted) return;
+      snippets.set(key, { lines });
+      const image = lines.find(line => line.kind === 'image')?.image;
+      if (!image) return;
       try {
-        const lines = galleryExcerpt(await readPreview(note.id));
-        if (mounted) snippets.set(key, lines);
-      } catch { if (mounted) snippets.set(key, null); }
+        const bytes = await readImage(note.id, image.path, image.wiki);
+        if (!mounted) return;
+        imageUrl = URL.createObjectURL(new Blob([image.mime === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes], { type: image.mime }));
+        snippets.set(key, { lines, imageUrl });
+      } catch { /* Leave the excerpt and image label in place. */ }
     }
     if (typeof IntersectionObserver === 'undefined') void read();
     else {
@@ -41,7 +55,13 @@
       pending.set(node, () => { void read(); });
       observer.observe(node);
     }
-    return { destroy() { mounted = false; pending.delete(node); observer?.unobserve(node); snippets.delete(key); } };
+    return { destroy() {
+      mounted = false;
+      pending.delete(node);
+      observer?.unobserve(node);
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      snippets.delete(key);
+    } };
   }
 </script>
 
@@ -77,8 +97,15 @@
           use:loadVisible={note} onclick={() => { if (!busy) onNote(note.id); }}>
           <span class="card-label"><strong>{note.title}</strong></span>
           <span class="note-preview" aria-hidden="true">
-            {#if excerpt?.length}
-              {#each excerpt as line}<span class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'}>{line.text}</span>{/each}
+            {#if excerpt?.lines.length}
+              {#each excerpt.lines as line}
+                {#if line.kind === 'image' && excerpt.imageUrl}
+                  <span class:wb-image-invert={line.image.invert}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async"
+                    onerror={() => snippets.set(previewKey(note), { lines: excerpt.lines })} /></span>
+                {:else}
+                  <span class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'}>{line.text}</span>
+                {/if}
+              {/each}
             {:else if excerpt === null}<span class="placeholder">Preview unavailable</span>
             {:else if excerpt}<span class="placeholder">No text to preview</span>
             {:else}<span class="preview-skeleton"><i></i><i></i><i></i></span>{/if}
@@ -111,6 +138,7 @@
   .note-preview { display: block; font-size: 13px; line-height: 1.45; }
   .note-preview > span { display: block; margin-block-end: 4px; overflow-wrap: anywhere; }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
+  .gallery-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 84px; border-radius: 4px; }
   .quote { border-inline-start: 2px solid var(--teal); padding-inline-start: 6px; }
   .preview-skeleton i { display: block; width: 75%; height: 3px; margin-block: 9px; border-radius: 2px; background: var(--line); }
   .preview-skeleton i:last-child { width: 48%; }

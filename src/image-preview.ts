@@ -38,7 +38,7 @@ export function imageSpec(rawPath: string, rawLabel: string, wiki = false) {
   };
 }
 
-type LocalImage = { label: string; path: string; mime: string; wiki: boolean; invert: boolean; width?: number; height?: number };
+export type LocalImage = { label: string; path: string; mime: string; wiki: boolean; invert: boolean; width?: number; height?: number };
 const linkedImages = new WeakMap<HTMLElement, { url?: string; cancelled: boolean }>();
 
 export class VaultImageWidget extends WidgetType {

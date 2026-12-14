@@ -6,7 +6,7 @@ async (page) => page.evaluate(async () => {
   const { default: Workspace } = await import('/src/Workspace.svelte');
   const vault = { kind: 'folder', root: '/Synthetic/Gallery', name: 'Arrowhead' };
   const notes = [
-    ['home', 'Home', 'Home.md', 'Start here'],
+    ['home', 'Home', 'Home.md', '---\ntags: [metadata-tag]\n---\n# Home\n\n#leading-tag\n\n![[Map.svg|640x480]]\n\nStart here'],
     ['field', 'Field notes', 'Trips/Field notes.md', '# Lunch\n\nPack **water** and a map.'],
     ['checklist', 'Checklist', 'Trips/Plans/Checklist.md', 'Bring a compass'],
   ].map(([id, title, path, text]) => ({ summary: { id, title, path, group: 'Workspace', modifiedMs: 1 }, text, revision: '1' }));
@@ -15,6 +15,9 @@ async (page) => page.evaluate(async () => {
     if (command === 'get_workspace') return vault;
     if (command === 'vault_catalog') return { folders: ['Trips', 'Trips/Plans', 'Empty'], notes: notes.map(row => row.summary) };
     if (command === 'read_note') return notes.find(row => row.summary.id === args.id);
+    if (command === 'read_vault_image' && args.noteId === 'home' && args.path === 'Map.svg' && args.wiki) {
+      return new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320"><rect width="640" height="320" fill="teal"/></svg>').buffer;
+    }
     if (command === 'pending_local_files') return { notes: [], errors: [] };
   }, { shouldMockEvents: true });
 
@@ -67,6 +70,18 @@ async (page) => page.evaluate(async () => {
     assert(breadcrumb().children.length === 1 && currentCrumb().textContent === 'Arrowhead', 'The root breadcrumb should show only the vault name');
     assert(count() === '3 items', 'The root item count was not next to the breadcrumb');
     assert(!gallery().querySelector('header, h1, nav, .gallery-count'), 'The scroll surface still rendered a header');
+    const homePreview = await wait(() => {
+      const preview = gallery().querySelector('[data-gallery-note="home"] .note-preview');
+      return preview?.textContent.includes('Start here') && preview;
+    }, 'Home card did not render its excerpt');
+    const img = await wait(() => {
+      const image = homePreview.querySelector('img');
+      return image?.naturalWidth && image;
+    }, 'The gallery did not load the vault image');
+    const imageBox = img.getBoundingClientRect();
+    assert(imageBox.width <= homePreview.clientWidth && imageBox.height <= 84 && Math.abs(imageBox.width / imageBox.height - 2) < 0.02,
+      'The gallery image did not fit the card at its intrinsic aspect ratio');
+    assert(homePreview.textContent.trim() === 'Start here', 'The excerpt showed a duplicate title, properties, or leading tags');
     const entries = folder('Trips').querySelector('.folder-preview');
     checkFlat(entries);
     assert([...entries.children].map(entry => entry.textContent).join(', ') === 'Plans, Field notes', 'Folder did not list its immediate contents');

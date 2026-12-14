@@ -2792,7 +2792,7 @@
     </div>
     {#if galleryVisible && workspaceInfo.kind === 'folder'}
       <div class="gallery-frame" id="vault-gallery" data-gallery-scroll bind:this={galleryFrame}>
-        <VaultGallery folder={galleryFolder} readPreview={readGalleryPreview}
+        <VaultGallery folder={galleryFolder} readPreview={readGalleryPreview} readImage={desktop.vaultImage}
           busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote} />
       </div>
     {:else if activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
