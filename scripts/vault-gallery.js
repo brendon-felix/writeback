@@ -110,7 +110,10 @@ async (page) => page.evaluate(async () => {
       return card?.textContent.includes('Pack water and a map.') && card;
     }, 'Note card did not render its Markdown excerpt');
     assert(note.textContent.includes('Lunch') && !note.textContent.includes('# Lunch'), 'Note card rendered Markdown source instead of an excerpt');
-    checkFlat(note.querySelector('.note-preview'));
+    const notePreview = note.querySelector('.note-preview');
+    checkFlat(notePreview);
+    assert(getComputedStyle(notePreview).maskImage.includes('linear-gradient'), 'The note preview has no bottom fade');
+    assert(getComputedStyle(entries).maskImage === 'none', 'The note preview fade also affected folders');
     parentCrumb().click();
     await wait(() => location() === 'Arrowhead', 'Up did not restore the parent');
     checkNoMotion();

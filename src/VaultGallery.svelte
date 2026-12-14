@@ -163,7 +163,11 @@
   .folder-entry { display: flex; align-items: center; gap: 7px; }
   .folder-more, .placeholder { color: var(--faint); font-size: 11px; }
   .folder-more { padding-inline-start: 20px; }
-  .note-preview { display: block; font-size: 13px; line-height: 1.45; }
+  .note-preview {
+    display: block; font-size: 13px; line-height: 1.45;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  }
   .note-preview > span { display: block; margin-block-end: 4px; overflow-wrap: anywhere; }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
   .gallery-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 84px; border-radius: 4px; }
