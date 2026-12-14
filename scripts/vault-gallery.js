@@ -6,7 +6,7 @@ async (page) => page.evaluate(async () => {
   const { default: Workspace } = await import('/src/Workspace.svelte');
   const vault = { kind: 'folder', root: '/Synthetic/Gallery', name: 'Arrowhead' };
   const notes = [
-    ['home', 'Home', 'Home.md', '---\ntags: [metadata-tag]\n---\n# Home\n\n#leading-tag\n\n![[Map.svg|640x480]]\n\nStart here'],
+    ['home', 'Home', 'Home.md', '---\ntags: [metadata-tag]\n---\n# Home\n\n#leading-tag\n\n![[Map.svg#invert|640x480]]\n\nStart here'],
     ['field', 'Field notes', 'Trips/Field notes.md', '# Lunch\n\nPack **water** and a map.'],
     ['checklist', 'Checklist', 'Trips/Plans/Checklist.md', [
       'Reward: $x^2$.', '', '| Item | Qty |', '| --- | ---: |', '| Compass | 1 |', '', '$$', 'a=b', '$$', '', '```js', 'const tools = 1;', '```',
@@ -94,6 +94,12 @@ async (page) => page.evaluate(async () => {
       const image = homePreview.querySelector('img');
       return image?.naturalWidth && image;
     }, 'The gallery did not load the vault image');
+    if (matchMedia('(prefers-color-scheme: dark)').matches) {
+      const holder = getComputedStyle(img.parentElement);
+      assert(holder.isolation === 'isolate' && holder.backgroundColor === getComputedStyle(homeCard()).backgroundColor,
+        'The inverted image needs the card color inside the masked preview');
+      assert(getComputedStyle(img).mixBlendMode === 'screen', 'The gallery image lost its inverted blend');
+    }
     const imageBox = img.getBoundingClientRect();
     assert(imageBox.width <= homePreview.clientWidth && imageBox.height <= 84 && Math.abs(imageBox.width / imageBox.height - 2) < 0.02,
       'The gallery image did not fit the card at its intrinsic aspect ratio');

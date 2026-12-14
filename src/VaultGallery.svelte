@@ -172,6 +172,7 @@
   }
   .note-preview > span { display: block; margin-block-end: 4px; overflow-wrap: anywhere; }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
+  .note-preview > .wb-image-invert { --wb-image-surface: var(--raised); }
   .gallery-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 84px; border-radius: 4px; }
   .note-preview > .gallery-table { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
   .gallery-row { display: table-row; }

@@ -16,7 +16,11 @@ async (page) => page.evaluate(async () => {
   const raster = document.createElement('canvas');
   raster.width = 4;
   raster.height = 2;
-  raster.getContext('2d').fillRect(0, 0, raster.width, raster.height);
+  const context = raster.getContext('2d');
+  context.fillStyle = 'white';
+  context.fillRect(0, 0, raster.width, raster.height);
+  context.fillStyle = 'black';
+  context.fillRect(1, 0, 1, 2);
   const bytes = Uint8Array.from(atob(raster.toDataURL('image/png').split(',')[1]), char => char.charCodeAt(0)).buffer;
   const requests = [];
   const view = new EditorView({ parent, state: newEditorState(source, { anchor: 0, head: 0 }, true, false, {
@@ -51,7 +55,14 @@ async (page) => page.evaluate(async () => {
     assert(parent.querySelector('[data-web-link]') && !parent.querySelector('img[src^="http"]'), 'Remote image should stay click-to-open');
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;
     assert(getComputedStyle(natural).filter === 'none', 'A plain embed should not be inverted');
-    assert(getComputedStyle(natural).mixBlendMode === (dark ? 'lighten' : 'normal'), 'Plain images should blend dark backgrounds only in dark mode');
+    assert(getComputedStyle(natural).mixBlendMode === 'normal', 'Plain embeds should preserve their original colors');
+    const backdrop = getComputedStyle(scaled.parentElement);
+    const paper = document.createElement('span');
+    paper.style.backgroundColor = 'var(--paper)';
+    parent.append(paper);
+    assert(dark ? backdrop.backgroundColor === getComputedStyle(paper).backgroundColor && backdrop.isolation === 'isolate'
+      : backdrop.backgroundColor === 'rgba(0, 0, 0, 0)', '#invert should have a local backdrop matching the note surface only in dark mode');
+    paper.remove();
     assert(getComputedStyle(scaled).mixBlendMode === (dark ? 'screen' : 'normal'), '#invert should retain its dark-mode screen blend');
     const filter = getComputedStyle(scaled).filter;
     assert(dark ? filter.includes('invert(1)') && filter.includes('hue-rotate(180deg)') : filter === 'none', '#invert should apply the hue-restoring filter only in dark mode');
