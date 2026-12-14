@@ -115,17 +115,25 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
   }
   const result: GalleryLine[] = [];
   function appendText(fragment: string) {
+    const paragraph: string[] = [];
+    function push(kind: 'heading' | 'quote' | 'text', source: string) {
+      if (result.length >= 6 || !source) return;
+      const content = galleryText(source, 3600);
+      if (content.text) result.push({ kind, ...content });
+    }
+    function flush() { push('text', paragraph.join(' ')); paragraph.length = 0; }
     for (const raw of fragment.split(/\r?\n/)) {
       if (result.length >= 6) break;
       const line = raw.trim();
-      if (!line || /^(?:(?:[-*_]\s*){3,}|=+)$/.test(line)) continue;
+      if (!line || /^(?:(?:[-*_]\s*){3,}|=+)$/.test(line)) { flush(); continue; }
       const kind = /^#{1,6}\s/.test(line) ? 'heading' : /^>\s?/.test(line) ? 'quote' : 'text';
-      const cleaned = line.replace(/^#{1,6}\s+|^>\s?/g, '')
+      if (kind === 'text' && !/^(?:[-*+]|\d+[.)])\s/.test(line)) { paragraph.push(line); continue; }
+      flush();
+      push(kind, line.replace(/^#{1,6}\s+|^>\s?/g, '')
         .replace(/^(?:[-*+]\s+)\[([ xX])\]\s+/, (_, checked: string) => checked === ' ' ? '☐ ' : '☑ ')
-        .replace(/^[-*+]\s+/, '• ');
-      const content = galleryText(cleaned, 200);
-      if (content.text) result.push({ kind, ...content });
+        .replace(/^[-*+]\s+/, '• '));
     }
+    flush();
   }
   let end = 0;
   for (const range of richRanges(body)) {

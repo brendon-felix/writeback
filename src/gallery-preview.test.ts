@@ -38,7 +38,7 @@ test('only hides the first H1 on a case-sensitive match, and keeps other heading
 
 test('finds the first local image while ignoring external images and examples in code', () => {
   const markdown = ['```md', '![[example.png]]', '```', '![Remote](https://example.test/remote.png)',
-    '![[Assets/Map.svg|Map|640x480]]', 'The trail starts here.', '![[Later.png]]'].join('\n');
+    '![[Assets/Map.svg|Map|640x480]]', 'The trail starts here.', '', '![[Later.png]]'].join('\n');
   const lines = galleryExcerpt(markdown);
   expect(lines.filter(line => line.kind === 'image')).toMatchObject([
     { image: { path: 'Assets/Map.svg', label: 'Map', mime: 'image/svg+xml', wiki: true } },
@@ -76,7 +76,12 @@ test('limits the number of visible table rows, columns, and code lines', () => {
 
 test('bounds both wide and tall excerpts, and returns no lines for an empty note', () => {
   expect(galleryExcerpt('\n---\n\n')).toEqual([]);
-  expect(galleryExcerpt(Array.from({ length: 10 }, () => 'a'.repeat(220)).join('\n'))).toEqual(
-    Array.from({ length: 6 }, () => ({ kind: 'text', text: `${'a'.repeat(199)}…` })),
-  );
+  expect(galleryExcerpt(Array.from({ length: 10 }, (_, i) => `Paragraph ${i}`).join('\n\n'))).toHaveLength(6);
+  expect(galleryExcerpt('a'.repeat(4000))).toEqual([{ kind: 'text', text: 'a'.repeat(3600) }]);
+});
+
+test('keeps the complete opening paragraph after an image for visual fitting', () => {
+  const first = 'An opening sentence with a description of the image. '.repeat(5).trim();
+  expect(galleryExcerpt(`![[Map.png]]\n\n${first}\nThe paragraph continues here.\n\nNext paragraph.`).map(line => line.text))
+    .toEqual(['Map.png', `${first} The paragraph continues here.`, 'Next paragraph.']);
 });

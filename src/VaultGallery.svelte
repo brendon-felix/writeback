@@ -7,6 +7,7 @@
   import { highlightGalleryCode } from './gallery-code';
   import { gallerySizePreset, type GallerySize } from './gallery-size';
   import { galleryGap, galleryTracks, packGallery } from './gallery-masonry';
+  import { fitGalleryPreview } from './gallery-cutoff';
   import { mathElement } from './preview-widgets';
   import { sanitizedSvg } from './svg-preview';
 
@@ -147,28 +148,30 @@
           <span class="card-label"><strong>{note.title}</strong></span>
           <span class="note-preview" aria-hidden="true">
             {#if excerpt?.lines.length}
-              {#each excerpt.lines as line}
-                {#if line.kind === 'image' && excerpt.imageUrl}
-                  <span class:wb-image-invert={line.image.invert}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async"
-                    onerror={() => snippets.set(previewKey(note), { lines: excerpt.lines })} /></span>
-                {:else if line.kind === 'table'}
-                  <span class="gallery-table">
-                    {#each line.rows as row, i}
-                      <span class="gallery-row" class:table-heading={i === 0}>
-                        {#each row as cell, j}
-                          <span class="gallery-cell" style:text-align={line.alignments[j] || 'start'}>{@render inlineContent(cell)}</span>
-                        {/each}
-                      </span>
-                    {/each}
-                  </span>
-                {:else if line.kind === 'math'}
-                  <span class="gallery-math" use:renderMath={{ text: line.text, display: true }}></span>
-                {:else if line.kind === 'code'}
-                  <span class="gallery-code"><code use:highlightGalleryCode={line}></code></span>
-                {:else}
-                  <span class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'}>{@render inlineContent(line)}</span>
-                {/if}
-              {/each}
+              <span class="note-preview-content" use:fitGalleryPreview>
+                {#each excerpt.lines as line}
+                  {#if line.kind === 'image' && excerpt.imageUrl}
+                    <span class:wb-image-invert={line.image.invert}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async"
+                      onerror={() => snippets.set(previewKey(note), { lines: excerpt.lines })} /></span>
+                  {:else if line.kind === 'table'}
+                    <span class="gallery-table">
+                      {#each line.rows as row, i}
+                        <span class="gallery-row" class:table-heading={i === 0}>
+                          {#each row as cell, j}
+                            <span class="gallery-cell" style:text-align={line.alignments[j] || 'start'}>{@render inlineContent(cell)}</span>
+                          {/each}
+                        </span>
+                      {/each}
+                    </span>
+                  {:else if line.kind === 'math'}
+                    <span class="gallery-math" use:renderMath={{ text: line.text, display: true }}></span>
+                  {:else if line.kind === 'code'}
+                    <span class="gallery-code"><code use:highlightGalleryCode={line}></code></span>
+                  {:else}
+                    <span data-preview-prose class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'}>{@render inlineContent(line)}</span>
+                  {/if}
+                {/each}
+              </span>
             {:else if excerpt === null}<span class="placeholder">Preview unavailable</span>
             {:else if excerpt}<span class="placeholder">No text to preview</span>
             {:else}<span class="preview-skeleton"><i></i><i></i><i></i></span>{/if}
@@ -198,21 +201,21 @@
   .folder-entry { display: flex; align-items: center; gap: 7px; }
   .folder-more, .placeholder { color: var(--faint); font-size: 11px; }
   .folder-more { padding-inline-start: 20px; }
-  .note-preview {
-    --preview-limit: 190px;
-    display: block; max-height: var(--preview-limit); font-size: 13px; line-height: 1.45;
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--preview-limit) - 24px), transparent var(--preview-limit));
-    mask-image: linear-gradient(to bottom, #000 calc(var(--preview-limit) - 24px), transparent var(--preview-limit));
+  .note-preview { display: block; font-size: 13px; line-height: 1.45; }
+  .note-preview:global([data-preview-fade]) {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
   }
-  .note-preview > span { display: block; margin-block-end: 4px; overflow-wrap: anywhere; }
+  .note-preview-content { display: flow-root; overflow-wrap: anywhere; }
+  .note-preview-content > span { display: block; margin-block-end: 4px; }
+  .note-preview-content > span:last-child { margin-block-end: 0; }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
-  .note-preview > .wb-image-invert { --wb-image-surface: var(--raised); }
+  .note-preview-content > .wb-image-invert { --wb-image-surface: var(--raised); }
   .gallery-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 84px; border-radius: 4px; }
-  .note-preview > .gallery-table { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
+  .note-preview-content > .gallery-table { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
   .gallery-row { display: table-row; }
   .gallery-cell { display: table-cell; padding: 3px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-block-end: 1px solid var(--line); }
   .table-heading { color: var(--ink); font-weight: 650; }
-  .gallery-math { max-height: 76px; overflow: hidden; }
   .gallery-math :global(.wb-math-display) { display: block; overflow: hidden; padding-inline: 0; }
   .gallery-math :global(.katex-display) { margin: 4px 0; }
   .gallery-code { overflow: hidden; border-inline-start: 2px solid var(--line); padding-inline-start: 7px; color: var(--ink); }

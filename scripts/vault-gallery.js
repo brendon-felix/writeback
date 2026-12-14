@@ -5,9 +5,10 @@ async (page) => page.evaluate(async () => {
   await import('/src/styles.css');
   const { default: Workspace } = await import('/src/Workspace.svelte');
   const vault = { kind: 'folder', root: '/Synthetic/Gallery', name: 'Arrowhead' };
+  const opening = 'Start here. ' + 'This sentence describes what you can see in the map and why it matters. '.repeat(5) + 'End of paragraph.';
   const notes = [
-    ['home', 'Home', 'Home.md', '---\ntags: [metadata-tag]\n---\n# Home\n\n#leading-tag\n\n![[Map.svg#invert|640x480]]\n\nStart here'],
-    ['field', 'Field notes', 'Trips/Field notes.md', '# Lunch\n\nPack **water** and a map.'],
+    ['home', 'Home', 'Home.md', '---\ntags: [metadata-tag]\n---\n# Home\n\n#leading-tag\n\n![[Map.svg#invert|640x480]]\n\n' + opening],
+    ['field', 'Field notes', 'Trips/Field notes.md', '# Lunch\n\nPack **water** and a map.\n\n' + 'Extra detail for an unusually long paragraph. '.repeat(70)],
     ['checklist', 'Checklist', 'Trips/Plans/Checklist.md', [
       'Reward: $x^2$.', '', '| Item | Qty |', '| --- | ---: |', '| Compass | 1 |', '', '$$', 'a=b', '$$', '', '```js', 'const tools = 1;', '```',
     ].join('\n')],
@@ -124,7 +125,10 @@ async (page) => page.evaluate(async () => {
     const imageBox = img.getBoundingClientRect();
     assert(imageBox.width <= homePreview.clientWidth && imageBox.height <= 84 && Math.abs(imageBox.width / imageBox.height - 2) < 0.02,
       'The gallery image did not fit the card at its intrinsic aspect ratio');
-    assert(homePreview.textContent.trim() === 'Start here', 'The excerpt showed a duplicate title, properties, or leading tags');
+    assert(homePreview.textContent.trim() === opening, 'The excerpt lost part of the opening paragraph or showed hidden metadata');
+    const paragraph = homePreview.querySelector('[data-preview-prose]');
+    assert(paragraph.getBoundingClientRect().bottom <= homePreview.getBoundingClientRect().bottom + 1 && getComputedStyle(homePreview).maskImage === 'none',
+      'The opening paragraph should fit completely beneath the image with no fade');
     const entries = folder('Trips').querySelector('.folder-preview');
     checkFlat(entries);
     assert(getComputedStyle(entries).maskImage === 'none', 'The note preview fade also affected folders');
@@ -154,7 +158,13 @@ async (page) => page.evaluate(async () => {
     assert(note.textContent.includes('Lunch') && !note.textContent.includes('# Lunch'), 'Note card rendered Markdown source instead of an excerpt');
     const notePreview = note.querySelector('.note-preview');
     checkFlat(notePreview);
-    assert(getComputedStyle(notePreview).maskImage.includes('linear-gradient'), 'The note preview has no bottom fade');
+    await wait(() => notePreview.hasAttribute('data-preview-fade'), 'An unusually long paragraph did not get a fallback fade');
+    const clip = notePreview.getBoundingClientRect().bottom;
+    const lastBlock = notePreview.querySelector('.note-preview-content').lastElementChild;
+    const range = document.createRange(); range.selectNodeContents(lastBlock);
+    const rows = [...range.getClientRects()];
+    assert(notePreview.clientHeight <= 380 && rows.some(rect => Math.abs(rect.bottom - clip) < 1)
+      && rows.every(rect => rect.top >= clip - 1 || rect.bottom <= clip + 1), 'The fallback should clip at a full wrapped line within the height limit');
     parentCrumb().click();
     await wait(() => location() === 'Arrowhead', 'Up did not restore the parent');
     checkNoMotion();
