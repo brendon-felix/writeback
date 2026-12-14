@@ -417,6 +417,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-image img { display: block; height: auto; max-width: 100%; max-height: 65vh; object-fit: contain; border-radius: 6px; }
 .wb-image-missing { font-style: italic; }
 @media (prefers-color-scheme: dark) {
+  /* Let black image backgrounds pick up the note surface without inverting photos. */
+  .wb-image > img { mix-blend-mode: lighten; }
   .wb-image-invert img { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
 }
 .wb-attachment, .wb-fenced-embed { max-width: 100%; margin-block: .45em; }

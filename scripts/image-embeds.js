@@ -51,6 +51,8 @@ async (page) => page.evaluate(async () => {
     assert(parent.querySelector('[data-web-link]') && !parent.querySelector('img[src^="http"]'), 'Remote image should stay click-to-open');
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;
     assert(getComputedStyle(natural).filter === 'none', 'A plain embed should not be inverted');
+    assert(getComputedStyle(natural).mixBlendMode === (dark ? 'lighten' : 'normal'), 'Plain images should blend dark backgrounds only in dark mode');
+    assert(getComputedStyle(scaled).mixBlendMode === (dark ? 'screen' : 'normal'), '#invert should retain its dark-mode screen blend');
     const filter = getComputedStyle(scaled).filter;
     assert(dark ? filter.includes('invert(1)') && filter.includes('hue-rotate(180deg)') : filter === 'none', '#invert should apply the hue-restoring filter only in dark mode');
     assert(getComputedStyle(vector).filter === filter, 'SVG should use the same dark-mode filter as raster embeds');
