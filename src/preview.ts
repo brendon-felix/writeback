@@ -2,7 +2,7 @@ import { foldable, foldEffect, syntaxTree, unfoldEffect } from '@codemirror/lang
 import { decorateList, foldToggle } from './lists';
 import { TaskCheckbox } from './tasks';
 import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
-import { frontmatterEnd, frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
+import { frontmatterBlockEnd, frontmatterEnd, frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
 import { PropertiesWidget, propertyControls, propertyDisplay, propertyDraft, propertyTypes } from './property-preview';
 import { calloutState, decorateCallout, type CalloutLine } from './callouts';
 import { completeHtmlBlock, decodeEntity, renderSafeHtml, webLink } from './html-preview';
@@ -168,7 +168,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
     : undefined;
   if (hidden) {
     const replacement = properties ? Decoration.replace({ block: true, inclusive: false, widget: properties }) : frontmatterReplacement;
-    decorations.push(replacement.range(0, hidden));
+    decorations.push(replacement.range(0, frontmatterBlockEnd(state.doc, hidden)));
   } else if (properties) {
     decorations.push(Decoration.widget({ block: true, side: -1, widget: properties }).range(0));
   }

@@ -9,12 +9,16 @@ export function frontmatterEnd(doc: Text): number {
   return propertyBlock(doc.sliceString(0, 64_001))?.end ?? 0;
 }
 
+// Replace complete lines, keeping the newline before the first body line.
+// A replacement crossing that boundary can desync CodeMirror’s line heights.
+export const frontmatterBlockEnd = (doc: Text, end: number) => doc.lineAt(end - 1).to;
+
 export const hiddenFrontmatter = Facet.define<number, number>({ combine: values => values[0] ?? 0 });
 export const frontmatterPreview = [
   hiddenFrontmatter.compute(['doc', propertyDisplay], state => state.facet(propertyDisplay) === 'source' ? 0 : frontmatterEnd(state.doc)),
   EditorView.atomicRanges.of(view => {
     const end = view.state.facet(hiddenFrontmatter);
-    return end ? Decoration.set([frontmatterReplacement.range(0, end)]) : Decoration.none;
+    return end ? Decoration.set([frontmatterReplacement.range(0, frontmatterBlockEnd(view.state.doc, end))]) : Decoration.none;
   }),
 ];
 
