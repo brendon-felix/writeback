@@ -71,19 +71,36 @@ async (page) => page.evaluate(async () => {
     assert(breadcrumb() === sharedBreadcrumb && breadcrumb().getAttribute('aria-label') === 'Gallery path', 'Gallery did not reuse the existing breadcrumb');
     assert(breadcrumb().children.length === 1 && currentCrumb().textContent === 'Arrowhead', 'The root breadcrumb should show only the vault name');
     assert(count() === '3 items', 'The root item count was not next to the breadcrumb');
-    const bounds = card => [card.offsetWidth, card.offsetHeight].join('×');
+    const grid = () => gallery().querySelector('.gallery-grid');
+    const targetWidth = () => grid().style.getPropertyValue('--gallery-card-target');
+    const columns = () => getComputedStyle(grid()).gridTemplateColumns.split(' ').length;
     const homeCard = () => gallery().querySelector('[data-gallery-note="home"]');
-    assert(bounds(folder('Trips')) === '234×216' && bounds(homeCard()) === '234×216', 'Default cards are not the larger Medium size');
+    const checkCardGeometry = expected => {
+      const note = homeCard().getBoundingClientRect();
+      const folderCard = folder('Trips').getBoundingClientRect();
+      assert(Math.abs(note.width - expected) < 1 && Math.abs(folderCard.width - expected) < 1,
+        `Expected note and folder cards to flex to ${expected}px`);
+      assert(Math.abs(note.height - note.width * 12 / 13) < 1 && Math.abs(note.height - folderCard.height) < 1,
+        'Gallery cards did not keep their proportions');
+    };
+    assert(targetWidth() === '234px', 'Default cards do not use the larger Medium target');
+    for (const [width, tracks] of [[190, 1], [500, 2], [560, 2], [740, 3], [560, 2]]) {
+      grid().style.width = `${width}px`;
+      assert(columns() === tracks, `Gallery should use ${tracks} columns at ${width}px`);
+      checkCardGeometry((width - (tracks - 1) * 14) / tracks);
+    }
     rail().querySelector('.rail-settings').click();
     const settings = await wait(() => document.querySelector('.workspace-settings[open]'), 'Settings did not open');
     settings.querySelector('#settings-tab-appearance').click();
     const size = await wait(() => settings.querySelector('#settings-gallery-size'), 'Gallery size control was missing');
     assert(size.value === 'medium' && size.options.length === 4, 'Expected four presets with Medium selected');
-    for (const [preset, dimensions] of [['small', '208×192'], ['large', '273×252'], ['extra-large', '312×288']]) {
+    for (const [preset, target, tracks] of [['small', '208px', 2], ['large', '273px', 2], ['extra-large', '312px', 1]]) {
       size.value = preset;
       size.dispatchEvent(new Event('change', { bubbles: true }));
-      await wait(() => bounds(folder('Trips')) === dimensions && bounds(homeCard()) === dimensions, `Cards did not resize to ${preset}`);
+      await wait(() => targetWidth() === target && columns() === tracks, `Cards did not resize for ${preset}`);
+      checkCardGeometry((560 - (tracks - 1) * 14) / tracks);
     }
+    grid().style.removeProperty('width');
     settings.querySelector('[aria-label="Close settings"]').click();
     assert(!gallery().querySelector('header, h1, nav, .gallery-count'), 'The scroll surface still rendered a header');
     const homePreview = await wait(() => {
@@ -202,7 +219,7 @@ async (page) => page.evaluate(async () => {
     await unmount(app);
     app = mount(Workspace, { target });
     await wait(() => location() === 'Plans' && currentTab() === second, 'Relaunch did not restore the active Gallery tab');
-    assert(bounds(gallery().querySelector('[data-gallery-note="checklist"]')) === '312×288', 'Gallery size did not survive relaunch');
+    assert(targetWidth() === '312px', 'Gallery size did not survive relaunch');
     tab(first).click();
     await wait(() => location() === 'Trips' && currentTab() === first, 'Relaunch did not restore the background Gallery tab');
     assert(tabCount() === 2 && historyButton('Back').disabled, 'Relaunch incorrectly restored session history or made a global Gallery tab');

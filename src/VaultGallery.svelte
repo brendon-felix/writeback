@@ -97,7 +97,7 @@
 
 <section class="gallery" aria-label="Vault gallery" aria-busy={busy}>
   {#if size(current)}
-    <div class="gallery-grid" style:--gallery-card-width={`${gallerySizePreset(cardSize).width}px`}>
+    <div class="gallery-grid" style:--gallery-card-target={`${gallerySizePreset(cardSize).width}px`}>
       {#each current.folders as folder (folder.path)}
         <button class="gallery-card folder-card" type="button" data-gallery-folder={folder.path} aria-label={`Open folder ${baseName(folder.path)}`}
           onclick={() => { if (!busy) onFolder(folder.path); }}>
@@ -152,7 +152,7 @@
   .gallery { max-width: 1440px; margin-inline: auto; padding: 16px clamp(16px, 4cqw, 56px) 36px; }
   .card-label strong, .folder-entry > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .card-label :global(svg), .folder-entry :global(svg) { flex: none; }
-  .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, min(100%, var(--gallery-card-width))); gap: 14px; }
+  .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--gallery-card-target)), 1fr)); gap: 14px; }
   .gallery-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; aspect-ratio: 13 / 12; padding: 15px 16px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
   .gallery-card:hover { border-color: var(--ring); box-shadow: 0 4px 10px #0002; }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
