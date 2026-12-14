@@ -1,5 +1,5 @@
 export type ViewPosition = { anchor: number; head: number; scroll: number };
-export type NoteLocation = { id: string; heading?: string; position?: { line: number; column: number }; resume?: ViewPosition };
+export type NoteLocation = { id: string; heading?: string; position?: { line: number; column: number }; resume?: ViewPosition; openedFrom?: 'gallery' | 'tree' };
 export type ViewLocation = NoteLocation | { galleryPath: string; scroll?: number };
 export type ViewHistory = { entries: readonly ViewLocation[]; index: number };
 export const emptyViewHistory: ViewHistory = { entries: [], index: -1 };

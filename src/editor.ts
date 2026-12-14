@@ -30,7 +30,7 @@ import { alternateTasks } from './tasks';
 import { markdownExtras } from './markdown-extras';
 import { installVimClipboard } from './vim-clipboard';
 import { loadVaultImage, type VaultImageLoader } from './image-preview';
-import { noteCaret } from './note-caret';
+import { noteCaret, parkedEscape } from './note-caret';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
@@ -193,6 +193,7 @@ export type EditorHooks = {
   wiki?: WikiContext;
   linkCompletion?: CompletionSource;
   readOnly?: boolean;
+  onParkedEscape?(view: EditorView): boolean;
   query?: (query: string) => Promise<import('./native').NoteSearchResults>;
   embeds?: {
     read: (id: string) => Promise<string>;
@@ -269,6 +270,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(hooks.query ? [runEmbeddedQuery.of(hooks.query)] : []),
     ...(hooks.linkCompletion && !hooks.readOnly ? [autocompletion({ override: [hooks.linkCompletion] })] : []),
     ...(hooks.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
+    ...(hooks.onParkedEscape ? [parkedEscape.of(hooks.onParkedEscape)] : []),
     ...(hooks.embeds ? [renderNoteEmbed.of(embedRenderer(hooks, hooks.embeds)), embedRevisions] : []),
     wikiCatalog.of(hooks.wiki ? wikiContext.of(hooks.wiki) : []),
     previewMode.of(live ? livePreview : sourceDisplay),

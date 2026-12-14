@@ -1,7 +1,7 @@
 // With Vite running: swift scripts/webkit-smoke.swift scripts/vault-gallery.js
 async (page) => page.evaluate(async () => {
   const { mockIPC, mockWindows } = await import('/node_modules/@tauri-apps/api/mocks.js');
-  const { mount, unmount } = await import('/scripts/editor-smoke.ts');
+  const { EditorView, getCM, mount, unmount } = await import('/scripts/editor-smoke.ts');
   await import('/src/styles.css');
   const { default: Workspace } = await import('/src/Workspace.svelte');
   const vault = { kind: 'folder', root: '/Synthetic/Gallery', name: 'Arrowhead' };
@@ -18,6 +18,13 @@ async (page) => page.evaluate(async () => {
     if (command === 'get_workspace') return vault;
     if (command === 'vault_catalog') return { folders: ['Trips', 'Trips/Plans', 'Empty'], notes: notes.map(row => row.summary) };
     if (command === 'read_note') return notes.find(row => row.summary.id === args.id);
+    if (command === 'save_note') {
+      const note = notes.find(row => row.summary.id === args.id);
+      note.text = args.text;
+      note.revision = String(Number(note.revision) + 1);
+      note.summary = { ...note.summary, modifiedMs: Number(note.revision) };
+      return note;
+    }
     if (command === 'read_vault_image' && args.noteId === 'home' && args.path === 'Map.svg' && args.wiki) {
       return new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320"><rect width="640" height="320" fill="teal"/></svg>').buffer;
     }
@@ -30,13 +37,15 @@ async (page) => page.evaluate(async () => {
   const target = document.getElementById('app');
   let app = mount(Workspace, { target });
   const rail = () => document.querySelector('.rail-dock');
-  const gallery = () => document.getElementById('vault-gallery');
+  const gallery = () => document.querySelector('#vault-gallery:not([inert])');
   const button = () => rail().querySelector('.rail-gallery');
   const currentTab = () => rail().querySelector('.tab-main[aria-current=page]')?.closest('[data-tab-key]').dataset.tabKey;
   const tab = key => rail().querySelector(`[data-tab-key="${key}"] .tab-main`);
   const tabCount = () => rail().querySelectorAll('[data-tab-key]').length;
   const folder = path => gallery()?.querySelector(`[data-gallery-folder="${path}"]`);
   const content = () => document.querySelector('#note-editor .cm-content');
+  const parked = () => content()?.closest('[data-wb-caret-parked]');
+  const keydown = (key, options = {}) => content().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
   const pane = () => document.querySelector('.note-pane');
   const breadcrumb = () => pane().querySelector('.window-bar nav.breadcrumbs');
   const currentCrumb = () => breadcrumb().querySelector('[aria-current="page"]');
@@ -149,6 +158,15 @@ async (page) => page.evaluate(async () => {
     assert([...entries.children].map(entry => entry.textContent).join(', ') === 'Plans, Field notes', 'Folder did not list its immediate contents');
     for (const entry of entries.children) checkFlat(entry);
     assert(currentTab() === first && tabCount() === 1 && !content(), 'Opening Gallery showed an extra tab or left the old editor mounted');
+    homeCard().click();
+    await wait(() => parked() && document.activeElement === content(), 'Gallery opened with an active caret');
+    assert(frame.inert && getComputedStyle(frame).visibility === 'hidden' && frame.isConnected, 'Gallery was not kept mounted and non-interactive');
+    keydown('Escape', { repeat: true });
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    assert(parked() && !gallery(), 'A held Escape should not return to Gallery');
+    keydown('Escape');
+    await wait(() => location() === 'Arrowhead', 'Escape did not return to Gallery from an untouched note');
+    assert(gallery() === frame && homeCard().querySelector('img') === img, 'Returning reloaded the rendered image preview');
     historyButton('Back').click();
     await wait(() => !gallery() && content()?.textContent.includes('Start here'), 'Back from the Gallery root did not return to the prior note');
     historyButton('Forward').click();
@@ -210,13 +228,32 @@ async (page) => page.evaluate(async () => {
     await wait(() => location() === 'Plans', 'Back did not restore the nested Gallery folder');
     historyButton('Forward').click();
     await wait(() => location() === 'Trips', 'Forward did not replay the Gallery breadcrumb visit');
+    const tripsFrame = gallery();
+    const childFolder = folder('Trips/Plans');
     const field = gallery().querySelector('[data-gallery-note="field"]');
+    tripsFrame.style.maxHeight = '175px';
+    tripsFrame.scrollTop = 90;
+    const savedScroll = tripsFrame.scrollTop;
+    assert(savedScroll > 0, 'Gallery did not scroll for the return test');
     field.click();
-    await wait(() => !gallery() && content()?.textContent.includes('Pack'), 'Note did not open in the editor');
+    await wait(() => !gallery() && parked() && content()?.textContent.includes('Pack'), 'Note did not open with its caret parked');
     checkNoMotion();
     assert(currentTab() === first && tabCount() === 1, 'Opening a Gallery note should reuse the same tab');
-    historyButton('Back').click();
-    await wait(() => location() === 'Trips', 'Back from the note did not restore its Gallery folder');
+    keydown('i');
+    const view = EditorView.findFromDOM(content());
+    assert(!parked() && getCM(view)?.state.vim?.insertMode, 'Editing did not restore the caret in Vim Insert');
+    const map = view.state.doc.toString().indexOf('map.');
+    view.dispatch({ changes: { from: map, to: map + 3, insert: 'bag' } });
+    keydown('Escape');
+    await wait(() => parked() && !gallery(), 'First Escape should park the caret without navigating');
+    assert(!getCM(view)?.state.vim?.insertMode, 'First Escape did not exit Vim Insert');
+    keydown('Escape');
+    await wait(() => location() === 'Trips', 'Second Escape did not return to Gallery');
+    assert(gallery() === tripsFrame && folder('Trips/Plans') === childFolder && tripsFrame.scrollTop === savedScroll,
+      `Returning after an edit did not preserve the gallery render and scroll (${gallery() === tripsFrame}, ${folder('Trips/Plans') === childFolder}, ${tripsFrame.scrollTop} vs ${savedScroll})`);
+    await wait(() => field.textContent.includes('Pack water and a bag.'), 'The saved edit did not refresh its existing card');
+    assert(tripsFrame.scrollTop === savedScroll, 'Refreshing the edited card moved the gallery scroll position');
+    tripsFrame.style.removeProperty('max-height');
     historyButton('Forward').click();
     await wait(() => !gallery() && content()?.textContent.includes('Pack'), 'Forward from Gallery did not reopen the note');
     assert(historyButton('Forward').disabled, 'Replaying a visit added another history entry');
@@ -253,9 +290,16 @@ async (page) => page.evaluate(async () => {
     tab(first).click();
     await wait(() => location() === 'Trips' && currentTab() === first, 'Relaunch did not restore the background Gallery tab');
     assert(tabCount() === 2 && historyButton('Back').disabled, 'Relaunch incorrectly restored session history or made a global Gallery tab');
+    rail().querySelector('[aria-controls="rail-dock-files"]').click();
+    const treeRow = await wait(() => rail().querySelector('.vault-tree [data-tree-path="Trips/Field notes.md"]'), 'File tree note was missing');
+    treeRow.click();
+    await wait(() => parked() && document.activeElement === content(), 'File tree opened with an active caret');
+    keydown('Escape');
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    assert(!gallery() && parked(), 'Escape should not act as Back from a file tree note');
     tab(first).closest('[data-tab-key]').querySelector('.tab-close').click();
     await wait(() => currentTab() === second && location() === 'Plans' && tabCount() === 1, 'Closing a Gallery tab affected the other tab’s view');
-    return { result: 'Gallery previews, shared breadcrumb, animation-free navigation, per-tab history, duplicate views, restore, and close passed' };
+    return { result: 'Gallery previews, parked opening, Escape return with retained scroll and previews, and per-tab history passed' };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key);

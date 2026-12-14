@@ -1,6 +1,6 @@
 import { completionStatus } from '@codemirror/autocomplete';
 import { searchPanelOpen } from '@codemirror/search';
-import { EditorState, Prec, StateEffect, StateField } from '@codemirror/state';
+import { EditorState, Facet, Prec, StateEffect, StateField } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { getCM, Vim } from '@replit/codemirror-vim';
 
@@ -21,7 +21,19 @@ export function editingRanges(state: EditorState) {
   return caretParked(state) || state.readOnly ? [] : state.selection.ranges;
 }
 
-function park(view: EditorView) {
+export const parkedEscape = Facet.define<(view: EditorView) => boolean, ((view: EditorView) => boolean) | undefined>({
+  combine: handlers => handlers[0],
+});
+const focusingParked = new WeakSet<EditorView>();
+
+export function focusParkedCaret(view: EditorView) {
+  parkCaret(view);
+  focusingParked.add(view);
+  try { view.focus(); }
+  finally { focusingParked.delete(view); }
+}
+
+export function parkCaret(view: EditorView) {
   if (caretParked(view.state) || view.composing) return;
   const { main, ranges } = view.state.selection;
   view.dispatch({
@@ -43,6 +55,11 @@ function navigationKey(key: string) {
   return key.startsWith('Arrow') || ['Home', 'End', 'PageUp', 'PageDown'].includes(key);
 }
 
+function handleParkedEscape(event: KeyboardEvent, view: EditorView) {
+  return !event.repeat && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
+    !completionStatus(view.state) && !searchPanelOpen(view.state) && view.state.facet(parkedEscape)?.(view) === true;
+}
+
 export const noteCaret = [
   parked,
   Prec.highest(EditorView.domEventHandlers({
@@ -53,11 +70,12 @@ export const noteCaret = [
         const vim = getCM(view)?.state.vim;
         if (vim?.insertMode || vim?.visualMode) {
           // Let the adapter finish exiting Insert/Visual and settle the head.
-          queueMicrotask(() => { if (view.dom.isConnected) park(view); });
+          queueMicrotask(() => { if (view.dom.isConnected) parkCaret(view); });
           return false;
         }
         if (vim?.inputState.operator || vim?.inputState.keyBuffer.length || vim?.status) return false;
-        park(view);
+        if (caretParked(view.state)) handleParkedEscape(event, view);
+        else parkCaret(view);
         return true;
       }
       if (!caretParked(view.state)) return false;
@@ -89,7 +107,7 @@ export const noteCaret = [
       resume(view);
     };
     const enterContent = () => {
-      if (!caretParked(view.state)) return;
+      if (!caretParked(view.state) || focusingParked.has(view)) return;
       queueMicrotask(() => { if (view.dom.isConnected && view.hasFocus) resume(view); });
     };
     const outsideClick = (event: MouseEvent) => {
@@ -98,13 +116,17 @@ export const noteCaret = [
       const cm = getCM(view);
       const vim = cm?.state.vim;
       if (cm && (vim?.insertMode || vim?.visualMode || vim?.status)) Vim.handleKey(cm, '<Esc>', 'user');
-      park(view);
+      parkCaret(view);
     };
     const unfocusedKey = (event: KeyboardEvent) => {
       // A click on blank chrome can leave focus on the page itself. Never
       // steal keys from a sidebar, search box, dialog, or embed control.
-      if (event.defaultPrevented || event.isComposing || (event.target !== doc.body && event.target !== view.scrollDOM) || !view.dom.isConnected ||
+      if (event.defaultPrevented || event.isComposing || view.composing || (event.target !== doc.body && event.target !== view.scrollDOM) || !view.dom.isConnected ||
           !caretParked(view.state) || doc.querySelector('dialog[open]') || view.dom.closest('[inert]')) return;
+      if (event.key === 'Escape' && handleParkedEscape(event, view)) {
+        event.preventDefault();
+        return;
+      }
       const restore = resumeOnly(event);
       if (!restore && (event.metaKey || event.ctrlKey || event.altKey ||
           !(navigationKey(event.key) || (getCM(view) && event.key.length === 1)))) return;

@@ -12,6 +12,7 @@
   import { sanitizedSvg } from './svg-preview';
 
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string };
+  type PreviewRequest = { id: string; title: string; modifiedMs: number };
 
   let { folder: current, cardSize, readPreview, readImage, onFolder, onNote, busy }: {
     folder: VaultFolder;
@@ -25,10 +26,9 @@
   const snippets = new SvelteMap<string, NotePreview | null>();
   const pending = new Map<Element, () => void>();
   let observer: IntersectionObserver | undefined;
-  const previewKey = (note: NoteSummary) => `${note.id}:${note.modifiedMs}:${note.title}`;
   const size = (folder: VaultFolder) => folder.folders.length + folder.notes.length;
   const folderKey = (folder: VaultFolder) => `folder:${folder.path}`;
-  const noteKey = (note: NoteSummary) => `note:${previewKey(note)}`;
+  const noteKey = (note: NoteSummary) => `note:${note.id}`;
   const cardHeights = new SvelteMap<string, number>();
   const measuredCards = new Map<Element, string>();
   let resizeObserver: ResizeObserver | undefined;
@@ -59,25 +59,34 @@
     node.replaceChildren(mathElement(node.ownerDocument, text, display, 'span'));
   }
 
-  function loadVisible(node: HTMLElement, note: NoteSummary) {
+  function loadVisible(node: HTMLElement, request: PreviewRequest) {
+    const id = request.id;
     let mounted = true;
+    let visibleOnce = false;
     let imageUrl: string | undefined;
-    const key = previewKey(note);
+    function publish(preview: NotePreview, url?: string) {
+      if (imageUrl && imageUrl !== url) URL.revokeObjectURL(imageUrl);
+      imageUrl = url;
+      snippets.set(id, preview);
+    }
     async function read() {
-      if (snippets.has(key)) return;
+      visibleOnce = true;
+      const current = request;
+      const isCurrent = () => mounted && current === request;
       let lines: GalleryLine[];
-      try { lines = galleryExcerpt(await readPreview(note.id), note.title); }
-      catch { if (mounted) snippets.set(key, null); return; }
-      if (!mounted) return;
-      snippets.set(key, { lines });
+      try { lines = galleryExcerpt(await readPreview(id), current.title); }
+      catch { if (isCurrent() && !snippets.has(id)) snippets.set(id, null); return; }
+      if (!isCurrent()) return;
       const image = lines.find(line => line.kind === 'image')?.image;
-      if (!image) return;
+      if (!image) { publish({ lines }); return; }
+      // Keep the existing preview and its measured height during a refresh.
+      if (!snippets.get(id)) publish({ lines });
       try {
-        const bytes = await readImage(note.id, image.path, image.wiki);
-        if (!mounted) return;
-        imageUrl = URL.createObjectURL(new Blob([image.mime === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes], { type: image.mime }));
-        snippets.set(key, { lines, imageUrl });
-      } catch { /* Leave the excerpt and image label in place. */ }
+        const bytes = await readImage(id, image.path, image.wiki);
+        if (!isCurrent()) return;
+        const url = URL.createObjectURL(new Blob([image.mime === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes], { type: image.mime }));
+        publish({ lines, imageUrl: url }, url);
+      } catch { if (isCurrent()) publish({ lines }); }
     }
     if (typeof IntersectionObserver === 'undefined') void read();
     else {
@@ -92,13 +101,20 @@
       pending.set(node, () => { void read(); });
       observer.observe(node);
     }
-    return { destroy() {
-      mounted = false;
-      pending.delete(node);
-      observer?.unobserve(node);
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
-      snippets.delete(key);
-    } };
+    return {
+      update(next: PreviewRequest) {
+        if (next.title === request.title && next.modifiedMs === request.modifiedMs) return;
+        request = next;
+        if (visibleOnce) void read();
+      },
+      destroy() {
+        mounted = false;
+        pending.delete(node);
+        observer?.unobserve(node);
+        if (imageUrl) URL.revokeObjectURL(imageUrl);
+        snippets.delete(id);
+      },
+    };
   }
 </script>
 
@@ -139,12 +155,13 @@
           </span>
         </button>
       {/each}
-      {#each current.notes as note, index (previewKey(note))}
-        {@const excerpt = snippets.get(previewKey(note))}
+      {#each current.notes as note, index (note.id)}
+        {@const excerpt = snippets.get(note.id)}
         {@const position = layout.positions[current.folders.length + index]}
         <button class="gallery-card note-card" type="button" data-gallery-note={note.id} aria-label={`Open note ${note.title}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
-          use:measureCard={noteKey(note)} use:loadVisible={note} onclick={() => { if (!busy) onNote(note.id); }}>
+          use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs }}
+          onclick={() => { if (!busy) onNote(note.id); }}>
           <span class="card-label"><strong>{note.title}</strong></span>
           <span class="note-preview" aria-hidden="true">
             {#if excerpt?.lines.length}
@@ -152,7 +169,7 @@
                 {#each excerpt.lines as line}
                   {#if line.kind === 'image' && excerpt.imageUrl}
                     <span class:wb-image-invert={line.image.invert}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async"
-                      onerror={() => snippets.set(previewKey(note), { lines: excerpt.lines })} /></span>
+                      onerror={() => { if (snippets.get(note.id) === excerpt) snippets.set(note.id, { lines: excerpt.lines }); }} /></span>
                   {:else if line.kind === 'table'}
                     <span class="gallery-table">
                       {#each line.rows as row, i}

@@ -45,6 +45,7 @@
   import { defaultEditorWidth, readEditorWidth } from './editor-width';
   import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, spellcheckMode, spellcheckOff, spellcheckOn, vimEditing, vimMode } from './editor';
   import { insertAtSelection, linkAt, livePreview } from './preview';
+  import { focusParkedCaret, parkCaret } from './note-caret';
   import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
   import { refreshEmbeddedNote } from './note-embed';
   import { embeddedQueries, embeddedQuery } from './fenced-embeds';
@@ -53,7 +54,7 @@
   import type { AppCommand, VimPalettePrompt } from './command-palette';
   import CommandPalette from './CommandPalette.svelte';
   import HistoryControls from './HistoryControls.svelte';
-  import { emptyViewHistory, historyTarget, remapViewHistory, visitView, type ViewHistory, type ViewLocation, type ViewPosition as Position } from './view-history';
+  import { emptyViewHistory, historyTarget, remapViewHistory, visitView, type NoteLocation, type ViewHistory, type ViewLocation, type ViewPosition as Position } from './view-history';
   import { insertMarkdownLink } from './markdown-link';
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet } from './html-style';
@@ -149,11 +150,15 @@
   const activeLocation = $derived(tabView(activeTab));
   const galleryVisible = $derived('galleryPath' in activeLocation);
   const galleryPath = $derived('galleryPath' in activeLocation ? activeLocation.galleryPath : '');
+  const backTarget = $derived(historyTarget(viewHistory, -1, true, viewExists));
+  const backLocation = $derived(viewHistory.entries[backTarget]);
+  const galleryReturn = $derived('id' in activeLocation && activeLocation.openedFrom === 'gallery' && backLocation && 'galleryPath' in backLocation ? backLocation : undefined);
+  // Keep the gallery mounted behind the note, including measured cards and image URLs.
+  const renderedGalleryPath = $derived(galleryVisible ? galleryPath : galleryReturn?.galleryPath);
   const galleryTree = $derived(buildVaultTree(vaultFolders, summaries.filter(note => !note.attachment)));
-  const galleryFolder = $derived([...ancestors(galleryPath).reverse(), ...(galleryPath ? [galleryPath] : [])]
+  const galleryFolder = $derived((renderedGalleryPath ? [...ancestors(renderedGalleryPath).reverse(), renderedGalleryPath] : [])
     .reduce((node, child) => node.folders.find(folder => folder.path === child) ?? node, galleryTree));
   const galleryCount = $derived(galleryFolder.folders.length + galleryFolder.notes.length);
-  const backTarget = $derived(historyTarget(viewHistory, -1, true, viewExists));
   const forwardTarget = $derived(historyTarget(viewHistory, 1, true, viewExists));
   let recent = $state(initial.recent);
   let loaded = $state(false);
@@ -375,6 +380,16 @@
     if (entry && viewExists(entry)) void activateTab(activeTab, true, index);
   }
 
+  function returnToGallery(view: EditorView) {
+    if (editor !== view || !galleryReturn || !loaded || quitting || switchingWorkspace || vaultChanging ||
+        openingNote || nativeMenuOpen || document.querySelector('dialog[open]')) return false;
+    const index = backTarget;
+    const ordinal = openOrdinal;
+    // Let CodeMirror finish handling the keystroke before Back destroys this view.
+    queueMicrotask(() => { if (ordinal === openOrdinal && editor === view) goInHistory(index); });
+    return true;
+  }
+
   function persistLayout() {
     // Keep the legacy projection readable, but restore by stable keys so two
     // tabs can show the same note or gallery without sharing their history.
@@ -555,7 +570,7 @@
     if ((update.docChanged || update.selectionSet) && active === id && editor === update.view) rememberView(id, update.view);
   }
 
-  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; offset?: number; reload?: boolean; created?: Note; replaceTab?: boolean; tab?: string; historyIndex?: number }) {
+  async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; offset?: number; reload?: boolean; created?: Note; replaceTab?: boolean; tab?: string; historyIndex?: number; openedFrom?: NoteLocation['openedFrom'] }) {
     if (!id || discarding.has(id)) return;
     noteNavigator = undefined;
     const from = active;
@@ -569,6 +584,7 @@
     if (index !== undefined && (!savedLocation || !('id' in savedLocation) || savedLocation.id !== id)) return;
     const restoring = tab !== sourceTab || index !== oldHistory.index || from !== id;
     const replay = restoring && savedLocation && 'id' in savedLocation ? savedLocation : undefined;
+    const startParked = options?.openedFrom !== undefined || replay?.openedFrom !== undefined;
     const resume = !options?.reload ? replay?.resume : undefined;
     let destination = replay?.position ?? options?.hit;
     heading ??= replay?.heading;
@@ -590,6 +606,7 @@
         const identity = session?.identity ?? { id };
         const state = newEditorState(note.text, positions[id] ?? { anchor: 0, head: 0 }, live, modal, {
           onUpdate: update => editorUpdate(identity.id, update),
+          onParkedEscape: returnToGallery,
           follow: (target, section, relative, inNewTab) => followLink(target, section, identity.id, inNewTab, relative),
           wiki: { resolve: previewLinks, source: id },
           linkCompletion: wikilinkCompletion(async query => {
@@ -644,13 +661,19 @@
       const leavingGallery = galleryVisible;
       if (from && from !== id) { destroyEditor(); void flush(from); }
       addTab(tab);
-      if (index !== undefined) tabHistories.set(tab, { ...history, index });
-      else {
+      if (index !== undefined) {
+        let entries = history.entries;
+        const entry = entries[index];
+        if (options?.openedFrom && entry && 'id' in entry && entry.openedFrom !== options.openedFrom) {
+          entries = entries.map((item, i) => i === index ? { ...entry, openedFrom: options.openedFrom } : item);
+        }
+        tabHistories.set(tab, { entries, index });
+      } else {
         // Opening a note on a fresh launcher fills it; a launcher reached
         // through Gallery history remains a normal Back/Forward stop.
         const origin = history.entries.length === 1 && tabNote(tab) === newTab && !('galleryPath' in tabView(tab))
           ? emptyViewHistory : history;
-        tabHistories.set(tab, visitView(origin, { id, heading, position: destination && { line: destination.line, column: destination.column } }));
+        tabHistories.set(tab, visitView(origin, { id, heading, position: destination && { line: destination.line, column: destination.column }, openedFrom: options?.openedFrom }));
       }
       if (attachment) {
         const page = heading && new URLSearchParams(heading).get('page');
@@ -703,6 +726,7 @@
         foldedRanges(view.state).between(anchor, anchor, (from, to) => { if (anchor > from && anchor <= to) folds.push(unfoldEffect.of({ from, to })); });
         view.dispatch({ selection: { anchor }, effects: [...folds, EditorView.scrollIntoView(anchor, { y: 'center' })] });
       }
+      if (startParked) parkCaret(view);
       if (resume || switching && !hasHeading && !destination) {
         view.scrollDOM.scrollTop = scroll;
         requestAnimationFrame(() => {
@@ -714,7 +738,8 @@
       if (focus) {
         await tick();
         if (ordinal === openOrdinal && active === id) {
-          view.focus();
+          if (startParked) focusParkedCaret(view);
+          else view.focus();
           const cm = options?.created && modal ? getCM(view) : null;
           if (cm && !cm.state.vim?.insertMode) Vim.handleKey(cm, 'i', 'user');
         }
@@ -797,7 +822,11 @@
   }
 
   function openGalleryNote(id: string) {
-    if (activeTab) void openNote(id, undefined, true, { tab: activeTab });
+    if (activeTab) void openNote(id, undefined, true, { tab: activeTab, openedFrom: 'gallery' });
+  }
+
+  function openTreeNote(id: string, inNewTab = false, focus = true) {
+    void openNote(id, undefined, focus, { replaceTab: !inNewTab, openedFrom: 'tree' });
   }
 
   async function readGalleryPreview(id: string) {
@@ -1847,8 +1876,8 @@
       change('New note here…', { kind: 'new-note', parent: path }),
       change('New folder…', { kind: 'new-folder', parent: path }),
     ] : noteId ? [
-      { label: card(noteId)?.attachment ? 'Open attachment' : 'Open note', run: () => navigateNote(noteId) },
-      { label: 'Open in new tab', run: () => navigateNote(noteId, undefined, true) },
+      { label: card(noteId)?.attachment ? 'Open attachment' : 'Open note', run: () => openTreeNote(noteId) },
+      { label: 'Open in new tab', run: () => openTreeNote(noteId, true) },
       { label: 'Copy wikilink', run: () => void copyNoteLink(noteId) },
     ] : [];
     if (path) items.push(null,
@@ -2696,7 +2725,7 @@
         {#if workspaceInfo.kind === 'folder'}
           {#key workspaceInfo.root}
             <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} {vaultDrag} expanded={vaultExpanded}
-              busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={(id, inNewTab, focus) => openNote(id, undefined, focus, { replaceTab: !inNewTab })}
+              busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={openTreeNote}
               onAction={requestVaultAction} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
           {/key}
         {:else if workspaceInfo.kind === 'none' && !summaries.length}
@@ -2714,7 +2743,7 @@
             <div id={`rail-${panel}-${group}`} class="rail-accordion" class:open={expanded[group]} inert={!expanded[group]} aria-hidden={!expanded[group]}>
               <div class="rail-accordion-body">
                 {#each items.slice(0, sidebarLimit) as note (note.id)}
-                  <button class="file-row" class:current={active === note.id} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={(event) => navigateNote(note.id, undefined, event.metaKey || event.ctrlKey)}><FileText size={14} /><span>{note.title}</span></button>
+                  <button class="file-row" class:current={active === note.id} data-nav onkeydown={(event) => railKeys(event, note.id)} oncontextmenu={(event) => showNoteMenu(event, note.id)} title={note.path ?? note.title} onclick={(event) => openTreeNote(note.id, event.metaKey || event.ctrlKey)}><FileText size={14} /><span>{note.title}</span></button>
                 {/each}
                 {#if items.length > sidebarLimit}<button class="file-row" data-nav onclick={() => showPicker('open')}><Search size={14} /><span>Find more in Quick Open…</span></button>{/if}
               </div>
@@ -2800,16 +2829,18 @@
         <EditorWidthHandle bind:width={editorWidth} available={editorAvailable} frame={editorFrame} oncommit={persistLayout} />
       {/if}
     </div>
-    {#if galleryVisible && workspaceInfo.kind === 'folder'}
-      <div class="gallery-frame" id="vault-gallery" data-gallery-scroll data-main-scroll bind:this={galleryFrame}>
+    {#if renderedGalleryPath !== undefined && workspaceInfo.kind === 'folder'}
+      <div class="gallery-frame" id="vault-gallery" data-gallery-scroll data-main-scroll={galleryVisible ? '' : undefined}
+        class:retained={!galleryVisible} inert={!galleryVisible} bind:this={galleryFrame}>
         <VaultGallery folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage}
           busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote} />
       </div>
-    {:else if activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
+    {/if}
+    {#if !galleryVisible && activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
       {#key active}
         <AttachmentView bind:this={attachmentViewer} root={workspaceInfo.root} path={activePath} page={attachmentPage} onrename={renameActiveNote} />
       {/key}
-    {:else if !active && loaded}
+    {:else if !galleryVisible && !active && loaded}
       <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
         <NewTab notes={recentNotes} {mod} needsVault={workspaceInfo.kind === 'none'} onOpenVault={() => openWorkspace()} onPreview={() => openWorkspace(true)}
           onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={() => createNote()} />

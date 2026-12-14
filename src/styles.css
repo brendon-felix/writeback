@@ -211,6 +211,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-frame[hidden] { display: none; }
 [data-main-scroll] { scroll-padding-block-start: var(--workspace-top-edge); }
 .gallery-frame { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--paper); }
+.gallery-frame.retained { position: absolute; inset: 0; visibility: hidden; }
 .launcher-frame { display: flex; flex: 1; min-height: 0; }
 .launcher-frame:focus { outline: none; }
 .editor-width-guide, .editor-width-grip { position: absolute; left: calc(50% + var(--wb-editor-edge)); }
