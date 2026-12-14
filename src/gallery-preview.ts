@@ -45,6 +45,14 @@ function richRanges(body: string) {
   galleryParser.parse(body).iterate({ enter(node) {
     const add = (line?: GalleryLine) => { ranges.push({ from: node.from, to: node.to, line }); return false; };
     const source = (name: string) => node.node.getChildren(name).map(part => text(part.from, part.to)).join('');
+    if (/^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) {
+      const marks = node.node.getChildren('HeaderMark');
+      const atx = node.name.startsWith('ATX');
+      const from = atx ? marks[0].to : node.from;
+      const to = atx && marks.length === 1 ? node.to : marks[marks.length - 1].from;
+      const heading = galleryText(text(from, to).trim().replace(/\r?\n/g, ' '), 3600);
+      return add(heading.text ? { kind: 'heading', ...heading } : undefined);
+    }
     if (node.name === 'FencedCode' || node.name === 'CodeBlock') {
       const language = source('CodeInfo').trim().split(/\s+/, 1)[0].toLowerCase();
       // Do not execute or display the source of active editor embeds.
@@ -117,13 +125,12 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
   function appendText(fragment: string) {
     const paragraph: string[] = [];
     function push(kind: 'heading' | 'quote' | 'text', source: string) {
-      if (result.length >= 6 || !source) return;
+      if (!source) return;
       const content = galleryText(source, 3600);
       if (content.text) result.push({ kind, ...content });
     }
     function flush() { push('text', paragraph.join(' ')); paragraph.length = 0; }
     for (const raw of fragment.split(/\r?\n/)) {
-      if (result.length >= 6) break;
       const line = raw.trim();
       if (!line || /^(?:(?:[-*_]\s*){3,}|=+)$/.test(line)) { flush(); continue; }
       const kind = /^#{1,6}\s/.test(line) ? 'heading' : /^>\s?/.test(line) ? 'quote' : 'text';
@@ -138,10 +145,12 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
   let end = 0;
   for (const range of richRanges(body)) {
     appendText(body.slice(end, range.from));
-    if (result.length >= 6) break;
     if (range.line) result.push(range.line);
     end = range.to;
   }
-  if (result.length < 6) appendText(body.slice(end));
-  return result;
+  appendText(body.slice(end));
+  let count = Math.min(6, result.length);
+  const hasMoreBody = result.slice(count).some(line => line.kind !== 'heading') || markdown.slice(start + 3600).trim().length > 0;
+  if (hasMoreBody) while (result[count - 1]?.kind === 'heading') count--;
+  return result.slice(0, count);
 }

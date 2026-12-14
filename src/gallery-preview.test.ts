@@ -80,6 +80,12 @@ test('bounds both wide and tall excerpts, and returns no lines for an empty note
   expect(galleryExcerpt('a'.repeat(4000))).toEqual([{ kind: 'text', text: 'a'.repeat(3600) }]);
 });
 
+test.each(['## Next section', 'Next section\n------------'])('does not strand a heading at the block limit (%s)', heading => {
+  const intro = Array.from({ length: 5 }, (_, i) => `Paragraph ${i}`).join('\n\n');
+  expect(galleryExcerpt(`${intro}\n\n${heading}\n\nIts body.`)).toHaveLength(5);
+  expect(galleryExcerpt(`${intro}\n\n${heading}`).at(-1)).toMatchObject({ kind: 'heading', text: 'Next section' });
+});
+
 test('keeps the complete opening paragraph after an image for visual fitting', () => {
   const first = 'An opening sentence with a description of the image. '.repeat(5).trim();
   expect(galleryExcerpt(`![[Map.png]]\n\n${first}\nThe paragraph continues here.\n\nNext paragraph.`).map(line => line.text))
