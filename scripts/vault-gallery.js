@@ -72,33 +72,37 @@ async (page) => page.evaluate(async () => {
     assert(breadcrumb().children.length === 1 && currentCrumb().textContent === 'Arrowhead', 'The root breadcrumb should show only the vault name');
     assert(count() === '3 items', 'The root item count was not next to the breadcrumb');
     const grid = () => gallery().querySelector('.gallery-grid');
-    const targetWidth = () => grid().style.getPropertyValue('--gallery-card-target');
-    const columns = () => getComputedStyle(grid()).gridTemplateColumns.split(' ').length;
+    const columns = () => Number(grid().dataset.columns);
     const homeCard = () => gallery().querySelector('[data-gallery-note="home"]');
     const checkCardGeometry = expected => {
       const note = homeCard().getBoundingClientRect();
       const folderCard = folder('Trips').getBoundingClientRect();
       assert(Math.abs(note.width - expected) < 1 && Math.abs(folderCard.width - expected) < 1,
         `Expected note and folder cards to flex to ${expected}px`);
-      assert(Math.abs(note.height - note.width * 12 / 13) < 1 && Math.abs(note.height - folderCard.height) < 1,
-        'Gallery cards did not keep their proportions');
     };
-    assert(targetWidth() === '234px', 'Default cards do not use the larger Medium target');
     for (const [width, tracks] of [[190, 1], [500, 2], [560, 2], [740, 3], [560, 2]]) {
       grid().style.width = `${width}px`;
-      assert(columns() === tracks, `Gallery should use ${tracks} columns at ${width}px`);
+      await wait(() => columns() === tracks && Math.abs(homeCard().getBoundingClientRect().width - (width - (tracks - 1) * 14) / tracks) < 1,
+        `Gallery should use ${tracks} flexible columns at ${width}px`);
       checkCardGeometry((width - (tracks - 1) * 14) / tracks);
     }
+    await wait(() => {
+      const empty = folder('Empty').getBoundingClientRect(), trips = folder('Trips').getBoundingClientRect();
+      const home = homeCard().getBoundingClientRect();
+      return trips.height > empty.height && Math.abs(home.left - empty.left) < 1 && Math.abs(home.top - empty.bottom - 14) < 1 && home.top < trips.bottom;
+    }, 'Cards did not stack under the shorter column with independent heights');
     rail().querySelector('.rail-settings').click();
     const settings = await wait(() => document.querySelector('.workspace-settings[open]'), 'Settings did not open');
     settings.querySelector('#settings-tab-appearance').click();
     const size = await wait(() => settings.querySelector('#settings-gallery-size'), 'Gallery size control was missing');
     assert(size.value === 'medium' && size.options.length === 4, 'Expected four presets with Medium selected');
-    for (const [preset, target, tracks] of [['small', '208px', 2], ['large', '273px', 2], ['extra-large', '312px', 1]]) {
+    for (const [preset, width, tracks] of [['small', 680, 3], ['large', 560, 2], ['extra-large', 560, 1]]) {
+      grid().style.width = `${width}px`;
       size.value = preset;
       size.dispatchEvent(new Event('change', { bubbles: true }));
-      await wait(() => targetWidth() === target && columns() === tracks, `Cards did not resize for ${preset}`);
-      checkCardGeometry((560 - (tracks - 1) * 14) / tracks);
+      await wait(() => columns() === tracks && Math.abs(homeCard().getBoundingClientRect().width - (width - (tracks - 1) * 14) / tracks) < 1,
+        `Cards did not resize for ${preset}`);
+      checkCardGeometry((width - (tracks - 1) * 14) / tracks);
     }
     grid().style.removeProperty('width');
     settings.querySelector('[aria-label="Close settings"]').click();
@@ -219,7 +223,9 @@ async (page) => page.evaluate(async () => {
     await unmount(app);
     app = mount(Workspace, { target });
     await wait(() => location() === 'Plans' && currentTab() === second, 'Relaunch did not restore the active Gallery tab');
-    assert(targetWidth() === '312px', 'Gallery size did not survive relaunch');
+    grid().style.width = '560px';
+    await wait(() => columns() === 1 && Math.abs(grid().firstElementChild.getBoundingClientRect().width - 560) < 1, 'Gallery size did not survive relaunch');
+    grid().style.removeProperty('width');
     tab(first).click();
     await wait(() => location() === 'Trips' && currentTab() === first, 'Relaunch did not restore the background Gallery tab');
     assert(tabCount() === 2 && historyButton('Back').disabled, 'Relaunch incorrectly restored session history or made a global Gallery tab');

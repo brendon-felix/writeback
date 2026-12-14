@@ -6,6 +6,7 @@
   import { galleryExcerpt, type GalleryInline, type GalleryLine } from './gallery-preview';
   import { highlightGalleryCode } from './gallery-code';
   import { gallerySizePreset, type GallerySize } from './gallery-size';
+  import { galleryGap, galleryTracks, packGallery } from './gallery-masonry';
   import { mathElement } from './preview-widgets';
   import { sanitizedSvg } from './svg-preview';
 
@@ -25,6 +26,33 @@
   let observer: IntersectionObserver | undefined;
   const previewKey = (note: NoteSummary) => `${note.id}:${note.modifiedMs}:${note.title}`;
   const size = (folder: VaultFolder) => folder.folders.length + folder.notes.length;
+  const folderKey = (folder: VaultFolder) => `folder:${folder.path}`;
+  const noteKey = (note: NoteSummary) => `note:${previewKey(note)}`;
+  const cardHeights = new SvelteMap<string, number>();
+  const measuredCards = new Map<Element, string>();
+  let resizeObserver: ResizeObserver | undefined;
+  let gridWidth = $state(0);
+  const tracks = $derived(galleryTracks(gridWidth, gallerySizePreset(cardSize).width));
+  const layout = $derived(packGallery([
+    ...current.folders.map(folder => cardHeights.get(folderKey(folder)) ?? 96),
+    ...current.notes.map(note => cardHeights.get(noteKey(note)) ?? 96),
+  ], tracks.columns));
+
+  function measureCard(node: HTMLElement, key: string) {
+    resizeObserver ??= new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const key = measuredCards.get(entry.target);
+        if (key !== undefined) cardHeights.set(key, entry.borderBoxSize?.[0]?.blockSize ?? (entry.target as HTMLElement).offsetHeight);
+      }
+    });
+    measuredCards.set(node, key);
+    resizeObserver.observe(node, { box: 'border-box' });
+    return { destroy() {
+      resizeObserver?.unobserve(node);
+      measuredCards.delete(node);
+      cardHeights.delete(key);
+    } };
+  }
 
   function renderMath(node: HTMLElement, { text, display }: { text: string; display: boolean }) {
     node.replaceChildren(mathElement(node.ownerDocument, text, display, 'span'));
@@ -97,20 +125,25 @@
 
 <section class="gallery" aria-label="Vault gallery" aria-busy={busy}>
   {#if size(current)}
-    <div class="gallery-grid" style:--gallery-card-target={`${gallerySizePreset(cardSize).width}px`}>
-      {#each current.folders as folder (folder.path)}
+    <div class="gallery-grid" bind:clientWidth={gridWidth} data-columns={tracks.columns} style:height={`${layout.height}px`}
+      style:--gallery-card-width={gridWidth ? `${tracks.cardWidth}px` : '100%'}>
+      {#each current.folders as folder, index (folder.path)}
+        {@const position = layout.positions[index]}
         <button class="gallery-card folder-card" type="button" data-gallery-folder={folder.path} aria-label={`Open folder ${baseName(folder.path)}`}
-          onclick={() => { if (!busy) onFolder(folder.path); }}>
+          style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
+          use:measureCard={folderKey(folder)} onclick={() => { if (!busy) onFolder(folder.path); }}>
           <span class="card-label"><Folder size={17} /><strong>{baseName(folder.path)}</strong><ChevronRight size={14} /></span>
           <span class="folder-preview" aria-hidden="true">
             {#if size(folder)}{@render folderContents(folder)}{:else}<span class="placeholder">Empty folder</span>{/if}
           </span>
         </button>
       {/each}
-      {#each current.notes as note (previewKey(note))}
+      {#each current.notes as note, index (previewKey(note))}
         {@const excerpt = snippets.get(previewKey(note))}
+        {@const position = layout.positions[current.folders.length + index]}
         <button class="gallery-card note-card" type="button" data-gallery-note={note.id} aria-label={`Open note ${note.title}`}
-          use:loadVisible={note} onclick={() => { if (!busy) onNote(note.id); }}>
+          style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
+          use:measureCard={noteKey(note)} use:loadVisible={note} onclick={() => { if (!busy) onNote(note.id); }}>
           <span class="card-label"><strong>{note.title}</strong></span>
           <span class="note-preview" aria-hidden="true">
             {#if excerpt?.lines.length}
@@ -152,23 +185,24 @@
   .gallery { max-width: 1440px; margin-inline: auto; padding: 16px clamp(16px, 4cqw, 56px) 36px; }
   .card-label strong, .folder-entry > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .card-label :global(svg), .folder-entry :global(svg) { flex: none; }
-  .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--gallery-card-target)), 1fr)); gap: 14px; }
-  .gallery-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; aspect-ratio: 13 / 12; padding: 15px 16px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
+  .gallery-grid { position: relative; }
+  .gallery-card { position: absolute; width: var(--gallery-card-width); display: flex; flex-direction: column; min-width: 0; padding: 15px 16px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
   .gallery-card:hover { border-color: var(--ring); box-shadow: 0 4px 10px #0002; }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
   .card-label strong { flex: 1; font-size: 15px; font-weight: 650; line-height: 1.3; }
   .card-label :global(svg), .folder-entry :global(svg) { color: var(--faint); }
   .folder-card { background: color-mix(in srgb, var(--raised) 94%, var(--teal) 6%); }
   .folder-card .card-label :global(svg:first-child) { color: var(--teal); }
-  .folder-preview, .note-preview { min-height: 0; flex: 1; overflow: hidden; color: var(--muted); }
+  .folder-preview, .note-preview { min-width: 0; overflow: hidden; color: var(--muted); }
   .folder-preview { display: flex; flex-direction: column; gap: 5px; font-size: 12px; line-height: 16px; }
   .folder-entry { display: flex; align-items: center; gap: 7px; }
   .folder-more, .placeholder { color: var(--faint); font-size: 11px; }
   .folder-more { padding-inline-start: 20px; }
   .note-preview {
-    display: block; font-size: 13px; line-height: 1.45;
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+    --preview-limit: 190px;
+    display: block; max-height: var(--preview-limit); font-size: 13px; line-height: 1.45;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--preview-limit) - 24px), transparent var(--preview-limit));
+    mask-image: linear-gradient(to bottom, #000 calc(var(--preview-limit) - 24px), transparent var(--preview-limit));
   }
   .note-preview > span { display: block; margin-block-end: 4px; overflow-wrap: anywhere; }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
