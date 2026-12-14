@@ -11,6 +11,7 @@
 
   let { root, path, page, onrename }: { root: string; path: string; page?: number; onrename: () => void } = $props();
   let pane: HTMLDivElement;
+  let toolsHeight = $state(38);
   let pdfScroll = $state<HTMLDivElement>();
   let pdfPages = $state<HTMLDivElement>();
   let canvasHost = $state<HTMLDivElement>();
@@ -96,11 +97,22 @@
   $effect(() => {
     const initial = page;
     const viewer = pdfViewer;
-    if (viewer && initial) viewer.currentPageNumber = Math.min(viewer.pagesCount, Math.max(1, initial));
+    if (viewer && initial) scrollToPage(viewer, initial);
   });
 
+  function scrollToPage(viewer: PDFViewer, page: number) {
+    const number = Math.min(viewer.pagesCount, Math.max(1, page));
+    viewer.currentPageNumber = number;
+    // PDF.js assigns scrollTop directly, so CSS scroll-padding is not applied.
+    const target = viewer.getPageView(number - 1)?.div;
+    if (pdfScroll && target) {
+      const top = pdfScroll.getBoundingClientRect().top + parseFloat(getComputedStyle(pdfScroll).paddingTop);
+      pdfScroll.scrollTop -= Math.max(0, top - target.getBoundingClientRect().top);
+    }
+  }
+
   export function goToPage(number: number) {
-    if (pdfViewer && Number.isInteger(number)) pdfViewer.currentPageNumber = Math.min(numPages, Math.max(1, number));
+    if (pdfViewer && Number.isInteger(number)) scrollToPage(pdfViewer, number);
     requested = String(current);
   }
   function zoom(step: number) {
@@ -121,8 +133,8 @@
   }
 </script>
 
-<section class="attachment-pane" aria-label={`${baseName(path)} preview`}>
-  <div class="attachment-tools" role="group" aria-label="Attachment controls">
+<section class="attachment-pane" aria-label={`${baseName(path)} preview`} style:--attachment-tools-height={`${toolsHeight}px`}>
+  <div class="attachment-tools" role="group" aria-label="Attachment controls" bind:clientHeight={toolsHeight}>
     {#if spec?.kind === 'pdf'}
       <button title="Previous page" aria-label="Previous page" disabled={current <= 1 || !numPages} onclick={() => goToPage(current - 1)}><ChevronLeft size={16} /></button>
       <form class="attachment-page" onsubmit={(event) => { event.preventDefault(); goToPage(Number(requested)); }}>
@@ -142,38 +154,38 @@
     {#if problem}<p role="alert">{problem}</p>{/if}
     {#if spec?.kind === 'pdf'}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users scroll the document surface) -->
-      <div class="attachment-pdf-scroll" role="region" aria-label="PDF pages" tabindex="0" bind:this={pdfScroll}><div class="pdfViewer" bind:this={pdfPages}></div></div>
+      <div class="attachment-pdf-scroll" data-main-scroll role="region" aria-label="PDF pages" tabindex="0" bind:this={pdfScroll}><div class="pdfViewer" bind:this={pdfPages}></div></div>
     {:else if spec?.kind === 'image' && url}
-      <div class="attachment-image-scroll" class:fit={magnification === null}>
+      <div class="attachment-image-scroll" data-main-scroll class:fit={magnification === null}>
         <img bind:this={image} src={url} alt={baseName(path)} onerror={() => { problem = 'Could not display this image.'; }}
           style:width={magnification === null ? undefined : `${fitWidth * magnification}px`} />
       </div>
     {:else if spec?.kind === 'canvas'}
-      <div class="attachment-media" bind:this={canvasHost}></div>
+      <div class="attachment-media" data-main-scroll bind:this={canvasHost}></div>
     {:else if url && spec?.kind === 'audio'}
-      <div class="attachment-media"><audio src={url} controls preload="metadata" aria-label={baseName(path)} onerror={() => { problem = 'This audio format is not playable in this WebView.'; }}></audio></div>
+      <div class="attachment-media" data-main-scroll><audio src={url} controls preload="metadata" aria-label={baseName(path)} onerror={() => { problem = 'This audio format is not playable in this WebView.'; }}></audio></div>
     {:else if url && spec?.kind === 'video'}
       <!-- svelte-ignore a11y_media_has_caption (vault media is user-provided; no generated caption track) -->
-      <div class="attachment-media"><video src={url} controls preload="metadata" aria-label={baseName(path)} onerror={() => { problem = 'This video format is not playable in this WebView.'; }}></video></div>
+      <div class="attachment-media" data-main-scroll><video src={url} controls preload="metadata" aria-label={baseName(path)} onerror={() => { problem = 'This video format is not playable in this WebView.'; }}></video></div>
     {/if}
   </div>
 </section>
 
 <style>
-  .attachment-pane { position: absolute; inset: 56px 10px 10px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  .attachment-tools { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--line); color: var(--muted); font: 12px/1.4 system-ui, sans-serif; }
+  .attachment-pane { position: absolute; inset: 0 0 10px; --attachment-content-top: calc(var(--workspace-top-edge) + var(--attachment-tools-height)); }
+  .attachment-tools { position: absolute; z-index: 2; inset: var(--workspace-top-edge) 0 auto; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 5px 8px; color: var(--muted); font: 12px/1.4 system-ui, sans-serif; background: linear-gradient(to bottom, color-mix(in srgb, var(--paper) 85%, transparent), transparent); }
   .attachment-tools button { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; border-radius: 6px; }
   .attachment-tools button:enabled:hover { background: var(--teal-wash); color: var(--ink); cursor: pointer; }
   .attachment-tools .attachment-fit { min-width: 42px; }
   .attachment-tools .attachment-rename { margin-inline-start: 9px; }
   .attachment-page { display: flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
   .attachment-page input { width: 3.2em; text-align: center; padding: 3px 4px; color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 5px; }
-  .attachment-stage { flex: 1; position: relative; min-height: 0; }
-  .attachment-stage > p { position: relative; z-index: 1; margin: 8px; padding: 7px 10px; border-radius: 6px; background: var(--paper); color: var(--muted); width: fit-content; }
+  .attachment-stage { position: absolute; inset: 0; }
+  .attachment-stage > p { position: absolute; z-index: 1; inset: var(--attachment-content-top) auto auto 10px; margin: 8px; padding: 7px 10px; border-radius: 6px; background: var(--paper); color: var(--muted); width: fit-content; }
   .attachment-stage > p[role='alert'] { color: var(--danger); }
-  .attachment-pdf-scroll, .attachment-image-scroll, .attachment-media { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; }
-  .attachment-pdf-scroll { padding: 8px 0 0; --page-border: 1px solid var(--line); }
-  .attachment-image-scroll, .attachment-media { padding: 12px; text-align: center; }
+  .attachment-pdf-scroll, .attachment-image-scroll, .attachment-media { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; scroll-padding-block-start: var(--attachment-content-top); }
+  .attachment-pdf-scroll { padding: calc(var(--attachment-content-top) + 8px) 10px 0; --page-border: 1px solid var(--line); }
+  .attachment-image-scroll, .attachment-media { padding: calc(var(--attachment-content-top) + 12px) 12px 12px; text-align: center; }
   .attachment-image-scroll img { display: block; margin-inline: auto; height: auto; }
   .attachment-image-scroll.fit { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
   .attachment-image-scroll.fit img { max-width: 100%; max-height: 100%; object-fit: contain; min-height: 0; }

@@ -55,6 +55,8 @@ async (page) => page.evaluate(async () => {
     embed.focus();
     embed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await wait(() => find('.attachment-pane img')?.naturalWidth, 'Dedicated image did not load');
+    const reachesTopEdge = selector => Math.abs(find(selector).getBoundingClientRect().top - find('.top-edge').getBoundingClientRect().top) < 1;
+    if (!reachesTopEdge('.attachment-image-scroll')) throw Error('Image view is clipped below the shared top edge');
     find('.attachment-pane [aria-label="Zoom in"]').click();
     await wait(() => find('.attachment-pane .attachment-fit')?.textContent === '125%', 'Image zoom did not change');
     find('.attachment-pane [aria-label="Rename attachment"]').click();
@@ -74,6 +76,10 @@ async (page) => page.evaluate(async () => {
     view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true }));
     const pageInput = () => find('.attachment-pane [aria-label="PDF page"]');
     await wait(() => pageInput()?.value === '2' && !!find('.pdfViewer [data-page-number="2"] canvas'), 'PDF.js did not open to the embedded page');
+    if (!reachesTopEdge('.attachment-pdf-scroll')) throw Error('PDF view is clipped below the shared top edge');
+    const pageTop = find('.pdfViewer [data-page-number="2"]').getBoundingClientRect().top;
+    const toolbarBottom = find('.attachment-tools').getBoundingClientRect().bottom;
+    if (pageTop < toolbarBottom - 1) throw Error(`PDF navigation landed under the toolbar: ${pageTop} < ${toolbarBottom}`);
     find('.attachment-pane [aria-label="Previous page"]').click();
     await wait(() => pageInput()?.value === '1', 'PDF page navigation did not work');
     const before = find('.attachment-pane .attachment-fit').textContent;

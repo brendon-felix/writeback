@@ -72,6 +72,20 @@ async (page) => page.evaluate(async () => {
     assert(breadcrumb() === sharedBreadcrumb && breadcrumb().getAttribute('aria-label') === 'Gallery path', 'Gallery did not reuse the existing breadcrumb');
     assert(breadcrumb().children.length === 1 && currentCrumb().textContent === 'Arrowhead', 'The root breadcrumb should show only the vault name');
     assert(count() === '3 items', 'The root item count was not next to the breadcrumb');
+    const frame = gallery();
+    const edge = pane().querySelector('.top-edge');
+    const bar = breadcrumb().closest('.window-bar');
+    const firstCard = folder('Empty');
+    assert(Math.abs(frame.getBoundingClientRect().top - edge.getBoundingClientRect().top) < 1,
+      'Gallery scroll surface does not reach the shared top edge');
+    assert(firstCard.getBoundingClientRect().top >= edge.getBoundingClientRect().bottom,
+      'Initial cards should start below the shared fade');
+    frame.style.maxHeight = '100px';
+    bar.dispatchEvent(new WheelEvent('wheel', { deltaY: 62, bubbles: true, cancelable: true }));
+    assert(frame.scrollTop > 0 && firstCard.getBoundingClientRect().top < bar.getBoundingClientRect().bottom,
+      'Wheeling over the breadcrumb should scroll cards beneath the header');
+    frame.scrollTop = 0;
+    frame.style.removeProperty('max-height');
     const grid = () => gallery().querySelector('.gallery-grid');
     const columns = () => Number(grid().dataset.columns);
     const homeCard = () => gallery().querySelector('[data-gallery-note="home"]');

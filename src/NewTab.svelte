@@ -15,7 +15,7 @@
   ]);
 </script>
 
-<section class="new-tab" aria-label="New tab">
+<section class="new-tab" data-main-scroll aria-label="New tab">
   <div class="launcher">
     {#if needsVault}
       <h1>Open a vault</h1>

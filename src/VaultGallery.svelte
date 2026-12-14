@@ -185,7 +185,7 @@
 </section>
 
 <style>
-  .gallery { max-width: 1440px; margin-inline: auto; padding: 16px clamp(16px, 4cqw, 56px) 36px; }
+  .gallery { max-width: 1440px; margin-inline: auto; padding: calc(var(--workspace-top-edge, 0px) + 8px) clamp(16px, 4cqw, 56px) 36px; }
   .card-label strong, .folder-entry > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .card-label :global(svg), .folder-entry :global(svg) { flex: none; }
   .gallery-grid { position: relative; }

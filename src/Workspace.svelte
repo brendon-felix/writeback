@@ -1790,7 +1790,14 @@
   }
 
   function scrollUnderHeader(event: WheelEvent) {
-    if (!galleryVisible && editor) scrollEditorHeader(editor, event);
+    if (editor && !galleryVisible) { scrollEditorHeader(editor, event); return; }
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || !event.cancelable) return;
+    const scroller = (event.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>('[data-main-scroll]');
+    if (!scroller) return;
+    const mode = event.deltaMode;
+    const unit = mode === 1 ? 16 : mode === 2 ? scroller.clientHeight : 1;
+    event.preventDefault();
+    scroller.scrollBy(event.deltaX * unit, event.deltaY * unit);
   }
 
   function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string, tab?: string) {
@@ -2794,7 +2801,7 @@
       {/if}
     </div>
     {#if galleryVisible && workspaceInfo.kind === 'folder'}
-      <div class="gallery-frame" id="vault-gallery" data-gallery-scroll bind:this={galleryFrame}>
+      <div class="gallery-frame" id="vault-gallery" data-gallery-scroll data-main-scroll bind:this={galleryFrame}>
         <VaultGallery folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage}
           busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote} />
       </div>
