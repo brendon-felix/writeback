@@ -86,6 +86,7 @@ async (page) => page.evaluate(async () => {
     assert(homePreview.textContent.trim() === 'Start here', 'The excerpt showed a duplicate title, properties, or leading tags');
     const entries = folder('Trips').querySelector('.folder-preview');
     checkFlat(entries);
+    assert(getComputedStyle(entries).maskImage === 'none', 'The note preview fade also affected folders');
     assert([...entries.children].map(entry => entry.textContent).join(', ') === 'Plans, Field notes', 'Folder did not list its immediate contents');
     for (const entry of entries.children) checkFlat(entry);
     assert(currentTab() === first && tabCount() === 1 && !content(), 'Opening Gallery showed an extra tab or left the old editor mounted');
@@ -113,7 +114,6 @@ async (page) => page.evaluate(async () => {
     const notePreview = note.querySelector('.note-preview');
     checkFlat(notePreview);
     assert(getComputedStyle(notePreview).maskImage.includes('linear-gradient'), 'The note preview has no bottom fade');
-    assert(getComputedStyle(entries).maskImage === 'none', 'The note preview fade also affected folders');
     parentCrumb().click();
     await wait(() => location() === 'Arrowhead', 'Up did not restore the parent');
     checkNoMotion();
