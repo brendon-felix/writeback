@@ -284,6 +284,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   outline: none;
 }
 .editor-host .cm-editor[data-wb-window-inactive] .cm-cursorLayer:not(.cm-vimCursorLayer) { visibility: hidden; }
+.editor-host .cm-editor[data-wb-caret-parked] .cm-cursorLayer { visibility: hidden; animation: none !important; }
 /* Keep CodeMirror's cursor layer, but paint the selection around the text. */
 .editor-host .cm-selectionBackground { visibility: hidden; }
 /* Keep the highlight behind text but above the code-block backplates. */

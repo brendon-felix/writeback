@@ -30,6 +30,7 @@ import { alternateTasks } from './tasks';
 import { markdownExtras } from './markdown-extras';
 import { installVimClipboard } from './vim-clipboard';
 import { loadVaultImage, type VaultImageLoader } from './image-preview';
+import { noteCaret } from './note-caret';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
@@ -64,10 +65,10 @@ const multipleCursors = [
       if (event.key !== 'Escape' || event.isComposing || view.composing || view.state.selection.ranges.length < 2) return false;
       const vimState = getCM(view)?.state.vim;
       // Vim owns its Visual Block cursor set and the Insert mode it creates.
-      if (vimState?.visualBlock || vimState?.wasInVisualBlock) return false;
+      if (!vimState || vimState.visualBlock || vimState.wasInVisualBlock) return false;
       view.dispatch({ selection: EditorSelection.cursor(view.state.selection.main.head), userEvent: 'select' });
       // Let the same Escape cancel Vim operators or exit Insert/Visual mode.
-      return !vimState;
+      return false;
     },
     auxclick(event) { return event.button === 1; },
   })),
@@ -276,7 +277,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),
-    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, ...(hooks.readOnly ? [] : [multipleCursors, drawSelection(), textSelection, history()]), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
+    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, ...(hooks.readOnly ? [] : [multipleCursors, noteCaret, drawSelection(), textSelection, history()]), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
     EditorView.scrollMargins.of(() => editorScrollMargins),
     EditorView.contentAttributes.of({ 'aria-label': hooks.readOnly ? 'Embedded Markdown' : 'Markdown note' }),
     spellcheckMode.of(spellcheckOff),

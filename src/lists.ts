@@ -5,6 +5,7 @@ import type { ChangeSpec, EditorState as State } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view';
 import type { Range } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
+import { editingRanges } from './note-caret';
 
 const isList = (node: SyntaxNode | null) => node?.name === 'BulletList' || node?.name === 'OrderedList';
 const numberOf = (state: State, mark: SyntaxNode) => /^(\d+)[.)]$/.exec(state.sliceDoc(mark.from, mark.to))?.[1];
@@ -257,13 +258,14 @@ export function decorateList(state: State, item: SyntaxNode, decorations: Range<
   for (let p = item.parent; p; p = p.parent) if (isList(p)) depth++;
   const prefix = state.sliceDoc(line.from, mark.from);
   const plainIndent = /^[\t ]*$/.test(prefix);
+  const ranges = editingRanges(state);
   if (plainIndent) {
     const guides = Math.min(20, depth - 1);
     decorations.push(Decoration.line({ class: 'wb-list-line', attributes: { style: `--wb-list-depth:${guides}` } }).range(line.from));
-    const caretInIndent = state.selection.ranges.some(r => r.empty && r.head < mark.from && r.head >= line.from);
+    const caretInIndent = ranges.some(r => r.empty && r.head < mark.from && r.head >= line.from);
     if (prefix && !caretInIndent) decorations.push(Decoration.replace({}).range(line.from, mark.from));
   }
-  const touched = state.selection.ranges.some(r => r.from <= mark.to && r.to >= mark.from);
+  const touched = ranges.some(r => r.from <= mark.to && r.to >= mark.from);
   const unordered = item.parent?.name === 'BulletList';
   const bullet = unordered && !touched;
   if (unordered && touched) {

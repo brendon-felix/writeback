@@ -3,6 +3,7 @@ import { StateEffect, StateField } from '@codemirror/state';
 import type { EditorState, Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
 import type { SyntaxNode } from '@lezer/common';
+import { editingRanges } from './note-caret';
 
 const setHover = StateEffect.define<number | null>();
 export const codeHover = StateField.define<number | null>({
@@ -112,7 +113,7 @@ export function decorateCode(state: EditorState, block: SyntaxNode, decorations:
   if (!open) return;
   const first = state.doc.lineAt(open.from);
   const last = state.doc.lineAt(block.to);
-  const active = state.selection.ranges.some(range => range.from <= block.to && range.to >= block.from);
+  const active = editingRanges(state).some(range => range.from <= block.to && range.to >= block.from);
   const hovered = state.field(codeHover, false) === block.from;
   for (let n = first.number; n <= last.number; n++) {
     const line = state.doc.line(n);

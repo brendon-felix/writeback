@@ -16,6 +16,7 @@ import { attachmentTab } from './attachment-tab';
 import { iframeEmbed, providerEmbed, webEmbedElement } from './web-embed';
 import { EditableTable } from './table-editor';
 import { readTable } from './table-model';
+import { caretParked, editingRanges } from './note-caret';
 import { fenceContent, runEmbeddedQuery } from './fenced-embeds';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
@@ -172,7 +173,8 @@ export function previewDecorations(state: EditorState): DecorationSet {
   } else if (properties) {
     decorations.push(Decoration.widget({ block: true, side: -1, widget: properties }).range(0));
   }
-  const touched = (from: number, to: number) => !state.readOnly && state.selection.ranges.some((range) => range.from <= to && range.to >= from);
+  const ranges = editingRanges(state);
+  const touched = (from: number, to: number) => ranges.some((range) => range.from <= to && range.to >= from);
   const hide = (from: number, to: number) => { if (to > from) decorations.push(Decoration.replace({}).range(from, to)); };
   const mark = (from: number, to: number, cls: string, attributes?: Record<string, string>) => {
     if (to > from) decorations.push(Decoration.mark({ class: cls, attributes }).range(from, to));
@@ -498,7 +500,8 @@ export function previewDecorations(state: EditorState): DecorationSet {
 const previewField = StateField.define<DecorationSet>({
   create: previewDecorations,
   update(value, tr) {
-    return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) || wikiContextChanged(tr.startState, tr.state)
+    return tr.docChanged || tr.selection || caretParked(tr.startState) !== caretParked(tr.state)
+      || syntaxTree(tr.startState) !== syntaxTree(tr.state) || wikiContextChanged(tr.startState, tr.state)
       || tr.startState.facet(propertyDisplay) !== tr.state.facet(propertyDisplay) || tr.startState.facet(propertyTypes) !== tr.state.facet(propertyTypes)
       || tr.startState.facet(propertyControls) !== tr.state.facet(propertyControls)
       || tr.startState.field(propertyDraft, false) !== tr.state.field(propertyDraft, false)

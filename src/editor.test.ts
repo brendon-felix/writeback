@@ -8,6 +8,7 @@ import { getCM, Vim } from '@replit/codemirror-vim';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { lineNumberMode, markdownLanguage, newEditorState, numberedGutter, previewMode, sourceDisplay } from './editor';
 import { livePreview } from './preview';
+import { caretParked } from './note-caret';
 
 it.each(['desktop', 'browser'])('copies Vim yanks in %s without changing Vim registers or copying deletes', (platform) => {
   const writeText = vi.fn().mockResolvedValue(undefined);
@@ -123,6 +124,24 @@ it('clears additional cursors on Escape without swallowing Vim Escape', () => {
       expect(view.state.sliceDoc()).toBe('first\nsecond');
     } finally { view.destroy(); }
   }
+});
+
+it.each(['Enter', 'Tab'])('parks a live preview selection and restores it with %s without editing', key => {
+  const text = 'Opening\n\n**bold** and more';
+  const anchor = text.indexOf('bold');
+  const view = new EditorView({ state: newEditorState(text, { anchor, head: anchor }, true, false, { onUpdate() {}, follow() {} }) });
+  const press = (key: string) => view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  try {
+    expect(view.contentDOM.textContent).toContain('**bold**');
+    expect(press('Escape')).toBe(false);
+    expect(caretParked(view.state)).toBe(true);
+    expect(view.contentDOM.textContent).not.toContain('**bold**');
+    expect(press(key)).toBe(false);
+    expect(caretParked(view.state)).toBe(false);
+    expect(view.contentDOM.textContent).toContain('**bold**');
+    expect(view.state.selection.main.head).toBe(anchor);
+    expect(view.state.sliceDoc()).toBe(text);
+  } finally { view.destroy(); }
 });
 
 it('keeps the line number gutter off by default and toggles it without editing the note', () => {
