@@ -634,9 +634,11 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-properties {
   --property-columns: minmax(0, min(34%, 12rem)) minmax(0, 1fr);
   color: var(--ink); font: 13px/1.45 system-ui, sans-serif; white-space: normal;
-  margin-block: 4px 24px; padding-block-end: 6px; border-block-end: 1px solid var(--line);
+  /* CodeMirror measures the widget's border box, not its outer margins. */
+  padding-block-start: 4px;
   container: wb-properties / inline-size;
 }
+.wb-properties::after { content: ''; display: block; height: 31px; background: linear-gradient(var(--line), var(--line)) 0 6px / 100% 1px no-repeat; }
 .wb-properties header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding: 2px 6px 6px; border-block-end: 1px solid var(--line); font-weight: 650; overflow-wrap: anywhere; }
 .wb-properties dl { margin: 0; }
 .wb-property-row, .wb-property-form { display: grid; grid-template-columns: var(--property-columns); gap: 4px 10px; align-items: start; }
