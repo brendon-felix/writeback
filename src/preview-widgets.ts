@@ -10,8 +10,8 @@ import { unresolvedWiki, type WikiContext } from './wiki-links';
 
 export const previewLimit = 64_000;
 
-export function mathElement(doc: Document, source: string, displayMode: boolean) {
-  const element = doc.createElement(displayMode ? 'div' : 'span');
+export function mathElement(doc: Document, source: string, displayMode: boolean, tag = displayMode ? 'div' : 'span') {
+  const element = doc.createElement(tag);
   element.className = displayMode ? 'wb-math wb-math-display' : 'wb-math';
   try {
     if (source.length > 12_000) throw new Error('This equation is too large to preview.');

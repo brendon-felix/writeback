@@ -2,7 +2,8 @@ import { autocompletion } from '@codemirror/autocomplete';
 import type { CompletionSource } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { codeFolding, ensureSyntaxTree, HighlightStyle, LanguageDescription, syntaxHighlighting, syntaxTree } from '@codemirror/language';
+import { codeFolding, ensureSyntaxTree, HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
+import { fenceLanguages } from './fence-languages';
 import { search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorSelection, EditorState, findClusterBreak, Prec, Text } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
@@ -118,13 +119,6 @@ const alignCursorOnResize = ViewPlugin.define(view => {
   observer.observe(view.contentDOM);
   return { destroy: () => observer.disconnect() };
 });
-const fenceLanguages = [
-  LanguageDescription.of({ name: 'JavaScript', alias: ['js', 'jsx', 'mjs'], load: async () => (await import('@codemirror/lang-javascript')).javascript({ jsx: true }) }),
-  LanguageDescription.of({ name: 'TypeScript', alias: ['ts', 'tsx'], load: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true, jsx: true }) }),
-  LanguageDescription.of({ name: 'JSON', load: async () => (await import('@codemirror/lang-json')).json() }),
-  LanguageDescription.of({ name: 'Python', alias: ['py'], load: async () => (await import('@codemirror/lang-python')).python() }),
-  LanguageDescription.of({ name: 'Rust', alias: ['rs'], load: async () => (await import('@codemirror/lang-rust')).rust() }),
-];
 // Markdown's default grammar shares one generic tag across most punctuation.
 // Give structural markers their own roles without changing the parser or code languages.
 const headingMark = Tag.define(tags.processingInstruction);

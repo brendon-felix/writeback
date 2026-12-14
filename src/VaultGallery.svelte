@@ -3,7 +3,9 @@
   import { SvelteMap } from 'svelte/reactivity';
   import type { NoteSummary } from './native';
   import { baseName, type VaultFolder } from './vault-tree';
-  import { galleryExcerpt, type GalleryLine } from './gallery-preview';
+  import { galleryExcerpt, type GalleryInline, type GalleryLine } from './gallery-preview';
+  import { highlightGalleryCode } from './gallery-code';
+  import { mathElement } from './preview-widgets';
   import { sanitizedSvg } from './svg-preview';
 
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string };
@@ -21,6 +23,10 @@
   let observer: IntersectionObserver | undefined;
   const previewKey = (note: NoteSummary) => `${note.id}:${note.modifiedMs}:${note.title}`;
   const size = (folder: VaultFolder) => folder.folders.length + folder.notes.length;
+
+  function renderMath(node: HTMLElement, { text, display }: { text: string; display: boolean }) {
+    node.replaceChildren(mathElement(node.ownerDocument, text, display, 'span'));
+  }
 
   function loadVisible(node: HTMLElement, note: NoteSummary) {
     let mounted = true;
@@ -79,6 +85,14 @@
   {#if remainder}<span class="folder-more">+{remainder} more</span>{/if}
 {/snippet}
 
+{#snippet inlineContent({ text, inline }: { text: string; inline?: GalleryInline[] })}
+  {#if inline}
+    {#each inline as part}
+      {#if part.kind === 'math'}<span use:renderMath={{ text: part.text, display: false }}></span>{:else}{part.text}{/if}
+    {/each}
+  {:else}{text}{/if}
+{/snippet}
+
 <section class="gallery" aria-label="Vault gallery" aria-busy={busy}>
   {#if size(current)}
     <div class="gallery-grid">
@@ -102,8 +116,22 @@
                 {#if line.kind === 'image' && excerpt.imageUrl}
                   <span class:wb-image-invert={line.image.invert}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async"
                     onerror={() => snippets.set(previewKey(note), { lines: excerpt.lines })} /></span>
+                {:else if line.kind === 'table'}
+                  <span class="gallery-table">
+                    {#each line.rows as row, i}
+                      <span class="gallery-row" class:table-heading={i === 0}>
+                        {#each row as cell, j}
+                          <span class="gallery-cell" style:text-align={line.alignments[j] || 'start'}>{@render inlineContent(cell)}</span>
+                        {/each}
+                      </span>
+                    {/each}
+                  </span>
+                {:else if line.kind === 'math'}
+                  <span class="gallery-math" use:renderMath={{ text: line.text, display: true }}></span>
+                {:else if line.kind === 'code'}
+                  <span class="gallery-code"><code use:highlightGalleryCode={line}></code></span>
                 {:else}
-                  <span class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'}>{line.text}</span>
+                  <span class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'}>{@render inlineContent(line)}</span>
                 {/if}
               {/each}
             {:else if excerpt === null}<span class="placeholder">Preview unavailable</span>
@@ -139,6 +167,19 @@
   .note-preview > span { display: block; margin-block-end: 4px; overflow-wrap: anywhere; }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
   .gallery-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 84px; border-radius: 4px; }
+  .note-preview > .gallery-table { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
+  .gallery-row { display: table-row; }
+  .gallery-cell { display: table-cell; padding: 3px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-block-end: 1px solid var(--line); }
+  .table-heading { color: var(--ink); font-weight: 650; }
+  .gallery-math { max-height: 76px; overflow: hidden; }
+  .gallery-math :global(.wb-math-display) { display: block; overflow: hidden; padding-inline: 0; }
+  .gallery-math :global(.katex-display) { margin: 4px 0; }
+  .gallery-code { overflow: hidden; border-inline-start: 2px solid var(--line); padding-inline-start: 7px; color: var(--ink); }
+  .gallery-code code { font: 11px/1.45 var(--mono); white-space: pre; }
+  .gallery-code :global(.gallery-token-keyword) { color: var(--accent); }
+  .gallery-code :global(.gallery-token-string) { color: var(--teal); }
+  .gallery-code :global(.gallery-token-literal) { color: var(--code-number); }
+  .gallery-code :global(.gallery-token-comment) { color: var(--faint); }
   .quote { border-inline-start: 2px solid var(--teal); padding-inline-start: 6px; }
   .preview-skeleton i { display: block; width: 75%; height: 3px; margin-block: 9px; border-radius: 2px; background: var(--line); }
   .preview-skeleton i:last-child { width: 48%; }

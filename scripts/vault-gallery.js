@@ -8,7 +8,9 @@ async (page) => page.evaluate(async () => {
   const notes = [
     ['home', 'Home', 'Home.md', '---\ntags: [metadata-tag]\n---\n# Home\n\n#leading-tag\n\n![[Map.svg|640x480]]\n\nStart here'],
     ['field', 'Field notes', 'Trips/Field notes.md', '# Lunch\n\nPack **water** and a map.'],
-    ['checklist', 'Checklist', 'Trips/Plans/Checklist.md', 'Bring a compass'],
+    ['checklist', 'Checklist', 'Trips/Plans/Checklist.md', [
+      'Reward: $x^2$.', '', '| Item | Qty |', '| --- | ---: |', '| Compass | 1 |', '', '$$', 'a=b', '$$', '', '```js', 'const tools = 1;', '```',
+    ].join('\n')],
   ].map(([id, title, path, text]) => ({ summary: { id, title, path, group: 'Workspace', modifiedMs: 1 }, text, revision: '1' }));
   mockWindows('main');
   mockIPC((command, args) => {
@@ -123,6 +125,15 @@ async (page) => page.evaluate(async () => {
     folder('Trips/Plans').click();
     await wait(() => location() === 'Plans', 'Could not open nested folder');
     assert(count() === '1 item', 'The count did not use the singular label for one item');
+    const rich = await wait(() => {
+      const preview = gallery().querySelector('[data-gallery-note="checklist"] .note-preview');
+      return preview?.querySelector('.gallery-code .gallery-token-keyword') && preview;
+    }, 'The gallery did not highlight the JavaScript code');
+    assert([...rich.querySelectorAll('.gallery-cell')].map(cell => cell.textContent).join(', ') === 'Item, Qty, Compass, 1',
+      'The gallery did not show table cells');
+    assert(rich.querySelectorAll('.katex').length === 2 && rich.querySelector('.gallery-math .katex-display'),
+      'The gallery did not render both inline and display LaTeX');
+    assert(rich.querySelector('.gallery-code').textContent === 'const tools = 1;', 'The highlighted code text changed');
     const tripsCrumb = [...breadcrumb().querySelectorAll('button')].find(item => item.textContent === 'Trips');
     assert(tripsCrumb, 'Breadcrumb did not include the parent Gallery folder');
     tripsCrumb.click();

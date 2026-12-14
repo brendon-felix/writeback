@@ -30,7 +30,9 @@ test.each(['# Trip notes ###', 'Trip notes\r\n==='])('skips frontmatter, a dupli
 test('only hides the first H1 on a case-sensitive match, and keeps other headings', () => {
   expect(galleryExcerpt('## Home\n\n# home\n\n# Home', 'Home').map(line => line.text)).toEqual(['Home', 'home', 'Home']);
   expect(galleryExcerpt('Intro\n\n# Home\n\n## Home\n\n# Home', 'Home').map(line => line.text)).toEqual(['Intro', 'Home', 'Home']);
-  expect(galleryExcerpt('```md\n# Code\n```\n\n# Home\nBody', 'Home').map(line => line.text)).toEqual(['Body']);
+  expect(galleryExcerpt('```md\n# Code\n```\n\n# Home\nBody', 'Home')).toEqual([
+    { kind: 'code', language: 'md', text: '# Code' }, { kind: 'text', text: 'Body' },
+  ]);
   expect(galleryExcerpt('# Different title\n#top-tag\nBody', 'Home').map(line => line.text)).toEqual(['Different title', 'Body']);
 });
 
@@ -45,6 +47,31 @@ test('finds the first local image while ignoring external images and examples in
   expect(galleryExcerpt('![Site plan](Assets/Site%20plan.png "Plan")')[0]).toMatchObject({
     kind: 'image', image: { path: 'Assets/Site plan.png', wiki: false },
   });
+});
+
+test('preserves ordered table, LaTeX, and code previews without running embedded commands', () => {
+  const markdown = [
+    'Distance is $x^2$.', '', '| Item | Amount |', '| --- | ---: |', '| Water | $2^2$ |', '',
+    '$$', '\\frac{1}{2}', '$$', '', '```js', '  const a = 1;', '  // intact', '```', '', '```query', 'do not run', '```', '', 'End.',
+  ].join('\n');
+  expect(galleryExcerpt(markdown)).toMatchObject([
+    { kind: 'text', inline: [{ kind: 'text', text: 'Distance is ' }, { kind: 'math', text: 'x^2' }, { kind: 'text', text: '.' }] },
+    { kind: 'table', alignments: ['', 'right'], rows: [[{ text: 'Item' }, { text: 'Amount' }],
+      [{ text: 'Water' }, { inline: [{ kind: 'math', text: '2^2' }] }]] },
+    { kind: 'math', text: '\\frac{1}{2}' },
+    { kind: 'code', language: 'js', text: '  const a = 1;\n  // intact' },
+    { kind: 'text', text: 'End.' },
+  ]);
+  expect(galleryExcerpt('Literal `$x$`.')).toEqual([{ kind: 'text', text: 'Literal $x$.' }]);
+});
+
+test('limits the number of visible table rows, columns, and code lines', () => {
+  const table = ['a|b|c|d|e', '-|-|-|-|-', ...Array(5).fill('1|2|3|4|5')].join('\n');
+  const excerpt = galleryExcerpt(`${table}\n\n\`\`\`custom\n1\n2\n3\n4\n5\n\`\`\``);
+  expect(excerpt[0]).toMatchObject({ kind: 'table', alignments: ['', '', '', ''] });
+  if (excerpt[0].kind !== 'table') throw new Error('Expected table');
+  expect(excerpt[0].rows.map(row => row.length)).toEqual([4, 4, 4, 4]);
+  expect(excerpt[1]).toMatchObject({ kind: 'code', language: 'custom', text: '1\n2\n3\n4\n…' });
 });
 
 test('bounds both wide and tall excerpts, and returns no lines for an empty note', () => {

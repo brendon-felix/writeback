@@ -1,21 +1,73 @@
-import { parser } from '@lezer/markdown';
+import { parser, Table } from '@lezer/markdown';
 import { imageSpec, type LocalImage } from './image-preview';
 import { isTagName, markdownExtras } from './markdown-extras';
 import { wikiMarkdown } from './preview';
 import { linkParts } from './preview-widgets';
 import { propertyBlock } from './properties';
+import { readTable, type TableAlignment } from './table-model';
 
-export type GalleryLine = { kind: 'heading' | 'quote' | 'text'; text: string }
-  | { kind: 'image'; text: string; image: LocalImage };
+export type GalleryInline = { kind: 'text' | 'math'; text: string };
+type GalleryText = { text: string; inline?: GalleryInline[] };
+export type GalleryLine = ({ kind: 'heading' | 'quote' | 'text' } & GalleryText)
+  | { kind: 'image'; text: string; image: LocalImage }
+  | { kind: 'math'; text: string }
+  | { kind: 'code'; text: string; language: string }
+  | { kind: 'table'; text: string; rows: GalleryText[][]; alignments: TableAlignment[] };
 
-const galleryParser = parser.configure([wikiMarkdown, markdownExtras]);
+const galleryParser = parser.configure([Table, wikiMarkdown, markdownExtras]);
+const shorten = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+const cleanInline = (line: string) => line
+  .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, label?: string) => label ?? target)
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/(\*\*|__|~~|`)(\S(?:.*?\S)?)\1/g, '$2');
 
-function firstLocalImage(body: string) {
-  let found: { from: number; to: number; image: LocalImage } | undefined;
+function galleryText(source: string, limit: number): GalleryText {
+  const text = shorten(cleanInline(source).trim(), limit);
+  if (!source.includes('$') || source.length > limit) return { text };
+  const inline: GalleryInline[] = [];
+  let end = 0;
+  galleryParser.parse(source).iterate({ enter(node) {
+    if (node.name !== 'MathInline') return;
+    if (node.from > end) inline.push({ kind: 'text', text: cleanInline(source.slice(end, node.from)) });
+    inline.push({ kind: 'math', text: source.slice(node.from + 1, node.to - 1) });
+    end = node.to;
+    return false;
+  } });
+  if (!inline.length) return { text };
+  if (end < source.length) inline.push({ kind: 'text', text: cleanInline(source.slice(end)) });
+  return { text, inline };
+}
+
+function richRanges(body: string) {
+  const ranges: { from: number; to: number; line?: GalleryLine }[] = [];
   const text = (from: number, to: number) => body.slice(from, to);
+  let hasImage = false;
   galleryParser.parse(body).iterate({ enter(node) {
-    if (found) return false;
-    if (node.name !== 'Image' && node.name !== 'WikiEmbed') return;
+    const add = (line?: GalleryLine) => { ranges.push({ from: node.from, to: node.to, line }); return false; };
+    const source = (name: string) => node.node.getChildren(name).map(part => text(part.from, part.to)).join('');
+    if (node.name === 'FencedCode' || node.name === 'CodeBlock') {
+      const language = source('CodeInfo').trim().split(/\s+/, 1)[0].toLowerCase();
+      // Do not execute or display the source of active editor embeds.
+      if (/^(query|mermaid|dataview(?:js)?)$/.test(language)) return add();
+      const code = source('CodeText').split(/\r?\n/);
+      if (!code.some(line => line.trim())) return add();
+      const preview = code.slice(0, 4).map(line => shorten(line, 160)).join('\n');
+      return add({ kind: 'code', text: `${preview}${code.length > 4 ? '\n…' : ''}`, language });
+    }
+    if (node.name === 'MathDisplay') {
+      const [open, close] = node.node.getChildren('MathMark');
+      const latex = close && text(open.to, close.from).trim();
+      if (latex) return add({ kind: 'math', text: shorten(latex, 800) });
+      return false;
+    }
+    if (node.name === 'Table') {
+      const table = readTable(text(node.from, node.to));
+      if (!table) return false;
+      const rows = table.rows.slice(0, 4).map(row => row.slice(0, 4).map(cell => galleryText(cell.replace(/\\\|/g, '|'), 80)));
+      return add({ kind: 'table', text: rows.map(row => row.map(cell => cell.text).join(' ')).join('\n'), rows,
+        alignments: table.alignments.slice(0, 4) });
+    }
+    if (hasImage || (node.name !== 'Image' && node.name !== 'WikiEmbed')) return;
     const wiki = node.name === 'WikiEmbed';
     const parts = wiki ? undefined : linkParts(node.node, text);
     if (!wiki && !parts) return false;
@@ -24,10 +76,11 @@ function firstLocalImage(body: string) {
     const path = parts?.target ?? (pipe < 0 ? raw : raw.slice(0, pipe));
     const label = parts ? text(parts.labelFrom, parts.labelTo) : pipe < 0 ? '' : raw.slice(pipe + 1);
     const image = imageSpec(path, label, wiki);
-    if (image?.path && image.mime) found = { from: node.from, to: node.to, image };
-    return false;
+    if (!image?.path || !image.mime) return false;
+    hasImage = true;
+    return add({ kind: 'image', image, text: image.label });
   } });
-  return found;
+  return ranges;
 }
 
 function skipLeadingTags(body: string) {
@@ -40,7 +93,7 @@ function skipLeadingTags(body: string) {
   return first === -1 ? '' : lines.slice(first).join('\n');
 }
 
-// Cards are inert excerpts with at most one local image, never remote embeds.
+// Cards are bounded, inert excerpts; only local images can load attachments.
 export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine[] {
   const start = propertyBlock(markdown)?.end ?? 0;
   let body = skipLeadingTags(markdown.slice(start, start + 3600));
@@ -61,38 +114,26 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
     break;
   }
   const result: GalleryLine[] = [];
-  const snapshot = firstLocalImage(body);
-  const lines: (string | GalleryLine)[] = snapshot ? [
-    ...body.slice(0, snapshot.from).split(/\r?\n/),
-    { kind: 'image', image: snapshot.image, text: snapshot.image.label },
-    ...body.slice(snapshot.to).split(/\r?\n/),
-  ] : body.split(/\r?\n/);
-  let fence: string | undefined;
-  for (const raw of lines) {
-    if (typeof raw !== 'string') {
-      result.push(raw);
-      if (result.length === 6) break;
-      continue;
+  function appendText(fragment: string) {
+    for (const raw of fragment.split(/\r?\n/)) {
+      if (result.length >= 6) break;
+      const line = raw.trim();
+      if (!line || /^(?:(?:[-*_]\s*){3,}|=+)$/.test(line)) continue;
+      const kind = /^#{1,6}\s/.test(line) ? 'heading' : /^>\s?/.test(line) ? 'quote' : 'text';
+      const cleaned = line.replace(/^#{1,6}\s+|^>\s?/g, '')
+        .replace(/^(?:[-*+]\s+)\[([ xX])\]\s+/, (_, checked: string) => checked === ' ' ? '☐ ' : '☑ ')
+        .replace(/^[-*+]\s+/, '• ');
+      const content = galleryText(cleaned, 200);
+      if (content.text) result.push({ kind, ...content });
     }
-    const line = raw.trim();
-    const delimiter = /^(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      if (delimiter && delimiter[1].startsWith(fence) && !delimiter[2].trim()) fence = undefined;
-      continue;
-    }
-    if (delimiter) { fence = delimiter[1]; continue; }
-    if (!line || /^(?:(?:[-*_]\s*){3,}|=+)$/.test(line)) continue;
-    const kind = /^#{1,6}\s/.test(line) ? 'heading' : /^>\s?/.test(line) ? 'quote' : 'text';
-    const clean = line.replace(/^#{1,6}\s+|^>\s?/g, '')
-      .replace(/^(?:[-*+]\s+)\[([ xX])\]\s+/, (_, checked: string) => checked === ' ' ? '☐ ' : '☑ ')
-      .replace(/^[-*+]\s+/, '• ')
-      .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, label?: string) => label ?? target)
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .replace(/(\*\*|__|~~|`)(\S(?:.*?\S)?)\1/g, '$2')
-      .trim();
-    if (!clean) continue;
-    result.push({ kind, text: clean.length > 200 ? `${clean.slice(0, 199)}…` : clean });
-    if (result.length === 6) break;
   }
+  let end = 0;
+  for (const range of richRanges(body)) {
+    appendText(body.slice(end, range.from));
+    if (result.length >= 6) break;
+    if (range.line) result.push(range.line);
+    end = range.to;
+  }
+  if (result.length < 6) appendText(body.slice(end));
   return result;
 }
