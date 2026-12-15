@@ -121,6 +121,10 @@
   function recentFolderFiles({ notes }: VaultFolder) {
     return [...notes].sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, 3);
   }
+  function captionBelow(path: string) {
+    const kind = attachmentTab(path)?.kind;
+    return kind === 'image' || kind === 'pdf';
+  }
   const folderKey = (folder: VaultFolder) => `folder:${folder.path}`;
   const noteKey = (note: NoteSummary) => `note:${note.id}`;
   const cardHeights = new SvelteMap<string, number>();
@@ -273,9 +277,13 @@
                 {@const key = `folder-preview:${note.id}`}
                 {@const excerpt = snippets.get(key)}
                 {@const image = excerpt?.lines.find(line => line.kind === 'image')}
-                <span class="folder-entry" use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
+                {@const below = !!(note.attachment && note.path && captionBelow(note.path))}
+                <span class="folder-entry" class:caption-below={below} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
                   attachment: note.attachment, format: fileFormat(note.path), delimiter: tableDelimiter(note.path), previewKey: key }}>
-                  <span class="folder-note-title">{isSourceFile(note.path) ? baseName(note.path!) : note.title}</span>
+                  {#snippet miniTitle()}
+                    <span class="folder-note-title">{isSourceFile(note.path) ? baseName(note.path!) : note.title}</span>
+                  {/snippet}
+                  {#if !below}{@render miniTitle()}{/if}
                   <span class="folder-entry-body" class:media={note.attachment || !!(image && excerpt?.imageUrl)}>
                     {#if note.attachment && note.path}
                       <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} compact />
@@ -297,6 +305,7 @@
                       <span class="mini-placeholder"><FileText size={15} /></span>
                     {/if}
                   </span>
+                  {#if below}{@render miniTitle()}{/if}
                 </span>
               {/each}
             </span>
@@ -319,14 +328,13 @@
           onclick={event => activate(event, target)}
           oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
           {#if note.attachment && note.path}
-            {@const kind = attachmentTab(note.path)?.kind}
-            {@const captionBelow = kind === 'image' || kind === 'pdf'}
+            {@const below = captionBelow(note.path)}
             {#snippet attachmentLabel()}
               <span class="card-label attachment-label" title={label}><strong>{label}</strong></span>
             {/snippet}
-            {#if !captionBelow}{@render attachmentLabel()}{/if}
+            {#if !below}{@render attachmentLabel()}{/if}
             <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} />
-            {#if captionBelow}{@render attachmentLabel()}{/if}
+            {#if below}{@render attachmentLabel()}{/if}
           {:else}
           <span class="card-label" title={source ? label : undefined}><strong>{label}</strong>{#if delimiter}<span class="source-format">{delimiter === ',' ? 'CSV' : 'TSV'}</span>{:else if source && format !== 'text'}<span class="source-format">{formatLabel(format)}</span>{/if}</span>
           <span class="note-preview" aria-hidden="true">
@@ -414,6 +422,7 @@
   .folder-entry:nth-child(3) { left: calc(var(--stack-start, 5%) + 36%); width: 53%; inset-block: 18%; z-index: 1; }
   .folder-preview.solo .folder-entry { left: 10%; width: 80%; }
   .folder-note-title { display: block; flex: none; padding: 4px 6px; border-bottom: 1px solid var(--line); color: var(--ink); font: 650 10px/13px var(--font); }
+  .caption-below .folder-note-title { border-bottom: 0; border-top: 1px solid var(--line); }
   .folder-entry-body { display: block; flex: 1; min-height: 0; overflow: hidden; padding: 4px 6px; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
   .folder-entry-body.media { padding: 0; }
   .mini-image, .mini-image img { display: block; width: 100%; height: 100%; }

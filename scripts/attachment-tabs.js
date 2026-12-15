@@ -73,6 +73,15 @@ async (page) => page.evaluate(async () => {
     const assets = await wait(() => find('[data-gallery-folder="Assets"]'), 'Missing Assets folder card');
     const recent = [...assets.querySelectorAll('.folder-note-title')].map(row => row.textContent);
     if (recent.join(',') !== 'Diagram.png,Log.txt,Report.pdf') throw Error(`Mixed file recents were out of order: ${recent}`);
+    for (const entry of assets.querySelectorAll('.folder-entry')) {
+      const title = entry.querySelector('.folder-note-title');
+      const body = entry.querySelector('.folder-entry-body').getBoundingClientRect();
+      const below = title.textContent !== 'Log.txt';
+      const bounds = title.getBoundingClientRect();
+      if (below ? bounds.top < body.bottom - 1 : bounds.bottom > body.top + 1) {
+        throw Error(`${title.textContent} folder preview title should sit ${below ? 'below' : 'above'} its preview`);
+      }
+    }
     await wait(() => assets.querySelector('.folder-entry [data-attachment-kind="image"] img')?.naturalWidth &&
       assets.querySelector('.folder-entry .mini-source')?.textContent.includes('**not Markdown**'), 'Folder did not show both a real thumbnail and a literal text excerpt');
     assets.click();
