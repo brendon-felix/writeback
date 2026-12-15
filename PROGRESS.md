@@ -55,6 +55,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added Gallery card and background context menus using the file tree’s vault actions. Create notes and folders, rename and move items, and send them to recoverable Trash without opening the tree. Verify with `scripts/gallery-vault-actions.js`.
 
+- Bound Command/Ctrl+1–6 to set headings and Command/Ctrl+0 to clear them. The absolute commands share the palette implementation and include both endpoint lines, like Heading Shifter, while preserving Writeback’s Markdown safeguards. Verify with `npm test` and `scripts/heading-shortcuts.js`.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.

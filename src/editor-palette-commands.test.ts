@@ -9,9 +9,9 @@ import { editorPaletteCommands } from './editor-palette-commands';
 let view: EditorView;
 afterEach(() => view?.destroy());
 
-function open(doc: string, anchor = 0, head = anchor, live = false, readOnly = false) {
+function open(doc: string, anchor = 0, head = anchor, live = false, readOnly = false, modal = false) {
   view?.destroy();
-  view = new EditorView({ state: newEditorState(doc, { anchor, head }, live, false, { onUpdate() {}, follow() {}, readOnly }) });
+  view = new EditorView({ state: newEditorState(doc, { anchor, head }, live, modal, { onUpdate() {}, follow() {}, readOnly }) });
   return view;
 }
 function run(id: string) {
@@ -144,10 +144,10 @@ it('chooses a longer inline code delimiter for literal backticks and round-trips
 
 it('sets and adjusts heading levels without double-prefixing selected lines', () => {
   const source = '# One #\nTwo\nThree';
-  open(source, source.indexOf('Three'), 0);
+  open(source, source.indexOf('Three') - 1, 0);
   run('set-heading-2');
   expect(text()).toBe('## One #\n## Two\nThree');
-  expect(main().anchor).toBe(text().indexOf('Three'));
+  expect(main().anchor).toBe(text().indexOf('Three') - 1);
   expect(main().head).toBe(0);
   run('decrease-heading');
   expect(text()).toBe('# One #\n# Two\nThree');
@@ -157,6 +157,54 @@ it('sets and adjusts heading levels without double-prefixing selected lines', ()
   run('set-heading-3');
   expect(text()).toBe('### Title\n\nBody');
   expect(main().head).toBe(6);
+});
+
+function headingKey(level: number, extra: KeyboardEventInit = {}) {
+  const mac = /Mac/.test(navigator.platform);
+  const event = new KeyboardEvent('keydown', { key: String(level), code: `Digit${level}`, metaKey: mac, ctrlKey: !mac,
+    bubbles: true, cancelable: true, ...extra });
+  view.contentDOM.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+it.each([false, true])('sets H1–H6 and clears headings on every selected line with the keyboard (Vim: %s)', modal => {
+  const source = 'One\n## Two\nThree\nKeep this';
+  open(source, source.indexOf('Three'), 1, modal, false, modal);
+  for (let level = 1; level <= 6; level++) {
+    const prefix = '#'.repeat(level) + ' ';
+    expect(headingKey(level)).toBe(true);
+    expect(text()).toBe(`${prefix}One\n${prefix}Two\n${prefix}Three\nKeep this`);
+    expect(main().anchor).toBe(text().indexOf(prefix + 'Three'));
+    expect(main().head).toBe(prefix.length + 1);
+  }
+  expect(headingKey(6)).toBe(true); // Applying the same level is not a toggle.
+  expect(headingKey(0)).toBe(true);
+  expect(text()).toBe('One\nTwo\nThree\nKeep this');
+  run('undo');
+  expect(text()).toBe('###### One\n###### Two\n###### Three\nKeep this');
+});
+
+it('applies heading shortcuts to distinct lines under multiple carets without modifying protected or read-only text', () => {
+  open('One\nTwo\nThree');
+  view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(2), EditorSelection.cursor(9)], 2) });
+  expect(headingKey(3)).toBe(true);
+  expect(text()).toBe('### One\nTwo\n### Three');
+  expect(view.state.selection.ranges.map(range => range.head)).toEqual([4, 6, 17]);
+  expect(view.state.selection.mainIndex).toBe(2);
+  expect(headingKey(0)).toBe(true);
+  expect(text()).toBe('One\nTwo\nThree');
+  expect(headingKey(1, { altKey: true })).toBe(false);
+  expect(text()).toBe('One\nTwo\nThree');
+  const fenced = 'Outside\n```md\n## Literal\n```';
+  open(fenced, 0, fenced.indexOf('```'));
+  headingKey(2);
+  expect(text()).toBe(fenced);
+  open(fenced, fenced.indexOf('Literal'));
+  headingKey(0);
+  expect(text()).toBe(fenced);
+  open('## Read only', 3, 3, true, true);
+  headingKey(0);
+  expect(text()).toBe('## Read only');
 });
 
 it('wraps and unwraps a multiline Obsidian comment', () => {

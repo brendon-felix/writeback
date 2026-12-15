@@ -33,6 +33,7 @@ import { noteCaret, parkedEscape } from './note-caret';
 import { autoPair } from './auto-pair';
 import { caretCompletions } from './caret-completions';
 import { vimSurround } from './vim-surround';
+import { setHeadingLevel } from './editor-palette-commands';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
@@ -288,6 +289,9 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     spellcheckMode.of(spellcheckOff),
     EditorView.updateListener.of(hooks.onUpdate),
     keymap.of([
+      ...(!hooks.readOnly ? [0, 1, 2, 3, 4, 5, 6].map(level => ({
+        key: `Mod-${level}`, run: (view: EditorView) => setHeadingLevel(view, level), preventDefault: true,
+      })) : []),
       { key: 'Mod-Enter', run(view) {
         const link = linkAt(view.state, view.state.selection.main.head);
         if (!link) return false;

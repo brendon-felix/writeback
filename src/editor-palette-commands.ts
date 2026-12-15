@@ -22,20 +22,20 @@ type Context = {
   protected: (span: Span) => boolean;
 };
 
-// A line selection ending at column zero doesn't include that last line.
-function selectedLines(doc: Text, { from, to }: Span) {
+// Most line commands don't include the last line when selection ends at column zero.
+function selectedLines(doc: Text, { from, to }: Span, includeEndLine = false) {
   const first = doc.lineAt(from).number;
-  const last = doc.lineAt(to > from ? to - 1 : to).number;
+  const last = doc.lineAt(!includeEndLine && to > from ? to - 1 : to).number;
   return { first, last };
 }
 
-function context(state: EditorState, through: number): Context | undefined {
+function context(state: EditorState, through: number, includeEndLine = false): Context | undefined {
   // Don't assume an unparsed part of a large note is safe to edit.
   const tree = ensureSyntaxTree(state, through, 50);
   if (!tree) return;
   const bodyStart = frontmatterEnd(state.doc);
-  return { state, tree, bodyStart, protected({ from, to }) {
-    const { first, last } = selectedLines(state.doc, { from, to });
+  return { state, tree, bodyStart, protected(span) {
+    const { first, last } = selectedLines(state.doc, span, includeEndLine);
     const start = state.doc.line(first).from, end = state.doc.line(last).to;
     if (start < bodyStart) return true;
     let blocked = false;
@@ -270,14 +270,14 @@ const headingAt = (tree: Tree, line: Line) => {
   return enclosing(tree, { from, to: from }, node => headingLevel(node) > 0);
 };
 
-function changeHeading(view: EditorView, levelFor: (current: number) => number) {
+function changeHeading(view: EditorView, levelFor: (current: number) => number, includeEndLine = false) {
   const { state } = view;
-  const ctx = context(state, state.doc.lineAt(state.selection.ranges.at(-1)!.to).to);
+  const ctx = context(state, state.doc.lineAt(state.selection.ranges.at(-1)!.to).to, includeEndLine);
   if (!ctx || state.selection.ranges.some(ctx.protected)) return false;
   const handled = new Set<number>();
   const edits: Edit[] = [];
   for (const range of state.selection.ranges) {
-    const { first, last } = selectedLines(state.doc, range);
+    const { first, last } = selectedLines(state.doc, range, includeEndLine);
     for (let number = first; number <= last; number++) {
       const line = state.doc.line(number);
       const node = headingAt(ctx.tree, line);
@@ -315,6 +315,12 @@ function changeHeading(view: EditorView, levelFor: (current: number) => number) 
     }
   }
   return editPrefixes(view, edits);
+}
+
+export function setHeadingLevel(view: EditorView, level: number) {
+  if (view.state.readOnly || view.composing) return false;
+  // Heading Shifter works on the cursor lines at both ends of a selection.
+  return changeHeading(view, () => level, true);
 }
 
 // Keep block syntax on its own lines, with a blank separator from neighbors
@@ -526,9 +532,9 @@ export function editorPaletteCommands(view: EditorView, clipboard?: { write: (te
       edit('clear-formatting', 'Clear Inline Formatting', clearFormatting),
       edit('delete-paragraph', 'Delete Paragraph', deleteParagraph),
       edit('set-heading', 'Toggle Heading', view => changeHeading(view, level => level ? 0 : 1)),
-      edit('set-heading-0', 'Remove Heading', view => changeHeading(view, () => 0)),
+      edit('set-heading-0', 'Remove Heading', view => setHeadingLevel(view, 0)),
       ...[1, 2, 3, 4, 5, 6].map(level => edit(`set-heading-${level}`, `Set as Heading ${level}`,
-        view => changeHeading(view, () => level), `h${level}`)),
+        view => setHeadingLevel(view, level), `h${level}`)),
       edit('decrease-heading', 'Promote Heading', view => changeHeading(view, level => level > 1 ? level - 1 : level), 'shift up decrease higher'),
       edit('increase-heading', 'Demote Heading', view => changeHeading(view, level => level ? level + 1 : 0), 'shift down increase deeper'),
       edit('insert-heading-current', 'Insert Heading at Current Level', relativeHeading(0), 'same sibling'),

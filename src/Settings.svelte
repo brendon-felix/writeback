@@ -44,6 +44,7 @@
     ['Command palette', `${mod} K`, ...(modal ? [': in Vim'] : [])], ['Search all notes', `${mod} Shift F`],
     ['Find in note', `${mod} F`], ['Find next / previous', `${mod} G`, `${mod} Shift G`],
     ['New note', `${mod} N`], ['Rename vault file', 'F2'], ['Insert wikilink', `${mod} Shift K`],
+    ['Set heading level', `${mod} 1–6`], ['Remove heading', `${mod} 0`],
     ['Add file property', `${mod} ;`], ['New tab / close tab', `${mod} T`, `${mod} W`],
     ['Next / previous tab', 'Ctrl Tab', 'Ctrl Shift Tab', ...(mod === '⌘' ? ['⌥ Tab', '⌥ Shift Tab'] : [])], ['Quick Open', `${mod} P`], ['Open File', `${mod} O`],
     ['Open Folder as Vault', `${mod} ${alt} O`], ['Focus mode', `${mod} ${alt} F`], ['Toggle sidebar', `${mod} B`],
