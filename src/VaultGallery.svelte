@@ -2,7 +2,7 @@
   import { ChevronRight, FileText, Folder } from 'lucide-svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { NoteSummary } from './native';
-  import { baseName, type VaultEntry, type VaultFolder } from './vault-tree';
+  import { baseName, treeRange, type VaultFolder, type VaultTarget } from './vault-tree';
   import { galleryExcerpt, type GalleryInline, type GalleryLine } from './gallery-preview';
   import { highlightGalleryCode } from './gallery-code';
   import { gallerySizePreset, type GallerySize } from './gallery-size';
@@ -15,23 +15,89 @@
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string };
   type PreviewRequest = { id: string; title: string; modifiedMs: number };
 
-  let { folder: current, cardSize, readPreview, readImage, onFolder, onNote, onMenu, onDrag, busy }: {
+  let { folder: current, cardSize, readPreview, readImage, onFolder, onNote, onMenu, onDrag, tab, busy }: {
     folder: VaultFolder;
     cardSize: GallerySize;
     readPreview: (id: string) => Promise<string>;
     readImage: (id: string, path: string, wiki: boolean) => Promise<ArrayBuffer>;
     onFolder: (path: string) => void;
     onNote: (id: string) => void;
-    onMenu: (event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, id?: string) => void;
-    onDrag: (event: DragEvent, path: string, entry: VaultEntry, id?: string) => void;
+    onMenu: (event: MouseEvent | KeyboardEvent, target: VaultTarget, selection?: VaultTarget[]) => void;
+    onDrag: (event: DragEvent, items: VaultTarget[]) => void;
+    tab: string | undefined;
     busy: boolean;
   } = $props();
-  function cardMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, id?: string) {
+  const folderTarget = (path: string): VaultTarget => ({ path, entry: 'folder' });
+  const noteTarget = (note: NoteSummary): VaultTarget => ({ path: note.path!, entry: 'note', noteId: note.id });
+  const cards = $derived([...current.folders.map(folder => folderTarget(folder.path)), ...current.notes.map(noteTarget)]);
+  let selection = $state.raw<{ tab: string | undefined; folder: string; paths: ReadonlySet<string>; anchor: string }>();
+  const here = $derived(selection?.tab === tab && selection?.folder === current.path ? selection : undefined);
+  const selected = $derived(cards.filter(card => here?.paths.has(card.path)));
+  const selectedPaths = $derived(new Set(selected.map(card => card.path)));
+
+  $effect(() => {
+    if (!here) return;
+    if (selected.length !== here.paths.size) select(selectedPaths, here.anchor);
+  });
+
+  function select(paths: Iterable<string>, anchor: string) {
+    selection = { tab, folder: current.path, paths: new Set(paths), anchor };
+  }
+  export function clearSelection() {
+    const hadSelection = selected.length > 0;
+    selection = undefined;
+    return hadSelection;
+  }
+  function toggle(path: string) {
+    const next = new Set(selectedPaths);
+    if (next.has(path)) next.delete(path); else next.add(path);
+    select(next, path);
+  }
+  function activate(event: MouseEvent, target: VaultTarget) {
+    if (busy) return;
+    if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
+      if (event.getModifierState('AltGraph')) return;
+      if (event.shiftKey) {
+        const anchor = here?.anchor ?? target.path;
+        select(treeRange(cards, anchor, target.path), anchor);
+      } else toggle(target.path);
+      (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+      return;
+    }
+    clearSelection();
+    if (target.entry === 'folder') onFolder(target.path);
+    else if (target.noteId) onNote(target.noteId);
+  }
+  function targets(target: VaultTarget) {
+    return selectedPaths.has(target.path) ? selected : [target];
+  }
+  function cardDrag(event: DragEvent, target: VaultTarget) {
+    if (busy) { event.preventDefault(); return; }
+    const items = targets(target);
+    if (!selectedPaths.has(target.path)) clearSelection();
+    onDrag(event, items);
+  }
+  function cardKeys(event: KeyboardEvent, target: VaultTarget) {
+    if (busy || event.isComposing || event.getModifierState('AltGraph')) return;
+    const mac = /Mac/.test(navigator.platform);
+    const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (!event.altKey && !event.shiftKey && mod && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      select(cards.map(card => card.path), target.path);
+    } else if (event.key === ' ' && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      event.preventDefault();
+      if (!event.repeat) toggle(target.path);
+    } else cardMenu(event, target);
+  }
+  function cardMenu(event: MouseEvent | KeyboardEvent, target: VaultTarget) {
     if (event instanceof KeyboardEvent && (event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
         !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10'))) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!busy && !(event instanceof KeyboardEvent && event.repeat)) onMenu(event, path, entry, id);
+    if (busy || event instanceof KeyboardEvent && event.repeat) return;
+    const items = targets(target);
+    if (!selectedPaths.has(target.path)) clearSelection();
+    onMenu(event, target, items.length > 1 ? items : undefined);
   }
   const snippets = new SvelteMap<string, NotePreview | null>();
   const pending = new Map<Element, () => void>();
@@ -159,16 +225,19 @@
 {/snippet}
 
 <section class="gallery" aria-label="Vault gallery" aria-busy={busy}>
+  <span class="sr-only" role="status">{selected.length ? `${selected.length} selected` : ''}</span>
   {#if size(current)}
     <div class="gallery-grid" bind:clientWidth={gridWidth} data-columns={tracks.columns} style:height={`${layout.height}px`}
       style:--gallery-card-width={gridWidth ? `${tracks.cardWidth}px` : '100%'}>
       {#each current.folders as folder, index (folder.path)}
         {@const position = layout.positions[index]}
-        <button class="gallery-card folder-card" type="button" data-gallery-folder={folder.path} aria-haspopup="menu" aria-label={`Open folder ${baseName(folder.path)}`}
+        {@const target = folderTarget(folder.path)}
+        <button class="gallery-card folder-card" class:marked={selectedPaths.has(target.path)} type="button" data-gallery-folder={folder.path}
+          aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open folder ${baseName(folder.path)}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
-          draggable={!busy} ondragstart={event => onDrag(event, folder.path, 'folder')}
-          use:measureCard={folderKey(folder)} onclick={() => { if (!busy) onFolder(folder.path); }}
-          oncontextmenu={event => cardMenu(event, folder.path, 'folder')} onkeydown={event => cardMenu(event, folder.path, 'folder')}>
+          draggable={!busy} ondragstart={event => cardDrag(event, target)}
+          use:measureCard={folderKey(folder)} onclick={event => activate(event, target)}
+          oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
           <span class="card-label"><Folder size={17} /><strong>{baseName(folder.path)}</strong><ChevronRight size={14} /></span>
           <span class="folder-preview" aria-hidden="true">
             {#if size(folder)}{@render folderContents(folder)}{:else}<span class="placeholder">Empty folder</span>{/if}
@@ -178,13 +247,14 @@
       {#each current.notes as note, index (note.id)}
         {@const excerpt = snippets.get(note.id)}
         {@const position = layout.positions[current.folders.length + index]}
-        <button class="gallery-card note-card" type="button" data-gallery-note={note.id} aria-haspopup="menu" aria-label={`Open note ${note.title}`}
+        {@const target = noteTarget(note)}
+        <button class="gallery-card note-card" class:marked={selectedPaths.has(target.path)} type="button" data-gallery-note={note.id}
+          aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open note ${note.title}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
           use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs }}
-          draggable={!busy && !!note.path} ondragstart={event => { if (note.path) onDrag(event, note.path, 'note', note.id); }}
-          onclick={() => { if (!busy) onNote(note.id); }}
-          oncontextmenu={event => { if (note.path) cardMenu(event, note.path, 'note', note.id); }}
-          onkeydown={event => { if (note.path) cardMenu(event, note.path, 'note', note.id); }}>
+          draggable={!busy} ondragstart={event => cardDrag(event, target)}
+          onclick={event => activate(event, target)}
+          oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
           <span class="card-label"><strong>{note.title}</strong></span>
           <span class="note-preview" aria-hidden="true">
             {#if excerpt?.lines.length}
@@ -241,6 +311,7 @@
   .gallery-grid { position: relative; }
   .gallery-card { position: absolute; width: var(--gallery-card-width); display: flex; flex-direction: column; min-width: 0; padding: 15px 16px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
   .gallery-card:hover { border-color: var(--ring); box-shadow: 0 4px 10px #0002; }
+  .gallery-card.marked { border-color: var(--teal); box-shadow: inset 0 0 0 1px var(--teal), 0 2px 5px #0001; }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
   .card-label strong { flex: 1; font-size: 15px; font-weight: 650; line-height: 1.3; }
   .card-label :global(svg), .folder-entry :global(svg) { color: var(--faint); }

@@ -132,6 +132,7 @@
   let summaries = $state<NoteSummary[]>([]);
   let vaultFolders = $state<string[]>([]);
   let galleryFrame = $state<HTMLDivElement>();
+  let galleryCards = $state<{ clearSelection(): boolean }>();
   let galleryCrumb = $state<HTMLElement>();
   let vaultExpanded = $state.raw(new Set<string>());
   let expandedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -717,6 +718,7 @@
       if (restoring) snapshotTab();
       const history = historyFor(tab);
       const leavingGallery = galleryVisible;
+      if (leavingGallery) galleryCards?.clearSelection();
       if (from && from !== id) { destroyEditor(); void flush(from); }
       addTab(tab);
       if (index !== undefined) {
@@ -846,6 +848,7 @@
 
   async function showGallery(next: string, tab = activeTab ?? nextTabKey(), index?: number, focus = true) {
     if (workspaceInfo.kind !== 'folder' || (tab === activeTab && galleryVisible && next === galleryPath && index === undefined)) return;
+    if (tab !== activeTab || next !== galleryPath) galleryCards?.clearSelection();
     const previous = tab === activeTab && galleryVisible ? galleryPath : undefined;
     const returningNote = tab === activeTab && index === backTarget && galleryReturn?.galleryPath === next && 'id' in activeLocation
       ? activeLocation.id : undefined;
@@ -2620,13 +2623,16 @@
     const target = event.target;
     if (event.key === 'Escape' && !event.repeat && !event.isComposing && !event.defaultPrevented &&
         !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
-        galleryVisible && galleryPath && backLocation && 'galleryPath' in backLocation && backLocation.galleryPath === parentPath(galleryPath) &&
-        !(openingNote || nativeMenuOpen || document.querySelector('dialog[open]')) &&
+        galleryVisible && !(openingNote || nativeMenuOpen || document.querySelector('dialog[open]')) &&
         target instanceof Node && (galleryFrame?.contains(target) || galleryCrumb?.parentElement?.contains(target))) {
-      event.preventDefault();
-      event.stopPropagation();
-      goInHistory(backTarget);
-      return;
+      const cleared = galleryCards?.clearSelection();
+      const backToParent = galleryPath && backLocation && 'galleryPath' in backLocation && backLocation.galleryPath === parentPath(galleryPath);
+      if (cleared || backToParent) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!cleared) goInHistory(backTarget);
+        return;
+      }
     }
     const inTable = event.target instanceof Element && !!event.target.closest('.wb-table-editor');
     if (!settingsOpen && !inTable && !galleryVisible && !(event.target instanceof Element && event.target.closest('.vault-tree')) && event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
@@ -2661,10 +2667,14 @@
     tabAnnouncement = `${tabTitle(id)} moved to position ${tabs.indexOf(id) + 1} of ${tabs.length}.`;
   }
 
-  function startGalleryDrag(event: DragEvent, path: string, entry: VaultEntry, noteId?: string) {
+  function galleryBackgroundClick(event: MouseEvent) {
+    if (galleryVisible && event.target instanceof Element && !event.target.closest('.gallery-card')) galleryCards?.clearSelection();
+  }
+
+  function startGalleryDrag(event: DragEvent, items: VaultTarget[]) {
     if (!event.dataTransfer || !galleryVisible || !canDropVaultItems()) { event.preventDefault(); return; }
     finishGalleryDrag();
-    galleryDragToken = vaultDrag.start(event.dataTransfer, [{ path, entry, noteId }]);
+    galleryDragToken = vaultDrag.start(event.dataTransfer, items);
   }
 
   function finishGalleryDrag() {
@@ -3024,12 +3034,13 @@
       {/if}
     </div>
     {#if renderedGalleryPath !== undefined && workspaceInfo.kind === 'folder'}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Escape also clears the selection) -->
       <div class="gallery-frame" id="vault-gallery" role="group" data-gallery-scroll data-main-scroll={galleryVisible ? '' : undefined}
-        class:retained={!galleryVisible} inert={!galleryVisible} bind:this={galleryFrame} oncontextmenu={galleryBackgroundMenu}
+        class:retained={!galleryVisible} inert={!galleryVisible} bind:this={galleryFrame} oncontextmenu={galleryBackgroundMenu} onclick={galleryBackgroundClick}
         ondragover={vaultSurfaceDragOver} ondragleave={vaultSurfaceDragLeave} ondrop={vaultSurfaceDrop}>
-        <VaultGallery folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage}
+        <VaultGallery bind:this={galleryCards} tab={activeTab} folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage}
           busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote}
-          onMenu={(event, path, entry, id) => showVaultMenu(event, path, entry, id, undefined, openGalleryNote)} onDrag={startGalleryDrag} />
+          onMenu={(event, { path, entry, noteId }, selection) => showVaultMenu(event, path, entry, noteId, selection, openGalleryNote)} onDrag={startGalleryDrag} />
       </div>
     {/if}
     {#if !galleryVisible && activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
