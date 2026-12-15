@@ -255,8 +255,14 @@
   }
   .note-preview-content { display: flow-root; overflow-wrap: anywhere; }
   .note-preview-content > span { display: block; }
-  .note-preview-content > .gallery-task { position: relative; min-height: 20px; padding-inline-start: calc(var(--gallery-quote-padding, 0px) + 24px); }
-  .gallery-task > :global(.wb-task-box) { position: absolute; inset-block-start: 0; inset-inline-start: var(--gallery-quote-padding, 0px); }
+  .note-preview-content > .gallery-task {
+    /* Match the 20px Live Preview widget on its default 24.75px line. */
+    --task-box-size: .808lh;
+    position: relative; min-height: 1lh; padding-inline-start: calc(var(--gallery-quote-padding, 0px) + var(--task-box-size) + 4px);
+  }
+  .gallery-task > :global(.wb-task-box) {
+    position: absolute; inset-block-start: calc((1lh - var(--task-box-size)) / 2); inset-inline-start: var(--gallery-quote-padding, 0px);
+  }
   .note-preview-content > span + span { margin-block-start: var(--gallery-block-gap, 4px); }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
   .note-preview-content > .wb-image-invert { --wb-image-surface: var(--raised); }

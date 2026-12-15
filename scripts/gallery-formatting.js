@@ -39,11 +39,12 @@ async (page) => page.evaluate(async () => {
     const noteCodeStyle = { color: codeStyle.color, background: codeStyle.backgroundColor, font: codeStyle.fontFamily };
     const taskStyles = box => {
       const shape = getComputedStyle(box, '::before');
-      return [shape.backgroundColor, shape.borderColor, shape.borderRadius, rect(box).width, box.querySelector('path')?.getAttribute('d')];
+      return [shape.backgroundColor, shape.borderColor, shape.borderRadius, box.querySelector('path')?.getAttribute('d')];
     };
+    const taskRatio = box => rect(box).height / parseFloat(getComputedStyle(box.closest('.cm-line, [data-preview-prose]')).lineHeight);
     const liveTasks = await wait(() => {
       const tasks = [...editor().querySelectorAll('.wb-checkbox')];
-      return tasks.length === 2 && tasks.map(taskStyles);
+      return tasks.length === 2 && tasks.map(box => ({ styles: taskStyles(box), ratio: taskRatio(box) }));
     }, 'Missing tasks in Live Preview');
     const highlightBackground = getComputedStyle(editor().querySelector('.wb-highlight')).backgroundColor;
     const liveLinks = [...editor().querySelectorAll('.wb-wiki, [data-web-link]')];
@@ -75,7 +76,12 @@ async (page) => page.evaluate(async () => {
       'Gallery lost a colored highlight or the nested strikethrough');
     const tasks = [...preview.querySelectorAll('.wb-task-box')];
     assert(tasks.length === 2 && !tasks[0].hasAttribute('data-filled') && tasks[1].hasAttribute('data-filled'), 'Gallery lost the two task states');
-    assert(tasks.every((box, i) => JSON.stringify(taskStyles(box)) === JSON.stringify(liveTasks[i])), 'Gallery checkboxes did not share the Live Preview appearance');
+    assert(tasks.every((box, i) => JSON.stringify(taskStyles(box)) === JSON.stringify(liveTasks[i].styles)), 'Gallery checkboxes did not share the Live Preview appearance');
+    assert(tasks.every((box, i) => Math.abs(taskRatio(box) - liveTasks[i].ratio) < 0.02), 'Gallery checkboxes did not match the Live Preview line-height proportion');
+    assert(tasks.every(box => {
+      const row = rect(box.closest('[data-preview-prose]'));
+      return Math.abs(rect(box).top + rect(box).height / 2 - (row.top + row.height / 2)) < 1;
+    }), 'Gallery checkboxes were not centered on their text lines');
     assert(!preview.querySelector('input, button, [role="checkbox"], [tabindex]'), 'Card excerpts must not add interactive checkboxes');
 
     const rendered = await wait(() => {
