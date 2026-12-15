@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ChevronRight, FileText, Folder } from 'lucide-svelte';
   import GalleryAttachment from './GalleryAttachment.svelte';
+  import { attachmentTab } from './attachment-tab';
   import TableExcerpt from './TableExcerpt.svelte';
   import { parseDelimited, tableDelimiter, type Delimiter } from './delimited-table';
   import { SvelteMap } from 'svelte/reactivity';
@@ -318,8 +319,14 @@
           onclick={event => activate(event, target)}
           oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
           {#if note.attachment && note.path}
-            <span class="card-label attachment-label" title={label}><strong>{label}</strong></span>
+            {@const kind = attachmentTab(note.path)?.kind}
+            {@const captionBelow = kind === 'image' || kind === 'pdf'}
+            {#snippet attachmentLabel()}
+              <span class="card-label attachment-label" title={label}><strong>{label}</strong></span>
+            {/snippet}
+            {#if !captionBelow}{@render attachmentLabel()}{/if}
             <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} />
+            {#if captionBelow}{@render attachmentLabel()}{/if}
           {:else}
           <span class="card-label" title={source ? label : undefined}><strong>{label}</strong>{#if delimiter}<span class="source-format">{delimiter === ',' ? 'CSV' : 'TSV'}</span>{:else if source && format !== 'text'}<span class="source-format">{formatLabel(format)}</span>{/if}</span>
           <span class="note-preview" aria-hidden="true">

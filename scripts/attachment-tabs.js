@@ -99,7 +99,14 @@ async (page) => page.evaluate(async () => {
         card('Clip.mp4')?.querySelector('[data-attachment-kind="video"]')?.textContent.trim() !== 'Video') throw Error('Missing media fallback');
     const label = imageCard.querySelector('.card-label');
     if (label?.textContent.trim() !== 'Diagram.png' || getComputedStyle(imageCard).padding !== '0px') throw Error('Attachment should have an edge-to-edge preview and a filename');
-    if (label.getBoundingClientRect().bottom > imageCard.querySelector('[data-attachment-kind]').getBoundingClientRect().top + 1) throw Error('Attachment filename should sit above the preview');
+    for (const [file, below] of [['Diagram.png', true], ['Report.pdf', true], ['Recording.mp3', false]]) {
+      const entry = card(file);
+      const titleBox = entry.querySelector('.card-label').getBoundingClientRect();
+      const previewBox = entry.querySelector('[data-attachment-kind]').getBoundingClientRect();
+      if (below ? titleBox.top < previewBox.bottom - 1 : titleBox.bottom > previewBox.top + 1) {
+        throw Error(`${file} title should sit ${below ? 'below' : 'above'} its preview`);
+      }
+    }
     for (const [file, shape] of [['Banner.png', 'fit'], ['Strip.png', 'min'], ['Tall.png', 'max']]) {
       const image = await wait(() => {
         const preview = card(file)?.querySelector('[data-attachment-kind="image"]');
