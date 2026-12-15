@@ -47,6 +47,7 @@
   import { insertAtSelection, linkAt, livePreview } from './preview';
   import { focusParkedCaret, parkCaret } from './note-caret';
   import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
+  import { missingLinkDestination } from './missing-link';
   import { refreshEmbeddedNote } from './note-embed';
   import { embeddedQueries, embeddedQuery } from './fenced-embeds';
   import { getCM, Vim } from '@replit/codemirror-vim';
@@ -317,8 +318,40 @@
 
   function followLink(target: string, heading: string | undefined, sourceId: string, inNewTab?: boolean, relative?: boolean) {
     const id = fileLink(target, sourceId, relative);
-    if (id) navigateNote(id, heading, inNewTab);
-    else message = `No unique vault file found for “${target}”.`;
+    if (id) { navigateNote(id, heading, inNewTab); return; }
+    if (workspaceInfo.kind === 'folder' && missingLinkDestination(summaries, sourceId, target)) {
+      void createLinkedNote(target, heading, sourceId, inNewTab, relative);
+    } else message = `No unique vault file found for “${target}”.`;
+  }
+
+  async function createLinkedNote(target: string, heading: string | undefined, sourceId: string, inNewTab?: boolean, relative?: boolean) {
+    if (!loaded || quitting || creatingNote || vaultChanging || switchingWorkspace) return;
+    const workspace = workspaceInfo;
+    const ordinal = openOrdinal;
+    const stillHere = () => workspaceInfo === workspace && ordinal === openOrdinal && !quitting && !switchingWorkspace;
+    creatingNote = true;
+    try {
+      await refreshCatalog();
+      if (!stillHere()) return;
+      const existing = fileLink(target, sourceId, relative);
+      if (existing) { navigateNote(existing, heading, inNewTab); return; }
+      const destination = missingLinkDestination(summaries, sourceId, target);
+      if (!destination) { message = `No unique vault file found for “${target}”.`; return; }
+      const note = await desktop.createNote(null, destination.folder, destination.name);
+      if (workspaceInfo !== workspace) return;
+      replaceSummary(note.summary);
+      // A new blank note has no heading or block to jump to yet.
+      if (stillHere()) await openNote(note.summary.id, undefined, true, { created: note, replaceTab: !inNewTab });
+    } catch (reason) {
+      if (!stillHere()) return;
+      // An existing file may have appeared after the catalog check. Native
+      // creation never overwrites it; open the newly visible target instead.
+      await refreshCatalog();
+      if (!stillHere()) return;
+      const existing = fileLink(target, sourceId, relative);
+      if (existing) navigateNote(existing, heading, inNewTab);
+      else error = `Could not create the linked note: ${reason}`;
+    } finally { creatingNote = false; }
   }
 
   function historyFor(tab?: string) { return tab === undefined ? emptyViewHistory : tabHistories.get(tab) ?? emptyViewHistory; }
@@ -643,9 +676,12 @@
           openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
           loadImage: id.startsWith('vault-') ? (path, wiki) => desktop.vaultImage(identity.id, path, wiki) : undefined,
           linkMenu: (event, target, section, relative, source) => {
-            const resolved = fileLink(target, source ?? identity.id, relative);
+            const from = source ?? identity.id;
+            const resolved = fileLink(target, from, relative);
             if (resolved) void showNoteMenu(event, resolved, section);
-            else { event.preventDefault(); message = `No unique vault file found for “${target}”.`; }
+            else if (workspaceInfo.kind === 'folder' && missingLinkDestination(summaries, from, target)) {
+              void showContextMenu(event, [{ label: 'Create linked note', run: () => followLink(target, section, from, false, relative) }]);
+            } else { event.preventDefault(); message = `No unique vault file found for “${target}”.`; }
           },
         });
         session = { identity, path: vaultPath(note.summary), state, text: note.text, saved: note.text, revision: note.revision };
