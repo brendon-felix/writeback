@@ -166,6 +166,7 @@ async (page) => page.evaluate(async () => {
     assert(parked() && !gallery(), 'A held Escape should not return to Gallery');
     keydown('Escape');
     await wait(() => location() === 'Arrowhead', 'Escape did not return to Gallery from an untouched note');
+    assert(document.activeElement === homeCard(), 'Escape did not restore focus to the root Gallery note card');
     assert(gallery() === frame && homeCard().querySelector('img') === img, 'Returning reloaded the rendered image preview');
     historyButton('Back').click();
     await wait(() => !gallery() && content()?.textContent.includes('Start here'), 'Back from the Gallery root did not return to the prior note');
@@ -235,6 +236,8 @@ async (page) => page.evaluate(async () => {
     tripsFrame.scrollTop = 90;
     const savedScroll = tripsFrame.scrollTop;
     assert(savedScroll > 0, 'Gallery did not scroll for the return test');
+    field.focus({ preventScroll: true });
+    assert(document.activeElement === field, 'Could not focus the note card before opening it');
     field.click();
     await wait(() => !gallery() && parked() && content()?.textContent.includes('Pack'), 'Note did not open with its caret parked');
     checkNoMotion();
@@ -251,6 +254,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => parked() && !gallery(), 'Second Escape should park the Normal-mode caret without navigating');
     keydown('Escape');
     await wait(() => location() === 'Trips', 'Third Escape did not return to Gallery');
+    assert(document.activeElement === field, 'Escape did not restore focus to the note card that was opened');
     assert(gallery() === tripsFrame && folder('Trips/Plans') === childFolder && tripsFrame.scrollTop === savedScroll,
       `Returning after an edit did not preserve the gallery render and scroll (${gallery() === tripsFrame}, ${folder('Trips/Plans') === childFolder}, ${tripsFrame.scrollTop} vs ${savedScroll})`);
     await wait(() => field.textContent.includes('Pack water and a bag.'), 'The saved edit did not refresh its existing card');
@@ -301,7 +305,7 @@ async (page) => page.evaluate(async () => {
     assert(!gallery() && parked(), 'Escape should not act as Back from a file tree note');
     tab(first).closest('[data-tab-key]').querySelector('.tab-close').click();
     await wait(() => currentTab() === second && location() === 'Plans' && tabCount() === 1, 'Closing a Gallery tab affected the other tab’s view');
-    return { result: 'Gallery previews, parked opening, Escape return with retained scroll and previews, and per-tab history passed' };
+    return { result: 'Gallery previews, parked opening, Escape return with card focus and retained scroll, and per-tab history passed' };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key);

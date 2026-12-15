@@ -803,6 +803,8 @@
   async function showGallery(next: string, tab = activeTab ?? nextTabKey(), index?: number, focus = true) {
     if (workspaceInfo.kind !== 'folder' || (tab === activeTab && galleryVisible && next === galleryPath && index === undefined)) return;
     const previous = tab === activeTab && galleryVisible ? galleryPath : undefined;
+    const returningNote = tab === activeTab && index === backTarget && galleryReturn?.galleryPath === next && 'id' in activeLocation
+      ? activeLocation.id : undefined;
     snapshotTab();
     const ordinal = leaveEditor();
     const history = historyFor(tab);
@@ -827,6 +829,10 @@
     frame.scrollTop = 'galleryPath' in saved ? saved.scroll ?? 0 : 0;
     persistLayout();
     if (!focus) return;
+    // The retained Gallery is no longer inert. Restore focus to the card
+    // without disturbing the scroll position just restored from history.
+    const noteCard = returningNote && frame.querySelector<HTMLButtonElement>(`[data-gallery-note="${CSS.escape(returningNote)}"]`);
+    if (noteCard) { noteCard.focus({ preventScroll: true }); return; }
     const target = previous && parentPath(previous) === next && [...frame.querySelectorAll<HTMLElement>('[data-gallery-folder]')]
       .find(card => card.dataset.galleryFolder === previous);
     if (target) {
