@@ -290,8 +290,8 @@
           onclick={event => activate(event, target)}
           oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
           {#if note.attachment && note.path}
-            <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} />
             <span class="card-label attachment-label" title={label}><strong>{label}</strong></span>
+            <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} />
           {:else}
           <span class="card-label" title={source ? label : undefined}><strong>{label}</strong>{#if delimiter}<span class="source-format">{delimiter === ',' ? 'CSV' : 'TSV'}</span>{:else if source && format !== 'text'}<span class="source-format">{formatLabel(format)}</span>{/if}</span>
           <span class="note-preview" aria-hidden="true">

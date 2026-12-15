@@ -95,7 +95,9 @@ async (page) => page.evaluate(async () => {
     await wait(() => find('[data-gallery-note="plain"] .plain-preview')?.textContent.includes('**not Markdown**'), 'Plain text card did not render literal text');
     if (card('Recording.mp3')?.querySelector('[data-attachment-kind="audio"]')?.textContent.trim() !== 'Audio' ||
         card('Clip.mp4')?.querySelector('[data-attachment-kind="video"]')?.textContent.trim() !== 'Video') throw Error('Missing media fallback');
-    if (imageCard.querySelector('.card-label')?.textContent.trim() !== 'Diagram.png' || getComputedStyle(imageCard).padding !== '0px') throw Error('Attachment should have an edge-to-edge preview and a filename');
+    const label = imageCard.querySelector('.card-label');
+    if (label?.textContent.trim() !== 'Diagram.png' || getComputedStyle(imageCard).padding !== '0px') throw Error('Attachment should have an edge-to-edge preview and a filename');
+    if (label.getBoundingClientRect().bottom > imageCard.querySelector('[data-attachment-kind]').getBoundingClientRect().top + 1) throw Error('Attachment filename should sit above the preview');
     for (const [file, shape] of [['Banner.png', 'fit'], ['Strip.png', 'min'], ['Tall.png', 'max']]) {
       const image = await wait(() => {
         const preview = card(file)?.querySelector('[data-attachment-kind="image"]');
