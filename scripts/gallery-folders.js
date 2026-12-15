@@ -18,6 +18,7 @@ async (page) => page.evaluate(async () => {
   let opened;
   const app = mount(VaultGallery, { target, props: {
     folder, cardSize: 'medium', onFolder: path => { opened = path; }, busy: false,
+    readPreview: async id => `Opening excerpt for ${id.split('/').pop().replace('.md', '')}.`,
   } });
   const card = path => target.querySelector(`[data-gallery-folder="${path}"]`);
   const meta = path => card(path).querySelector('.folder-meta').textContent;
@@ -32,7 +33,13 @@ async (page) => page.evaluate(async () => {
     const icon = getComputedStyle(projectCard.querySelector('.folder-icon'));
     assert(surface.backgroundImage === 'none' && icon.borderTopWidth === '0px' && icon.backgroundColor === 'rgba(0, 0, 0, 0)',
       'Folder card should be flat with a transparent, borderless icon');
-    assert([...preview.children].every(row => row.matches('.folder-entry')), 'Folder preview should contain only note rows');
+    for (let i = 0; i < 120 && !preview.querySelector('.mini-line'); i++) await new Promise(resolve => requestAnimationFrame(resolve));
+    const [front, left, right] = [...preview.querySelectorAll('.folder-entry')];
+    assert(front.querySelector('.mini-line')?.textContent === 'Opening excerpt for Launch.', 'Newest file should show a real note excerpt');
+    const [middle, before, after] = [front, left, right].map(entry => entry.getBoundingClientRect());
+    assert(before.left < middle.left && before.right > middle.left && after.left < middle.right && after.right > middle.right &&
+      Number(getComputedStyle(front).zIndex) > 0, 'Recent file previews should overlap with the newest in front');
+    assert(preview.getAttribute('aria-hidden') === 'true' && !preview.querySelector('button, a, [tabindex]'), 'Miniatures should be decorative, not separate controls');
     assert([surface.paddingLeft, surface.paddingRight, surface.paddingBottom].every(padding => parseFloat(padding) <= 10),
       'Folder preview should sit close to the side and bottom edges');
     assert(meta('Empty') === 'Empty folder' && !titles('Empty'), 'Empty folders should have no note preview');
@@ -40,6 +47,6 @@ async (page) => page.evaluate(async () => {
     assert(projects.notes[0].title === 'Alpha', 'Folder preview sorting should not change the underlying order');
     card('Projects').querySelector('.folder-note-title').click();
     assert(opened === 'Projects', 'The preview should still open the folder as a whole');
-    return { recentNoteOrder: true, directCounts: true, opensFolder: true };
+    return { recentNoteOrder: true, stackedExcerpts: true, directCounts: true, opensFolder: true };
   } finally { await unmount(app); }
 })

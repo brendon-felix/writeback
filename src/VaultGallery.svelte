@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronRight, FileText, Folder, Paperclip } from 'lucide-svelte';
+  import { ChevronRight, FileText, Folder } from 'lucide-svelte';
   import GalleryAttachment from './GalleryAttachment.svelte';
   import TableExcerpt from './TableExcerpt.svelte';
   import { parseDelimited, tableDelimiter, type Delimiter } from './delimited-table';
@@ -17,7 +17,7 @@
   import { fileFormat, isSourceFile, formatLabel, type SourceFormat } from './source-formats';
 
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string; table?: string[][]; source?: { text: string; format: SourceFormat } };
-  type PreviewRequest = { id: string; title: string; modifiedMs: number; attachment?: boolean; format?: SourceFormat; delimiter?: Delimiter };
+  type PreviewRequest = { id: string; title: string; modifiedMs: number; attachment?: boolean; format?: SourceFormat; delimiter?: Delimiter; previewKey?: string };
 
   let { folder: current, cardSize, readPreview, readImage, readAttachment, onFolder, onNote, onMenu, onDrag, tab, busy }: {
     folder: VaultFolder;
@@ -155,13 +155,14 @@
   function loadVisible(node: HTMLElement, request: PreviewRequest) {
     if (request.attachment) return;
     const id = request.id;
+    const key = request.previewKey ?? id;
     let mounted = true;
     let visibleOnce = false;
     let imageUrl: string | undefined;
     function publish(preview: NotePreview, url?: string) {
       if (imageUrl && imageUrl !== url) URL.revokeObjectURL(imageUrl);
       imageUrl = url;
-      snippets.set(id, preview);
+      snippets.set(key, preview);
     }
     async function read() {
       visibleOnce = true;
@@ -185,12 +186,12 @@
         }
         lines = galleryExcerpt(text, current.title);
       }
-      catch { if (isCurrent() && !snippets.has(id)) snippets.set(id, null); return; }
+      catch { if (isCurrent() && !snippets.has(key)) snippets.set(key, null); return; }
       if (!isCurrent()) return;
       const image = lines.find(line => line.kind === 'image')?.image;
       if (!image) { publish({ lines }); return; }
       // Keep the existing preview and its measured height during a refresh.
-      if (!snippets.get(id)) publish({ lines });
+      if (!snippets.get(key)) publish({ lines });
       try {
         const bytes = await readImage(id, image.path, image.wiki);
         if (!isCurrent()) return;
@@ -222,7 +223,7 @@
         pending.delete(node);
         observer?.unobserve(node);
         if (imageUrl) URL.revokeObjectURL(imageUrl);
-        snippets.delete(id);
+        snippets.delete(key);
       },
     };
   }
@@ -266,9 +267,36 @@
             <ChevronRight size={16} aria-hidden="true" />
           </span>
           {#if recentFiles.length}
-            <span class="folder-preview" aria-hidden="true">
+            <span class="folder-preview" class:solo={recentFiles.length === 1} aria-hidden="true">
               {#each recentFiles as note (note.id)}
-                <span class="folder-entry">{#if note.attachment}<Paperclip size={13} />{:else}<FileText size={13} />{/if}<span class="folder-note-title">{isSourceFile(note.path) ? baseName(note.path!) : note.title}</span></span>
+                {@const key = `folder-preview:${note.id}`}
+                {@const excerpt = snippets.get(key)}
+                {@const image = excerpt?.lines.find(line => line.kind === 'image')}
+                <span class="folder-entry" use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
+                  attachment: note.attachment, format: fileFormat(note.path), delimiter: tableDelimiter(note.path), previewKey: key }}>
+                  <span class="folder-note-title">{isSourceFile(note.path) ? baseName(note.path!) : note.title}</span>
+                  <span class="folder-entry-body" class:media={note.attachment || !!(image && excerpt?.imageUrl)}>
+                    {#if note.attachment && note.path}
+                      <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} compact />
+                    {:else if image?.kind === 'image' && excerpt?.imageUrl}
+                      <span class="mini-image" class:wb-image-invert={image.image.invert}>
+                        <img src={excerpt.imageUrl} alt="" decoding="async" draggable="false"
+                          onerror={() => { if (snippets.get(key) === excerpt) snippets.set(key, { lines: excerpt.lines }); }} />
+                      </span>
+                    {:else if excerpt?.table}
+                      <TableExcerpt rows={excerpt.table.slice(0, 3)} />
+                    {:else if excerpt?.source?.text}
+                      {#if excerpt.source.format === 'text'}<span class="mini-source">{excerpt.source.text}</span>
+                      {:else}<code class="mini-source" use:highlightGalleryCode={excerpt.source}></code>{/if}
+                    {:else if excerpt?.lines.length}
+                      {#each excerpt.lines.filter(line => line.kind !== 'image').slice(0, 4) as line}
+                        <span class="mini-line" class:mini-heading={line.kind === 'heading'}>{line.text}</span>
+                      {/each}
+                    {:else}
+                      <span class="mini-placeholder"><FileText size={15} /></span>
+                    {/if}
+                  </span>
+                </span>
               {/each}
             </span>
           {/if}
@@ -372,8 +400,22 @@
   .folder-heading strong { color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.3; }
   .folder-meta { color: var(--muted); font-size: 11px; }
   .folder-preview, .note-preview { min-width: 0; overflow: hidden; color: var(--muted); }
-  .folder-preview { display: grid; gap: 5px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--line) 65%, transparent); border-radius: 10px; background: var(--inset); font-size: 12px; line-height: 16px; }
-  .folder-entry { display: flex; align-items: center; min-width: 0; gap: 7px; }
+  .folder-preview { position: relative; display: block; isolation: isolate; aspect-ratio: 2 / 1; min-height: 106px; max-height: 158px; border-radius: 10px; background: var(--inset); }
+  .folder-entry { position: absolute; display: flex; flex-direction: column; min-width: 0; width: 61%; inset-block: 18px 8px; inset-inline-start: 50%; translate: -50% 0; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 6px #0003; }
+  .folder-entry:first-child { z-index: 1; }
+  .folder-entry:nth-child(2) { inset-block: 10px 16px; inset-inline-start: 35%; rotate: -8deg; }
+  .folder-entry:nth-child(3) { inset-block: 10px 16px; inset-inline-start: 65%; rotate: 8deg; }
+  .folder-preview.solo .folder-entry { inset-block: 9px; width: 80%; }
+  .folder-note-title { display: block; flex: none; padding: 4px 6px; border-bottom: 1px solid var(--line); color: var(--ink); font: 650 10px/13px var(--font); }
+  .folder-entry-body { display: block; flex: 1; min-height: 0; overflow: hidden; padding: 4px 6px; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
+  .folder-entry-body.media { padding: 0; }
+  .mini-image, .mini-image img { display: block; width: 100%; height: 100%; }
+  .mini-image { --wb-image-surface: var(--raised); }
+  .mini-image img { object-fit: cover; }
+  .mini-source { display: block; white-space: pre; }
+  .mini-line { display: block; margin-bottom: 2px; }
+  .mini-heading { color: var(--ink); font-weight: 650; }
+  .mini-placeholder { display: grid; place-items: center; height: 100%; }
   .placeholder { color: var(--faint); font-size: 11px; }
   .note-preview { display: block; font-size: 13px; line-height: 1.45; }
   .note-preview:global([data-preview-fade]) {

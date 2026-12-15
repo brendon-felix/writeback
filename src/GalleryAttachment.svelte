@@ -6,7 +6,7 @@
   import { videoThumbnail } from './gallery-video';
   import { sanitizedSvg } from './svg-preview';
 
-  let { path, modifiedMs, read }: { path: string; modifiedMs: number; read: (path: string) => Promise<ArrayBuffer> } = $props();
+  let { path, modifiedMs, read, compact = false }: { path: string; modifiedMs: number; read: (path: string) => Promise<ArrayBuffer>; compact?: boolean } = $props();
   const format = $derived(attachmentTab(path));
   const icons = { image: FileImage, pdf: FileText, canvas: Network, audio: AudioLines, video: Video, workbook: FileSpreadsheet };
   const labels = { image: 'Image', pdf: 'PDF document', canvas: 'Canvas', audio: 'Audio', video: 'Video', workbook: 'Excel workbook' };
@@ -87,10 +87,10 @@
   $effect(() => { if (diagram && diagramHost) diagramHost.replaceChildren(diagram); });
 </script>
 
-<span class="attachment-preview" class:intrinsic={thumbnailRatio !== undefined} style:--thumbnail-ratio={thumbnailRatio}
+<span class="attachment-preview" class:compact class:intrinsic={thumbnailRatio !== undefined} style:--thumbnail-ratio={thumbnailRatio}
   data-attachment-kind={format?.kind} aria-hidden="true" use:observe>
   {#if !ready}
-    <span class="attachment-placeholder"><Icon size={27} strokeWidth={1.5} /><span>{labels[format?.kind ?? 'image']}</span></span>
+    <span class="attachment-placeholder"><Icon size={compact ? 17 : 27} strokeWidth={1.5} /><span>{labels[format?.kind ?? 'image']}</span></span>
   {/if}
   {#if !failed && url}
     {#key url}
@@ -109,6 +109,8 @@
   .attachment-preview.intrinsic { max-height: 320px; }
   .attachment-preview.intrinsic[data-attachment-kind='pdf'] { max-height: none; }
   .attachment-preview:has(.workbook-preview) { aspect-ratio: auto; max-height: none; }
+  .attachment-preview.compact { aspect-ratio: auto; height: 100%; min-height: 0; max-height: none; }
+  .compact .attachment-placeholder { gap: 3px; font-size: 9px; }
   .workbook-preview { display: block; min-width: 0; width: 100%; padding: 8px; }
   .attachment-placeholder { display: grid; justify-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
   img, .canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

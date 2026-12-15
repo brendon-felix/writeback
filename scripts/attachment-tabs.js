@@ -73,6 +73,8 @@ async (page) => page.evaluate(async () => {
     const assets = await wait(() => find('[data-gallery-folder="Assets"]'), 'Missing Assets folder card');
     const recent = [...assets.querySelectorAll('.folder-note-title')].map(row => row.textContent);
     if (recent.join(',') !== 'Diagram.png,Log.txt,Report.pdf') throw Error(`Mixed file recents were out of order: ${recent}`);
+    await wait(() => assets.querySelector('.folder-entry [data-attachment-kind="image"] img')?.naturalWidth &&
+      assets.querySelector('.folder-entry .mini-source')?.textContent.includes('**not Markdown**'), 'Folder did not show both a real thumbnail and a literal text excerpt');
     assets.click();
     const card = name => find(`[data-gallery-note="attachment:Assets/${name}"]`);
     const imageCard = await wait(() => card('Diagram.png'), 'Missing image card');
