@@ -45,7 +45,8 @@ async (page) => page.evaluate(async () => {
   const folder = path => gallery()?.querySelector(`[data-gallery-folder="${path}"]`);
   const content = () => document.querySelector('#note-editor .cm-content');
   const parked = () => content()?.closest('[data-wb-caret-parked]');
-  const keydown = (key, options = {}) => content().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+  const keydown = (key, options = {}, target = content()) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+  const galleryEscape = (options = {}) => keydown('Escape', options, document.activeElement);
   const pane = () => document.querySelector('.note-pane');
   const breadcrumb = () => pane().querySelector('.window-bar nav.breadcrumbs');
   const currentCrumb = () => breadcrumb().querySelector('[aria-current="page"]');
@@ -275,10 +276,19 @@ async (page) => page.evaluate(async () => {
     folder('Trips').click();
     await wait(() => location() === 'Trips', 'Second tab did not navigate its Gallery');
     gallery().querySelector('[data-gallery-note="field"]').click();
-    await wait(() => content()?.textContent.includes('Pack'), 'Could not open the same note from the second Gallery');
+    await wait(() => parked() && document.activeElement === content() && content().textContent.includes('Pack'), 'Could not open the same note from the second Gallery');
     assert(currentTab() === second && rail().querySelectorAll('[data-tab-id="field"]').length === 2, 'Opening a card jumped to the other tab');
-    historyButton('Back').click();
-    await wait(() => location() === 'Trips', 'Second tab did not restore its Gallery');
+    keydown('Escape');
+    await wait(() => location() === 'Trips', 'First Escape did not return the parked note to its Gallery folder');
+    galleryEscape({ repeat: true });
+    assert(location() === 'Trips', 'Holding Escape should not leave the Gallery folder');
+    galleryEscape();
+    await wait(() => location() === 'Arrowhead', 'Second Escape did not return the Gallery to its parent folder');
+    assert(document.activeElement === folder('Trips'), 'Escape did not restore focus to the folder card');
+    galleryEscape();
+    assert(location() === 'Arrowhead', 'Escape at the Gallery root should not return to the launcher');
+    historyButton('Forward').click();
+    await wait(() => location() === 'Trips', 'Forward did not replay the Gallery folder after Escape');
     folder('Trips/Plans').click();
     await wait(() => location() === 'Plans', 'Second Gallery did not enter Plans');
     tab(first).click();
@@ -296,6 +306,8 @@ async (page) => page.evaluate(async () => {
     tab(first).click();
     await wait(() => location() === 'Trips' && currentTab() === first, 'Relaunch did not restore the background Gallery tab');
     assert(tabCount() === 2 && historyButton('Back').disabled, 'Relaunch incorrectly restored session history or made a global Gallery tab');
+    galleryEscape();
+    assert(location() === 'Trips', 'Escape should not leave a restored folder without parent history');
     rail().querySelector('[aria-controls="rail-dock-files"]').click();
     const treeRow = await wait(() => rail().querySelector('.vault-tree [data-tree-path="Trips/Field notes.md"]'), 'File tree note was missing');
     treeRow.click();
@@ -305,7 +317,7 @@ async (page) => page.evaluate(async () => {
     assert(!gallery() && parked(), 'Escape should not act as Back from a file tree note');
     tab(first).closest('[data-tab-key]').querySelector('.tab-close').click();
     await wait(() => currentTab() === second && location() === 'Plans' && tabCount() === 1, 'Closing a Gallery tab affected the other tab’s view');
-    return { result: 'Gallery previews, parked opening, Escape return with card focus and retained scroll, and per-tab history passed' };
+    return { result: 'Gallery previews, parked opening, Escape to note and folder origins with restored focus, scroll, and per-tab history passed' };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key);

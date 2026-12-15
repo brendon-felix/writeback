@@ -2591,6 +2591,17 @@
   }
 
   function bridgeKeys(event: KeyboardEvent) {
+    const target = event.target;
+    if (event.key === 'Escape' && !event.repeat && !event.isComposing && !event.defaultPrevented &&
+        !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+        galleryVisible && galleryPath && backLocation && 'galleryPath' in backLocation && backLocation.galleryPath === parentPath(galleryPath) &&
+        !(openingNote || nativeMenuOpen || document.querySelector('dialog[open]')) &&
+        target instanceof Node && (galleryFrame?.contains(target) || galleryCrumb?.parentElement?.contains(target))) {
+      event.preventDefault();
+      event.stopPropagation();
+      goInHistory(backTarget);
+      return;
+    }
     const inTable = event.target instanceof Element && !!event.target.closest('.wb-table-editor');
     if (!settingsOpen && !inTable && !galleryVisible && !(event.target instanceof Element && event.target.closest('.vault-tree')) && event.key === 'F2' && !event.repeat && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && renameActiveNote()) {
       event.preventDefault();
