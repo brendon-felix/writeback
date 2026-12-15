@@ -1,18 +1,20 @@
 <script module lang="ts">
-  export type SettingsSection = 'general' | 'editor' | 'appearance' | 'shortcuts' | 'advanced' | 'ai';
+  export type SettingsSection = 'general' | 'files' | 'editor' | 'appearance' | 'shortcuts' | 'advanced' | 'ai';
 </script>
 
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
-  import { FolderOpen, Keyboard, PencilLine, Settings2, SlidersHorizontal, Sparkles, X } from 'lucide-svelte';
+  import { Files, FolderOpen, Keyboard, PencilLine, Settings2, SlidersHorizontal, Sparkles, X } from 'lucide-svelte';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { snippetLimit } from './html-style';
   import { gallerySizes, gallerySizePreset, type GallerySize } from './gallery-size';
   import type { PropertyDisplay } from './property-preview';
   import type { WorkspaceInfo } from './native';
+  import type { FileLocation, FileLocations } from './file-locations';
 
   const sections = [
     { id: 'general', label: 'General', icon: Settings2 },
+    { id: 'files', label: 'Files and links', icon: Files },
     { id: 'editor', label: 'Editor', icon: PencilLine },
     { id: 'appearance', label: 'Appearance', icon: Sparkles },
     { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
@@ -21,6 +23,7 @@
   ] as const satisfies readonly { id: SettingsSection; label: string; icon: typeof Settings2 }[];
   type Props = {
     dialog?: HTMLDialogElement; section: SettingsSection; mod: string; workspace: WorkspaceInfo;
+    fileLocations: FileLocations; vaultFolders: string[]; onFileLocationsChange: (locations: FileLocations) => void;
     live: boolean; modal: boolean; lineNumbers: boolean; spellcheck: boolean; propertiesMode: PropertyDisplay;
     editorFontSize: number; defaultFontSize: number; readableWidth: boolean; canResetWidth: boolean; focusMode: boolean;
     gallerySize: GallerySize; onGallerySize: (size: GallerySize) => void;
@@ -32,7 +35,8 @@
     onInsertAttachment: () => void; onApplySnippet: () => void; aiPanel: Snippet;
   };
   let {
-    dialog = $bindable(), section = $bindable(), mod, workspace, live, modal, lineNumbers, spellcheck, propertiesMode,
+    dialog = $bindable(), section = $bindable(), mod, workspace, fileLocations, vaultFolders, onFileLocationsChange,
+    live, modal, lineNumbers, spellcheck, propertiesMode,
     editorFontSize, defaultFontSize, readableWidth, canResetWidth, focusMode, snippetDraft = $bindable(), snippetMessage,
     gallerySize, onGallerySize, canInsertAttachment, onClose, onLive, onVim, onLineNumbers, onSpellcheck, onPropertiesMode, onFontSize,
     onReadableWidth, onResetWidth, onFocusMode, onOpenVault, onOpenPreview, onPalette, onTags, onInsertAttachment, onApplySnippet, aiPanel,
@@ -53,6 +57,10 @@
     ['Refresh note', `${mod} R`], ['Full screen', mod === '⌘' ? '⌃ ⌘ F' : 'F11'],
     ...(mod === '⌘' ? [['Minimize / hide', '⌘ M', '⌘ H']] : []), ['Quit', `${mod} Q`],
   ]);
+
+  function setLocation(kind: keyof FileLocations, change: Partial<FileLocation>) {
+    onFileLocationsChange({ ...fileLocations, [kind]: { ...fileLocations[kind], ...change } });
+  }
 
   function selectSection(next: SettingsSection) {
     if (section !== next) {
@@ -79,6 +87,37 @@
     <div><strong>{label}</strong><small>{description}</small></div>
     <button type="button" class="switch" role="switch" aria-label={label} aria-checked={value} onclick={change}><span></span></button>
   </div>
+{/snippet}
+
+{#snippet fileLocation(kind: keyof FileLocations)}
+  {@const location = fileLocations[kind]}
+  <div class="row destination">
+    <div><label for={`settings-location-${kind}`}><strong>Default location for new {kind}</strong></label>
+      <small>{kind === 'notes' ? 'Where to create notes when no folder is chosen.' : 'Where to save pasted, dropped, or imported files.'}</small></div>
+    <select class="control" id={`settings-location-${kind}`} value={location.mode}
+      onchange={event => setLocation(kind, { mode: event.currentTarget.value as FileLocation['mode'] })}>
+      <option value="root">Vault folder</option>
+      <option value="specified">In the folder specified below</option>
+      <option value="current">Same folder as current file</option>
+      {#if kind === 'attachments'}<option value="subfolder">In subfolder under current folder</option>{/if}
+    </select>
+  </div>
+  {#if location.mode === 'specified'}
+    <div class="row destination">
+      <div><label for={`settings-folder-${kind}`}><strong>{kind === 'notes' ? 'Folder to create new notes in' : 'Attachment folder path'}</strong></label>
+        <small>Enter a path relative to the vault folder. Leave blank to use the vault folder.</small></div>
+      <input class="control" id={`settings-folder-${kind}`} list="settings-vault-folders" type="text" spellcheck="false"
+        placeholder={kind === 'notes' ? 'e.g. Inbox' : 'e.g. Assets/Attachments'} value={location.path}
+        oninput={event => setLocation(kind, { path: event.currentTarget.value })} />
+    </div>
+  {:else if location.mode === 'subfolder'}
+    <div class="row destination">
+      <div><label for="settings-attachment-subfolder"><strong>Subfolder name</strong></label>
+        <small>Created inside the current note’s folder when needed. Leave blank to use that folder directly.</small></div>
+      <input class="control" id="settings-attachment-subfolder" type="text" spellcheck="false" placeholder="e.g. Attachments"
+        value={location.subfolder ?? ''} oninput={event => setLocation(kind, { subfolder: event.currentTarget.value })} />
+    </div>
+  {/if}
 {/snippet}
 
 <dialog class="workspace-settings legible" bind:this={dialog} use:dismissBackdrop={onClose} aria-label="Writeback settings"
@@ -112,6 +151,18 @@
           <div class="tools"><button class="control" onclick={onPalette}>Command palette…</button><button class="control" onclick={onTags}>Browse tags</button>
             {#if canInsertAttachment}<button class="control" onclick={onInsertAttachment}>Insert attachment</button>{/if}
           </div>
+        {:else if section === 'files'}
+          {#if workspace.kind === 'folder'}
+            <p>These preferences are saved for this vault. Existing files are not moved.</p>
+            {@render fileLocation('notes')}
+            {@render fileLocation('attachments')}
+            {#if fileLocations.notes.mode === 'specified' || fileLocations.attachments.mode === 'specified'}
+              <datalist id="settings-vault-folders">{#each vaultFolders as folder (folder)}<option value={folder}></option>{/each}</datalist>
+            {/if}
+          {:else}
+            <p>Open a folder as a vault to configure where new notes and attachments are saved.</p>
+            <button type="button" class="control" onclick={onOpenVault}>Open Folder as Vault…</button>
+          {/if}
         {:else if section === 'editor'}
           <p>These preferences are saved for the current workspace.</p>
           {@render toggle('Live Preview', 'Render Markdown in place while you edit.', live, () => onLive(!live))}
@@ -187,6 +238,9 @@
   .switch span { position: absolute; inset: 2px auto 2px 2px; width: 16px; border-radius: 50%; background: var(--muted); }
   .switch[aria-checked='true'] span { transform: translateX(16px); background: var(--paper); }
   .control { flex: none; min-height: 30px; border-radius: 8px; border: 1px solid var(--line); padding: 4px 10px; background: var(--rail-control); color: var(--ink); font: inherit; }
+  .destination { flex-wrap: wrap; }
+  .destination > .control { width: min(100%, 235px); }
+  .destination > div { flex: 1 1 170px; }
   .control:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
   .control.primary { min-width: 64px; background: var(--accent); color: var(--accent-ink); font-weight: 650; }
   .control.primary:hover { background: var(--accent); color: var(--accent-ink); filter: brightness(1.09); }

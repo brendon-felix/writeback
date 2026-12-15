@@ -45,6 +45,7 @@
   import { editorPaletteCommands } from './editor-palette-commands';
   import { tablePaletteCommands } from './table-editor';
   import { ancestors, baseName, batchMoveProblem, buildVaultTree, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
+  import { destinationFolder, readFileLocations, storeFileLocations, type FileLocations } from './file-locations';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
@@ -98,6 +99,16 @@
   };
   const initial = readLayout();
   let layoutKey = `${key}.local-files`;
+  let fileLocations = $state(readFileLocations(layoutKey));
+
+  function setFileLocations(locations: FileLocations) {
+    fileLocations = locations;
+    storeFileLocations(layoutKey, locations);
+  }
+
+  function defaultNoteFolder(currentPath?: string) {
+    return workspaceInfo.kind === 'folder' ? destinationFolder(fileLocations.notes, currentPath) : undefined;
+  }
   let workspaceInfo = $state.raw<WorkspaceInfo>({ kind: 'none' });
   let switchingWorkspace = $state(false);
   const workspaceName = $derived(workspaceInfo.kind === 'folder' ? workspaceInfo.name : workspaceInfo.kind === 'preview' ? 'Workspace' : 'Writeback');
@@ -363,7 +374,8 @@
   function followLink(target: string, heading: string | undefined, sourceId: string, inNewTab?: boolean, relative?: boolean) {
     const id = fileLink(target, sourceId, relative);
     if (id) { navigateLinkedNote(id, heading, inNewTab); return; }
-    if (workspaceInfo.kind === 'folder' && missingLinkDestination(summaries, sourceId, target)) {
+    const folder = relative ? undefined : defaultNoteFolder(vaultPath(card(sourceId)));
+    if (workspaceInfo.kind === 'folder' && missingLinkDestination(summaries, sourceId, target, folder)) {
       void createLinkedNote(target, heading, sourceId, inNewTab, relative);
     } else message = `No unique vault file found for “${target}”.`;
   }
@@ -379,9 +391,12 @@
       if (!stillHere()) return;
       const existing = fileLink(target, sourceId, relative);
       if (existing) { navigateLinkedNote(existing, heading, inNewTab); return; }
-      const destination = missingLinkDestination(summaries, sourceId, target);
+      const folder = relative ? undefined : defaultNoteFolder(vaultPath(card(sourceId)));
+      const destination = missingLinkDestination(summaries, sourceId, target, folder);
       if (!destination) { message = `No unique vault file found for “${target}”.`; return; }
-      const note = await desktop.createNote(null, destination.folder, destination.name);
+      const configured = folder !== undefined && !target.includes('/');
+      const note = await desktop.createNote(null, configured ? undefined : destination.folder, destination.name,
+        configured ? destination.folder : undefined);
       if (workspaceInfo !== workspace) return;
       replaceSummary(note.summary);
       // A new blank note has no heading or block to jump to yet.
@@ -1509,7 +1524,7 @@
     creatingNote = true;
     const tab = inCurrentTab === true ? activeTab : undefined;
     try {
-      const note = await desktop.createNote();
+      const note = await desktop.createNote(null, undefined, undefined, defaultNoteFolder(galleryVisible ? undefined : activePath));
       replaceSummary(note.summary);
       if (!quitting) {
         expanded.Workspace = true;
@@ -1603,6 +1618,7 @@
     message = '';
     status = '';
     layoutKey = info.kind === 'folder' ? `${key}.vault:${info.root}` : info.kind === 'preview' ? key : `${key}.local-files`;
+    fileLocations = readFileLocations(layoutKey);
     ++aiGeneration;
     aiSettings = readAiSettings(layoutKey);
     aiSessionKey = '';
@@ -2076,7 +2092,7 @@
     try { draft = localStorage.getItem(draftKey); } catch { return; }
     if (!draft?.trim()) return;
     try {
-      const note = await desktop.createNote(draft);
+      const note = await desktop.createNote(draft, undefined, undefined, defaultNoteFolder());
       replaceSummary(note.summary);
       localStorage.removeItem(draftKey);
     } catch (e) { error = `Could not recover the old capture draft: ${e}`; }
@@ -2500,7 +2516,7 @@
     return dom && EditorView.findFromDOM(dom);
   }
 
-  async function addAttachments(view: EditorView, location: InsertRange, load: (root: string) => Promise<ImportedAttachments>) {
+  async function addAttachments(view: EditorView, location: InsertRange, load: (root: string, folder: string) => Promise<ImportedAttachments>) {
     if (workspaceInfo.kind !== 'folder' || switchingWorkspace || !vaultEditor(view)) {
       error = 'Open a note in a folder vault to insert attachments.';
       return;
@@ -2510,7 +2526,7 @@
     const range = { from: location.from, to: location.to };
     pendingAttachments.set(view, range);
     try {
-      const { paths, errors } = await load(root);
+      const { paths, errors } = await load(root, destinationFolder(fileLocations.attachments, activePath));
       if (paths.length && workspaceInfo.kind === 'folder' && workspaceInfo.root === root && vaultEditor(view) && !switchingWorkspace) {
         const min = view.state.facet(hiddenFrontmatter);
         range.from = Math.max(range.from, min);
@@ -2539,7 +2555,7 @@
     prompt?.resolve(names);
   }
 
-  async function loadFiles(root: string, files: File[], clipboard: boolean): Promise<ImportedAttachments> {
+  async function loadFiles(root: string, folder: string, files: File[], clipboard: boolean): Promise<ImportedAttachments> {
     const paths: string[] = [], errors: string[] = [];
     const selected: { name: string; file: File }[] = [];
     for (const file of files.slice(0, 16)) {
@@ -2552,7 +2568,7 @@
       const names = await requestAttachmentNames(selected.map(item => item.name));
       if (!names) return { paths, errors: [] };
       for (const [at, { file }] of selected.entries()) {
-        try { paths.push(await desktop.importAttachment(root, names[at], file)); }
+        try { paths.push(await desktop.importAttachment(root, names[at], file, folder)); }
         catch (reason) { errors.push(`${names[at]}: ${reason}`); }
       }
     }
@@ -2560,14 +2576,14 @@
     return { paths, errors };
   }
 
-  async function importNativeSelection(root: string, token: string, suggested: string[]) {
+  async function importNativeSelection(root: string, folder: string, token: string, suggested: string[]) {
     const names = await requestAttachmentNames(suggested);
-    return names ? desktop.importDrop(root, token, names) : { paths: [], errors: [] };
+    return names ? desktop.importDrop(root, token, names, folder) : { paths: [], errors: [] };
   }
 
-  async function importNativeClipboard(root: string) {
+  async function importNativeClipboard(root: string, folder: string) {
     const pending = await desktop.prepareClipboard();
-    return pending ? importNativeSelection(root, pending.token, pending.names) : { paths: [], errors: [] };
+    return pending ? importNativeSelection(root, folder, pending.token, pending.names) : { paths: [], errors: [] };
   }
 
   function pasteAttachment(event: ClipboardEvent) {
@@ -2583,7 +2599,7 @@
     if (files.length) {
       event.preventDefault();
       event.stopPropagation();
-      void addAttachments(view, view.state.selection.main, root => loadFiles(root, files, true));
+      void addAttachments(view, view.state.selection.main, (root, folder) => loadFiles(root, folder, files, true));
     } else {
       const plain = data?.getData('text/plain');
       const fileUri = data?.getData('text/uri-list').split(/\r?\n/).some(line => /^file:\/\//i.test(line));
@@ -2649,7 +2665,7 @@
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (at !== null && files.length) {
       view.focus();
-      void addAttachments(view, { from: at, to: at }, root => loadFiles(root, files, false));
+      void addAttachments(view, { from: at, to: at }, (root, folder) => loadFiles(root, folder, files, false));
     }
   }
 
@@ -2659,7 +2675,7 @@
     const at = view.posAtCoords({ x, y }, false);
     if (at !== null) {
       view.focus();
-      void addAttachments(view, { from: at, to: at }, root => importNativeSelection(root, token, names));
+      void addAttachments(view, { from: at, to: at }, (root, folder) => importNativeSelection(root, folder, token, names));
     }
   }
 
@@ -2674,7 +2690,7 @@
     void tick().then(() => { if (previous && vaultEditor(previous.view)) previous.view.focus(); });
   }
 
-  function chooseAttachments(load: (root: string) => Promise<ImportedAttachments>) {
+  function chooseAttachments(load: (root: string, folder: string) => Promise<ImportedAttachments>) {
     if (!attachmentPicker) return;
     const { view } = attachmentPicker;
     dismissAttachments();
@@ -3406,7 +3422,7 @@
 
 {#if attachmentPicker}
   <AttachmentPicker root={attachmentPicker.root} choose={path => chooseAttachments(async () => ({ paths: [path], errors: [] }))}
-    importFiles={files => chooseAttachments(root => loadFiles(root, files, false))} dismiss={dismissAttachments} />
+    importFiles={files => chooseAttachments((root, folder) => loadFiles(root, folder, files, false))} dismiss={dismissAttachments} />
 {/if}
 
 {#if attachmentNames}
@@ -3479,6 +3495,7 @@
 
 {#if settingsOpen}
   <Settings bind:dialog={settings} bind:section={settingsSection} {mod} workspace={workspaceInfo}
+    {fileLocations} {vaultFolders} onFileLocationsChange={setFileLocations}
     {live} {modal} {lineNumbers} {spellcheck} {propertiesMode} {editorFontSize} {defaultFontSize} {readableWidth} {focusMode}
     {gallerySize} onGallerySize={(size) => { gallerySize = size; persistLayout(); }}
     canResetWidth={editorWidth !== defaultEditorWidth} bind:snippetDraft {snippetMessage}

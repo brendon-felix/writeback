@@ -15,16 +15,17 @@ function validName(name: string) {
     && !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])$/i.test(device);
 }
 
-/** Select a sibling for an already-parsed link target, without modifying the source. */
-export function missingLinkDestination(notes: NoteSummary[], sourceId: string, target: string): { folder: string; name: string } | undefined {
+/** Resolve an already-parsed link target without modifying the source. Bare wikilinks can use the configured default. */
+export function missingLinkDestination(notes: NoteSummary[], sourceId: string, target: string, defaultFolder?: string): { folder: string; name: string } | undefined {
   const source = notes.find(note => note.id === sourceId);
   if (source?.group !== 'Workspace' || source.attachment || !source.path
     || !markdownExtension.test(source.path) || !source.path.split('/').every(visibleComponent)) return;
 
-  const folder = parentPath(source.path);
+  const sourceFolder = parentPath(source.path);
   const path = target.replace(/^(?:\/|\.\/)/, '');
   if (!path.split('/').every(visibleComponent)) return;
-  if ((target.startsWith('/') || path.includes('/')) && parentPath(path) !== folder) return;
+  if ((target.startsWith('/') || path.includes('/')) && parentPath(path) !== sourceFolder) return;
+  const folder = target.includes('/') ? sourceFolder : defaultFolder ?? sourceFolder;
   const basename = baseName(path);
   // Treat any non-Markdown extension as a file reference, not a missing note.
   if (!validName(basename) || (basename.includes('.') && !markdownExtension.test(basename))) return;

@@ -674,7 +674,7 @@ impl Workspace {
 
     #[cfg(test)]
     pub fn create_note(&mut self, text: &str) -> Result<Note> {
-        self.create_note_in(text, None, None)
+        self.create_note_in(text, None, None, None)
     }
 
     pub fn create_note_in(
@@ -682,12 +682,17 @@ impl Workspace {
         text: &str,
         folder: Option<&str>,
         name: Option<&str>,
+        default_folder: Option<&str>,
     ) -> Result<Note> {
         if text.contains('\0') {
             return Err("A note cannot contain NUL characters.".into());
         }
         if let Some(root) = self.folder() {
-            let directory = vault::directory(root, folder.unwrap_or_default())?;
+            let directory = match (folder, default_folder) {
+                (Some(explicit), _) => vault::directory(root, explicit)?,
+                (None, Some(configured)) => vault::ensure_directory(root, configured)?,
+                (None, None) => vault::directory(root, "")?,
+            };
             if let Some(name) = name {
                 let path = directory.join(vault::name(name)?);
                 if !vault::markdown_path(root, &path) {
@@ -1041,20 +1046,35 @@ mod tests {
         ws.select(Selection::folder(folder.path()).unwrap())
             .unwrap();
         let note = ws
-            .create_note_in("Draft\r\n", Some("Study"), Some("Draft.markdown"))
+            .create_note_in(
+                "Draft\r\n",
+                Some("Study"),
+                Some("Draft.markdown"),
+                Some("Unused"),
+            )
             .unwrap();
         assert_eq!(note.summary.path.as_deref(), Some("Study/Draft.markdown"));
         assert!(ws
-            .create_note_in("Clobber", Some("Study"), Some("Draft.markdown"))
+            .create_note_in("Clobber", Some("Study"), Some("Draft.markdown"), None)
             .is_err());
-        assert!(ws.create_note_in("", Some("../"), None).is_err());
+        assert!(ws.create_note_in("", Some("../"), None, None).is_err());
+        assert!(!folder.path().join("Unused").exists());
         assert_eq!(
             fs::read(nested.join("Draft.markdown")).unwrap(),
             b"Draft\r\n"
         );
-        let note = ws.create_note_in("", Some("Study"), None).unwrap();
+        let note = ws.create_note_in("", Some("Study"), None, None).unwrap();
         assert_eq!(note.summary.path.as_deref(), Some("Study/Untitled.md"));
         assert!(!folder.path().join("Untitled.md").exists());
+        for name in ["Untitled.md", "Untitled 2.md"] {
+            let note = ws
+                .create_note_in("", None, None, Some("Inbox/New"))
+                .unwrap();
+            assert_eq!(note.summary.path, Some(format!("Inbox/New/{name}")));
+        }
+        assert!(ws
+            .create_note_in("", None, None, Some("../Outside"))
+            .is_err());
     }
 
     #[test]

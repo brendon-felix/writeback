@@ -69,10 +69,12 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added table-style Gallery excerpts and editable grids for CSV, TSV and vault XLSX files. Delimited edits retain unmodified fields and use existing autosave; XLSX edits patch worksheet XML in the original package, keep formulas read-only, and save atomically with a content revision check. Verify with `scripts/spreadsheets.js`, `src/delimited-table.test.ts`, `src/xlsx-table.test.ts`, and `cargo test --locked --lib workbook`.
 
+- Added per-vault **Files and links** defaults for new notes and attachments, with conditional path fields and vault folder suggestions. Explicit note destinations and existing attachments stay in place. Verified with the `settings.js`, `missing-links.js`, and `attachments.js` Firefox smoke scripts, `npm run check`, `npm test`, `npm run build`, and `cargo test --locked`.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.
-- Build richer Markdown workflows beyond the extension syntax: configurable attachment locations and richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
+- Build richer Markdown workflows beyond the extension syntax, including richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
 
 ## Decisions
 - Arrowhead is read-only reference; no personal notes in fixtures. No native glass bridge, migrations, plugins, sync or mobile client.

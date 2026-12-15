@@ -29,8 +29,8 @@ function filePayload(details: Record<string, string>, data: Uint8Array) {
   return body;
 }
 
-async function importAttachment(root: string, name: string, file: File) {
-  return invoke<string>('import_attachment', filePayload({ root, name }, new Uint8Array(await file.arrayBuffer())));
+async function importAttachment(root: string, name: string, file: File, folder: string) {
+  return invoke<string>('import_attachment', filePayload({ root, name, ...(folder ? { folder } : {}) }, new Uint8Array(await file.arrayBuffer())));
 }
 
 export type TagCount = { name: string; count: number };
@@ -50,7 +50,8 @@ export const desktop = {
   openWeb: (url: string) => invoke<void>('open_web_link', { url }),
   copyText: (text: string) => invoke<void>('plugin:clipboard-manager|write_text', { text }),
   importAttachment,
-  importDrop: (root: string, token: string, names: string[]) => invoke<ImportedAttachments>('import_dropped_attachments', { root, token, names }),
+  importDrop: (root: string, token: string, names: string[], folder: string) =>
+    invoke<ImportedAttachments>('import_dropped_attachments', { root, token, names, ...(folder ? { folder } : {}) }),
   prepareClipboard: () => invoke<AttachmentSelection | null>('prepare_clipboard_attachments'),
   readAttachment: (root: string, path: string) => invoke<ArrayBuffer>('read_vault_attachment', { root, path }),
   readWorkbook: async (root: string, path: string) => {
@@ -79,7 +80,8 @@ export const desktop = {
   search: (query: string, drafts: Record<string, string>) => invoke<NoteSearchResults>('search_notes', { query, drafts }),
   read: (id: string) => invoke<Note>('read_note', { id }),
   save: (id: string, text: string, revision: string) => invoke<Note>('save_note', { id, text, revision }),
-  createNote: (text: string | null = null, folder?: string, name?: string) => invoke<Note>('create_note', { text, folder, name }),
+  createNote: (text: string | null = null, folder?: string, name?: string, defaultFolder?: string) =>
+    invoke<Note>('create_note', { text, folder, name, defaultFolder }),
   vaultCatalog: () => invoke<VaultCatalog>('vault_catalog'),
   changeVault: (action: VaultChange) => invoke<VaultCatalog>('change_vault_tree', { action }),
   workspaceReady: () => invoke<void>('workspace_ready'),

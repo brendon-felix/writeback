@@ -268,12 +268,13 @@ pub(crate) fn import_attachment(
     root: &Path,
     filename: &str,
     bytes: &[u8],
+    folder: &str,
 ) -> Result<String, String> {
-    let root = directory(root, "")?;
     name(filename)?;
     let extension =
         image_extension(Path::new(filename)).ok_or("This file type cannot be embedded.")?;
     validate_attachment(&extension, bytes)?;
+    let destination = ensure_directory(root, folder)?;
     let stem = Path::new(filename)
         .file_stem()
         .and_then(|value| value.to_str())
@@ -284,14 +285,14 @@ pub(crate) fn import_attachment(
         .take_while(|(at, c)| at + c.len_utf8() <= 210)
         .map(|(_, c)| c)
         .collect();
-    let existing: std::collections::HashSet<_> = fs::read_dir(&root)
+    let existing: std::collections::HashSet<_> = fs::read_dir(&destination)
         .map_err(|error| error.to_string())?
         .filter_map(Result::ok)
         .map(|entry| entry.file_name().to_string_lossy().to_lowercase())
         .collect();
     let mut pending = tempfile::Builder::new()
         .prefix(".writeback-attachment-")
-        .tempfile_in(&root)
+        .tempfile_in(&destination)
         .map_err(|error| error.to_string())?;
     pending
         .write_all(bytes)
@@ -306,8 +307,13 @@ pub(crate) fn import_attachment(
         if existing.contains(&candidate.to_lowercase()) {
             continue;
         }
-        match pending.persist_noclobber(root.join(&candidate)) {
-            Ok(_) => return Ok(candidate),
+        let path = destination.join(candidate);
+        match pending.persist_noclobber(&path) {
+            Ok(_) => {
+                return Ok(relative_path(
+                    path.strip_prefix(root).expect("vault destination"),
+                ))
+            }
             Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
                 pending = error.file
             }
@@ -319,13 +325,14 @@ pub(crate) fn import_attachment(
 
 #[cfg(test)]
 pub(crate) fn import_attachment_path(root: &Path, source: &Path) -> Result<String, String> {
-    import_named_attachment_path(root, source, None)
+    import_named_attachment_path(root, source, None, "")
 }
 
 pub(crate) fn import_named_attachment_path(
     root: &Path,
     source: &Path,
     name: Option<&str>,
+    folder: &str,
 ) -> Result<String, String> {
     let source = source.canonicalize().map_err(|error| error.to_string())?;
     let extension = image_extension(&source).ok_or("This file type cannot be embedded.")?;
@@ -353,7 +360,7 @@ pub(crate) fn import_named_attachment_path(
     let filename = name
         .or(original)
         .ok_or("Choose an attachment with a Unicode name.")?;
-    import_attachment(root, filename, &bytes)
+    import_attachment(root, filename, &bytes, folder)
 }
 
 pub fn relative_path(path: &Path) -> String {
@@ -438,6 +445,38 @@ pub fn directory(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let (path, metadata) = entry(root, relative)?;
     if !metadata.is_dir() {
         return Err("Choose a folder inside this vault.".into());
+    }
+    Ok(path)
+}
+
+/// Resolve a configured vault-relative path, creating missing components without
+/// allowing symlinks or redirected paths in any existing component.
+pub(crate) fn ensure_directory(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let mut path = directory(root, "")?;
+    if relative.is_empty() {
+        return Ok(path);
+    }
+    let parts: Vec<_> = relative.split('/').collect();
+    for component in &parts {
+        part(component)?;
+    }
+    for component in parts {
+        path.push(component);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                name(component)?;
+                match fs::create_dir(&path) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+        if !exact_entry(&path)?.is_dir() {
+            return Err("Choose a folder inside this vault.".into());
+        }
     }
     Ok(path)
 }
@@ -731,6 +770,41 @@ mod tests {
     }
 
     #[test]
+    fn imports_new_copies_into_the_configured_folder_but_keeps_existing_files() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().canonicalize().unwrap().join("vault");
+        fs::create_dir(&root).unwrap();
+        let source = parent.path().join("Image.png");
+        let png = b"\x89PNG\r\n\x1a\nfixture";
+        fs::write(&source, png).unwrap();
+        let folder = "Projects/Assets";
+        assert_eq!(
+            import_named_attachment_path(&root, &source, None, folder).unwrap(),
+            "Projects/Assets/Image.png"
+        );
+        let already_in_vault = root.join("Projects/Assets/Image.png");
+        assert_eq!(
+            import_named_attachment_path(&root, &already_in_vault, None, "Other").unwrap(),
+            "Projects/Assets/Image.png"
+        );
+        assert!(!root.join("Other").exists());
+        assert_eq!(
+            import_attachment(&root, "image.png", png, folder).unwrap(),
+            "Projects/Assets/image 2.png"
+        );
+        assert_eq!(fs::read(&already_in_vault).unwrap(), png);
+        assert!(import_attachment(&root, "image.png", png, "New/../Outside").is_err());
+        assert!(!root.join("New").exists());
+        assert!(import_attachment(&root, "image.png", png, "Projects/Assets/Image.png").is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(parent.path(), root.join("Redirect")).unwrap();
+            assert!(import_attachment(&root, "image.png", png, "Redirect/Outside").is_err());
+            assert!(!parent.path().join("Outside").exists());
+        }
+    }
+
+    #[test]
     fn imports_with_unique_names_and_lists_attachments_downloaded_directly() {
         let parent = tempfile::tempdir().unwrap();
         let root = parent.path().canonicalize().unwrap().join("vault");
@@ -738,13 +812,13 @@ mod tests {
         fs::write(root.join("IMAGE.PNG"), b"original bytes").unwrap();
         let png = b"\x89PNG\r\n\x1a\nfixture";
         assert_eq!(
-            import_attachment(&root, "image.png", png).unwrap(),
+            import_attachment(&root, "image.png", png, "").unwrap(),
             "image 2.png"
         );
         assert_eq!(fs::read(root.join("IMAGE.PNG")).unwrap(), b"original bytes");
-        assert!(import_attachment(&root, "../escape.png", png).is_err());
-        assert!(import_attachment(&root, "invalid.png", b"not an image").is_err());
-        assert!(import_attachment(&root, "unknown.exe", png).is_err());
+        assert!(import_attachment(&root, "../escape.png", png, "").is_err());
+        assert!(import_attachment(&root, "invalid.png", b"not an image", "").is_err());
+        assert!(import_attachment(&root, "unknown.exe", png, "").is_err());
 
         let source = parent.path().join("Report.pdf");
         fs::write(&source, b"%PDF-1.6\n").unwrap();

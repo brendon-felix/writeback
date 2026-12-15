@@ -744,6 +744,7 @@ async fn create_note(
     text: Option<String>,
     folder: Option<String>,
     name: Option<String>,
+    default_folder: Option<String>,
     desktop: State<'_, Desktop>,
 ) -> Result<Note> {
     main_window(&window)?;
@@ -755,6 +756,7 @@ async fn create_note(
             text.as_deref().unwrap_or_default(),
             folder.as_deref(),
             name.as_deref(),
+            default_folder.as_deref(),
         )
 }
 
@@ -762,6 +764,8 @@ async fn create_note(
 struct AttachmentPayload {
     root: PathBuf,
     name: String,
+    #[serde(default)]
+    folder: String,
 }
 
 fn attachment_root<'a>(
@@ -859,6 +863,7 @@ async fn import_attachment(
                 attachment_root(workspace, &details.root)?,
                 &details.name,
                 &bytes,
+                &details.folder,
             )
         })
     })
@@ -877,6 +882,7 @@ async fn import_attachment_paths(
     root: PathBuf,
     paths: Vec<PathBuf>,
     names: Vec<String>,
+    folder: Option<String>,
 ) -> Result<ImportedAttachments> {
     if names.len() != paths.len().min(16) {
         return Err("Provide a name for each attachment.".into());
@@ -892,7 +898,12 @@ async fn import_attachment_paths(
                     .push("Only the first 16 attachments were imported.".into());
             }
             for (path, name) in paths.into_iter().zip(names) {
-                match vault::import_named_attachment_path(root, &path, Some(&name)) {
+                match vault::import_named_attachment_path(
+                    root,
+                    &path,
+                    Some(&name),
+                    folder.as_deref().unwrap_or_default(),
+                ) {
                     Ok(path) => result.paths.push(path),
                     Err(error) => result.errors.push(format!(
                         "{}: {error}",
@@ -913,6 +924,7 @@ async fn import_dropped_attachments(
     root: PathBuf,
     token: String,
     names: Vec<String>,
+    folder: Option<String>,
     desktop: State<'_, Desktop>,
 ) -> Result<ImportedAttachments> {
     main_window(&window)?;
@@ -929,7 +941,7 @@ async fn import_dropped_attachments(
         }
         drop.take().expect("validated drop").paths
     };
-    import_attachment_paths(window, root, paths, names).await
+    import_attachment_paths(window, root, paths, names, folder).await
 }
 
 #[derive(serde::Serialize)]

@@ -19,8 +19,8 @@ async (page) => page.evaluate(async () => {
     if (command === 'read_note') return items.find(item => item.summary.id === args.id);
     if (command === 'pending_local_files') return { notes: [], errors: [] };
     if (command === 'create_note') {
-      calls.push({ folder: args.folder, name: args.name });
-      const path = `${args.folder}/${args.name}`;
+      calls.push({ folder: args.folder, name: args.name, defaultFolder: args.defaultFolder });
+      const path = [args.folder ?? args.defaultFolder, args.name].filter(Boolean).join('/');
       if (items.some(item => item.summary.path === path)) throw new Error('Already exists');
       const created = note(path, args.text ?? '');
       items.push(created);
@@ -29,6 +29,9 @@ async (page) => page.evaluate(async () => {
   }, { shouldMockEvents: true });
   const key = `writeback.layout.1.vault:${vault.root}`;
   const previous = localStorage.getItem(key);
+  const locationKey = `${key}.file-locations`;
+  const previousLocation = localStorage.getItem(locationKey);
+  localStorage.setItem(locationKey, JSON.stringify({ notes: { mode: 'specified', path: 'Inbox/New' } }));
   localStorage.setItem(key, JSON.stringify({ active: source.summary.id, tabs: [source.summary.id], live: true, modal: false }));
   const app = mount(Workspace, { target: document.getElementById('app') });
   const editor = () => document.querySelector('#note-editor > .cm-editor');
@@ -48,7 +51,7 @@ async (page) => page.evaluate(async () => {
     pending.click(); // A second activation while refreshing must not start another create.
     await wait(() => calls.length > 0, 'Click did not create the missing note');
     await wait(() => opened('Draft Note'), 'Created note did not open');
-    assert(JSON.stringify(calls[0]) === JSON.stringify({ folder: 'Topics', name: 'Draft Note.md' }), 'Used the display alias or the wrong folder');
+    assert(JSON.stringify(calls[0]) === JSON.stringify({ name: 'Draft Note.md', defaultFolder: 'Inbox/New' }), 'Used the display alias or ignored the configured folder');
 
     back().click();
     await wait(() => doc() === markdown && link('Draft Note') && !link('Draft Note').classList.contains('wb-wiki-unresolved'), 'Returning lost the source or did not resolve the link');
@@ -77,5 +80,6 @@ async (page) => page.evaluate(async () => {
   } finally {
     await unmount(app);
     if (previous === null) localStorage.removeItem(key); else localStorage.setItem(key, previous);
+    if (previousLocation === null) localStorage.removeItem(locationKey); else localStorage.setItem(locationKey, previousLocation);
   }
 })

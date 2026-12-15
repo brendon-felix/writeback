@@ -14,7 +14,7 @@ async (page) => page.evaluate(async () => {
   mockIPC((command, args) => {
     if (command === 'get_workspace') return vault;
     if (command === 'list_notes') return [note.summary];
-    if (command === 'vault_catalog') return { notes: [note.summary, linked], folders: ['Downloads'], attachments: [...onDisk, ...copied, 'Native.png'] };
+    if (command === 'vault_catalog') return { notes: [note.summary, linked], folders: ['Downloads'], attachments: [...onDisk, ...copied, 'Assets/Native.png'] };
     if (command === 'read_note') return note;
     if (command === 'save_note') return { ...note, text: args.text };
     if (command === 'pending_local_files') return { notes: [], errors: [] };
@@ -22,20 +22,24 @@ async (page) => page.evaluate(async () => {
     if (command === 'read_vault_image' || command === 'read_vault_attachment') return png.buffer;
     if (command === 'import_attachment') {
       const n = new DataView(args.buffer).getUint32(0, true);
-      const { name, root } = JSON.parse(new TextDecoder().decode(args.slice(4, 4 + n)));
-      if (root !== vault.root || String(args.slice(4 + n)) !== String(png)) throw new Error('Import changed the path or file bytes');
-      copied.push(name);
-      return name;
+      const { name, root, folder } = JSON.parse(new TextDecoder().decode(args.slice(4, 4 + n)));
+      if (root !== vault.root || folder !== 'Assets' || String(args.slice(4 + n)) !== String(png)) throw new Error('Import ignored the configured folder or changed file bytes');
+      const path = `${folder}/${name}`;
+      copied.push(path);
+      return path;
     }
     if (command === 'import_dropped_attachments') {
-      if (args.token !== 'synthetic-drop' || args.root !== vault.root || String(args.names) !== 'Native.png') throw new Error('Native drop did not use its token and active vault');
-      return { paths: ['Native.png'], errors: [] };
+      if (args.token !== 'synthetic-drop' || args.root !== vault.root || args.folder !== 'Assets' || String(args.names) !== 'Native.png') throw new Error('Native drop did not use its token and configured folder');
+      return { paths: ['Assets/Native.png'], errors: [] };
     }
   }, { shouldMockEvents: true });
   await import('/src/styles.css');
   const { default: Workspace } = await import('/src/Workspace.svelte');
   const key = `writeback.layout.1.vault:${vault.root}`;
   const backup = localStorage.getItem(key);
+  const locationKey = `${key}.file-locations`;
+  const previousLocation = localStorage.getItem(locationKey);
+  localStorage.setItem(locationKey, JSON.stringify({ attachments: { mode: 'subfolder', subfolder: 'Assets' } }));
   localStorage.removeItem(key);
   const app = mount(Workspace, { target: document.getElementById('app') });
   const find = selector => document.querySelector(selector);
@@ -72,24 +76,24 @@ async (page) => page.evaluate(async () => {
     if (copied.length || view.state.sliceDoc() !== original) throw new Error('Cancel wrote a file or changed the note');
     paste();
     await confirmName('Clipboard draft.PNG');
-    await wait(() => view.state.sliceDoc().includes('![[/Clipboard draft.png]]'), 'Clipboard filename or extension was not applied');
+    await wait(() => view.state.sliceDoc().includes('![[/Assets/Clipboard draft.png]]'), 'Clipboard filename or extension was not applied');
     const point = view.coordsAtPos(3);
     const x = point.left, y = (point.top + point.bottom) / 2;
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File([png], 'Dropped.png', { type: 'image/png' }));
     view.contentDOM.dispatchEvent(new DragEvent('drop', { dataTransfer, clientX: x, clientY: y, bubbles: true, cancelable: true }));
     await confirmName('Dropped chart');
-    await wait(() => view.state.sliceDoc().includes('![[/Dropped chart.png]]'), 'DOM drop was not embedded');
+    await wait(() => view.state.sliceDoc().includes('![[/Assets/Dropped chart.png]]'), 'DOM drop was not embedded');
     await emit('attachment-drop', { token: 'synthetic-drop', names: ['Native.png'], x, y });
     await confirmName();
-    await wait(() => view.state.sliceDoc().includes('![[/Native.png]]'), 'Native drop was not embedded');
+    await wait(() => view.state.sliceDoc().includes('![[/Assets/Native.png]]'), 'Native drop was not embedded');
     selectionToEnd();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true }));
     (await wait(() => [...document.querySelectorAll('.workspace-settings[open] button')].find(button => button.textContent.trim() === 'Insert attachment'), 'Settings did not offer Insert attachment')).click();
     (await wait(() => find('.attachment-picker[open] [aria-label="Embed Downloads/Chart #1.png"]'), 'Missing downloaded attachment')).click();
     await wait(() => view.state.sliceDoc().includes('![](/Downloads/Chart%20%231.png)'), 'Downloaded attachment was not embedded in place');
     await wait(() => [...view.dom.querySelectorAll('img')].some(image => image.alt === 'Chart #1.png' && image.naturalWidth), 'Downloaded attachment did not render');
-    if (String(copied) !== 'Clipboard draft.png,Dropped chart.png') throw new Error(`Unexpected copies: ${copied}`);
+    if (String(copied) !== 'Assets/Clipboard draft.png,Assets/Dropped chart.png') throw new Error(`Unexpected copies: ${copied}`);
     const keyUndo = new KeyboardEvent('keydown', { key: 'z', [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true });
     view.contentDOM.dispatchEvent(keyUndo);
     await wait(() => !view.state.sliceDoc().includes('Chart%20%231.png'), 'Attachment insertion was not independently undoable');
@@ -126,5 +130,6 @@ async (page) => page.evaluate(async () => {
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key); else localStorage.setItem(key, backup);
+    if (previousLocation === null) localStorage.removeItem(locationKey); else localStorage.setItem(locationKey, previousLocation);
   }
 })

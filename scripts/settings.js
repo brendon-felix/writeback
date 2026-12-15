@@ -9,15 +9,20 @@ async (page) => page.evaluate(async () => {
   const key = vault => `writeback.layout.1.vault:${vault.root}`;
   const layout = vault => JSON.parse(localStorage.getItem(key(vault)));
   const initial = { active: note.id, tabs: [note.id], live: true, modal: false, lineNumbers: false, spellcheck: false, rail: true };
-  const keys = [key(a), key(b), `${key(a)}.properties-mode`, `${key(b)}.properties-mode`];
+  const keys = [key(a), key(b), `${key(a)}.properties-mode`, `${key(b)}.properties-mode`, `${key(a)}.file-locations`, `${key(b)}.file-locations`];
   const backup = new Map(keys.map(key => [key, localStorage.getItem(key)]));
   for (const storageKey of keys) localStorage.removeItem(storageKey);
   for (const vault of [a, b]) localStorage.setItem(key(vault), JSON.stringify(initial));
   let workspace = a;
-  mockIPC(command => {
+  const creations = [];
+  mockIPC((command, args) => {
     if (command === 'get_workspace') return workspace;
     if (command === 'choose_workspace') return workspace = workspace === a ? b : a;
-    if (command === 'vault_catalog') return { notes: [note], folders: [] };
+    if (command === 'vault_catalog') return { notes: [note], folders: ['Inbox'] };
+    if (command === 'create_note') {
+      creations.push(args);
+      return { summary: { ...note, id: 'vault-new', title: 'Untitled', path: `${args.defaultFolder}/Untitled.md` }, text: '', revision: '1' };
+    }
     if (command === 'read_note') return { summary: note, text: '# Settings fixture', revision: '1' };
     if (command === 'list_vault_attachments') return [];
     if (command === 'pending_local_files') return { notes: [], errors: [] };
@@ -43,6 +48,12 @@ async (page) => page.evaluate(async () => {
   const action = label => [...dialog().querySelectorAll('button')].find(button => button.textContent.trim() === label);
   const fontSize = () => document.querySelector('.note-pane').style.getPropertyValue('--wb-editor-font-size');
   const editor = () => document.querySelector('#note-editor > .cm-editor');
+  const setting = id => dialog().querySelector(`#settings-${id}`);
+  function input(id, value, event) {
+    const field = setting(id);
+    field.value = value;
+    field.dispatchEvent(new Event(event, { bubbles: true }));
+  }
   const open = async () => {
     keypress(',', { [accel]: true });
     return wait(dialog, 'Settings did not open with the shortcut');
@@ -55,6 +66,20 @@ async (page) => page.evaluate(async () => {
     await wait(dialog, 'Settings did not open from the sidebar');
     await wait(() => document.activeElement === tab('general'), 'General did not receive focus');
     assert(dialog().textContent.includes(a.root), 'General did not identify the active vault');
+    keypress('ArrowDown');
+    await wait(() => selected('files') && document.activeElement === tab('files'), 'Keyboard did not switch and focus the Files and links tab');
+    assert(setting('location-notes').options.length === 3 && setting('location-attachments').options.length === 4, 'Location choices differ from Obsidian');
+    assert(!setting('folder-notes') && !setting('folder-attachments') && !setting('attachment-subfolder'), 'Folder fields appeared in Vault folder mode');
+    input('location-notes', 'specified', 'change');
+    await wait(() => setting('folder-notes'), 'Missing note path for specified mode');
+    assert(setting('vault-folders').querySelector('option').value === 'Inbox', 'No vault folder suggestions');
+    input('folder-notes', 'Inbox/Today', 'input');
+    input('location-attachments', 'specified', 'change');
+    await wait(() => setting('folder-attachments'), 'Missing attachment path for specified mode');
+    input('folder-attachments', 'Central', 'input');
+    input('location-attachments', 'subfolder', 'change');
+    await wait(() => setting('attachment-subfolder') && !setting('folder-attachments'), 'Subfolder mode did not reveal its separate field');
+    input('attachment-subfolder', 'Media', 'input');
     keypress('ArrowDown');
     await wait(() => selected('editor') && document.activeElement === tab('editor'), 'Keyboard did not switch and focus the Editor tab');
     for (const label of ['Live Preview', 'Vim editing', 'Line numbers', 'Spellcheck']) control(label).click();
@@ -84,6 +109,8 @@ async (page) => page.evaluate(async () => {
     await open();
     await show('editor');
     assert(control('Line numbers').getAttribute('aria-checked') === 'false' && dialog().querySelector('select').value === 'visible', 'Preferences leaked across vaults');
+    await show('files');
+    assert(setting('location-notes').value === 'root' && setting('location-attachments').value === 'root', 'File locations leaked across vaults');
     await unmount(app);
     workspace = a;
     app = mount(Workspace, { target: document.getElementById('app') });
@@ -91,9 +118,17 @@ async (page) => page.evaluate(async () => {
     await open();
     await show('editor');
     assert(control('Line numbers').getAttribute('aria-checked') === 'true' && dialog().querySelector('select').value === 'hidden', 'Settings did not survive remount');
-    return { sidebar: true, keyboardSections: true, dismissalFocus: true, liveUpdates: true, vaultIsolation: true, persisted: true };
+    await show('files');
+    assert(setting('folder-notes').value === 'Inbox/Today' && setting('attachment-subfolder').value === 'Media', 'Location settings did not survive remount');
+    input('location-attachments', 'specified', 'change');
+    await wait(() => setting('folder-attachments')?.value === 'Central', 'Switching modes forgot the attachment folder');
+    action('Done').click();
+    await wait(() => !dialog(), 'Settings did not close');
+    keypress('n', { [accel]: true });
+    await wait(() => creations[0]?.defaultFolder === 'Inbox/Today', 'New Note did not use the saved location');
+    return { sidebar: true, keyboardSections: true, dismissalFocus: true, liveUpdates: true, vaultIsolation: true, persisted: true, fileLocations: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);
   }
-});
+})
