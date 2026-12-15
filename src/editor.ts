@@ -1,8 +1,9 @@
 import type { CompletionSource } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { bracketMatching, codeFolding, ensureSyntaxTree, HighlightStyle, indentOnInput, syntaxHighlighting, syntaxTree } from '@codemirror/language';
-import { fenceLanguages } from './fence-languages';
+import { bracketMatching, codeFolding, ensureSyntaxTree, HighlightStyle, indentOnInput, languageDataProp, syntaxHighlighting, syntaxTree } from '@codemirror/language';
+import { fenceLanguage } from './fence-languages';
+import { codeColors, scopedCodeColors } from './code-colors';
 import { search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorSelection, EditorState, findClusterBreak, Prec, Text } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
@@ -141,7 +142,7 @@ const markdownTokens: MarkdownConfig = { props: [styleTags({
   WikiEmbed: tags.link,
   CodeMark: codeMark,
 })] };
-export const markdownLanguage = markdown({ codeLanguages: fenceLanguages, extensions: [Table, alternateTasks, Strikethrough, Autolink, wikiMarkdown, markdownExtras, markdownTokens], addKeymap: false });
+export const markdownLanguage = markdown({ codeLanguages: fenceLanguage, extensions: [Table, alternateTasks, Strikethrough, Autolink, wikiMarkdown, markdownExtras, markdownTokens], addKeymap: false });
 
 const sourceMarkdown = HighlightStyle.define([
   { tag: tags.heading, class: 'wb-syntax-heading' },
@@ -187,7 +188,9 @@ const highlighting = HighlightStyle.define([
   { tag: [tags.number, tags.atom], color: 'var(--code-number)' },
   { tag: [tags.emphasis], fontStyle: 'italic' },
   { tag: [tags.strong], fontWeight: '650' },
-]);
+], { scope: markdownLanguage.language });
+
+const fencedCodeHighlighting = syntaxHighlighting(scopedCodeColors(type => type.prop(languageDataProp) !== markdownLanguage.language.data));
 
 export type NoteLink = (id: string, heading?: string, relative?: boolean, inNewTab?: boolean) => void;
 
@@ -273,7 +276,7 @@ const lineEnding = (doc: string) => doc.includes('\r\n') && !/(?<!\r)\n/.test(do
 export function newSourceState(doc: string, start: { anchor: number; head: number }, modal: boolean,
   hooks: Pick<EditorHooks, 'onUpdate' | 'onParkedEscape'>, language: Extension = []) {
   const state = EditorState.create({ doc, extensions: [
-    lineEnding(doc), language, syntaxHighlighting(highlighting), bracketMatching(), indentOnInput(),
+    lineEnding(doc), language, syntaxHighlighting(codeColors), bracketMatching(), indentOnInput(),
     vimMode.of(modal ? vimEditing : []), lineNumberMode.of([]), spellcheckMode.of(spellcheckOff),
     search({ top: true }), folding, foldSlide, multipleCursors, noteCaret, drawSelection(), textSelection, history(),
     ...(hooks.onParkedEscape ? [parkedEscape.of(hooks.onParkedEscape)] : []),
@@ -304,7 +307,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),
-    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, ...(hooks.readOnly ? [] : [multipleCursors, noteCaret, autoPair, drawSelection(), textSelection, history()]), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
+    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, ...(hooks.readOnly ? [] : [multipleCursors, noteCaret, autoPair, drawSelection(), textSelection, history()]), syntaxHighlighting(highlighting), fencedCodeHighlighting, EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
     EditorView.scrollMargins.of(() => editorScrollMargins),
     EditorView.contentAttributes.of({ 'aria-label': hooks.readOnly ? 'Embedded Markdown' : 'Markdown note' }),
     spellcheckMode.of(spellcheckOff),

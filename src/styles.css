@@ -417,6 +417,20 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .wb-code-line.wb-list-line { padding-inline-start: var(--wb-list-padding); }
 .editor-host .wb-code-first { position: relative; border-radius: 8px 8px 0 0; padding-block-start: 4px; padding-inline-end: 6rem; }
 .editor-host .wb-code-last { border-end-start-radius: 8px; border-end-end-radius: 8px; padding-block-end: 4px; }
+/* Shared by the editor and Gallery. Keep punctuation quiet without losing contrast. */
+.wb-code-keyword { color: light-dark(#813b83, #d6a5e3); }
+.wb-code-control { color: light-dark(#9a421d, #f3ac7f); }
+.wb-code-string { color: light-dark(#346527, #a6cf8d); }
+.wb-code-literal { color: var(--code-number); }
+.wb-code-type { color: light-dark(#126b69, #8ad1c9); }
+.wb-code-function { color: light-dark(#295da1, #93baf6); }
+.wb-code-property { color: light-dark(#81532c, #e1bc91); }
+.wb-code-variable { color: light-dark(#474d63, #c0c6dc); }
+.wb-code-binding { color: light-dark(#a03c52, #efa7b7); }
+.wb-code-operator { color: light-dark(#456378, #a3bfd5); }
+.wb-code-punctuation, .wb-code-comment { color: var(--faint); }
+.wb-code-added { color: light-dark(#28683d, #9ad4a9); }
+.wb-code-removed { color: var(--danger); }
 .wb-code-fence { opacity: 0; }
 .wb-code-revealed .wb-code-fence, .wb-code-first:focus-within .wb-code-fence { opacity: 1; }
 /* Keep the widget wrapper at its inline document position for caret measurement. */

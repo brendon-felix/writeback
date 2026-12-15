@@ -54,13 +54,13 @@ async (page) => page.evaluate(async () => {
     const folder = await wait(() => gallery()?.querySelector('[data-gallery-folder="Project"]'), 'Missing folder');
     assert([...folder.querySelectorAll('.folder-note-title')].map(node => node.textContent).join(',') === 'main.ts,main.go,Readme.txt', 'Source files were missing from folder recents');
     folder.click();
-    await wait(() => card('ts')?.querySelector('.gallery-token-keyword') && card('go')?.querySelector('.gallery-token-keyword'), 'Source cards did not highlight TypeScript and Go');
+    await wait(() => card('ts')?.querySelector('.wb-code-keyword') && card('go')?.querySelector('.wb-code-keyword'), 'Source cards did not highlight TypeScript and Go');
     assert(card('plain').querySelector('.plain-preview')?.textContent.includes('**literal**'), 'Plain text did not stay literal in Gallery');
     card('ts').click();
     const editor = await wait(sourceEditor, 'Gallery did not open a source editor');
     const view = EditorView.findFromDOM(editor);
     assert(view.state.sliceDoc() === notes.ts.text && !find('.display-toggle'), 'Source editor changed file bytes or offered Live Preview');
-    const keyword = [...editor.querySelectorAll('.cm-line span')].find(span => span.textContent === 'const');
+    const keyword = [...editor.querySelectorAll('.wb-code-keyword')].find(span => span.textContent === 'const');
     assert(keyword && getComputedStyle(keyword).color !== getComputedStyle(keyword.parentElement).color && !editor.querySelector('.wb-wiki'), 'Source editor did not highlight code as code');
     const actions = editorPaletteCommands(view, undefined, false).map(command => command.id);
     assert(actions.includes('editor:undo') && !actions.includes('editor:toggle-bold'), 'Source editor offered Markdown formatting');

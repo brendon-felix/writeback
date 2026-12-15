@@ -8,7 +8,7 @@ async (page) => page.evaluate(async () => {
   const vault = { kind: 'folder', root: '/Synthetic/Gallery formatting', name: 'Gallery formatting' };
   const formatting = [
     'Inline `code` and [[Target|wiki]].', '', '[Markdown link](Target.md) and [external](https://example.test/).', '',
-    '```js', 'const value = 2;', '```', '', '> **Bold and *italic***; ==plain== and ==🟢~~revised~~==.', '',
+    '```sql', 'SELECT name FROM users WHERE id = 42;', '```', '', '> **Bold and *italic***; ==plain== and ==🟢~~revised~~==.', '',
     '- [ ] To do', '- [x] Done',
   ].join('\n');
   const math = 'Before the equation: $$x^2$$ after the equation.\n\nOn several lines: $$\n\\frac{a}{b} = c\n$$ closing prose.';
@@ -34,6 +34,9 @@ async (page) => page.evaluate(async () => {
   const card = id => document.querySelector(`[data-gallery-note="${id}"] .note-preview-content`);
   const editor = () => document.querySelector('#note-editor > .cm-editor');
   try {
+    const sql = await wait(() => editor()?.querySelector('.wb-code-line .wb-code-keyword'), 'Missing SQL highlighting in Live Preview');
+    const keywordColor = getComputedStyle(sql).color;
+    assert(keywordColor !== getComputedStyle(sql.closest('.cm-line')).color, 'SQL keyword should not use the default text color');
     const noteCode = await wait(() => editor()?.querySelector('.wb-inline-code'), 'Missing inline code in note');
     const codeStyle = getComputedStyle(noteCode);
     const codeBackplate = await wait(() => editor().querySelector('.wb-inline-code-backplate'), 'Missing inline code background in note');
@@ -72,7 +75,9 @@ async (page) => page.evaluate(async () => {
     assert(links.every(link => !getComputedStyle(link).textDecorationLine.includes('underline')), 'Gallery links should not be underlined');
     assert(!preview.querySelector('a[href], [role="link"], [tabindex]'), 'Card excerpts must not add interactive links');
     const block = preview.querySelector('.gallery-code');
-    assert(block?.textContent.includes('const value = 2;') && getComputedStyle(block).backgroundColor !== 'rgba(0, 0, 0, 0)', 'Code block was missing its background');
+    assert(block?.textContent.includes('SELECT name FROM users WHERE id = 42;') && getComputedStyle(block).backgroundColor !== 'rgba(0, 0, 0, 0)', 'Code block was missing its background');
+    const galleryKeyword = await wait(() => block.querySelector('.wb-code-keyword'), 'Missing SQL highlighting in Gallery');
+    assert(getComputedStyle(galleryKeyword).color === keywordColor, 'SQL highlighting should match in Live Preview and Gallery');
     const [first, second] = preview.querySelectorAll('[data-preview-prose]');
     assert(rect(second).top - rect(first).bottom > 4, 'Blank-line separated paragraphs were still cramped');
     const quote = preview.querySelector('.quote');

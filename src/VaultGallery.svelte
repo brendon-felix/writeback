@@ -389,10 +389,6 @@
   .gallery-math :global(.katex-display) { margin: 4px 0; }
   .gallery-code { overflow: hidden; padding: 5px 8px; border-radius: 6px; background: var(--inset); color: var(--ink); }
   .gallery-code code { display: block; font: 11px/1.45 var(--mono); white-space: pre; }
-  .gallery-code :global(.gallery-token-keyword) { color: var(--accent); }
-  .gallery-code :global(.gallery-token-string) { color: var(--teal); }
-  .gallery-code :global(.gallery-token-literal) { color: var(--code-number); }
-  .gallery-code :global(.gallery-token-comment) { color: var(--faint); }
   .quote { --gallery-quote-padding: 6px; border-inline-start: 2px solid var(--teal); padding-inline-start: var(--gallery-quote-padding); }
   .preview-skeleton i { display: block; width: 75%; height: 3px; margin-block: 9px; border-radius: 2px; background: var(--line); }
   .preview-skeleton i:last-child { width: 48%; }

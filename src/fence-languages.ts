@@ -1,9 +1,21 @@
 import { LanguageDescription } from '@codemirror/language';
+import { formatExtensions, formatLabel, sourceFormats, type SourceFormat } from './source-formats';
+import { loadSourceLanguage } from './source-language';
 
-export const fenceLanguages = [
-  LanguageDescription.of({ name: 'JavaScript', alias: ['js', 'jsx', 'mjs'], load: async () => (await import('@codemirror/lang-javascript')).javascript({ jsx: true }) }),
-  LanguageDescription.of({ name: 'TypeScript', alias: ['ts', 'tsx'], load: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true, jsx: true }) }),
-  LanguageDescription.of({ name: 'JSON', load: async () => (await import('@codemirror/lang-json')).json() }),
-  LanguageDescription.of({ name: 'Python', alias: ['py'], load: async () => (await import('@codemirror/lang-python')).python() }),
-  LanguageDescription.of({ name: 'Rust', alias: ['rs'], load: async () => (await import('@codemirror/lang-rust')).rust() }),
-];
+const extraAliases: Partial<Record<SourceFormat, string[]>> = {
+  shell: ['sh', 'bash', 'zsh', 'shellscript'], cpp: ['c++'], csharp: ['c#', 'cs'],
+  objc: ['objective-c'], docker: ['containerfile'], properties: ['config'],
+};
+
+const fenceLanguages = new Map<string, LanguageDescription>();
+for (const format of sourceFormats) {
+  if (format === 'markdown' || format === 'text') continue;
+  const name = formatLabel(format);
+  const aliases = [...formatExtensions(format), ...(extraAliases[format] ?? [])];
+  const description = LanguageDescription.of({ name, alias: aliases, load: () => loadSourceLanguage(format)! });
+  for (const alias of [format, ...description.alias]) fenceLanguages.set(alias, description);
+}
+
+export function fenceLanguage(info: string) {
+  return fenceLanguages.get(info.trim().split(/\s+/, 1)[0].toLowerCase()) ?? null;
+}

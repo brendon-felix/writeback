@@ -214,7 +214,7 @@ async (page) => page.evaluate(async () => {
     assert(count() === '1 item', 'The count did not use the singular label for one item');
     const rich = await wait(() => {
       const preview = gallery().querySelector('[data-gallery-note="checklist"] .note-preview');
-      return preview?.querySelector('.gallery-code .gallery-token-keyword') && preview;
+      return preview?.querySelector('.gallery-code .wb-code-keyword') && preview;
     }, 'The gallery did not highlight the JavaScript code');
     assert([...rich.querySelectorAll('.gallery-cell')].map(cell => cell.textContent).join(', ') === 'Item, Qty, Compass, 1',
       'The gallery did not show table cells');

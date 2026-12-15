@@ -21,6 +21,8 @@ export function isSourceFile(path?: string) {
 }
 
 export const formatLabel = (format: SourceFormat) => formats[format].label;
+export const sourceFormats = Object.keys(formats) as SourceFormat[];
+export const formatExtensions = (format: SourceFormat): readonly string[] => formats[format].extensions;
 
 export function sourceFilename(path: string, name: string) {
   const filename = path.split(/[/\\]/).at(-1) ?? path;

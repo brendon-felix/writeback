@@ -6,7 +6,8 @@ import { EditorView } from '@codemirror/view';
 import { foldEffect } from '@codemirror/language';
 import { getCM, Vim } from '@replit/codemirror-vim';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
-import { lineNumberMode, markdownLanguage, newEditorState, numberedGutter, previewMode, sourceDisplay } from './editor';
+import { lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay } from './editor';
+import { fenceLanguage } from './fence-languages';
 import { livePreview } from './preview';
 import { caretParked } from './note-caret';
 
@@ -220,13 +221,11 @@ it('highlights Markdown syntax only in Source without hiding punctuation', () =>
 
 it('keeps fenced language highlighting separate from Markdown highlighting', async () => {
   const text = '# Heading\n\n```js\nconst flag = true;\n```';
-  markdownLanguage.language.parser.parse(text); // Request the lazy fenced language.
-  await import('@codemirror/lang-javascript');
-  await Promise.resolve(); // Let the language description cache the loaded support.
+  await fenceLanguage('js')!.load();
   const view = new EditorView({ state: newEditorState(text, { anchor: 0, head: 0 }, false, false, { onUpdate() {}, follow() {} }) });
   try {
     const keyword = [...view.contentDOM.querySelectorAll('span')].find(el => el.textContent === 'const');
-    expect(keyword?.className).toBeTruthy();
+    expect(keyword?.classList.contains('wb-code-keyword')).toBe(true);
     expect(keyword?.className).not.toContain('wb-syntax-');
   } finally { view.destroy(); }
 });
