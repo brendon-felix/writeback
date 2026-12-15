@@ -59,7 +59,11 @@ async (page) => page.evaluate(async () => {
     check(String(spans()) === 'irs,the,hir', `Option+Shift drag selected ${spans()}`);
     const clipboardData = new DataTransfer();
     clipboardData.setData('text/plain', 'XYZ');
-    view.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    const paste = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
+    // Firefox can discard the supplied text on synthetic ClipboardEvents.
+    // Restore the fixture payload so the same editor paste handler runs in both engines.
+    if (paste.clipboardData?.getData('text/plain') !== 'XYZ') Object.defineProperty(paste, 'clipboardData', { value: clipboardData });
+    view.contentDOM.dispatchEvent(paste);
     check(view.state.sliceDoc().startsWith('fXYZt row\noXYZr row\ntXYZd row'), 'Paste did not replace all selected columns');
     check(undo(view) && view.state.sliceDoc() === text, 'Column edit was not one undo step');
     key('Escape');
