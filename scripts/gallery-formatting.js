@@ -1,0 +1,71 @@
+// With Vite running: swift scripts/webkit-smoke.swift scripts/gallery-formatting.js
+async (page) => page.evaluate(async () => {
+  const { mockIPC, mockWindows } = await import('/node_modules/@tauri-apps/api/mocks.js');
+  const { EditorView, mount, unmount } = await import('/scripts/editor-smoke.ts');
+  const { default: Workspace } = await import('/src/Workspace.svelte');
+  await import('/src/styles.css');
+  mockWindows('main');
+  const vault = { kind: 'folder', root: '/Synthetic/Gallery formatting', name: 'Gallery formatting' };
+  const formatting = 'Inline `code` and [[Target|wiki]].\n\n[Markdown link](Target.md) and [external](https://example.test/).\n\n```js\nconst value = 2;\n```';
+  const math = 'Before the equation: $$x^2$$ after the equation.\n\nOn several lines: $$\n\\frac{a}{b} = c\n$$ closing prose.';
+  const notes = [['format', 'Formatting', formatting], ['math', 'Math', math], ['target', 'Target', 'A link destination.']].map(([id, title, text]) => ({
+    summary: { id, title, path: `${title}.md`, group: 'Workspace', modifiedMs: 1 }, text, revision: '1',
+  }));
+  mockIPC((command, args) => {
+    if (command === 'get_workspace') return vault;
+    if (command === 'vault_catalog') return { folders: [], notes: notes.map(row => row.summary) };
+    if (command === 'read_note') return notes.find(row => row.summary.id === args.id);
+    if (command === 'pending_local_files') return { notes: [], errors: [] };
+  }, { shouldMockEvents: true });
+  const key = `writeback.layout.1.vault:${vault.root}`;
+  const previous = localStorage.getItem(key);
+  localStorage.setItem(key, JSON.stringify({ active: 'format', tabs: ['format'], modal: false, live: true }));
+  const app = mount(Workspace, { target: document.getElementById('app') });
+  const wait = async (test, message) => {
+    for (let i = 0; i < 120; i++) { const result = test(); if (result) return result; await new Promise(resolve => requestAnimationFrame(resolve)); }
+    throw new Error(message);
+  };
+  const assert = (value, message) => { if (!value) throw new Error(message); };
+  const rect = element => element.getBoundingClientRect();
+  const card = id => document.querySelector(`[data-gallery-note="${id}"] .note-preview-content`);
+  const editor = () => document.querySelector('#note-editor > .cm-editor');
+  try {
+    const noteCode = await wait(() => editor()?.querySelector('.wb-inline-code'), 'Missing inline code in note');
+    const codeStyle = getComputedStyle(noteCode);
+    const noteCodeStyle = { color: codeStyle.color, background: codeStyle.backgroundColor, font: codeStyle.fontFamily };
+    (await wait(() => document.querySelector('.rail-gallery:not([disabled])'), 'Missing Gallery entry')).click();
+    const preview = await wait(() => card('format'), 'Missing formatting card');
+    const inline = preview.querySelector('code.wb-inline-code');
+    assert(inline?.textContent === 'code', 'Inline code was not rendered as code');
+    const inlineStyle = getComputedStyle(inline);
+    assert(inlineStyle.color === noteCodeStyle.color && inlineStyle.backgroundColor === noteCodeStyle.background && inlineStyle.fontFamily === noteCodeStyle.font,
+      'Gallery inline code did not share the note style');
+    const links = [...preview.querySelectorAll('.wb-wiki, .wb-web-link')];
+    assert(links.map(link => link.textContent).join(',') === 'wiki,Markdown link,external', 'Gallery lost a link label or style');
+    assert(links.every(link => getComputedStyle(link).textDecorationLine.includes('underline')), 'Gallery links were not underlined');
+    assert(!preview.querySelector('a[href], [role="link"], [tabindex]'), 'Card excerpts must not add interactive links');
+    const block = preview.querySelector('.gallery-code');
+    assert(block?.textContent.includes('const value = 2;') && getComputedStyle(block).backgroundColor !== 'rgba(0, 0, 0, 0)', 'Code block was missing its background');
+    const [first, second] = preview.querySelectorAll('[data-preview-prose]');
+    assert(rect(second).top - rect(first).bottom > 4, 'Blank-line separated paragraphs were still cramped');
+
+    const rendered = await wait(() => {
+      const container = card('math');
+      return container?.querySelectorAll('.gallery-math .katex-display').length === 2 && container;
+    }, 'The Gallery did not render math attached to prose');
+    const [formula] = rendered.querySelectorAll('.gallery-math');
+    assert(rect(formula).top >= rect(formula.previousElementSibling).bottom, 'Gallery math overlapped the preceding text');
+    rendered.closest('button').click();
+    const liveFormula = await wait(() => {
+      const rendered = editor()?.querySelectorAll('.wb-rendered-math');
+      return rendered?.length === 2 && rendered[0];
+    }, 'Live Preview did not render both attached formulas');
+    assert(rect(liveFormula).top >= rect(liveFormula.previousElementSibling).bottom - 1, 'Live Preview did not put the equation below the prose');
+    const editorView = EditorView.findFromDOM(editor());
+    assert(editorView.state.sliceDoc() === math, 'Rendering changed Markdown source');
+    return { inlineCode: true, codeBlocks: true, links: true, paragraphSpacing: true, galleryMath: true, liveMath: true };
+  } finally {
+    await unmount(app);
+    if (previous === null) localStorage.removeItem(key); else localStorage.setItem(key, previous);
+  }
+})

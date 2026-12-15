@@ -6,7 +6,7 @@ import { frontmatterBlockEnd, frontmatterEnd, frontmatterPreview, frontmatterRep
 import { PropertiesWidget, propertyControls, propertyDisplay, propertyDraft, propertyTypes } from './property-preview';
 import { calloutState, decorateCallout, type CalloutLine } from './callouts';
 import { completeHtmlBlock, decodeEntity, renderSafeHtml, webLink } from './html-preview';
-import { highlightColor } from './markdown-extras';
+import { displayMathSource, highlightColor } from './markdown-extras';
 import { externalImageLink, imageSpec, loadVaultImage, VaultImageWidget } from './image-preview';
 import { inlineFootnoteElement, inMarkdownLink, linkParts, mathElement, previewLimit, referenceKey, relativeLink, RenderedWidget, tableElement, tagAttributes, wikiTarget } from './preview-widgets';
 import { unresolvedWiki, wikiContext } from './wiki-links';
@@ -277,8 +277,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
     }
     if (name === 'MathInline' || name === 'MathDisplay') {
       const block = name === 'MathDisplay';
-      const fences = node.node.getChildren('MathMark');
-      const latex = block ? fences.length === 2 ? text(fences[0].to, fences[1].from).trim() : '' : text(from + 1, to - 1);
+      const latex = block ? displayMathSource(node.node, text) : text(from + 1, to - 1);
       if (!touched(from, to) && latex) widget(from, to, 'math', doc => mathElement(doc, latex, block), block);
       return false;
     }

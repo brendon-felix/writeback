@@ -10,9 +10,11 @@ test('pulls readable lines from the note rather than metadata or active embeds',
   ].join('\n');
   expect(galleryExcerpt(markdown)).toEqual([
     { kind: 'heading', text: 'Trip notes' },
-    { kind: 'text', text: 'Pack water and see the list.' },
+    { kind: 'text', text: 'Pack water and see the list.', gapBefore: true, inline: [
+      { kind: 'text', text: 'Pack water and see ' }, { kind: 'wiki-link', text: 'the list' }, { kind: 'text', text: '.' },
+    ] },
     { kind: 'text', text: '☑ Reserve a room' },
-    { kind: 'quote', text: 'Directions' },
+    { kind: 'quote', text: 'Directions', inline: [{ kind: 'external-link', text: 'Directions' }] },
     { kind: 'text', text: 'The end.' },
   ]);
 });
@@ -22,8 +24,8 @@ test.each(['# Trip notes ###', 'Trip notes\r\n==='])('skips frontmatter, a dupli
     '#weekend', '', 'Pack water #gear', '', '#later', '', '# Trip notes'].join('\r\n');
   expect(galleryExcerpt(markdown, 'Trip notes')).toEqual([
     { kind: 'text', text: 'Pack water #gear' },
-    { kind: 'text', text: '#later' },
-    { kind: 'heading', text: 'Trip notes' },
+    { kind: 'text', text: '#later', gapBefore: true },
+    { kind: 'heading', text: 'Trip notes', gapBefore: true },
   ]);
 });
 
@@ -31,7 +33,7 @@ test('only hides the first H1 on a case-sensitive match, and keeps other heading
   expect(galleryExcerpt('## Home\n\n# home\n\n# Home', 'Home').map(line => line.text)).toEqual(['Home', 'home', 'Home']);
   expect(galleryExcerpt('Intro\n\n# Home\n\n## Home\n\n# Home', 'Home').map(line => line.text)).toEqual(['Intro', 'Home', 'Home']);
   expect(galleryExcerpt('```md\n# Code\n```\n\n# Home\nBody', 'Home')).toEqual([
-    { kind: 'code', language: 'md', text: '# Code' }, { kind: 'text', text: 'Body' },
+    { kind: 'code', language: 'md', text: '# Code' }, { kind: 'text', text: 'Body', gapBefore: true },
   ]);
   expect(galleryExcerpt('# Different title\n#top-tag\nBody', 'Home').map(line => line.text)).toEqual(['Different title', 'Body']);
 });
@@ -62,7 +64,52 @@ test('preserves ordered table, LaTeX, and code previews without running embedded
     { kind: 'code', language: 'js', text: '  const a = 1;\n  // intact' },
     { kind: 'text', text: 'End.' },
   ]);
-  expect(galleryExcerpt('Literal `$x$`.')).toEqual([{ kind: 'text', text: 'Literal $x$.' }]);
+  expect(galleryExcerpt('Literal `$x$`.')).toEqual([{ kind: 'text', text: 'Literal $x$.', inline: [
+    { kind: 'text', text: 'Literal ' }, { kind: 'code', text: '$x$' }, { kind: 'text', text: '.' },
+  ] }]);
+});
+
+test('distinguishes web, Markdown, and wiki links without keeping link destinations', () => {
+  const markdown = [
+    '[[Plans#Next|the plan]], [**Map** `v2`](./Map.md#Review), [Site](https://example.test/a_(b)), [reference][Docs],',
+    '<https://example.test/auto>, https://example.test/bare, and [unsafe](javascript:alert(1)).',
+    '', '[Docs]: https://example.test/docs',
+  ].join('\n');
+  expect(galleryExcerpt(markdown)).toEqual([{
+    kind: 'text', text: 'the plan, Map v2, Site, reference, https://example.test/auto, https://example.test/bare, and unsafe.',
+    inline: [
+      { kind: 'wiki-link', text: 'the plan' }, { kind: 'text', text: ', ' },
+      { kind: 'markdown-link', text: 'Map v2', inline: [{ kind: 'text', text: 'Map ' }, { kind: 'code', text: 'v2' }] },
+      { kind: 'text', text: ', ' }, { kind: 'external-link', text: 'Site' }, { kind: 'text', text: ', ' },
+      { kind: 'external-link', text: 'reference' }, { kind: 'text', text: ', ' },
+      { kind: 'external-link', text: 'https://example.test/auto' }, { kind: 'text', text: ', ' },
+      { kind: 'external-link', text: 'https://example.test/bare' }, { kind: 'text', text: ', and unsafe.' },
+    ],
+  }]);
+});
+
+test('styles inline code in headings and links in table cells, and keeps code contents literal', () => {
+  const markdown = ['## Use `` `ls` ``', '', '| Ref | Sample |', '| --- | --- |',
+    '| [[Setup\\|steps]] | `[[not a link]]` |'].join('\n');
+  expect(galleryExcerpt(markdown)).toMatchObject([
+    { kind: 'heading', inline: [{ kind: 'text', text: 'Use ' }, { kind: 'code', text: '`ls`' }] },
+    { kind: 'table', rows: [[{ text: 'Ref' }, { text: 'Sample' }], [
+      { inline: [{ kind: 'wiki-link', text: 'steps' }] }, { inline: [{ kind: 'code', text: '[[not a link]]' }] },
+    ]] },
+  ]);
+});
+
+test('adds a gap only across blank lines, including around rich blocks', () => {
+  const markdown = ['# Heading', 'First line', 'still first paragraph', '  \t', 'Second paragraph',
+    '- One', '- Two', '', '```sh', '  echo hi', '```'].join('\r\n');
+  expect(galleryExcerpt(markdown)).toEqual([
+    { kind: 'heading', text: 'Heading' },
+    { kind: 'text', text: 'First line still first paragraph' },
+    { kind: 'text', text: 'Second paragraph', gapBefore: true },
+    { kind: 'text', text: '• One' },
+    { kind: 'text', text: '• Two' },
+    { kind: 'code', text: '  echo hi', language: 'sh', gapBefore: true },
+  ]);
 });
 
 test('limits the number of visible table rows, columns, and code lines', () => {

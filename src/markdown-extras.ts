@@ -1,5 +1,6 @@
-import type { BlockContext, BlockParser, InlineContext, Line, MarkdownConfig } from '@lezer/markdown';
+import type { BlockContext, BlockParser, InlineContext, LeafBlock, Line, MarkdownConfig } from '@lezer/markdown';
 import { tags } from '@lezer/highlight';
+import type { SyntaxNode } from '@lezer/common';
 
 const dollar = 36;
 const newLine = (char: number) => char === 10 || char === 13;
@@ -23,6 +24,22 @@ function displayClose(text: string, start = 0) {
   return escapes % 2 ? -1 : end;
 }
 
+export function displayMathSource(node: SyntaxNode, text: (from: number, to: number) => string) {
+  const [open, close] = node.getChildren('MathMark');
+  if (!close) return '';
+  let start = open.to;
+  let source = '';
+  // Lezer hides quote prefixes while scanning inline content, but its source
+  // offsets still include them. Remove the parsed prefix marks, not TeX's >.
+  for (const quote of node.getChildren('QuoteMark')) {
+    if (quote.from < start || quote.to > close.from) continue;
+    source += text(start, quote.from);
+    start = quote.to;
+    if (start < close.from && /[\t ]/.test(text(start, start + 1))) start++;
+  }
+  return (source + text(start, close.from)).trim();
+}
+
 function findInlineEnd(cx: InlineContext, start: number, char: number, count: number) {
   for (let at = start; at < cx.end; at++) {
     const next = cx.char(at);
@@ -37,9 +54,22 @@ function blockStart(cx: BlockContext, line: Line, pattern: RegExp) {
   return cx.depth === 1 && line.indent < 4 && pattern.test(line.text.slice(line.pos));
 }
 
+const continuedMath = new WeakMap<LeafBlock, number>();
 const mathBlock: BlockParser = {
   name: 'MathDisplay', before: 'FencedCode',
-  endLeaf(cx, line) { return blockStart(cx, line, mathFence); },
+  endLeaf(cx, line, leaf) {
+    if (!blockStart(cx, line, mathFence)) return false;
+    // A line starting with $$ usually starts a block. It can instead close
+    // display math that began after prose on a previous line. Probe using the
+    // inline parser so escaped dollars, code spans, and closed math don't count.
+    const offset = continuedMath.get(leaf) ?? 0;
+    if (leaf.content.indexOf('$$', offset) < 0) return true;
+    const probe = leaf.content.slice(offset) + '\n' + line.text.slice(0, line.pos + 2);
+    const closes = cx.parser.parseInline(probe, 0).some(node =>
+      node.to === probe.length && cx.parser.nodeSet.types[node.type].name === 'MathDisplay');
+    if (closes) continuedMath.set(leaf, leaf.content.length + line.pos + 3);
+    return !closes;
+  },
   parse(cx, line) {
     if (!blockStart(cx, line, mathFence)) return false;
     const from = cx.lineStart + line.pos;
@@ -126,6 +156,18 @@ export const markdownExtras: MarkdownConfig = {
   ],
   parseBlock: [footnoteBlock, mathBlock, commentBlock],
   parseInline: [
+    { name: 'AttachedMathDisplay', after: 'Escape', parse(cx, next, from) {
+      if (next !== dollar || cx.char(from - 1) === dollar || cx.char(from + 1) !== dollar || cx.char(from + 2) === dollar) return -1;
+      for (let at = from + 2; at < cx.end - 1; at++) {
+        const char = cx.char(at);
+        if (char === 92) at++;
+        else if (char === dollar && cx.char(at + 1) === dollar && cx.char(at - 1) !== dollar && cx.char(at + 2) !== dollar) {
+          if (!cx.slice(from + 2, at).trim()) return -1;
+          return cx.addElement(cx.elt('MathDisplay', from, at + 2, [cx.elt('MathMark', from, from + 2), cx.elt('MathMark', at, at + 2)]));
+        }
+      }
+      return -1;
+    } },
     { name: 'MathInline', after: 'Escape', parse(cx, next, from) {
       if (next !== dollar || cx.char(from - 1) === dollar || cx.char(from + 1) === dollar || space(cx.char(from + 1))) return -1;
       const end = findInlineEnd(cx, from + 1, dollar, 1);

@@ -135,7 +135,11 @@
 {#snippet inlineContent({ text, inline }: { text: string; inline?: GalleryInline[] })}
   {#if inline}
     {#each inline as part}
-      {#if part.kind === 'math'}<span use:renderMath={{ text: part.text, display: false }}></span>{:else}{part.text}{/if}
+      {#if part.kind === 'math'}<span use:renderMath={{ text: part.text, display: false }}></span>
+      {:else if part.kind === 'code'}<code class="wb-inline-code">{part.text}</code>
+      {:else if part.kind === 'external-link'}<span class="wb-web-link">{@render inlineContent(part)}</span>
+      {:else if part.kind === 'markdown-link' || part.kind === 'wiki-link'}<span class="wb-wiki" class:gallery-wiki-link={part.kind === 'wiki-link'}>{@render inlineContent(part)}</span>
+      {:else}{part.text}{/if}
     {/each}
   {:else}{text}{/if}
 {/snippet}
@@ -168,10 +172,10 @@
               <span class="note-preview-content" use:fitGalleryPreview>
                 {#each excerpt.lines as line}
                   {#if line.kind === 'image' && excerpt.imageUrl}
-                    <span class:wb-image-invert={line.image.invert}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async"
+                    <span class:wb-image-invert={line.image.invert} class:gallery-paragraph-gap={line.gapBefore}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async"
                       onerror={() => { if (snippets.get(note.id) === excerpt) snippets.set(note.id, { lines: excerpt.lines }); }} /></span>
                   {:else if line.kind === 'table'}
-                    <span class="gallery-table">
+                    <span class="gallery-table" class:gallery-paragraph-gap={line.gapBefore}>
                       {#each line.rows as row, i}
                         <span class="gallery-row" class:table-heading={i === 0}>
                           {#each row as cell, j}
@@ -181,11 +185,11 @@
                       {/each}
                     </span>
                   {:else if line.kind === 'math'}
-                    <span class="gallery-math" use:renderMath={{ text: line.text, display: true }}></span>
+                    <span class="gallery-math" class:gallery-paragraph-gap={line.gapBefore} use:renderMath={{ text: line.text, display: true }}></span>
                   {:else if line.kind === 'code'}
-                    <span class="gallery-code"><code use:highlightGalleryCode={line}></code></span>
+                    <span class="gallery-code" class:gallery-paragraph-gap={line.gapBefore}><code use:highlightGalleryCode={line}></code></span>
                   {:else}
-                    <span data-preview-prose class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'}>{@render inlineContent(line)}</span>
+                    <span data-preview-prose class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'} class:gallery-paragraph-gap={line.gapBefore}>{@render inlineContent(line)}</span>
                   {/if}
                 {/each}
               </span>
@@ -224,8 +228,8 @@
     mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
   }
   .note-preview-content { display: flow-root; overflow-wrap: anywhere; }
-  .note-preview-content > span { display: block; margin-block-end: 4px; }
-  .note-preview-content > span:last-child { margin-block-end: 0; }
+  .note-preview-content > span { display: block; }
+  .note-preview-content > span + span { margin-block-start: var(--gallery-block-gap, 4px); }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
   .note-preview-content > .wb-image-invert { --wb-image-surface: var(--raised); }
   .gallery-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 84px; border-radius: 4px; }
@@ -235,8 +239,8 @@
   .table-heading { color: var(--ink); font-weight: 650; }
   .gallery-math :global(.wb-math-display) { display: block; overflow: hidden; padding-inline: 0; }
   .gallery-math :global(.katex-display) { margin: 4px 0; }
-  .gallery-code { overflow: hidden; border-inline-start: 2px solid var(--line); padding-inline-start: 7px; color: var(--ink); }
-  .gallery-code code { font: 11px/1.45 var(--mono); white-space: pre; }
+  .gallery-code { overflow: hidden; padding: 5px 8px; border-radius: 6px; background: var(--inset); color: var(--ink); }
+  .gallery-code code { display: block; font: 11px/1.45 var(--mono); white-space: pre; }
   .gallery-code :global(.gallery-token-keyword) { color: var(--accent); }
   .gallery-code :global(.gallery-token-string) { color: var(--teal); }
   .gallery-code :global(.gallery-token-literal) { color: var(--code-number); }

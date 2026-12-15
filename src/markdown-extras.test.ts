@@ -249,6 +249,41 @@ t_\text{row hit} &=& \text{CL} + \text{transfer time} ${'\\'.repeat(slashes)}
     } finally { test.destroy(); }
   });
 
+  it('renders display math following prose as its own block, without changing the note', () => {
+    const source = '# Math after prose\n\nBefore **math**: $$x^2$$ after math.\n\nAnother equation: $$\n' +
+      '\\frac{a}{b} = c\n$$ trailing prose.\n\nLast paragraph.';
+    const test = mount(source);
+    try {
+      const widgets = [...test.parent.querySelectorAll('.wb-rendered-math')];
+      expect(widgets.map(widget => widget.querySelector('annotation')?.textContent)).toEqual(['x^2', '\\frac{a}{b} = c']);
+      for (const widget of widgets) {
+        expect(widget.querySelector('.katex-display')).not.toBeNull();
+        expect(widget.closest('.cm-line')).toBeNull();
+      }
+      expect(widgets[0].previousElementSibling?.textContent).toContain('Before math:');
+      expect(widgets[0].nextElementSibling?.textContent).toContain('after math.');
+      expect(widgets[1].previousElementSibling?.textContent).toContain('Another equation:');
+      expect(widgets[1].nextElementSibling?.textContent).toContain('trailing prose.');
+      widgets[0].querySelector('button')!.click();
+      expect(test.view.state.selection.main.head).toBe(source.indexOf('$$'));
+      expect(test.parent.textContent).toContain('$$x^2$$');
+      expect(test.view.state.sliceDoc()).toBe(source);
+    } finally { test.destroy(); }
+  });
+
+  it('does not use escaped or code-span dollars as the start of display math', () => {
+    const source = '# Math boundaries\n\nExample `$$raw` and \\$$escaped\n$$\nx + y\n$$\n\nUnfinished: $$z\n\n**Still Markdown**';
+    const test = mount(source);
+    try {
+      const widgets = [...test.parent.querySelectorAll('.wb-rendered-math')];
+      expect(widgets.map(widget => widget.querySelector('annotation')?.textContent)).toEqual(['x + y']);
+      expect(test.parent.textContent).toContain('$$raw');
+      expect(test.parent.textContent).toContain('$$escaped');
+      expect(test.parent.textContent).toContain('$$z');
+      expect(test.parent.querySelector('.wb-strong')?.textContent).toBe('Still Markdown');
+    } finally { test.destroy(); }
+  });
+
   it('leaves escaped dollars, currency, code, and unterminated math as text', () => {
     const markdown = '# Math and currency\n\n\\$x and $5 and $10. `$$raw$$`. Actual $5+3$.\n\n```text\n$no$\n```\n\n$$\n\\frac{not closed';
     const test = mount(markdown);

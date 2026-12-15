@@ -1,48 +1,106 @@
-import { parser, Table } from '@lezer/markdown';
+import type { SyntaxNode } from '@lezer/common';
+import { Autolink, parser, Strikethrough, Table } from '@lezer/markdown';
+import { webLink } from './html-preview';
 import { imageSpec, type LocalImage } from './image-preview';
-import { isTagName, markdownExtras } from './markdown-extras';
+import { displayMathSource, isTagName, markdownExtras } from './markdown-extras';
 import { wikiMarkdown } from './preview';
-import { linkParts } from './preview-widgets';
+import { linkParts, referenceKey, relativeLink, wikiTarget } from './preview-widgets';
 import { propertyBlock } from './properties';
 import { readTable, type TableAlignment } from './table-model';
 
-export type GalleryInline = { kind: 'text' | 'math'; text: string };
+export type GalleryInline = { kind: 'text' | 'math' | 'code' | 'wiki-link'; text: string }
+  | ({ kind: 'external-link' | 'markdown-link' } & GalleryText);
 type GalleryText = { text: string; inline?: GalleryInline[] };
-export type GalleryLine = ({ kind: 'heading' | 'quote' | 'text' } & GalleryText)
+export type GalleryLine = ({ kind: 'heading' | 'quote' | 'text' } & GalleryText
   | { kind: 'image'; text: string; image: LocalImage }
   | { kind: 'math'; text: string }
   | { kind: 'code'; text: string; language: string }
-  | { kind: 'table'; text: string; rows: GalleryText[][]; alignments: TableAlignment[] };
+  | { kind: 'table'; text: string; rows: GalleryText[][]; alignments: TableAlignment[] }) & { gapBefore?: true };
 
-const galleryParser = parser.configure([Table, wikiMarkdown, markdownExtras]);
+const galleryParser = parser.configure([Table, Strikethrough, Autolink, wikiMarkdown, markdownExtras]);
 const shorten = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
-const cleanInline = (line: string) => line
-  .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, label?: string) => label ?? target)
-  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-  .replace(/(\*\*|__|~~|`)(\S(?:.*?\S)?)\1/g, '$2');
+const plainText = (parts: GalleryInline[]) => parts.map(part => part.kind === 'math' ? `$${part.text}$` : part.text).join('');
+const hasStyledInline = (parts: GalleryInline[]) => parts.some(part => part.kind !== 'text');
 
-function galleryText(source: string, limit: number): GalleryText {
-  const text = shorten(cleanInline(source).trim(), limit);
-  if (!source.includes('$') || source.length > limit) return { text };
-  const inline: GalleryInline[] = [];
-  let end = 0;
-  galleryParser.parse(source).iterate({ enter(node) {
-    if (node.name !== 'MathInline') return;
-    if (node.from > end) inline.push({ kind: 'text', text: cleanInline(source.slice(end, node.from)) });
-    inline.push({ kind: 'math', text: source.slice(node.from + 1, node.to - 1) });
-    end = node.to;
-    return false;
-  } });
-  if (!inline.length) return { text };
-  if (end < source.length) inline.push({ kind: 'text', text: cleanInline(source.slice(end)) });
-  return { text, inline };
+function galleryText(source: string, limit: number, references: ReadonlyMap<string, string>): GalleryText {
+  // Prefix as prose so inline snippets (for example table cells) aren't parsed as Markdown blocks.
+  const input = `x ${source.trim()}`;
+  const textAt = (from: number, to: number) => input.slice(from, to);
+  const block = galleryParser.parse(input).topNode.firstChild!;
+
+  function partsOf(node: SyntaxNode, from = node.from, to = node.to): GalleryInline[] {
+    const parts: GalleryInline[] = [];
+    function addText(text: string) {
+      if (!text) return;
+      const previous = parts.at(-1);
+      if (previous?.kind === 'text') previous.text += text;
+      else parts.push({ kind: 'text', text });
+    }
+    function addParts(children: GalleryInline[]) {
+      for (const part of children) {
+        if (part.kind === 'text') addText(part.text);
+        else parts.push(part);
+      }
+    }
+    let end = from;
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.from < from || child.to > to) continue;
+      addText(textAt(end, child.from));
+      end = child.to;
+      const raw = textAt(child.from, child.to);
+      if (child.name === 'MathInline') {
+        parts.push({ kind: 'math', text: raw.slice(1, -1) });
+      } else if (child.name === 'InlineCode') {
+        const marks = child.getChildren('CodeMark');
+        let code = textAt(marks[0].to, marks[1].from);
+        if (/^ .* $/.test(code) && /[^ ]/.test(code)) code = code.slice(1, -1);
+        parts.push({ kind: 'code', text: code });
+      } else if (child.name === 'WikiLink' || child.name === 'WikiEmbed') {
+        const embed = child.name === 'WikiEmbed';
+        const target = raw.slice(embed ? 3 : 2, -2);
+        const { pipe, incomplete } = wikiTarget(target);
+        const label = pipe < 0 ? target : target.slice(pipe + 1);
+        if (incomplete) addText(raw);
+        else if (embed) addText(label);
+        else parts.push({ kind: 'wiki-link', text: label });
+      } else if (child.name === 'Link' || child.name === 'Autolink' || child.name === 'URL' || child.name === 'Image') {
+        // A bare URL or autolink is its own label; do not recurse into its URL child.
+        const bare = child.name === 'URL' || child.name === 'Autolink';
+        const link = child.name === 'URL' ? { target: raw, labelFrom: child.from, labelTo: child.to }
+          : linkParts(child, textAt, references);
+        if (!link) { addText(raw); continue; }
+        const label = bare ? [] : partsOf(child, link.labelFrom, link.labelTo);
+        const text = bare ? textAt(link.labelFrom, link.labelTo) : plainText(label);
+        const kind = webLink(link.target) ? 'external-link'
+          : child.name === 'Link' && relativeLink(link.target) ? 'markdown-link' : undefined;
+        if (kind && text && child.name !== 'Image') {
+          parts.push(hasStyledInline(label) ? { kind, text, inline: label } : { kind, text });
+        } else if (bare) addText(text);
+        else addParts(label);
+      } else if (child.name === 'StrongEmphasis' || child.name === 'Emphasis' || child.name === 'Strikethrough') {
+        const marks = child.getChildren(child.name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark');
+        addParts(partsOf(child, marks[0].to, marks.at(-1)!.from));
+      } else if (child.name === 'Escape') {
+        addText(raw.slice(1));
+      } else if (child.firstChild) {
+        addParts(partsOf(child));
+      } else {
+        addText(raw);
+      }
+    }
+    addText(textAt(end, to));
+    return parts;
+  }
+  const inline = partsOf(block, 2, input.length);
+  const text = plainText(inline);
+  return text.length <= limit && hasStyledInline(inline) ? { text, inline } : { text: shorten(text, limit) };
 }
 
-function richRanges(body: string) {
+function richRanges(body: string, tree: ReturnType<typeof galleryParser.parse>, references: ReadonlyMap<string, string>) {
   const ranges: { from: number; to: number; line?: GalleryLine }[] = [];
   const text = (from: number, to: number) => body.slice(from, to);
   let hasImage = false;
-  galleryParser.parse(body).iterate({ enter(node) {
+  tree.iterate({ enter(node) {
     const add = (line?: GalleryLine) => { ranges.push({ from: node.from, to: node.to, line }); return false; };
     const source = (name: string) => node.node.getChildren(name).map(part => text(part.from, part.to)).join('');
     if (/^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) {
@@ -50,28 +108,28 @@ function richRanges(body: string) {
       const atx = node.name.startsWith('ATX');
       const from = atx ? marks[0].to : node.from;
       const to = atx && marks.length === 1 ? node.to : marks[marks.length - 1].from;
-      const heading = galleryText(text(from, to).trim().replace(/\r?\n/g, ' '), 3600);
+      const heading = galleryText(text(from, to).replace(/\r?\n/g, ' '), 3600, references);
       return add(heading.text ? { kind: 'heading', ...heading } : undefined);
     }
+    if (node.name === 'LinkReference') return add();
     if (node.name === 'FencedCode' || node.name === 'CodeBlock') {
       const language = source('CodeInfo').trim().split(/\s+/, 1)[0].toLowerCase();
       // Do not execute or display the source of active editor embeds.
       if (/^(query|mermaid|dataview(?:js)?)$/.test(language)) return add();
-      const code = source('CodeText').split(/\r?\n/);
+      const code = source('CodeText').replace(/\r(?=\n|$)/g, '').split('\n');
       if (!code.some(line => line.trim())) return add();
       const preview = code.slice(0, 4).map(line => shorten(line, 160)).join('\n');
       return add({ kind: 'code', text: `${preview}${code.length > 4 ? '\n…' : ''}`, language });
     }
     if (node.name === 'MathDisplay') {
-      const [open, close] = node.node.getChildren('MathMark');
-      const latex = close && text(open.to, close.from).trim();
+      const latex = displayMathSource(node.node, text);
       if (latex) return add({ kind: 'math', text: shorten(latex, 800) });
       return false;
     }
     if (node.name === 'Table') {
       const table = readTable(text(node.from, node.to));
       if (!table) return false;
-      const rows = table.rows.slice(0, 4).map(row => row.slice(0, 4).map(cell => galleryText(cell.replace(/\\\|/g, '|'), 80)));
+      const rows = table.rows.slice(0, 4).map(row => row.slice(0, 4).map(cell => galleryText(cell.replace(/\\\|/g, '|'), 80, references)));
       return add({ kind: 'table', text: rows.map(row => row.map(cell => cell.text).join(' ')).join('\n'), rows,
         alignments: table.alignments.slice(0, 4) });
     }
@@ -91,21 +149,28 @@ function richRanges(body: string) {
   return ranges;
 }
 
-function skipLeadingTags(body: string) {
+function skipLeadingTags(body: string, keepGap = false) {
   const lines = body.split('\n');
-  const first = lines.findIndex(raw => {
+  let lastTag = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
     const line = raw.trim();
-    return line && (/^(?: {4}| {0,3}\t)/.test(raw)
-      || !line.split(/\s+/).every(word => word.startsWith('#') && isTagName(word.slice(1))));
-  });
-  return first === -1 ? '' : lines.slice(first).join('\n');
+    if (!line) continue;
+    if (/^(?: {4}| {0,3}\t)/.test(raw)
+      || !line.split(/\s+/).every(word => word.startsWith('#') && isTagName(word.slice(1)))) {
+      return keepGap ? (lastTag < 0 ? body : `\n${lines.slice(lastTag + 1).join('\n')}`) : lines.slice(i).join('\n');
+    }
+    lastTag = i;
+  }
+  return '';
 }
 
 // Cards are bounded, inert excerpts; only local images can load attachments.
 export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine[] {
   const start = propertyBlock(markdown)?.end ?? 0;
   let body = skipLeadingTags(markdown.slice(start, start + 3600));
-  const firstBlock = galleryParser.parse(body).topNode.firstChild;
+  let tree = galleryParser.parse(body);
+  const firstBlock = tree.topNode.firstChild;
   for (let heading = firstBlock; heading; heading = heading.nextSibling) {
     const atx = heading.name === 'ATXHeading1';
     if (!atx && heading.name !== 'SetextHeading1') continue;
@@ -116,39 +181,71 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
     const opening = heading.from === firstBlock?.from;
     if (duplicate || opening) {
       const head = body.slice(0, duplicate ? heading.from : heading.to);
-      const tail = body.slice(heading.to + (body[heading.to] === '\r' ? 1 : 0));
-      body = head + (opening ? `\n${skipLeadingTags(tail)}` : tail);
+      const tail = body.slice(heading.to);
+      body = head + (opening ? skipLeadingTags(tail, !duplicate) : tail);
+      tree = galleryParser.parse(body);
     }
     break;
   }
-  const result: GalleryLine[] = [];
-  function appendText(fragment: string) {
-    const paragraph: string[] = [];
-    function push(kind: 'heading' | 'quote' | 'text', source: string) {
-      if (!source) return;
-      const content = galleryText(source, 3600);
-      if (content.text) result.push({ kind, ...content });
+  const references = new Map<string, string>();
+  tree.iterate({ enter(node) {
+    if (node.name !== 'LinkReference') return;
+    const label = node.node.getChild('LinkLabel');
+    const url = node.node.getChild('URL');
+    if (label && url) {
+      const key = referenceKey(body.slice(label.from, label.to));
+      if (!references.has(key)) references.set(key, body.slice(url.from, url.to));
     }
-    function flush() { push('text', paragraph.join(' ')); paragraph.length = 0; }
-    for (const raw of fragment.split(/\r?\n/)) {
+    return false;
+  } });
+
+  const result: GalleryLine[] = [];
+  let visibleEnd = 0;
+  function append(line: GalleryLine, from: number, to: number) {
+    if (result.length && /\n[\t \r]*\n/.test(body.slice(visibleEnd, from))) line.gapBefore = true;
+    result.push(line);
+    visibleEnd = to;
+  }
+  function appendText(from: number, to: number) {
+    const paragraph: string[] = [];
+    let paragraphStart = from, paragraphEnd = from;
+    function push(kind: 'heading' | 'quote' | 'text', source: string, start: number, end: number) {
+      if (!source) return;
+      const content = galleryText(source, 3600, references);
+      if (content.text) append({ kind, ...content }, start, end);
+    }
+    function flush() {
+      push('text', paragraph.join(' '), paragraphStart, paragraphEnd);
+      paragraph.length = 0;
+    }
+    let offset = from;
+    for (const raw of body.slice(from, to).split('\n')) {
       const line = raw.trim();
+      const start = offset + raw.length - raw.trimStart().length;
+      const end = offset + raw.trimEnd().length;
+      offset += raw.length + 1;
       if (!line || /^(?:(?:[-*_]\s*){3,}|=+)$/.test(line)) { flush(); continue; }
       const kind = /^#{1,6}\s/.test(line) ? 'heading' : /^>\s?/.test(line) ? 'quote' : 'text';
-      if (kind === 'text' && !/^(?:[-*+]|\d+[.)])\s/.test(line)) { paragraph.push(line); continue; }
+      if (kind === 'text' && !/^(?:[-*+]|\d+[.)])\s/.test(line)) {
+        if (!paragraph.length) paragraphStart = start;
+        paragraph.push(line);
+        paragraphEnd = end;
+        continue;
+      }
       flush();
       push(kind, line.replace(/^#{1,6}\s+|^>\s?/g, '')
         .replace(/^(?:[-*+]\s+)\[([ xX])\]\s+/, (_, checked: string) => checked === ' ' ? '☐ ' : '☑ ')
-        .replace(/^[-*+]\s+/, '• '));
+        .replace(/^[-*+]\s+/, '• '), start, end);
     }
     flush();
   }
   let end = 0;
-  for (const range of richRanges(body)) {
-    appendText(body.slice(end, range.from));
-    if (range.line) result.push(range.line);
+  for (const range of richRanges(body, tree, references)) {
+    appendText(end, range.from);
+    if (range.line) append(range.line, range.from, range.to);
     end = range.to;
   }
-  appendText(body.slice(end));
+  appendText(end, body.length);
   let count = Math.min(6, result.length);
   const hasMoreBody = result.slice(count).some(line => line.kind !== 'heading') || markdown.slice(start + 3600).trim().length > 0;
   if (hasMoreBody) while (result[count - 1]?.kind === 'heading') count--;
