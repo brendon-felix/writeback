@@ -11,9 +11,10 @@ test('pulls readable lines from the note rather than metadata or active embeds',
   expect(galleryExcerpt(markdown)).toEqual([
     { kind: 'heading', text: 'Trip notes' },
     { kind: 'text', text: 'Pack water and see the list.', gapBefore: true, inline: [
-      { kind: 'text', text: 'Pack water and see ' }, { kind: 'wiki-link', text: 'the list' }, { kind: 'text', text: '.' },
+      { kind: 'text', text: 'Pack ' }, { kind: 'strong', text: 'water' }, { kind: 'text', text: ' and see ' },
+      { kind: 'wiki-link', text: 'the list' }, { kind: 'text', text: '.' },
     ] },
-    { kind: 'text', text: '☑ Reserve a room' },
+    { kind: 'text', text: 'Reserve a room', task: 'x' },
     { kind: 'quote', text: 'Directions', inline: [{ kind: 'external-link', text: 'Directions' }] },
     { kind: 'text', text: 'The end.' },
   ]);
@@ -79,7 +80,7 @@ test('distinguishes web, Markdown, and wiki links without keeping link destinati
     kind: 'text', text: 'the plan, Map v2, Site, reference, https://example.test/auto, https://example.test/bare, and unsafe.',
     inline: [
       { kind: 'wiki-link', text: 'the plan' }, { kind: 'text', text: ', ' },
-      { kind: 'markdown-link', text: 'Map v2', inline: [{ kind: 'text', text: 'Map ' }, { kind: 'code', text: 'v2' }] },
+      { kind: 'markdown-link', text: 'Map v2', inline: [{ kind: 'strong', text: 'Map' }, { kind: 'text', text: ' ' }, { kind: 'code', text: 'v2' }] },
       { kind: 'text', text: ', ' }, { kind: 'external-link', text: 'Site' }, { kind: 'text', text: ', ' },
       { kind: 'external-link', text: 'reference' }, { kind: 'text', text: ', ' },
       { kind: 'external-link', text: 'https://example.test/auto' }, { kind: 'text', text: ', ' },
@@ -96,6 +97,31 @@ test('styles inline code in headings and links in table cells, and keeps code co
     { kind: 'table', rows: [[{ text: 'Ref' }, { text: 'Sample' }], [
       { inline: [{ kind: 'wiki-link', text: 'steps' }] }, { inline: [{ kind: 'code', text: '[[not a link]]' }] },
     ]] },
+  ]);
+});
+
+test('preserves nested inline styles and highlight colors without exposing delimiters', () => {
+  expect(galleryExcerpt('> > **Bold and *italic***, ==🟢~~revised~~==, ==plain== and `==literal==`.')).toEqual([{
+    kind: 'quote', text: 'Bold and italic, revised, plain and ==literal==.', inline: [
+      { kind: 'strong', text: 'Bold and italic', inline: [{ kind: 'text', text: 'Bold and ' }, { kind: 'emphasis', text: 'italic' }] },
+      { kind: 'text', text: ', ' },
+      { kind: 'highlight', color: 'green', text: 'revised', inline: [{ kind: 'strike', text: 'revised' }] },
+      { kind: 'text', text: ', ' }, { kind: 'highlight', text: 'plain' }, { kind: 'text', text: ' and ' },
+      { kind: 'code', text: '==literal==' }, { kind: 'text', text: '.' },
+    ],
+  }]);
+  expect(galleryExcerpt('## ==Heading==\n\n| Label |\n| --- |\n| **==cell==** |')).toMatchObject([
+    { kind: 'heading', inline: [{ kind: 'highlight', text: 'Heading' }] },
+    { kind: 'table', rows: [[{ text: 'Label' }], [{ inline: [{ kind: 'strong', text: 'cell', inline: [{ kind: 'highlight', text: 'cell' }] }] }]] },
+  ]);
+});
+
+test('keeps task status separate from its formatted label, including nested and ordered tasks', () => {
+  expect(galleryExcerpt('- [ ] First\n  - [X] **Nested**\n\n> 1. [/] In progress\n\n- [z] Not a task')).toEqual([
+    { kind: 'text', text: 'First', task: ' ' },
+    { kind: 'text', text: 'Nested', task: 'x', inline: [{ kind: 'strong', text: 'Nested' }] },
+    { kind: 'quote', text: 'In progress', task: '/', gapBefore: true },
+    { kind: 'text', text: '• [z] Not a task', gapBefore: true },
   ]);
 });
 

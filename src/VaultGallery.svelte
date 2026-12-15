@@ -10,6 +10,7 @@
   import { fitGalleryPreview } from './gallery-cutoff';
   import { mathElement } from './preview-widgets';
   import { sanitizedSvg } from './svg-preview';
+  import { taskAppearance } from './tasks';
 
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string };
   type PreviewRequest = { id: string; title: string; modifiedMs: number };
@@ -139,6 +140,10 @@
       {:else if part.kind === 'code'}<code class="wb-inline-code">{part.text}</code>
       {:else if part.kind === 'external-link'}<span class="wb-web-link">{@render inlineContent(part)}</span>
       {:else if part.kind === 'markdown-link' || part.kind === 'wiki-link'}<span class="wb-wiki" class:gallery-wiki-link={part.kind === 'wiki-link'}>{@render inlineContent(part)}</span>
+      {:else if part.kind === 'strong'}<strong class="wb-strong">{@render inlineContent(part)}</strong>
+      {:else if part.kind === 'emphasis'}<em class="wb-emphasis">{@render inlineContent(part)}</em>
+      {:else if part.kind === 'strike'}<s class="wb-strike">{@render inlineContent(part)}</s>
+      {:else if part.kind === 'highlight'}<mark class={part.color ? `wb-highlight wb-highlight-${part.color}` : 'wb-highlight'}>{@render inlineContent(part)}</mark>
       {:else}{part.text}{/if}
     {/each}
   {:else}{text}{/if}
@@ -189,7 +194,15 @@
                   {:else if line.kind === 'code'}
                     <span class="gallery-code" class:gallery-paragraph-gap={line.gapBefore}><code use:highlightGalleryCode={line}></code></span>
                   {:else}
-                    <span data-preview-prose class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'} class:gallery-paragraph-gap={line.gapBefore}>{@render inlineContent(line)}</span>
+                    {@const task = 'task' in line && line.task !== undefined ? taskAppearance(line.task) : undefined}
+                    <span data-preview-prose class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'} class:gallery-paragraph-gap={line.gapBefore} class:gallery-task={task}>
+                      {#if task}
+                        <span class="wb-task-box" data-tone={task.tone} data-filled={task.filled ? '' : undefined}>
+                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={task.path} /></svg>
+                        </span>
+                      {/if}
+                      {@render inlineContent(line)}
+                    </span>
                   {/if}
                 {/each}
               </span>
@@ -229,6 +242,8 @@
   }
   .note-preview-content { display: flow-root; overflow-wrap: anywhere; }
   .note-preview-content > span { display: block; }
+  .note-preview-content > .gallery-task { position: relative; min-height: 20px; padding-inline-start: calc(var(--gallery-quote-padding, 0px) + 24px); }
+  .gallery-task > :global(.wb-task-box) { position: absolute; inset-block-start: 0; inset-inline-start: var(--gallery-quote-padding, 0px); }
   .note-preview-content > span + span { margin-block-start: var(--gallery-block-gap, 4px); }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
   .note-preview-content > .wb-image-invert { --wb-image-surface: var(--raised); }
@@ -245,7 +260,7 @@
   .gallery-code :global(.gallery-token-string) { color: var(--teal); }
   .gallery-code :global(.gallery-token-literal) { color: var(--code-number); }
   .gallery-code :global(.gallery-token-comment) { color: var(--faint); }
-  .quote { border-inline-start: 2px solid var(--teal); padding-inline-start: 6px; }
+  .quote { --gallery-quote-padding: 6px; border-inline-start: 2px solid var(--teal); padding-inline-start: var(--gallery-quote-padding); }
   .preview-skeleton i { display: block; width: 75%; height: 3px; margin-block: 9px; border-radius: 2px; background: var(--line); }
   .preview-skeleton i:last-child { width: 48%; }
   .empty { display: grid; justify-items: center; gap: 8px; padding: 56px 10px; border: 1px dashed var(--line); border-radius: 16px; color: var(--muted); text-align: center; }

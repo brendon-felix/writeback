@@ -30,11 +30,15 @@ const statuses = {
   d: { label: 'Down', tone: 'muted', path: 'M12 4v16m-6-6 6 6 6-6' },
 } as const;
 
-type TaskStatus = keyof typeof statuses;
+export type TaskStatus = keyof typeof statuses;
 const choices = Object.keys(statuses) as TaskStatus[];
-function asStatus(marker: string): TaskStatus | undefined {
+export function taskStatus(marker: string): TaskStatus | undefined {
   if (marker === 'X') return 'x';
   return Object.hasOwn(statuses, marker) ? marker as TaskStatus : undefined;
+}
+
+export function taskAppearance(status: TaskStatus) {
+  return { ...statuses[status], filled: status !== ' ' };
 }
 
 // Keep Lezer's Task/TaskMarker structure and styles, but recognize the
@@ -44,7 +48,7 @@ export const alternateTasks: MarkdownConfig = {
   parseBlock: [{
     name: 'TaskList', after: 'SetextHeading',
     leaf(cx, leaf) {
-      if (cx.parentType().name !== 'ListItem' || !/^\[.\](?:[ \t]|$)/.test(leaf.content) || asStatus(leaf.content[1]) === undefined) return null;
+      if (cx.parentType().name !== 'ListItem' || !/^\[.\](?:[ \t]|$)/.test(leaf.content) || taskStatus(leaf.content[1]) === undefined) return null;
       return {
         nextLine: () => false,
         finish(ctx, item) {
@@ -73,8 +77,9 @@ function icon(doc: Document, path: string) {
 }
 
 function styleBox(box: HTMLElement, status: TaskStatus) {
-  box.dataset.tone = statuses[status].tone;
-  box.toggleAttribute('data-filled', status !== ' ');
+  const { tone, filled } = taskAppearance(status);
+  box.dataset.tone = tone;
+  box.toggleAttribute('data-filled', filled);
 }
 
 function changeStatus(view: EditorView, button: HTMLElement, next: TaskStatus) {
@@ -154,7 +159,7 @@ function showStatuses(view: EditorView, button: HTMLButtonElement) {
 
 export class TaskCheckbox extends WidgetType {
   readonly status: TaskStatus;
-  constructor(marker: string, readonly from: number) { super(); this.status = asStatus(marker) ?? ' '; }
+  constructor(marker: string, readonly from: number) { super(); this.status = taskStatus(marker) ?? ' '; }
   eq(other: TaskCheckbox) { return this.status === other.status && this.from === other.from; }
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument;

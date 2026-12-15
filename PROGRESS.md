@@ -51,6 +51,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added Obsidian-style delimiter typing and selection surrounds, caret suggestions for wikilinks, embeds and tags, and Vim surround commands. Checked the backtick sequence against Obsidian 1.15.1. Deleting a generated opener removes its closer; fenced-code deletion preserves the body. Verify with `npm test` and the `scripts/auto-pair.js` and `scripts/caret-completions.js` browser smokes.
 
+- Matched Gallery task markers to Live Preview without making cards interactive, and preserved nested inline formatting and colored highlights in excerpts. Verify with `npm test` and `scripts/gallery-formatting.js` in Firefox or macOS WebKit.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.

@@ -2,22 +2,28 @@ import type { SyntaxNode } from '@lezer/common';
 import { Autolink, parser, Strikethrough, Table } from '@lezer/markdown';
 import { webLink } from './html-preview';
 import { imageSpec, type LocalImage } from './image-preview';
-import { displayMathSource, isTagName, markdownExtras } from './markdown-extras';
+import { displayMathSource, highlightColor, isTagName, markdownExtras } from './markdown-extras';
 import { wikiMarkdown } from './preview';
 import { linkParts, referenceKey, relativeLink, wikiTarget } from './preview-widgets';
 import { propertyBlock } from './properties';
 import { readTable, type TableAlignment } from './table-model';
+import { alternateTasks, taskStatus, type TaskStatus } from './tasks';
 
 export type GalleryInline = { kind: 'text' | 'math' | 'code' | 'wiki-link'; text: string }
-  | ({ kind: 'external-link' | 'markdown-link' } & GalleryText);
+  | ({ kind: 'external-link' | 'markdown-link' | 'strong' | 'emphasis' | 'strike' } & GalleryText)
+  | ({ kind: 'highlight'; color?: string } & GalleryText);
 type GalleryText = { text: string; inline?: GalleryInline[] };
-export type GalleryLine = ({ kind: 'heading' | 'quote' | 'text' } & GalleryText
+export type GalleryLine = ({ kind: 'heading' | 'quote' | 'text'; task?: TaskStatus } & GalleryText
   | { kind: 'image'; text: string; image: LocalImage }
   | { kind: 'math'; text: string }
   | { kind: 'code'; text: string; language: string }
   | { kind: 'table'; text: string; rows: GalleryText[][]; alignments: TableAlignment[] }) & { gapBefore?: true };
 
-const galleryParser = parser.configure([Table, Strikethrough, Autolink, wikiMarkdown, markdownExtras]);
+const galleryParser = parser.configure([Table, Strikethrough, Autolink, alternateTasks, wikiMarkdown, markdownExtras]);
+const formatting = {
+  StrongEmphasis: ['strong', 'EmphasisMark'], Emphasis: ['emphasis', 'EmphasisMark'],
+  Strikethrough: ['strike', 'StrikethroughMark'], ObsidianHighlight: ['highlight', 'HighlightMark'],
+} as const;
 const shorten = (text: string, limit: number) => text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 const plainText = (parts: GalleryInline[]) => parts.map(part => part.kind === 'math' ? `$${part.text}$` : part.text).join('');
 const hasStyledInline = (parts: GalleryInline[]) => parts.some(part => part.kind !== 'text');
@@ -77,9 +83,15 @@ function galleryText(source: string, limit: number, references: ReadonlyMap<stri
           parts.push(hasStyledInline(label) ? { kind, text, inline: label } : { kind, text });
         } else if (bare) addText(text);
         else addParts(label);
-      } else if (child.name === 'StrongEmphasis' || child.name === 'Emphasis' || child.name === 'Strikethrough') {
-        const marks = child.getChildren(child.name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark');
-        addParts(partsOf(child, marks[0].to, marks.at(-1)!.from));
+      } else if (Object.hasOwn(formatting, child.name)) {
+        const [kind, marker] = formatting[child.name as keyof typeof formatting];
+        const marks = child.getChildren(marker);
+        const start = marks[0].to, finish = marks.at(-1)!.from;
+        const color = kind === 'highlight' ? highlightColor(textAt(start, finish)) : undefined;
+        const inline = partsOf(child, start + (color?.length ?? 0), finish);
+        const content = plainText(inline);
+        parts.push({ kind, text: content, ...(color?.color ? { color: color.color } : {}),
+          ...(hasStyledInline(inline) ? { inline } : {}) });
       } else if (child.name === 'Escape') {
         addText(raw.slice(1));
       } else if (child.firstChild) {
@@ -188,7 +200,12 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
     break;
   }
   const references = new Map<string, string>();
+  const tasks = new Map<number, TaskStatus>();
   tree.iterate({ enter(node) {
+    if (node.name === 'TaskMarker') {
+      const status = taskStatus(body[node.from + 1]);
+      if (status !== undefined) tasks.set(node.from, status);
+    }
     if (node.name !== 'LinkReference') return;
     const label = node.node.getChild('LinkLabel');
     const url = node.node.getChild('URL');
@@ -209,10 +226,9 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
   function appendText(from: number, to: number) {
     const paragraph: string[] = [];
     let paragraphStart = from, paragraphEnd = from;
-    function push(kind: 'heading' | 'quote' | 'text', source: string, start: number, end: number) {
-      if (!source) return;
-      const content = galleryText(source, 3600, references);
-      if (content.text) append({ kind, ...content }, start, end);
+    function push(kind: 'heading' | 'quote' | 'text', source: string, start: number, end: number, task?: TaskStatus) {
+      const content = source ? galleryText(source, 3600, references) : { text: '' };
+      if (content.text || task !== undefined) append({ kind, ...content, ...(task !== undefined ? { task } : {}) }, start, end);
     }
     function flush() {
       push('text', paragraph.join(' '), paragraphStart, paragraphEnd);
@@ -225,17 +241,26 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
       const end = offset + raw.trimEnd().length;
       offset += raw.length + 1;
       if (!line || /^(?:(?:[-*_]\s*){3,}|=+)$/.test(line)) { flush(); continue; }
-      const kind = /^#{1,6}\s/.test(line) ? 'heading' : /^>\s?/.test(line) ? 'quote' : 'text';
-      if (kind === 'text' && !/^(?:[-*+]|\d+[.)])\s/.test(line)) {
+      const quote = /^(?:>[ \t]*)+/.exec(line)?.[0] ?? '';
+      const content = line.slice(quote.length);
+      const kind = quote ? 'quote' : /^#{1,6}\s/.test(line) ? 'heading' : 'text';
+      const list = /^(?:[-*+]|\d+[.)])[ \t]+/.exec(content)?.[0];
+      if (kind === 'text' && !list) {
         if (!paragraph.length) paragraphStart = start;
         paragraph.push(line);
         paragraphEnd = end;
         continue;
       }
       flush();
-      push(kind, line.replace(/^#{1,6}\s+|^>\s?/g, '')
-        .replace(/^(?:[-*+]\s+)\[([ xX])\]\s+/, (_, checked: string) => checked === ' ' ? '☐ ' : '☑ ')
-        .replace(/^[-*+]\s+/, '• '), start, end);
+      if (list) {
+        const taskStart = quote.length + list.length;
+        const task = tasks.get(start + taskStart);
+        if (task !== undefined) {
+          push(kind, line.slice(taskStart + 3).trimStart(), start, end, task);
+          continue;
+        }
+      }
+      push(kind, kind === 'heading' ? content.replace(/^#{1,6}\s+/, '') : content.replace(/^[-*+]\s+/, '• '), start, end);
     }
     flush();
   }

@@ -6,7 +6,11 @@ async (page) => page.evaluate(async () => {
   await import('/src/styles.css');
   mockWindows('main');
   const vault = { kind: 'folder', root: '/Synthetic/Gallery formatting', name: 'Gallery formatting' };
-  const formatting = 'Inline `code` and [[Target|wiki]].\n\n[Markdown link](Target.md) and [external](https://example.test/).\n\n```js\nconst value = 2;\n```';
+  const formatting = [
+    'Inline `code` and [[Target|wiki]].', '', '[Markdown link](Target.md) and [external](https://example.test/).', '',
+    '```js', 'const value = 2;', '```', '', '> **Bold and *italic***; ==plain== and ==🟢~~revised~~==.', '',
+    '- [ ] To do', '- [x] Done',
+  ].join('\n');
   const math = 'Before the equation: $$x^2$$ after the equation.\n\nOn several lines: $$\n\\frac{a}{b} = c\n$$ closing prose.';
   const notes = [['format', 'Formatting', formatting], ['math', 'Math', math], ['target', 'Target', 'A link destination.']].map(([id, title, text]) => ({
     summary: { id, title, path: `${title}.md`, group: 'Workspace', modifiedMs: 1 }, text, revision: '1',
@@ -33,6 +37,15 @@ async (page) => page.evaluate(async () => {
     const noteCode = await wait(() => editor()?.querySelector('.wb-inline-code'), 'Missing inline code in note');
     const codeStyle = getComputedStyle(noteCode);
     const noteCodeStyle = { color: codeStyle.color, background: codeStyle.backgroundColor, font: codeStyle.fontFamily };
+    const taskStyles = box => {
+      const shape = getComputedStyle(box, '::before');
+      return [shape.backgroundColor, shape.borderColor, shape.borderRadius, rect(box).width, box.querySelector('path')?.getAttribute('d')];
+    };
+    const liveTasks = await wait(() => {
+      const tasks = [...editor().querySelectorAll('.wb-checkbox')];
+      return tasks.length === 2 && tasks.map(taskStyles);
+    }, 'Missing tasks in Live Preview');
+    const highlightBackground = getComputedStyle(editor().querySelector('.wb-highlight')).backgroundColor;
     (await wait(() => document.querySelector('.rail-gallery:not([disabled])'), 'Missing Gallery entry')).click();
     const preview = await wait(() => card('format'), 'Missing formatting card');
     const inline = preview.querySelector('code.wb-inline-code');
@@ -48,6 +61,19 @@ async (page) => page.evaluate(async () => {
     assert(block?.textContent.includes('const value = 2;') && getComputedStyle(block).backgroundColor !== 'rgba(0, 0, 0, 0)', 'Code block was missing its background');
     const [first, second] = preview.querySelectorAll('[data-preview-prose]');
     assert(rect(second).top - rect(first).bottom > 4, 'Blank-line separated paragraphs were still cramped');
+    const quote = preview.querySelector('.quote');
+    const italic = quote?.querySelector('strong em');
+    assert(italic?.textContent === 'italic' && getComputedStyle(italic).fontStyle === 'italic' && Number(getComputedStyle(italic).fontWeight) >= 650,
+      'Nested bold and italic were not preserved inside the quote');
+    const [plain, colored] = quote.querySelectorAll('mark');
+    assert(plain?.textContent === 'plain' && getComputedStyle(plain).backgroundColor === highlightBackground && highlightBackground !== 'rgba(0, 0, 0, 0)',
+      'Gallery highlight did not use the Live Preview background');
+    assert(colored?.querySelector('s')?.textContent === 'revised' && getComputedStyle(colored).backgroundColor !== highlightBackground,
+      'Gallery lost a colored highlight or the nested strikethrough');
+    const tasks = [...preview.querySelectorAll('.wb-task-box')];
+    assert(tasks.length === 2 && !tasks[0].hasAttribute('data-filled') && tasks[1].hasAttribute('data-filled'), 'Gallery lost the two task states');
+    assert(tasks.every((box, i) => JSON.stringify(taskStyles(box)) === JSON.stringify(liveTasks[i])), 'Gallery checkboxes did not share the Live Preview appearance');
+    assert(!preview.querySelector('input, button, [role="checkbox"], [tabindex]'), 'Card excerpts must not add interactive checkboxes');
 
     const rendered = await wait(() => {
       const container = card('math');
@@ -63,7 +89,7 @@ async (page) => page.evaluate(async () => {
     assert(rect(liveFormula).top >= rect(liveFormula.previousElementSibling).bottom - 1, 'Live Preview did not put the equation below the prose');
     const editorView = EditorView.findFromDOM(editor());
     assert(editorView.state.sliceDoc() === math, 'Rendering changed Markdown source');
-    return { inlineCode: true, codeBlocks: true, links: true, paragraphSpacing: true, galleryMath: true, liveMath: true };
+    return { inlineCode: true, codeBlocks: true, links: true, paragraphSpacing: true, checkboxes: true, nestedFormatting: true, highlights: true, galleryMath: true, liveMath: true };
   } finally {
     await unmount(app);
     if (previous === null) localStorage.removeItem(key); else localStorage.setItem(key, previous);
