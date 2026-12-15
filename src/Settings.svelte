@@ -169,7 +169,7 @@
             <h3>Quick Archive</h3>
             <div class="row destination">
               <div><label for="settings-archive-folder"><strong>Archive folder location</strong></label>
-                <small>Quick Archive moves the file here and opens the next file in its original folder. Enter a path relative to the vault.</small></div>
+                <small>Enter a vault-relative path. If you archive the file you’re viewing, Writeback opens the next file in its original folder.</small></div>
               <input class="control" id="settings-archive-folder" list="settings-vault-folders" type="text" spellcheck="false"
                 placeholder="e.g. Archive/Processed" value={fileLocations.archiveFolder}
                 oninput={event => onFileLocationsChange({ ...fileLocations, archiveFolder: event.currentTarget.value })} />

@@ -1996,6 +1996,7 @@
     }
     if (parent === parentPath(path)) return;
     const root = workspaceInfo.root;
+    const advance = tab === activeTab && !galleryVisible && activePath === path;
     const sort = fileTreeSort;
     const destination = joinPath(parent, baseName(path));
     vaultChanging = true;
@@ -2007,7 +2008,7 @@
       // Take the order before saving, which could change the current file's mtime.
       const before = catalogFiles(await desktop.vaultCatalog());
       if (!before.some(note => note.path === path && note.group === 'Workspace')) throw new Error('The source file is no longer in this vault.');
-      const candidates = archiveSuccessors(before, path, sort);
+      const candidates = advance ? archiveSuccessors(before, path, sort) : [];
       await saveBeforeVaultChange(affected, [path], true);
       if (quitting) return;
       const catalog = await desktop.changeVault({ kind: 'archive', root, path, parent });
@@ -2023,8 +2024,13 @@
     } catch (reason) { error = `Could not archive this file. ${reason}`; }
     finally { vaultChanging = false; }
     if (!notice || quitting || switchingWorkspace) return;
-    if (next) await openNote(next.id, undefined, true, { tab: tab ?? activeTab, replaceTab: true });
-    else await showGallery(parentPath(path), tab ?? activeTab);
+    if (advance) {
+      if (next) await openNote(next.id, undefined, true, { tab: tab ?? activeTab, replaceTab: true });
+      else await showGallery(parentPath(path), tab ?? activeTab);
+    } else if (galleryVisible) {
+      await tick();
+      if (galleryVisible && document.activeElement === document.body) focusGallery();
+    }
     message = notice;
   }
 

@@ -12,6 +12,7 @@ async (page) => page.evaluate(async () => {
     ['Inbox/Z.md', { text: 'Wrap here', time: 30 }],
     ['Inbox/Package.zst', { time: 20 }],
     ['Inbox/Nested/Skip.md', { text: 'Not a sibling', time: 40 }],
+    ['Inbox/Nested/Remain.md', { text: 'Stay in Gallery', time: 50 }],
   ]);
   const note = (path, file) => ({ summary: { id: id(path), title: path.split('/').at(-1).replace(/\.md$/, ''), group: 'Workspace', path, modifiedMs: file.time }, text: file.text, revision: String(file.time) });
   const catalog = () => ({
@@ -102,7 +103,15 @@ async (page) => page.evaluate(async () => {
     await wait(() => $('#vault-gallery:not([inert])') && $('[aria-label="Gallery path"] [aria-current="page"]')?.textContent === 'Inbox', 'Archiving the last file did not return to the original folder');
     assert(completed.join('|') === 'Inbox/B.md|Inbox/Z.md|Inbox/Package.zst', 'Incorrect source files were archived');
     assert(files.has('Inbox/Nested/Skip.md') && files.has(`${folder}/Package.zst`), 'The binary or nested file landed in the wrong folder');
-    return { configuration: true, collision: true, saves: true, followsTreeSort: true, staysInTab: true, wraps: true, genericFile: true, sourceFolder: true };
+    (await wait(() => $('[data-gallery-folder="Inbox/Nested"]'), 'Missing nested folder card')).click();
+    const card = await wait(() => $('[data-gallery-note="vault-Inbox/Nested/Skip.md"]'), 'Missing nested note card');
+    card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    const menu = await wait(() => $('.note-menu[open]'), 'Missing Gallery context menu');
+    [...menu.querySelectorAll('button')].find(button => button.textContent.trim() === 'Quick Archive').click();
+    await wait(() => document.body.textContent.includes(`Archived to ${folder}/Skip.md`), 'Gallery archive did not finish');
+    assert($('#vault-gallery:not([inert])') && $('[aria-label="Gallery path"] [aria-current="page"]')?.textContent === 'Nested' &&
+      $('[data-gallery-note="vault-Inbox/Nested/Remain.md"]') && !card.isConnected, 'Archiving a Gallery card opened its sibling or left the folder');
+    return { configuration: true, collision: true, saves: true, followsTreeSort: true, staysInTab: true, wraps: true, genericFile: true, sourceFolder: true, staysInGallery: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);
