@@ -170,7 +170,8 @@
         const text = await readPreview(id);
         if (!isCurrent()) return;
         if (current.format && current.format !== 'markdown') {
-          const excerpt = text.slice(0, 1800).replace(/^(?:[\t ]*\r?\n)+/, '').split(/\r?\n/).slice(0, 7).join('\n').trimEnd();
+          const maxLines = current.format === 'text' ? 7 : 11;
+          const excerpt = text.slice(0, 1800).replace(/^(?:[\t ]*\r?\n)+/, '').split(/\r?\n/).slice(0, maxLines).join('\n').trimEnd();
           publish({ lines: [], source: { text: excerpt, format: current.format } });
           return;
         }
@@ -272,7 +273,7 @@
         {@const format = fileFormat(note.path)}
         {@const source = format && format !== 'markdown'}
         {@const label = source ? baseName(note.path!) : note.title}
-        <button class="gallery-card note-card" class:attachment-card={note.attachment} class:marked={selectedPaths.has(target.path)} type="button" data-gallery-note={note.id}
+        <button class="gallery-card note-card" class:source-card={source} class:attachment-card={note.attachment} class:marked={selectedPaths.has(target.path)} type="button" data-gallery-note={note.id}
           aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open ${note.attachment || source ? 'file' : 'note'} ${label}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
           use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs, attachment: note.attachment, format }}
@@ -352,7 +353,8 @@
   .source-format { flex: none; color: var(--faint); font-size: 10px; }
   .source-preview { display: block; }
   .plain-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .folder-card { gap: 8px; padding: 12px 8px 8px; }
+  .folder-card, .source-card { gap: 8px; padding: 12px 8px 8px; }
+  .source-card .card-label { padding-inline: 7px; }
   .folder-heading { display: flex; align-items: center; gap: 10px; min-width: 0; padding-inline: 7px; }
   .folder-icon { display: grid; place-items: center; flex: none; inline-size: 36px; block-size: 36px; color: var(--muted); }
   .folder-heading-text { display: grid; flex: 1; min-width: 0; gap: 3px; }

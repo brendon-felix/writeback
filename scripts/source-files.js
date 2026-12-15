@@ -6,10 +6,11 @@ async (page) => page.evaluate(async () => {
   const { editorPaletteCommands } = await import('/src/editor-palette-commands.ts');
   await import('/src/styles.css');
   const root = '/Synthetic/Source files';
+  const goSource = ['package main', '', 'func main() {', ...Array.from({ length: 10 }, (_, i) => `\tprintln(${i + 1})`), '}'].join('\n');
   const notes = Object.fromEntries([
     ['markdown', 'Home.md', 'Home', '# Markdown heading', 1],
     ['plain', 'Project/Readme.txt', 'Readme.txt', '---\n# Not a heading\n---\n- [ ] **literal**', 2],
-    ['go', 'Project/main.go', 'main.go', 'package main\n\nfunc main() {\n\tprintln("hi")\n}', 3],
+    ['go', 'Project/main.go', 'main.go', goSource, 3],
     ['ts', 'Project/main.ts', 'main.ts', '// [[literal]]\r\nconst name: string = "hello";\r\n', 4],
   ].map(([id, path, title, text, modifiedMs]) => [id, { summary: { id, path, title, modifiedMs, group: 'Workspace' }, text, revision: '1' }]));
   const local = { summary: { id: 'outside', path: '/Synthetic/settings.json', title: 'settings.json', modifiedMs: 1, group: 'Files' }, text: '{"active": true}', revision: '1' };
@@ -53,9 +54,13 @@ async (page) => page.evaluate(async () => {
     find('.rail-gallery').click();
     const folder = await wait(() => gallery()?.querySelector('[data-gallery-folder="Project"]'), 'Missing folder');
     assert([...folder.querySelectorAll('.folder-note-title')].map(node => node.textContent).join(',') === 'main.ts,main.go,Readme.txt', 'Source files were missing from folder recents');
+    const folderPadding = getComputedStyle(folder).padding;
     folder.click();
     await wait(() => card('ts')?.querySelector('.wb-code-keyword') && card('go')?.querySelector('.wb-code-keyword'), 'Source cards did not highlight TypeScript and Go');
     assert(card('plain').querySelector('.plain-preview')?.textContent.includes('**literal**'), 'Plain text did not stay literal in Gallery');
+    for (const id of ['plain', 'go', 'ts']) assert(getComputedStyle(card(id)).padding === folderPadding, `${id} preview should use folder card padding`);
+    const goPreview = card('go').querySelector('.source-preview code');
+    assert(goPreview.textContent === goSource.split('\n').slice(0, 11).join('\n'), 'Source preview should preserve up to 11 lines');
     card('ts').click();
     const editor = await wait(sourceEditor, 'Gallery did not open a source editor');
     const view = EditorView.findFromDOM(editor);
