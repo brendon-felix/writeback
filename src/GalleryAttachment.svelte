@@ -16,6 +16,15 @@
   let diagramHost = $state<HTMLSpanElement>();
   let ready = $state(false);
   let failed = $state(false);
+  let thumbnailRatio = $state<number>();
+
+  function thumbnailLoaded(image: HTMLImageElement) {
+    // PDFs keep their top-aligned page crop; photos and video frames fit when within the height limits.
+    if ((format?.kind === 'image' || format?.kind === 'video') && image.naturalWidth && image.naturalHeight) {
+      thumbnailRatio = image.naturalWidth / image.naturalHeight;
+    }
+    ready = true;
+  }
 
   function observe(node: HTMLElement) {
     if (typeof IntersectionObserver === 'undefined') { visible = true; return; }
@@ -32,6 +41,7 @@
     void modifiedMs;
     url = '';
     diagram = undefined;
+    thumbnailRatio = undefined;
     failed = ready = false;
     // An audio tile is a static preview; opening it loads the player.
     if (!visible || !spec || spec.kind === 'audio') return;
@@ -65,14 +75,15 @@
   $effect(() => { if (diagram && diagramHost) diagramHost.replaceChildren(diagram); });
 </script>
 
-<span class="attachment-preview" data-attachment-kind={format?.kind} aria-hidden="true" use:observe>
+<span class="attachment-preview" class:intrinsic={thumbnailRatio !== undefined} style:--thumbnail-ratio={thumbnailRatio}
+  data-attachment-kind={format?.kind} aria-hidden="true" use:observe>
   {#if !ready}
     <span class="attachment-placeholder"><Icon size={27} strokeWidth={1.5} /><span>{labels[format?.kind ?? 'image']}</span></span>
   {/if}
   {#if !failed && url}
     {#key url}
       <img class:ready class:document={format?.kind === 'pdf'} src={url} alt="" decoding="async" draggable="false"
-        onload={() => { ready = true; }} onerror={() => { ready = false; failed = true; }} />
+        onload={event => thumbnailLoaded(event.currentTarget as HTMLImageElement)} onerror={() => { ready = false; failed = true; }} />
     {/key}
   {:else if diagram}
     <span class="canvas" bind:this={diagramHost}></span>
@@ -80,7 +91,8 @@
 </span>
 
 <style>
-  .attachment-preview { position: relative; display: grid; place-items: center; aspect-ratio: 2 / 1; min-height: 104px; max-height: 190px; overflow: hidden; background: var(--inset); color: var(--muted); }
+  .attachment-preview { position: relative; display: grid; place-items: center; aspect-ratio: var(--thumbnail-ratio, 2 / 1); min-height: 104px; max-height: 190px; overflow: hidden; background: var(--inset); color: var(--muted); }
+  .attachment-preview.intrinsic { max-height: 320px; }
   .attachment-placeholder { display: grid; justify-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
   img, .canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   /* Don't override the retained Gallery frame's inherited visibility. */

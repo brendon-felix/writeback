@@ -6,10 +6,21 @@ async (page) => page.evaluate(async () => {
   const root = '/Synthetic test/Attachment tabs';
   const original = '# Index\n\n![[Assets/Diagram.png]]\n\n![[Assets/Report.pdf#page=2]]\n';
   const note = { summary: { id: 'vault-index', title: 'Index', path: 'Index.md', group: 'Workspace', modifiedMs: 0 }, text: original, revision: '1' };
-  let files = ['Assets/Diagram.png', 'Assets/Report.pdf', 'Assets/Board.canvas', 'Assets/Recording.mp3', 'Assets/Clip.mp4'];
+  let files = ['Assets/Diagram.png', 'Assets/Report.pdf', 'Assets/Board.canvas', 'Assets/Recording.mp3', 'Assets/Clip.mp4', 'Assets/Banner.png', 'Assets/Strip.png', 'Assets/Tall.png'];
   const plain = { summary: { id: 'plain', title: 'Log', path: 'Assets/Log.txt', group: 'Workspace', modifiedMs: 30 }, text: '# Literal text\n**not Markdown**', revision: '1' };
   const canvas = new TextEncoder().encode(JSON.stringify({ nodes: [{ id: 'box', type: 'text', x: 0, y: 0, width: 100, height: 80 }] })).buffer;
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLrtAAAAABJRU5ErkJggg=='), c => c.charCodeAt(0)).buffer;
+  async function imageBytes(width, height) {
+    const image = document.createElement('canvas');
+    image.width = width;
+    image.height = height;
+    return (await new Promise(resolve => image.toBlob(resolve))).arrayBuffer();
+  }
+  const previews = {
+    'Assets/Banner.png': await imageBytes(320, 200),
+    'Assets/Strip.png': await imageBytes(640, 32),
+    'Assets/Tall.png': await imageBytes(32, 640),
+  };
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>',
@@ -21,7 +32,7 @@ async (page) => page.evaluate(async () => {
   pdf += `xref\n0 5\n0000000000 65535 f \n${offsets.map(at => `${String(at).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
   const bytes = new TextEncoder().encode(pdf).buffer;
   const catalog = () => ({ notes: [note.summary, plain.summary], folders: ['Assets'], attachments: files,
-    attachmentTimes: Object.fromEntries(files.map((file, i) => [file, { modifiedMs: [40, 20, 10, 5, 1][i], createdMs: i + 1 }])),
+    attachmentTimes: Object.fromEntries(files.map((file, i) => [file, { modifiedMs: [40, 20, 10, 5, 1][i] ?? 0, createdMs: i + 1 }])),
   });
   mockIPC((command, args) => {
     if (command === 'get_workspace') return { kind: 'folder', root, name: 'Attachment tabs' };
@@ -32,7 +43,7 @@ async (page) => page.evaluate(async () => {
     if (command === 'read_vault_attachment' || command === 'read_vault_image') {
       if (args.path.endsWith('.mp4')) throw Error('Unsupported video codec');
       if (args.path.endsWith('.mp3')) throw Error('Gallery must not load audio bytes');
-      return (args.path.endsWith('.pdf') ? bytes : args.path.endsWith('.canvas') ? canvas : png).slice(0);
+      return (previews[args.path] ?? (args.path.endsWith('.pdf') ? bytes : args.path.endsWith('.canvas') ? canvas : png)).slice(0);
     }
     if (command === 'change_vault_tree') {
       const { action } = args;
@@ -82,6 +93,20 @@ async (page) => page.evaluate(async () => {
     if (card('Recording.mp3')?.querySelector('[data-attachment-kind="audio"]')?.textContent.trim() !== 'Audio' ||
         card('Clip.mp4')?.querySelector('[data-attachment-kind="video"]')?.textContent.trim() !== 'Video') throw Error('Missing media fallback');
     if (imageCard.querySelector('.card-label')?.textContent.trim() !== 'Diagram.png' || getComputedStyle(imageCard).padding !== '0px') throw Error('Attachment should have an edge-to-edge preview and a filename');
+    for (const [file, shape] of [['Banner.png', 'fit'], ['Strip.png', 'min'], ['Tall.png', 'max']]) {
+      const image = await wait(() => {
+        const preview = card(file)?.querySelector('[data-attachment-kind="image"]');
+        preview?.scrollIntoView({ block: 'nearest' });
+        return preview?.querySelector('img.ready');
+      }, `Missing ${file} thumbnail`);
+      const { width, height } = image.getBoundingClientRect();
+      const naturalHeight = width * image.naturalHeight / image.naturalWidth;
+      const expected = shape === 'fit' ? naturalHeight : shape === 'min' ? 104 : 320;
+      if (Math.abs(height - expected) > 1 || getComputedStyle(image).objectFit !== 'cover') {
+        throw Error(`${file} preview should use ${shape} sizing: expected ${expected}px, got ${height}px`);
+      }
+    }
+    imageCard.scrollIntoView({ block: 'nearest' });
     const thumbnail = imageCard.querySelector('img');
     imageCard.click();
     await wait(() => find('.attachment-pane[aria-label="Diagram.png preview"] img')?.naturalWidth, 'Gallery did not open the attachment viewer');
@@ -128,7 +153,7 @@ async (page) => page.evaluate(async () => {
     const before = find('.attachment-pane .attachment-fit').textContent;
     find('.attachment-pane [aria-label="Zoom out"]').click();
     await wait(() => find('.attachment-pane .attachment-fit').textContent !== before, 'PDF zoom did not change');
-    return { image: true, rename: true, linkUpdate: true, pdf: true, keyboard: true, galleryAttachments: true, mixedRecents: true };
+    return { image: true, rename: true, linkUpdate: true, pdf: true, keyboard: true, galleryAttachments: true, thumbnailAspectRatios: true, mixedRecents: true };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key); else localStorage.setItem(key, backup);
