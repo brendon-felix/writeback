@@ -151,6 +151,9 @@
   let updateRenameLinks = $state(true);
   let vaultTrigger: HTMLElement | undefined;
   let catalogOrdinal = 0;
+  let vaultRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let vaultRefreshInFlight = false;
+  let watchingVault = false;
   let tabs = $state<string[]>([]);
   const tabActivity = new SvelteMap<string, TabActivity>();
   let tabDrag = $state<{ id: string; floating: boolean }>();
@@ -745,7 +748,7 @@
         const note = options?.created ?? await desktop.read(id);
         if (ordinal !== openOrdinal) return;
         if (options?.reload && session) {
-          if (session.text !== previousText || session.text !== session.saved) return;
+          if (session.pending || session.text !== previousText || session.text !== session.saved) return;
           if (note.revision === session.revision) { replaceSummary(note.summary); return; }
         }
         // Vault IDs are path-derived. Keep callbacks attached to the session
@@ -754,7 +757,8 @@
         const format = fileFormat(note.summary.path);
         const source = format && format !== 'markdown';
         const language = source ? await loadSourceLanguage(format)?.catch(() => undefined) : undefined;
-        if (ordinal !== openOrdinal) return;
+        if (ordinal !== openOrdinal || options?.reload && session &&
+            (session.pending || session.text !== previousText || session.text !== session.saved)) return;
         const start = positions[id] ?? { anchor: 0, head: 0 };
         const updateHooks = { onUpdate: (update: ViewUpdate) => editorUpdate(identity.id, update), onParkedEscape: returnToGallery };
         const state = source ? newSourceState(note.text, start, modal, updateHooks, language)
@@ -1635,15 +1639,64 @@
     }
   }
 
-  async function refreshCatalog() {
+  function vaultFilesChanged(root: string) {
+    if (!watchingVault || workspaceInfo.kind !== 'folder' || workspaceInfo.root !== root || vaultRefreshTimer !== undefined) return;
+    vaultRefreshTimer = setTimeout(() => {
+      vaultRefreshTimer = undefined;
+      if (workspaceInfo.kind !== 'folder' || workspaceInfo.root !== root) return;
+      if (!loaded || switchingWorkspace || vaultChanging || openingNote || quitting || vaultRefreshInFlight) {
+        vaultFilesChanged(root);
+        return;
+      }
+      vaultRefreshInFlight = true;
+      void refreshCatalog(true).finally(() => { vaultRefreshInFlight = false; });
+    }, 75);
+  }
+
+  function reconcileExternalChanges(previous: NoteSummary[]) {
+    const current = new Map(summaries.map(file => [file.id, file]));
+    const removed = new Map<string, undefined>();
+    let reload = false;
+    aliasCatalogFor = undefined;
+    for (const file of previous) {
+      if (!vaultPath(file)) continue;
+      const next = current.get(file.id);
+      const session = sessions.get(file.id);
+      // A revision check still protects dirty buffers on save. Never replace
+      // or close one just because its file changed or went away on disk.
+      if (session && (session.pending || session.text !== session.saved)) {
+        if (!next && active === file.id) error = 'This file moved or was deleted outside Writeback. Your unsaved edits are still open.';
+        continue;
+      }
+      if (!next) removed.set(file.id, undefined);
+      else if (session && file.modifiedMs !== next.modifiedMs) {
+        if (active === file.id) reload = true;
+        else sessions.delete(file.id); // Read the new revision when this tab is next shown.
+      }
+    }
+    const activeRemoved = removed.has(active);
+    remapVaultEntries(removed);
+    if (activeRemoved && tabs[0]) void activateTab(tabs[0], false);
+    else if (reload && activeTab) void openNote(active, undefined, false, { reload: true, tab: activeTab });
+    if (removed.size) persistLayout();
+  }
+
+  async function refreshCatalog(external = false) {
     if (workspaceInfo.kind !== 'folder' || !loaded || switchingWorkspace || vaultChanging) return;
     const current = workspaceInfo;
     const ordinal = ++catalogOrdinal;
     try {
       const catalog = await desktop.vaultCatalog();
-      if (workspaceInfo === current && !switchingWorkspace && ordinal === catalogOrdinal) {
+      if (workspaceInfo !== current) return;
+      if (external && (switchingWorkspace || vaultChanging || openingNote || quitting || ordinal !== catalogOrdinal)) {
+        vaultFilesChanged(current.root);
+        return;
+      }
+      if (!switchingWorkspace && ordinal === catalogOrdinal) {
+        const previous = summaries;
         summaries = catalogFiles(catalog);
         vaultFolders = catalog.folders;
+        if (external) reconcileExternalChanges(previous);
         if (activeTab && galleryVisible) {
           const nearest = nearestGalleryPath(galleryPath);
           if (nearest !== galleryPath) await showGallery(nearest, activeTab, viewHistory.index, false);
@@ -2987,6 +3040,7 @@
 
   onMount(() => {
     let mounted = true;
+    watchingVault = true;
     const listeners: (() => void)[] = [];
     window.addEventListener('keydown', bridgeKeys, true);
     window.addEventListener('paste', pasteAttachment, true);
@@ -3005,7 +3059,7 @@
         const exitUnsub = await desktop.onExitRequested(() => { void quitAfterSaving(); });
         if (!mounted) { exitUnsub(); return; }
         listeners.push(exitUnsub);
-        for (const register of [() => desktop.onFilesOpened(receiveFiles), () => desktop.onBrowseRequested(browseDirect), () => desktop.onShortcut(runShortcut), () => desktop.onAttachmentDrop(nativeAttachmentDrop), () => desktop.onContextMenuChoice(chooseNativeMenuItem)]) {
+        for (const register of [() => desktop.onFilesOpened(receiveFiles), () => desktop.onVaultFilesChanged(vaultFilesChanged), () => desktop.onBrowseRequested(browseDirect), () => desktop.onShortcut(runShortcut), () => desktop.onAttachmentDrop(nativeAttachmentDrop), () => desktop.onContextMenuChoice(chooseNativeMenuItem)]) {
           const stop = await register();
           if (!mounted) { stop(); return; }
           listeners.push(stop);
@@ -3021,7 +3075,10 @@
     })();
     return () => {
       mounted = false;
+      watchingVault = false;
+      ++catalogOrdinal;
       ++openOrdinal;
+      clearTimeout(vaultRefreshTimer);
       pendingMenu = undefined;
       readyForFiles = false;
       listeners.forEach(unlisten => unlisten());
@@ -3216,7 +3273,7 @@
     {/if}
     {#if !galleryVisible && activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
       {#key active}
-        <AttachmentView bind:this={attachmentViewer} root={workspaceInfo.root} path={activePath} page={attachmentPage} onrename={renameActiveNote} />
+        <AttachmentView bind:this={attachmentViewer} root={workspaceInfo.root} path={activePath} modifiedMs={activeNote.modifiedMs} page={attachmentPage} onrename={renameActiveNote} />
       {/key}
     {:else if !galleryVisible && !active && loaded}
       <div class="launcher-frame" tabindex="-1" bind:this={launcher}>

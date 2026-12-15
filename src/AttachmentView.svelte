@@ -9,7 +9,7 @@
   import type { PDFDocumentLoadingTask } from 'pdfjs-dist/types/src/display/api';
   import type { PDFViewer } from 'pdfjs-dist/types/web/pdf_viewer';
 
-  let { root, path, page, onrename }: { root: string; path: string; page?: number; onrename: () => void } = $props();
+  let { root, path, modifiedMs, page, onrename }: { root: string; path: string; modifiedMs: number; page?: number; onrename: () => void } = $props();
   let pane: HTMLDivElement;
   let toolsHeight = $state(38);
   let pdfScroll = $state<HTMLDivElement>();
@@ -29,6 +29,7 @@
 
   $effect(() => {
     const source = path, vault = root, format = spec;
+    void modifiedMs; // Reload if an external editor replaced the attachment.
     if (!format) return;
     const lifetime = new AbortController();
     const { signal } = lifetime;

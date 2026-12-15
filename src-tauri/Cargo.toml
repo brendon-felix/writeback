@@ -25,6 +25,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 walkdir = "2"
+notify = "8"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"

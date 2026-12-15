@@ -11,6 +11,7 @@ mod rename_links;
 mod search;
 mod tags;
 mod vault;
+mod vault_watch;
 mod workspace;
 mod youtube;
 
@@ -25,6 +26,7 @@ use workspace::{Note, Summary, Workspace};
 
 struct Desktop {
     workspace: Mutex<Workspace>,
+    vault_watcher: Mutex<Option<notify::RecommendedWatcher>>,
     workspace_ready: AtomicBool,
     attachment_drop: Mutex<Option<AttachmentDrop>>,
 }
@@ -48,6 +50,42 @@ fn with_workspace<T>(
         .lock()
         .map_err(|_| "The workspace is busy.".to_string())?;
     f(&workspace)
+}
+
+fn start_vault_watch(
+    app: &AppHandle,
+    root: Option<&std::path::Path>,
+) -> Option<notify::RecommendedWatcher> {
+    let root = root?;
+    let source = root.to_string_lossy().into_owned();
+    let app = app.clone();
+    match vault_watch::watch(root, move || {
+        let _ = app.emit_to("main", "vault-files-changed", &source);
+    }) {
+        Ok(watcher) => Some(watcher),
+        Err(error) => {
+            eprintln!("Could not watch the active vault: {error}");
+            None
+        }
+    }
+}
+
+fn select_workspace(
+    window: &tauri::WebviewWindow,
+    desktop: &Desktop,
+    selection: vault::Selection,
+) -> Result<vault::Info> {
+    let mut workspace = desktop
+        .workspace
+        .lock()
+        .map_err(|error| error.to_string())?;
+    let info = workspace.select(selection)?;
+    let mut watcher = desktop
+        .vault_watcher
+        .lock()
+        .map_err(|error| error.to_string())?;
+    *watcher = start_vault_watch(window.app_handle(), workspace.folder());
+    Ok(info)
 }
 
 fn verify_ai_credential_scope(window: &tauri::WebviewWindow, expected: &str) -> Result<()> {
@@ -105,12 +143,7 @@ async fn choose_workspace(
     };
     let path = choice.into_path().map_err(|error| error.to_string())?;
     let selection = vault::Selection::folder(&path)?;
-    desktop
-        .workspace
-        .lock()
-        .map_err(|error| error.to_string())?
-        .select(selection)
-        .map(Some)
+    select_workspace(&window, &desktop, selection).map(Some)
 }
 
 #[tauri::command]
@@ -119,11 +152,7 @@ async fn use_preview_workspace(
     desktop: State<'_, Desktop>,
 ) -> Result<vault::Info> {
     main_window(&window)?;
-    desktop
-        .workspace
-        .lock()
-        .map_err(|error| error.to_string())?
-        .select(vault::Selection::Preview)
+    select_workspace(&window, &desktop, vault::Selection::Preview)
 }
 
 #[tauri::command]
@@ -1108,8 +1137,10 @@ pub fn run() {
             }
             let data = app.path().app_local_data_dir()?;
             let workspace = Workspace::load(&data).map_err(std::io::Error::other)?;
+            let vault_watcher = start_vault_watch(app.handle(), workspace.folder());
             app.manage(Desktop {
                 workspace: Mutex::new(workspace),
+                vault_watcher: Mutex::new(vault_watcher),
                 workspace_ready: AtomicBool::new(false),
                 attachment_drop: Mutex::new(None),
             });

@@ -56,6 +56,7 @@ export const desktop = {
   browseFile: (folder: boolean, relativeTo: string | null) => invoke<Note | null>('browse_local_file', { folder, relativeTo }),
   pendingFiles: () => invoke<{ notes: Note[]; errors: string[] }>('pending_local_files'),
   onFilesOpened: (receive: () => void) => listen('local-files-opened', receive),
+  onVaultFilesChanged: (receive: (root: string) => void) => listen<string>('vault-files-changed', ({ payload }) => receive(payload)),
   onBrowseRequested: (receive: () => void) => listen('browse-file-requested', receive),
   onShortcut: (receive: (shortcut: WorkspaceShortcut) => void) => listen<WorkspaceShortcut>('workspace-shortcut', ({ payload }) => receive(payload)),
   popupContextMenu: (request: number, items: (string | null)[], x: number, y: number, checkedIndex?: number) => invoke<void>('popup_context_menu', { request, items, x, y, checkedIndex }),

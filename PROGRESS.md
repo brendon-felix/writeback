@@ -65,6 +65,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added source-only editing and lazy syntax-highlighted Gallery excerpts for common UTF-8 code, text, and configuration formats. Rust and the frontend share `src/source-formats.json`. `scripts/source-files.js` covers vault and loose-file opening, plain-text fidelity, CRLF saves, and Markdown mode isolation. Gallery folder icons are transparent; attachment thumbnails inherit retained Gallery visibility so the existing viewer doesn't overlap them.
 
+- Added recursive native notifications for the active vault. Files and Gallery reconcile external copies, creates, moves, removals and edits without a reload. Clean open files pick up disk edits; dirty buffers remain open and keep their original save revision. Verify with `cargo test --locked --lib vault_watch::tests` (real filesystem operations) and `scripts/vault-watch.js` (mock IPC through the workspace).
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.
