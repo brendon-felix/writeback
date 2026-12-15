@@ -4,6 +4,35 @@ import worker from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
 
 GlobalWorkerOptions.workerSrc = worker;
 
+export async function pdfThumbnail(doc: Document, bytes: ArrayBuffer, signal: AbortSignal): Promise<Blob> {
+  signal.throwIfAborted();
+  const task = getDocument({ data: new Uint8Array(bytes), enableXfa: false, useWasm: false, useWorkerFetch: false, useSystemFonts: true, maxImageSize: 16_000_000 });
+  let rendering: RenderTask | undefined;
+  let destroying: Promise<void> | undefined;
+  const destroy = () => destroying ??= task.destroy().catch(() => {});
+  const abort = () => { rendering?.cancel(); void destroy(); };
+  signal.addEventListener('abort', abort, { once: true });
+  task.onPassword = abort;
+  try {
+    const pdf = await task.promise;
+    signal.throwIfAborted();
+    const page = await pdf.getPage(1);
+    signal.throwIfAborted();
+    const size = page.getViewport({ scale: 1 });
+    if (!(size.width > 0 && size.height > 0)) throw new Error('Invalid PDF page size.');
+    const viewport = page.getViewport({ scale: Math.min(480 / size.width, 640 / size.height) });
+    const canvas = doc.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    rendering = page.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE });
+    await rendering.promise;
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Cannot create PDF thumbnail.'))));
+  } finally {
+    signal.removeEventListener('abort', abort);
+    await destroy();
+  }
+}
+
 export async function renderPdf(host: HTMLElement, bytes: ArrayBuffer, initial: number, height: number, signal: AbortSignal, measure: () => void) {
   const task = getDocument({ data: new Uint8Array(bytes), enableXfa: false, useWasm: false, useWorkerFetch: false, useSystemFonts: true, maxImageSize: 16_000_000 });
   let rendering: RenderTask | undefined;

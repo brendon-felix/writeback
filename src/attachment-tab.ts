@@ -13,7 +13,8 @@ export function attachmentTab(path: string) {
 
 export function catalogFiles(catalog: VaultCatalog): NoteSummary[] {
   return [...catalog.notes, ...(catalog.attachments ?? []).filter(path => attachmentTab(path)).map(path => ({
-    id: `attachment:${path}`, title: baseName(path), path, group: 'Workspace' as const, modifiedMs: 0, attachment: true,
+    id: `attachment:${path}`, title: baseName(path), path, group: 'Workspace' as const, attachment: true,
+    modifiedMs: catalog.attachmentTimes?.[path]?.modifiedMs ?? 0, createdMs: catalog.attachmentTimes?.[path]?.createdMs,
   }))];
 }
 

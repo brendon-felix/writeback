@@ -11,7 +11,7 @@ export function attachmentSpec(raw: string, label: string, wiki = true) {
   if (!path || /^(?:[a-z][a-z\d+.-]*:|\/\/|\\)/i.test(path)) return;
   try { if (!wiki) path = decodeURIComponent(path); } catch { return; }
   const ext = /\.([a-z\d]+)$/i.exec(path)?.[1].toLowerCase() ?? '';
-  const kind = ext === 'pdf' || ext === 'canvas' ? ext : Object.hasOwn(audio, ext) ? 'audio' : Object.hasOwn(video, ext) ? 'video' : undefined;
+  const kind: 'pdf' | 'canvas' | 'audio' | 'video' | undefined = ext === 'pdf' || ext === 'canvas' ? ext : Object.hasOwn(audio, ext) ? 'audio' : Object.hasOwn(video, ext) ? 'video' : undefined;
   if (!kind) return;
   const options = new URLSearchParams(fragment);
   const number = (key: string, fallback: number, max: number, min = 1) => {

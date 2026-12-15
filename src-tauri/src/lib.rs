@@ -960,6 +960,11 @@ struct VaultCatalog {
     notes: Vec<Summary>,
     folders: Vec<String>,
     attachments: Vec<String>,
+    #[serde(
+        rename = "attachmentTimes",
+        skip_serializing_if = "std::collections::HashMap::is_empty"
+    )]
+    attachment_times: std::collections::HashMap<String, vault::AttachmentTimes>,
     recovery: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     link_updates: Vec<workspace::LinkUpdate>,
@@ -1049,6 +1054,7 @@ async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Res
             notes: workspace.list()?,
             folders,
             attachments: workspace.vault_attachments.clone(),
+            attachment_times: (*workspace.vault_attachment_times).clone(),
             recovery,
             link_updates,
             link_warnings,

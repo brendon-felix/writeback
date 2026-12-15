@@ -8,7 +8,7 @@ export type Note = { summary: NoteSummary; text: string; revision: string };
 export type WorkspaceInfo = { kind: 'none' | 'preview' } | { kind: 'folder'; root: string; name: string };
 
 export type VaultLinkUpdate = { id: string; previous: string; revision: string; changes: { from: number; to: number; insert: string }[] };
-export type VaultCatalog = { notes: NoteSummary[]; folders: string[]; attachments?: string[]; recovery?: string | null; linkUpdates?: VaultLinkUpdate[]; linkWarnings?: number };
+export type VaultCatalog = { notes: NoteSummary[]; folders: string[]; attachments?: string[]; attachmentTimes?: Record<string, Pick<NoteSummary, 'modifiedMs' | 'createdMs'>>; recovery?: string | null; linkUpdates?: VaultLinkUpdate[]; linkWarnings?: number };
 export type VaultChange = { kind: 'new-folder'; parent: string; name: string }
   | { kind: 'relocate'; path: string; parent: string; name: string; folder: boolean; updateLinks?: boolean }
   | { kind: 'remove'; path: string; folder: boolean };

@@ -6,7 +6,9 @@ async (page) => page.evaluate(async () => {
   const root = '/Synthetic test/Attachment tabs';
   const original = '# Index\n\n![[Assets/Diagram.png]]\n\n![[Assets/Report.pdf#page=2]]\n';
   const note = { summary: { id: 'vault-index', title: 'Index', path: 'Index.md', group: 'Workspace', modifiedMs: 0 }, text: original, revision: '1' };
-  let files = ['Assets/Diagram.png', 'Assets/Report.pdf'];
+  let files = ['Assets/Diagram.png', 'Assets/Report.pdf', 'Assets/Board.canvas', 'Assets/Recording.mp3', 'Assets/Clip.mp4'];
+  const plain = { summary: { id: 'plain', title: 'Log', path: 'Assets/Log.txt', group: 'Workspace', modifiedMs: 30 }, text: '# Literal text\n**not Markdown**', revision: '1' };
+  const canvas = new TextEncoder().encode(JSON.stringify({ nodes: [{ id: 'box', type: 'text', x: 0, y: 0, width: 100, height: 80 }] })).buffer;
   const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLrtAAAAABJRU5ErkJggg=='), c => c.charCodeAt(0)).buffer;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -18,20 +20,26 @@ async (page) => page.evaluate(async () => {
   const offsets = objects.map((body, i) => { const at = pdf.length; pdf += `${i + 1} 0 obj\n${body}\nendobj\n`; return at; });
   pdf += `xref\n0 5\n0000000000 65535 f \n${offsets.map(at => `${String(at).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
   const bytes = new TextEncoder().encode(pdf).buffer;
-  const catalog = () => ({ notes: [note.summary], folders: ['Assets'], attachments: files });
+  const catalog = () => ({ notes: [note.summary, plain.summary], folders: ['Assets'], attachments: files,
+    attachmentTimes: Object.fromEntries(files.map((file, i) => [file, { modifiedMs: [40, 20, 10, 5, 1][i], createdMs: i + 1 }])),
+  });
   mockIPC((command, args) => {
     if (command === 'get_workspace') return { kind: 'folder', root, name: 'Attachment tabs' };
     if (command === 'vault_catalog') return catalog();
     if (command === 'pending_local_files') return { notes: [], errors: [] };
-    if (command === 'read_note' && args.id === note.summary.id) return { ...note };
+    if (command === 'read_note') return args.id === note.summary.id ? { ...note } : args.id === plain.summary.id ? plain : undefined;
     if (command === 'save_note') return { ...note, text: args.text };
-    if (command === 'read_vault_attachment' || command === 'read_vault_image') return (args.path.endsWith('.pdf') ? bytes : png).slice(0);
+    if (command === 'read_vault_attachment' || command === 'read_vault_image') {
+      if (args.path.endsWith('.mp4')) throw Error('Unsupported video codec');
+      if (args.path.endsWith('.mp3')) throw Error('Gallery must not load audio bytes');
+      return (args.path.endsWith('.pdf') ? bytes : args.path.endsWith('.canvas') ? canvas : png).slice(0);
+    }
     if (command === 'change_vault_tree') {
       const { action } = args;
       if (action.path !== files[0] || action.parent !== 'Assets' || action.name !== 'Overview.png' || !action.updateLinks) throw Error(`Unexpected rename request ${JSON.stringify(action)}`);
       const from = note.text.indexOf('Assets/Diagram.png'), to = from + 'Assets/Diagram.png'.length;
       const insert = 'Assets/Overview.png';
-      files = [insert, files[1]];
+      files = [insert, ...files.slice(1)];
       note.text = note.text.slice(0, from) + insert + note.text.slice(to);
       note.revision = '2';
       return { ...catalog(), linkUpdates: [{ id: note.summary.id, previous: '1', revision: '2', changes: [{ from, to, insert }] }] };
@@ -50,6 +58,27 @@ async (page) => page.evaluate(async () => {
   };
   const button = (text, selector = '.rail-dock button') => [...document.querySelectorAll(selector)].find(el => el.textContent.trim() === text);
   try {
+    (await wait(() => find('.rail-gallery:not([disabled])'), 'Missing Gallery entry')).click();
+    const assets = await wait(() => find('[data-gallery-folder="Assets"]'), 'Missing Assets folder card');
+    const recent = [...assets.querySelectorAll('.folder-note-title')].map(row => row.textContent);
+    if (recent.join(',') !== 'Diagram.png,Log.txt,Report.pdf') throw Error(`Mixed file recents were out of order: ${recent}`);
+    assets.click();
+    const card = name => find(`[data-gallery-note="attachment:Assets/${name}"]`);
+    const imageCard = await wait(() => card('Diagram.png'), 'Missing image card');
+    await wait(() => imageCard.querySelector('img')?.naturalWidth, 'Image card did not render its thumbnail');
+    await wait(() => card('Report.pdf')?.querySelector('img')?.naturalWidth, 'PDF card did not render a first-page thumbnail');
+    await wait(() => card('Board.canvas')?.querySelector('.wb-canvas-diagram rect'), 'Canvas card did not render a diagram');
+    const gallery = find('#vault-gallery');
+    gallery.scrollTop = gallery.scrollHeight;
+    await wait(() => find('[data-gallery-note="plain"] .plain-preview')?.textContent.includes('**not Markdown**'), 'Plain text card did not render literal text');
+    if (card('Recording.mp3')?.querySelector('[data-attachment-kind="audio"]')?.textContent.trim() !== 'Audio' ||
+        card('Clip.mp4')?.querySelector('[data-attachment-kind="video"]')?.textContent.trim() !== 'Video') throw Error('Missing media fallback');
+    if (imageCard.querySelector('.card-label')?.textContent.trim() !== 'Diagram.png' || getComputedStyle(imageCard).padding !== '0px') throw Error('Attachment should have an edge-to-edge preview and a filename');
+    imageCard.click();
+    await wait(() => find('.attachment-pane[aria-label="Diagram.png preview"] img')?.naturalWidth, 'Gallery did not open the attachment viewer');
+    find('[aria-label="View history"] button[aria-label="Back"]').click();
+    await wait(() => find('#vault-gallery:not([inert])'), 'Back did not restore Gallery from an attachment');
+    (await wait(() => find('.rail-dock [aria-label="Show files"]'), 'Missing Files switch')).click();
     (await wait(() => button('Index.md'), 'Missing note')).click();
     const embed = await wait(() => find('#note-editor [aria-label="Open Diagram.png in a tab"]'), 'Missing image link');
     embed.focus();
@@ -85,7 +114,7 @@ async (page) => page.evaluate(async () => {
     const before = find('.attachment-pane .attachment-fit').textContent;
     find('.attachment-pane [aria-label="Zoom out"]').click();
     await wait(() => find('.attachment-pane .attachment-fit').textContent !== before, 'PDF zoom did not change');
-    return { image: true, rename: true, linkUpdate: true, pdf: true, keyboard: true };
+    return { image: true, rename: true, linkUpdate: true, pdf: true, keyboard: true, galleryAttachments: true, mixedRecents: true };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key); else localStorage.setItem(key, backup);

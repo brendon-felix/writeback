@@ -1,0 +1,92 @@
+<script lang="ts">
+  import { AudioLines, FileImage, FileText, Network, Video } from 'lucide-svelte';
+  import { attachmentTab } from './attachment-tab';
+  import { canvasPreview } from './canvas-preview';
+  import { videoThumbnail } from './gallery-video';
+  import { sanitizedSvg } from './svg-preview';
+
+  let { path, modifiedMs, read }: { path: string; modifiedMs: number; read: (path: string) => Promise<ArrayBuffer> } = $props();
+  const format = $derived(attachmentTab(path));
+  const icons = { image: FileImage, pdf: FileText, canvas: Network, audio: AudioLines, video: Video };
+  const labels = { image: 'Image', pdf: 'PDF document', canvas: 'Canvas', audio: 'Audio', video: 'Video' };
+  const Icon = $derived(icons[format?.kind ?? 'image']);
+  let visible = $state(false);
+  let url = $state('');
+  let diagram = $state.raw<HTMLElement>();
+  let diagramHost = $state<HTMLSpanElement>();
+  let ready = $state(false);
+  let failed = $state(false);
+
+  function observe(node: HTMLElement) {
+    if (typeof IntersectionObserver === 'undefined') { visible = true; return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) { visible = true; observer.disconnect(); }
+    }, { root: node.closest('[data-gallery-scroll]'), rootMargin: '80px 0px' });
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
+  }
+
+  $effect(() => {
+    const file = path, spec = format;
+    // Reload on catalog refresh when the file has changed.
+    void modifiedMs;
+    url = '';
+    diagram = undefined;
+    failed = ready = false;
+    // An audio tile is a static preview; opening it loads the player.
+    if (!visible || !spec || spec.kind === 'audio') return;
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
+    let objectUrl: string | undefined;
+    void read(file).then(async bytes => {
+      if (signal.aborted) return;
+      if (spec.kind === 'canvas') {
+        diagram = canvasPreview(document, bytes);
+        ready = true;
+        return;
+      }
+      let blob: Blob;
+      if (spec.kind === 'pdf') {
+        const { pdfThumbnail } = await import('./pdf-preview');
+        blob = await pdfThumbnail(document, bytes, signal);
+      } else if (spec.kind === 'video') {
+        blob = await videoThumbnail(document, bytes, spec.mime, signal);
+      } else {
+        blob = new Blob([spec.mime === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes], { type: spec.mime });
+      }
+      if (!signal.aborted) url = objectUrl = URL.createObjectURL(blob);
+    }).catch(() => { if (!signal.aborted) { ready = false; failed = true; } });
+    return () => {
+      lifetime.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  });
+
+  $effect(() => { if (diagram && diagramHost) diagramHost.replaceChildren(diagram); });
+</script>
+
+<span class="attachment-preview" data-attachment-kind={format?.kind} aria-hidden="true" use:observe>
+  {#if !ready}
+    <span class="attachment-placeholder"><Icon size={27} strokeWidth={1.5} /><span>{labels[format?.kind ?? 'image']}</span></span>
+  {/if}
+  {#if !failed && url}
+    {#key url}
+      <img class:ready class:document={format?.kind === 'pdf'} src={url} alt="" decoding="async" draggable="false"
+        onload={() => { ready = true; }} onerror={() => { ready = false; failed = true; }} />
+    {/key}
+  {:else if diagram}
+    <span class="canvas" bind:this={diagramHost}></span>
+  {/if}
+</span>
+
+<style>
+  .attachment-preview { position: relative; display: grid; place-items: center; aspect-ratio: 2 / 1; min-height: 104px; max-height: 190px; overflow: hidden; background: var(--inset); color: var(--muted); }
+  .attachment-placeholder { display: grid; justify-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
+  img, .canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  img { visibility: hidden; object-fit: cover; }
+  img.ready { visibility: visible; }
+  img.document { object-fit: contain; padding: 8px; }
+  .canvas { display: grid; place-items: center; padding: 10px; text-align: center; }
+  .canvas :global(div) { width: 100%; height: 100%; align-content: center; }
+  .canvas :global(svg) { display: block; width: 100%; height: 100%; }
+</style>

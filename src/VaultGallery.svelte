@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ChevronRight, FileText, Folder } from 'lucide-svelte';
+  import { ChevronRight, FileText, Folder, Paperclip } from 'lucide-svelte';
+  import GalleryAttachment from './GalleryAttachment.svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { NoteSummary } from './native';
   import { baseName, treeRange, type VaultFolder, type VaultTarget } from './vault-tree';
@@ -12,14 +13,16 @@
   import { sanitizedSvg } from './svg-preview';
   import { taskAppearance } from './tasks';
 
-  type NotePreview = { lines: GalleryLine[]; imageUrl?: string };
-  type PreviewRequest = { id: string; title: string; modifiedMs: number };
+  type NotePreview = { lines: GalleryLine[]; imageUrl?: string; plain?: string };
+  type PreviewRequest = { id: string; title: string; modifiedMs: number; attachment?: boolean; plain?: boolean };
+  const plainText = (path?: string) => !!path && /\.txt$/i.test(path);
 
-  let { folder: current, cardSize, readPreview, readImage, onFolder, onNote, onMenu, onDrag, tab, busy }: {
+  let { folder: current, cardSize, readPreview, readImage, readAttachment, onFolder, onNote, onMenu, onDrag, tab, busy }: {
     folder: VaultFolder;
     cardSize: GallerySize;
     readPreview: (id: string) => Promise<string>;
     readImage: (id: string, path: string, wiki: boolean) => Promise<ArrayBuffer>;
+    readAttachment: (path: string) => Promise<ArrayBuffer>;
     onFolder: (path: string) => void;
     onNote: (id: string) => void;
     onMenu: (event: MouseEvent | KeyboardEvent, target: VaultTarget, selection?: VaultTarget[]) => void;
@@ -107,11 +110,12 @@
 
   function folderSummary({ notes, folders }: VaultFolder) {
     const count = (total: number, name: string) => `${total} ${name}${total === 1 ? '' : 's'}`;
-    return [notes.length && count(notes.length, 'note'), folders.length && count(folders.length, 'subfolder')]
+    const noun = notes.some(note => note.attachment || plainText(note.path)) ? 'file' : 'note';
+    return [notes.length && count(notes.length, noun), folders.length && count(folders.length, 'subfolder')]
       .filter(Boolean).join(' · ') || 'Empty folder';
   }
 
-  function recentFolderNotes({ notes }: VaultFolder) {
+  function recentFolderFiles({ notes }: VaultFolder) {
     return [...notes].sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, 3);
   }
   const folderKey = (folder: VaultFolder) => `folder:${folder.path}`;
@@ -147,6 +151,7 @@
   }
 
   function loadVisible(node: HTMLElement, request: PreviewRequest) {
+    if (request.attachment) return;
     const id = request.id;
     let mounted = true;
     let visibleOnce = false;
@@ -161,7 +166,12 @@
       const current = request;
       const isCurrent = () => mounted && current === request;
       let lines: GalleryLine[];
-      try { lines = galleryExcerpt(await readPreview(id), current.title); }
+      try {
+        const text = await readPreview(id);
+        if (!isCurrent()) return;
+        if (current.plain) { publish({ lines: [], plain: text.trim().slice(0, 800) }); return; }
+        lines = galleryExcerpt(text, current.title);
+      }
       catch { if (isCurrent() && !snippets.has(id)) snippets.set(id, null); return; }
       if (!isCurrent()) return;
       const image = lines.find(line => line.kind === 'image')?.image;
@@ -230,7 +240,7 @@
         {@const position = layout.positions[index]}
         {@const target = folderTarget(folder.path)}
         {@const summaryId = `${galleryId}-folder-${index}`}
-        {@const recentNotes = recentFolderNotes(folder)}
+        {@const recentFiles = recentFolderFiles(folder)}
         <button class="gallery-card folder-card" class:marked={selectedPaths.has(target.path)} type="button" data-gallery-folder={folder.path}
           aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open folder ${baseName(folder.path)}`} aria-describedby={summaryId}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
@@ -242,10 +252,10 @@
             <span class="folder-heading-text"><strong>{baseName(folder.path)}</strong><span class="folder-meta" id={summaryId}>{folderSummary(folder)}</span></span>
             <ChevronRight size={16} aria-hidden="true" />
           </span>
-          {#if recentNotes.length}
+          {#if recentFiles.length}
             <span class="folder-preview" aria-hidden="true">
-              {#each recentNotes as note (note.id)}
-                <span class="folder-entry"><FileText size={13} /><span class="folder-note-title">{note.title}</span></span>
+              {#each recentFiles as note (note.id)}
+                <span class="folder-entry">{#if note.attachment}<Paperclip size={13} />{:else}<FileText size={13} />{/if}<span class="folder-note-title">{plainText(note.path) ? baseName(note.path!) : note.title}</span></span>
               {/each}
             </span>
           {/if}
@@ -255,16 +265,23 @@
         {@const excerpt = snippets.get(note.id)}
         {@const position = layout.positions[current.folders.length + index]}
         {@const target = noteTarget(note)}
-        <button class="gallery-card note-card" class:marked={selectedPaths.has(target.path)} type="button" data-gallery-note={note.id}
-          aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open note ${note.title}`}
+        {@const plain = plainText(note.path)}
+        {@const label = plain ? baseName(note.path!) : note.title}
+        <button class="gallery-card note-card" class:attachment-card={note.attachment} class:marked={selectedPaths.has(target.path)} type="button" data-gallery-note={note.id}
+          aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open ${note.attachment || plain ? 'file' : 'note'} ${label}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
-          use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs }}
+          use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs, attachment: note.attachment, plain }}
           draggable={!busy} ondragstart={event => cardDrag(event, target)}
           onclick={event => activate(event, target)}
           oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
-          <span class="card-label"><strong>{note.title}</strong></span>
+          {#if note.attachment && note.path}
+            <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} />
+            <span class="card-label attachment-label" title={label}><strong>{label}</strong></span>
+          {:else}
+          <span class="card-label" title={plain ? label : undefined}><strong>{label}</strong></span>
           <span class="note-preview" aria-hidden="true">
-            {#if excerpt?.lines.length}
+            {#if excerpt?.plain}<span class="plain-preview">{excerpt.plain}</span>
+            {:else if excerpt?.lines.length}
               <span class="note-preview-content" use:fitGalleryPreview>
                 {#each excerpt.lines as line}
                   {@const list = line.list}
@@ -303,11 +320,12 @@
             {:else if excerpt}<span class="placeholder">No text to preview</span>
             {:else}<span class="preview-skeleton"><i></i><i></i><i></i></span>{/if}
           </span>
+          {/if}
         </button>
       {/each}
     </div>
   {:else}
-    <div class="empty"><Folder size={25} aria-hidden="true" /><strong>This folder is empty</strong><span>Notes and folders will appear here.</span></div>
+    <div class="empty"><Folder size={25} aria-hidden="true" /><strong>This folder is empty</strong><span>Files and folders will appear here.</span></div>
   {/if}
 </section>
 
@@ -321,6 +339,10 @@
   .gallery-card.marked { border-color: var(--teal); box-shadow: inset 0 0 0 1px var(--teal), 0 2px 5px #0001; }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
   .card-label strong { flex: 1; font-size: 15px; font-weight: 650; line-height: 1.3; }
+  .attachment-card { padding: 0; gap: 0; }
+  .attachment-label { padding: 9px 13px 10px; }
+  .attachment-label strong { font-size: 13px; }
+  .plain-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
   .folder-card { gap: 8px; padding: 12px 8px 8px; }
   .folder-heading { display: flex; align-items: center; gap: 10px; min-width: 0; padding-inline: 7px; }
   .folder-icon { display: grid; place-items: center; flex: none; inline-size: 36px; block-size: 36px; border-radius: 10px; background: var(--inset); color: var(--muted); }

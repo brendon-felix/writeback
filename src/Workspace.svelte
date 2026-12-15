@@ -168,7 +168,7 @@
   const renderedGalleryPath = $derived(galleryVisible ? galleryPath : galleryReturn?.galleryPath);
   let fileTreeSort = $state<VaultSort>(defaultVaultSort);
   let gallerySort = $state<VaultSort>(defaultVaultSort);
-  const galleryTree = $derived(buildVaultTree(vaultFolders, summaries.filter(note => !note.attachment), gallerySort));
+  const galleryTree = $derived(buildVaultTree(vaultFolders, summaries, gallerySort));
   const galleryFolder = $derived((renderedGalleryPath ? [...ancestors(renderedGalleryPath).reverse(), renderedGalleryPath] : [])
     .reduce((node, child) => node.folders.find(folder => folder.path === child) ?? node, galleryTree));
   const galleryCount = $derived(galleryFolder.folders.length + galleryFolder.notes.length);
@@ -1003,6 +1003,11 @@
     void openNote(id, undefined, focus, { replaceTab: !inNewTab, openedFrom: 'tree' });
   }
 
+  async function readGalleryAttachment(path: string) {
+    if (workspaceInfo.kind !== 'folder') throw new Error('Open a vault folder first.');
+    return desktop.readAttachment(workspaceInfo.root, path);
+  }
+
   async function readGalleryPreview(id: string) {
     const session = sessions.get(id);
     if (session && session.text !== session.saved) return session.text;
@@ -1677,7 +1682,7 @@
     vaultTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     vaultInput = action.kind === 'rename' ? baseName(action.path) : '';
     if (action.kind === 'rename' && action.entry === 'note') {
-      vaultInput = isAttachmentPath(action.path) ? attachmentNameParts(vaultInput).stem : vaultInput.replace(/\.(?:md|markdown)$/i, '');
+      vaultInput = isAttachmentPath(action.path) ? attachmentNameParts(vaultInput).stem : vaultInput.replace(/\.(?:md|markdown|txt)$/i, '');
     }
     updateRenameLinks = true;
     vaultDestination = action.kind === 'move' ? action.parent ?? parentPath(action.path) : action.kind === 'move-many' ? action.parent ?? '' : '';
@@ -1864,6 +1869,8 @@
             const result = namedAttachment(name, filename);
             if ('error' in result) throw new Error(result.error);
             filename = result.name;
+          } else if (entry === 'note' && /\.txt$/i.test(path)) {
+            filename = /\.txt$/i.test(name) ? name : name + path.slice(-4);
           } else filename = entry === 'note' && !/\.(?:md|markdown)$/i.test(name) ? name + (path.match(/\.(?:md|markdown)$/i)?.[0] ?? '.md') : name;
         }
         await saveBeforeVaultChange(affected, [path], updateLinks);
@@ -3185,7 +3192,7 @@
       <div class="gallery-frame" id="vault-gallery" role="group" data-gallery-scroll data-main-scroll={galleryVisible ? '' : undefined}
         class:retained={!galleryVisible} inert={!galleryVisible} bind:this={galleryFrame} oncontextmenu={galleryBackgroundMenu} onclick={galleryBackgroundClick}
         ondragover={vaultSurfaceDragOver} ondragleave={vaultSurfaceDragLeave} ondrop={vaultSurfaceDrop}>
-        <VaultGallery bind:this={galleryCards} tab={activeTab} folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage}
+        <VaultGallery bind:this={galleryCards} tab={activeTab} folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage} readAttachment={readGalleryAttachment}
           busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote}
           onMenu={(event, { path, entry, noteId }, selection) => showVaultMenu(event, path, entry, noteId, selection, openGalleryNote)} onDrag={startGalleryDrag} />
       </div>

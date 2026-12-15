@@ -64,6 +64,7 @@ pub struct Workspace {
     vault_files: HashMap<String, PathBuf>,
     vault_images: std::sync::Arc<HashMap<String, vault::ImageMatch>>,
     pub(crate) vault_attachments: Vec<String>,
+    pub(crate) vault_attachment_times: std::sync::Arc<HashMap<String, vault::AttachmentTimes>>,
     external: HashMap<String, PathBuf>,
     pub search_folder: Option<PathBuf>,
 }
@@ -93,6 +94,7 @@ impl Workspace {
             vault_files: HashMap::new(),
             vault_images: Default::default(),
             vault_attachments: Vec::new(),
+            vault_attachment_times: Default::default(),
             external: HashMap::new(),
             search_folder: None,
         }
@@ -139,6 +141,7 @@ impl Workspace {
             self.vault_files.clear();
             self.vault_images = Default::default();
             self.vault_attachments.clear();
+            self.vault_attachment_times = Default::default();
             self.external.clear();
             self.search_folder = None;
         }
@@ -181,6 +184,7 @@ impl Workspace {
         self.vault_files = index.notes;
         self.vault_images = index.images.into();
         self.vault_attachments = index.attachment_paths;
+        self.vault_attachment_times = index.attachment_times.into();
         index.folders
     }
 
@@ -237,8 +241,8 @@ impl Workspace {
         } else {
             return Err("Choose a managed note in the current workspace.".into());
         };
-        if !vault::markdown_path(&root, &path) || !vault::exact_entry(&path)?.is_file() {
-            return Err("Choose an existing Markdown note in the current workspace.".into());
+        if !vault::text_path(&root, &path) || !vault::exact_entry(&path)?.is_file() {
+            return Err("Choose an existing text file in the current workspace.".into());
         }
         Ok(path)
     }
@@ -353,7 +357,7 @@ impl Workspace {
             format!("{parent}/{name}")
         };
         let renaming_attachment = !folder
-            && !vault::markdown_path(root, &root.join(old))
+            && !vault::text_path(root, &root.join(old))
             && old.rsplit('/').next() != Some(name);
         let update = (update || renaming_attachment) && !folder && old != destination;
         if update {
@@ -399,6 +403,9 @@ impl Workspace {
             let Some(path) = note.summary.path.as_deref() else {
                 continue;
             };
+            if vault::plain_text_path(Path::new(path)) {
+                continue;
+            }
             let source = if path == destination { old } else { path };
             let changes = crate::rename_links::changes(
                 &note.text,
@@ -515,7 +522,7 @@ impl Workspace {
         }
         if self
             .folder()
-            .is_some_and(|root| vault::markdown_path(root, &path))
+            .is_some_and(|root| vault::text_path(root, &path))
         {
             let id = vault::id(&path);
             self.vault_files.insert(id.clone(), path);
@@ -908,7 +915,8 @@ mod tests {
         fs::write(nested.join("Course.md"), "Read about quaternions.").unwrap();
         fs::write(folder.path().join("Untitled.md"), "Already here").unwrap();
         fs::write(folder.path().join(".hidden.md"), "quaternions").unwrap();
-        fs::write(folder.path().join("outside.txt"), "quaternions").unwrap();
+        let plain = folder.path().join("Plain.txt");
+        fs::write(&plain, "quaternions").unwrap();
         fs::create_dir(folder.path().join(".obsidian")).unwrap();
         fs::write(folder.path().join(".obsidian/state.md"), "quaternions").unwrap();
 
@@ -920,8 +928,13 @@ mod tests {
             .unwrap();
         ws.refresh_vault();
         let cards = ws.list().unwrap();
-        assert_eq!(cards.len(), 2);
+        assert_eq!(cards.len(), 3);
         let course = cards.iter().find(|note| note.title == "Course").unwrap();
+        let text = cards
+            .iter()
+            .find(|note| note.path.as_deref() == Some("Plain.txt"))
+            .unwrap();
+        assert_eq!(ws.open_file(&plain).unwrap().summary.id, text.id);
         assert_eq!(course.path.as_deref(), Some("Study/Course.md"));
         assert_eq!(
             ws.open_file(&nested.join("Course.md")).unwrap().summary.id,
@@ -930,8 +943,16 @@ mod tests {
         let results = ws.search("quaternions", &HashMap::new()).unwrap();
         let results = serde_json::to_value(results).unwrap();
         let hits = results["hits"].as_array().unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0]["id"], course.id);
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().any(|hit| hit["id"] == course.id));
+        assert!(hits.iter().any(|hit| hit["id"] == text.id));
+        let root = ws.folder().unwrap().to_owned();
+        assert!(vault::relocate(&root, "Plain.txt", "Study", "Plain.md", false).is_err());
+        vault::relocate(&root, "Plain.txt", "Study", "Renamed.txt", false).unwrap();
+        assert_eq!(
+            fs::read(nested.join("Renamed.txt")).unwrap(),
+            b"quaternions"
+        );
         let note = ws.create_note("").unwrap();
         assert_eq!(note.summary.path.as_deref(), Some("Untitled 2.md"));
         ws.save(&note.summary.id, "# Saved\r\n", &note.revision)
