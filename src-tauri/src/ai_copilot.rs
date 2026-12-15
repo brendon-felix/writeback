@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     env,
+    ffi::{OsStr, OsString},
     io::{self, BufRead, BufReader, Write},
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -751,7 +752,13 @@ impl Drop for Process {
 
 impl Transport {
     fn spawn() -> Result<Self> {
-        let executable = resolve_executable()?;
+        let fallback: &[&str] = if cfg!(target_os = "macos") {
+            &["/opt/homebrew/bin", "/usr/local/bin"]
+        } else {
+            &[]
+        };
+        let path = copilot_path(env::var_os("PATH"), fallback)?;
+        let executable = resolve_executable(path.as_deref().unwrap_or_default())?;
         let working_dir = tempfile::tempdir().map_err(|_| Error::Start)?;
         let mut command = Command::new(executable);
         command
@@ -761,10 +768,14 @@ impl Transport {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .env_clear();
+        // npm launchers use /usr/bin/env node, so the child needs the same
+        // macOS fallback directories that we used to locate the executable.
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
         // Do not hand over unrelated parent-process credentials (e.g. GH_TOKEN,
         // API keys or NODE_OPTIONS). Retain only runtime and config locations.
         for key in [
-            "PATH",
             "HOME",
             "USERPROFILE",
             "SYSTEMROOT",
@@ -844,7 +855,24 @@ impl Transport {
     }
 }
 
-fn resolve_executable() -> Result<PathBuf> {
+fn copilot_path(parent: Option<OsString>, fallback: &[&str]) -> Result<Option<OsString>> {
+    if fallback.is_empty() {
+        return Ok(parent);
+    }
+    let mut directories: Vec<_> = env::split_paths(parent.as_deref().unwrap_or_default())
+        .filter(|directory| directory.is_absolute())
+        .collect();
+    for directory in fallback.iter().map(PathBuf::from) {
+        if !directories.contains(&directory) {
+            directories.push(directory);
+        }
+    }
+    env::join_paths(directories)
+        .map(Some)
+        .map_err(|_| Error::Start)
+}
+
+fn resolve_executable(path: &OsStr) -> Result<PathBuf> {
     let name = if cfg!(windows) {
         "copilot-language-server.exe"
     } else {
@@ -857,14 +885,7 @@ fn resolve_executable() -> Result<PathBuf> {
             Err(Error::MissingExecutable)
         };
     }
-    let path = env::var_os("PATH").unwrap_or_default();
-    let fallback: &[&str] = if cfg!(target_os = "macos") {
-        &["/opt/homebrew/bin", "/usr/local/bin"]
-    } else {
-        &[]
-    };
-    env::split_paths(&path)
-        .chain(fallback.iter().map(PathBuf::from))
+    env::split_paths(path)
         .filter(|directory| directory.is_absolute())
         .map(|directory| directory.join(name))
         .find(|path| executable_file(path))
@@ -1059,6 +1080,26 @@ mod tests {
                 "end": { "line": end.0, "character": end.1 },
             },
         })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copilot_child_path_includes_gui_fallbacks_for_node() {
+        let fallback = ["/opt/homebrew/bin", "/usr/local/bin"];
+        let finder_path = "/usr/bin:/bin:/usr/sbin:/sbin";
+        assert_eq!(
+            copilot_path(Some(finder_path.into()), &fallback).unwrap(),
+            Some(format!("{finder_path}:/opt/homebrew/bin:/usr/local/bin").into())
+        );
+        assert_eq!(
+            copilot_path(Some("/usr/local/bin::relative:/usr/bin".into()), &fallback).unwrap(),
+            Some("/usr/local/bin:/usr/bin:/opt/homebrew/bin".into())
+        );
+        assert_eq!(
+            copilot_path(None, &fallback).unwrap(),
+            Some("/opt/homebrew/bin:/usr/local/bin".into())
+        );
+        assert_eq!(copilot_path(None, &[]).unwrap(), None);
     }
 
     #[test]
