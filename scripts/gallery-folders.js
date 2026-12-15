@@ -8,10 +8,11 @@ async (page) => page.evaluate(async () => {
   });
   const projects = {
     path: 'Projects', folders: [{ path: 'Projects/Archive', folders: [], notes: [note('Archived', 99, 'Projects/Archive')] }],
-    notes: [note('Alpha', 1, 'Projects'), note('Brief', 3, 'Projects'), note('Draft', 2, 'Projects'), note('Launch', 4, 'Projects')],
+    notes: ['Alpha', 'Budget', 'Notes', 'Roadmap', 'Draft', 'Brief', 'Launch'].map((title, i) => note(title, i + 1, 'Projects')),
   };
   const folder = { path: '', notes: [], folders: [
     { path: 'Empty', folders: [], notes: [] }, projects,
+    { path: 'Six', folders: [], notes: Array.from({ length: 6 }, (_, i) => note(`Note ${i + 1}`, i + 1, 'Six')) },
     { path: 'Reference', folders: [{ path: 'Reference/Old', folders: [], notes: [note('Old note', 100, 'Reference/Old')] }], notes: [] },
   ] };
   const target = document.getElementById('app');
@@ -25,24 +26,30 @@ async (page) => page.evaluate(async () => {
   const titles = path => Array.from(card(path).querySelectorAll('.folder-note-title'), title => title.textContent).join(',');
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   try {
-    assert(meta('Projects') === '4 notes · 1 subfolder', 'Folder counts should cover its immediate children');
-    assert(titles('Projects') === 'Launch,Brief,Draft', 'Preview should show only the three newest direct notes, newest first');
+    assert(meta('Projects') === '7 notes · 1 subfolder', 'Folder counts should cover its immediate children');
+    assert(titles('Projects') === 'Launch,Brief,Draft,Roadmap,Notes,Budget', 'Preview should show only the six newest direct notes, newest first');
     const projectCard = card('Projects');
     const preview = projectCard.querySelector('.folder-preview');
     const surface = getComputedStyle(projectCard);
     const icon = getComputedStyle(projectCard.querySelector('.folder-icon'));
     assert(surface.backgroundImage === 'none' && icon.borderTopWidth === '0px' && icon.backgroundColor === 'rgba(0, 0, 0, 0)',
       'Folder card should be flat with a transparent, borderless icon');
-    for (let i = 0; i < 120 && !preview.querySelector('.mini-line'); i++) await new Promise(resolve => requestAnimationFrame(resolve));
-    const [front, middle, rear] = [...preview.querySelectorAll('.folder-entry')];
+    const entries = [...preview.querySelectorAll('.folder-entry')];
+    const [front] = entries;
+    for (let i = 0; i < 120 && !front.querySelector('.mini-line'); i++) await new Promise(resolve => requestAnimationFrame(resolve));
     assert(front.querySelector('.mini-line')?.textContent === 'Opening excerpt for Launch.', 'Newest file should show a real note excerpt');
-    for (const [near, far] of [[front, middle], [middle, rear]]) {
+    for (let i = 1; i < entries.length; i++) {
+      const [near, far] = [entries[i - 1], entries[i]];
       const a = near.getBoundingClientRect(), b = far.getBoundingClientRect();
       assert(a.left < b.left && b.left < a.right && a.right < b.right && a.width > b.width && a.height > b.height &&
         Number(getComputedStyle(near).zIndex) > Number(getComputedStyle(far).zIndex),
         'Each preview should be smaller and sit behind and to the right of the previous one');
     }
-    assert([front, middle, rear].every(entry => getComputedStyle(entry).rotate === 'none'), 'The stack should have straight cards');
+    assert(entries.every(entry => getComputedStyle(entry).rotate === 'none'), 'The stack should have straight cards');
+    assert(getComputedStyle(preview).maskImage.includes('linear-gradient'), 'Folders with additional files should fade at the end of the stack');
+    const exact = card('Six').querySelector('.folder-preview');
+    assert(exact.querySelectorAll('.folder-entry').length === 6 && getComputedStyle(exact).maskImage === 'none',
+      'Six files should fill the stack without a fade');
     assert(preview.getAttribute('aria-hidden') === 'true' && !preview.querySelector('button, a, [tabindex]'), 'Miniatures should be decorative, not separate controls');
     assert([surface.paddingLeft, surface.paddingRight, surface.paddingBottom].every(padding => parseFloat(padding) <= 10),
       'Folder preview should sit close to the side and bottom edges');

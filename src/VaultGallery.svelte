@@ -118,8 +118,9 @@
       .filter(Boolean).join(' · ') || 'Empty folder';
   }
 
+  const folderPreviewLimit = 6;
   function recentFolderFiles({ notes }: VaultFolder) {
-    return [...notes].sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, 3);
+    return [...notes].sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, folderPreviewLimit);
   }
   function captionBelow(path: string) {
     const kind = attachmentTab(path)?.kind;
@@ -272,13 +273,15 @@
             <ChevronRight size={16} aria-hidden="true" />
           </span>
           {#if recentFiles.length}
-            <span class="folder-preview" class:solo={recentFiles.length === 1} class:pair={recentFiles.length === 2} aria-hidden="true">
-              {#each recentFiles as note (note.id)}
+            <span class="folder-preview" class:solo={recentFiles.length === 1} class:pair={recentFiles.length === 2}
+              class:has-more={folder.notes.length > recentFiles.length} style:--stack-width={`${69 - Math.max(0, recentFiles.length - 3) * 3}%`} aria-hidden="true">
+              {#each recentFiles as note, depth (note.id)}
                 {@const key = `folder-preview:${note.id}`}
                 {@const excerpt = snippets.get(key)}
                 {@const image = excerpt?.lines.find(line => line.kind === 'image')}
                 {@const below = !!(note.attachment && note.path && captionBelow(note.path))}
-                <span class="folder-entry" class:caption-below={below} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
+                <span class="folder-entry" class:caption-below={below}
+                  style:--depth={depth / Math.max(2, recentFiles.length - 1)} style:z-index={recentFiles.length - depth} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
                   attachment: note.attachment, format: fileFormat(note.path), delimiter: tableDelimiter(note.path), previewKey: key }}>
                   {#snippet miniTitle()}
                     <span class="folder-note-title">{isSourceFile(note.path) ? baseName(note.path!) : note.title}</span>
@@ -417,9 +420,13 @@
   .folder-preview, .note-preview { min-width: 0; overflow: hidden; color: var(--muted); }
   .folder-preview { position: relative; display: block; isolation: isolate; aspect-ratio: 2 / 1; min-height: 106px; max-height: 158px; border-radius: 10px; background: var(--inset); }
   .folder-preview.pair { --stack-start: 10.5%; }
-  .folder-entry { position: absolute; display: flex; flex-direction: column; min-width: 0; left: var(--stack-start, 5%); width: 69%; inset-block: 6%; z-index: 3; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 6px #0003; }
-  .folder-entry:nth-child(2) { left: calc(var(--stack-start, 5%) + 18%); width: 61%; inset-block: 12%; z-index: 2; }
-  .folder-entry:nth-child(3) { left: calc(var(--stack-start, 5%) + 36%); width: 53%; inset-block: 18%; z-index: 1; }
+  .folder-preview.has-more { mask-image: linear-gradient(to right, #000 82%, transparent 98%); }
+  .folder-entry {
+    position: absolute; display: flex; flex-direction: column; min-width: 0;
+    left: calc(var(--stack-start, 5%) + (105% - var(--stack-width)) * var(--depth));
+    width: calc(var(--stack-width) - 16% * var(--depth)); inset-block: calc(6% + 12% * var(--depth));
+    border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 6px #0003;
+  }
   .folder-preview.solo .folder-entry { left: 10%; width: 80%; }
   .folder-note-title { display: block; flex: none; padding: 4px 6px; border-bottom: 1px solid var(--line); color: var(--ink); font: 650 10px/13px var(--font); }
   .caption-below .folder-note-title { border-bottom: 0; border-top: 1px solid var(--line); }

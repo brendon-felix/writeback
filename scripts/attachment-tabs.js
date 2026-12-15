@@ -72,11 +72,11 @@ async (page) => page.evaluate(async () => {
     (await wait(() => find('.rail-gallery:not([disabled])'), 'Missing Gallery entry')).click();
     const assets = await wait(() => find('[data-gallery-folder="Assets"]'), 'Missing Assets folder card');
     const recent = [...assets.querySelectorAll('.folder-note-title')].map(row => row.textContent);
-    if (recent.join(',') !== 'Diagram.png,Log.txt,Report.pdf') throw Error(`Mixed file recents were out of order: ${recent}`);
+    if (recent.join(',') !== 'Diagram.png,Log.txt,Report.pdf,Board.canvas,Recording.mp3,Clip.mp4') throw Error(`Mixed file recents were out of order: ${recent}`);
     for (const entry of assets.querySelectorAll('.folder-entry')) {
       const title = entry.querySelector('.folder-note-title');
       const body = entry.querySelector('.folder-entry-body').getBoundingClientRect();
-      const below = title.textContent !== 'Log.txt';
+      const below = ['Diagram.png', 'Report.pdf'].includes(title.textContent);
       const bounds = title.getBoundingClientRect();
       if (below ? bounds.top < body.bottom - 1 : bounds.bottom > body.top + 1) {
         throw Error(`${title.textContent} folder preview title should sit ${below ? 'below' : 'above'} its preview`);
