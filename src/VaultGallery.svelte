@@ -27,6 +27,7 @@
     tab: string | undefined;
     busy: boolean;
   } = $props();
+  const galleryId = $props.id();
   const folderTarget = (path: string): VaultTarget => ({ path, entry: 'folder' });
   const noteTarget = (note: NoteSummary): VaultTarget => ({ path: note.path!, entry: 'note', noteId: note.id });
   const cards = $derived([...current.folders.map(folder => folderTarget(folder.path)), ...current.notes.map(noteTarget)]);
@@ -103,6 +104,16 @@
   const pending = new Map<Element, () => void>();
   let observer: IntersectionObserver | undefined;
   const size = (folder: VaultFolder) => folder.folders.length + folder.notes.length;
+
+  function folderSummary({ notes, folders }: VaultFolder) {
+    const count = (total: number, name: string) => `${total} ${name}${total === 1 ? '' : 's'}`;
+    return [notes.length && count(notes.length, 'note'), folders.length && count(folders.length, 'subfolder')]
+      .filter(Boolean).join(' · ') || 'Empty folder';
+  }
+
+  function recentFolderNotes({ notes }: VaultFolder) {
+    return [...notes].sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, 3);
+  }
   const folderKey = (folder: VaultFolder) => `folder:${folder.path}`;
   const noteKey = (note: NoteSummary) => `note:${note.id}`;
   const cardHeights = new SvelteMap<string, number>();
@@ -194,20 +205,6 @@
   }
 </script>
 
-{#snippet folderContents(folder: VaultFolder)}
-  {@const limit = 4}
-  {@const shownFolders = folder.folders.slice(0, limit)}
-  {@const shownNotes = folder.notes.slice(0, limit - shownFolders.length)}
-  {@const remainder = size(folder) - shownFolders.length - shownNotes.length}
-  {#each shownFolders as child (child.path)}
-    <span class="folder-entry"><Folder size={13} /><span>{baseName(child.path)}</span></span>
-  {/each}
-  {#each shownNotes as note (note.id)}
-    <span class="folder-entry"><FileText size={13} /><span>{note.title}</span></span>
-  {/each}
-  {#if remainder}<span class="folder-more">+{remainder} more</span>{/if}
-{/snippet}
-
 {#snippet inlineContent({ text, inline }: { text: string; inline?: GalleryInline[] })}
   {#if inline}
     {#each inline as part}
@@ -232,16 +229,27 @@
       {#each current.folders as folder, index (folder.path)}
         {@const position = layout.positions[index]}
         {@const target = folderTarget(folder.path)}
+        {@const summaryId = `${galleryId}-folder-${index}`}
+        {@const recentNotes = recentFolderNotes(folder)}
         <button class="gallery-card folder-card" class:marked={selectedPaths.has(target.path)} type="button" data-gallery-folder={folder.path}
-          aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open folder ${baseName(folder.path)}`}
+          aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open folder ${baseName(folder.path)}`} aria-describedby={summaryId}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
           draggable={!busy} ondragstart={event => cardDrag(event, target)}
           use:measureCard={folderKey(folder)} onclick={event => activate(event, target)}
           oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
-          <span class="card-label"><Folder size={17} /><strong>{baseName(folder.path)}</strong><ChevronRight size={14} /></span>
-          <span class="folder-preview" aria-hidden="true">
-            {#if size(folder)}{@render folderContents(folder)}{:else}<span class="placeholder">Empty folder</span>{/if}
+          <span class="folder-heading">
+            <span class="folder-icon" aria-hidden="true"><Folder size={21} /></span>
+            <span class="folder-heading-text"><strong>{baseName(folder.path)}</strong><span class="folder-meta" id={summaryId}>{folderSummary(folder)}</span></span>
+            <ChevronRight size={16} aria-hidden="true" />
           </span>
+          {#if recentNotes.length}
+            <span class="folder-preview" aria-hidden="true">
+              <span class="folder-preview-label">Recently edited</span>
+              {#each recentNotes as note (note.id)}
+                <span class="folder-entry"><FileText size={13} /><span class="folder-note-title">{note.title}</span></span>
+              {/each}
+            </span>
+          {/if}
         </button>
       {/each}
       {#each current.notes as note, index (note.id)}
@@ -306,22 +314,27 @@
 
 <style>
   .gallery { max-width: 1440px; margin-inline: auto; padding: calc(var(--workspace-top-edge, 0px) + 8px) clamp(16px, 4cqw, 56px) 36px; }
-  .card-label strong, .folder-entry > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .card-label :global(svg), .folder-entry :global(svg) { flex: none; }
+  .card-label strong, .folder-heading strong, .folder-note-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .card-label :global(svg), .folder-heading > :global(svg), .folder-entry :global(svg) { flex: none; color: var(--faint); }
   .gallery-grid { position: relative; }
   .gallery-card { position: absolute; width: var(--gallery-card-width); display: flex; flex-direction: column; min-width: 0; padding: 15px 16px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
   .gallery-card:hover { border-color: var(--ring); box-shadow: 0 4px 10px #0002; }
   .gallery-card.marked { border-color: var(--teal); box-shadow: inset 0 0 0 1px var(--teal), 0 2px 5px #0001; }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
   .card-label strong { flex: 1; font-size: 15px; font-weight: 650; line-height: 1.3; }
-  .card-label :global(svg), .folder-entry :global(svg) { color: var(--faint); }
-  .folder-card { background: color-mix(in srgb, var(--raised) 94%, var(--teal) 6%); }
-  .folder-card .card-label :global(svg:first-child) { color: var(--teal); }
+  .folder-card { gap: 12px; background: linear-gradient(155deg, color-mix(in srgb, var(--raised) 88%, var(--teal)) 0, var(--raised) 110px); }
+  .folder-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .folder-icon { display: grid; place-items: center; flex: none; inline-size: 40px; block-size: 40px; border: 1px solid var(--ring); border-radius: 12px; background: var(--teal-wash); color: var(--teal); }
+  .folder-icon :global(svg) { fill: color-mix(in srgb, currentColor 18%, transparent); }
+  .folder-heading-text { display: grid; flex: 1; min-width: 0; gap: 3px; }
+  .folder-heading strong { color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.3; }
+  .folder-meta { color: var(--muted); font-size: 11px; }
+  .folder-card:hover .folder-heading > :global(svg) { color: var(--teal); }
   .folder-preview, .note-preview { min-width: 0; overflow: hidden; color: var(--muted); }
-  .folder-preview { display: flex; flex-direction: column; gap: 5px; font-size: 12px; line-height: 16px; }
-  .folder-entry { display: flex; align-items: center; gap: 7px; }
-  .folder-more, .placeholder { color: var(--faint); font-size: 11px; }
-  .folder-more { padding-inline-start: 20px; }
+  .folder-preview { display: grid; gap: 5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); font-size: 12px; line-height: 16px; }
+  .folder-preview-label { color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+  .folder-entry { display: flex; align-items: center; min-width: 0; gap: 7px; }
+  .placeholder { color: var(--faint); font-size: 11px; }
   .note-preview { display: block; font-size: 13px; line-height: 1.45; }
   .note-preview:global([data-preview-fade]) {
     -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);

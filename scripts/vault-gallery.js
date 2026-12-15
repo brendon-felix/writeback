@@ -154,10 +154,9 @@ async (page) => page.evaluate(async () => {
     assert(paragraph.getBoundingClientRect().bottom <= homePreview.getBoundingClientRect().bottom + 1 && getComputedStyle(homePreview).maskImage === 'none',
       'The opening paragraph should fit completely beneath the image with no fade');
     const entries = folder('Trips').querySelector('.folder-preview');
-    checkFlat(entries);
     assert(getComputedStyle(entries).maskImage === 'none', 'The note preview fade also affected folders');
-    assert([...entries.children].map(entry => entry.textContent).join(', ') === 'Plans, Field notes', 'Folder did not list its immediate contents');
-    for (const entry of entries.children) checkFlat(entry);
+    assert(folder('Trips').querySelector('.folder-meta').textContent === '1 note · 1 subfolder' &&
+      entries.querySelector('.folder-note-title')?.textContent === 'Field notes', 'Folder did not summarize its immediate contents');
     assert(currentTab() === first && tabCount() === 1 && !content(), 'Opening Gallery showed an extra tab or left the old editor mounted');
     homeCard().click();
     await wait(() => parked() && document.activeElement === content(), 'Gallery opened with an active caret');
