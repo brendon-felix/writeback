@@ -61,6 +61,9 @@
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet } from './html-style';
   import Settings, { type SettingsSection } from './Settings.svelte';
+  import AiSettingsPanel from './AiSettings.svelte';
+  import { aiKeys, aiProviders, completeAi, configureAi, copilot, defaultAiSettings, readAiProfile, readAiSettings, storeAiSettings, testAi, type AiSettings } from './ai-settings';
+  import { requestAiCompletion, type AiContext } from './ai-completion';
   import { propertyBlock, readProperties, propertyTypes as supportedPropertyTypes } from './properties';
   import AliasMentions from './AliasMentions.svelte';
   import { aliasChoices, aliasesIn, linkWithAlias } from './aliases';
@@ -202,6 +205,14 @@
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
   let settingsSection = $state<SettingsSection>('general');
+  let aiSettings = $state.raw<AiSettings>({ ...defaultAiSettings });
+  let aiSessionKey = $state('');
+  let aiSavedKey = $state(false);
+  let aiCopilotAuthorized = $state(false);
+  let aiIssue = $state('');
+  let aiKeyChecking = false;
+  let aiGeneration = 0;
+  $effect(() => { if (settingsOpen && settingsSection === 'ai' && aiSavedKey) void checkAiKey(); });
   let settingsTrigger: HTMLElement | undefined;
   let palette = $state.raw<{ commands: AppCommand[]; context: string; vim?: VimPalettePrompt }>();
   let paletteTrigger: HTMLElement | undefined;
@@ -437,6 +448,87 @@
     return true;
   }
 
+  function sameAiEndpoint(a: AiSettings, b: AiSettings) {
+    return a.provider === b.provider && a.endpoint === b.endpoint;
+  }
+
+  function aiCredentialScope() {
+    return workspaceInfo.kind === 'folder' ? `folder:${workspaceInfo.root}` : workspaceInfo.kind;
+  }
+
+  async function resumeAiCopilot(settings = aiSettings) {
+    const workspace = layoutKey;
+    try {
+      const { state } = await copilot.resume();
+      if (workspace !== layoutKey || settings !== aiSettings) return;
+      setAiCopilotStatus(state === 'authorized');
+      if (!aiCopilotAuthorized && state !== 'pending') aiIssue = 'GitHub Copilot needs attention. Open AI settings to connect.';
+    } catch (reason) {
+      if (workspace === layoutKey && settings === aiSettings) { setAiCopilotStatus(false); aiIssue = String(reason); }
+    }
+  }
+
+  function setAiCopilotStatus(authorized: boolean) {
+    if (authorized !== aiCopilotAuthorized) aiGeneration++;
+    aiCopilotAuthorized = authorized;
+    if (authorized && aiSettings.provider === 'copilot') aiIssue = '';
+  }
+
+  function rememberedAiKey(settings: AiSettings) {
+    const profile = readAiProfile(layoutKey, settings.provider);
+    return profile.endpoint === settings.endpoint && profile.remembered === true;
+  }
+
+  async function checkAiKey(settings = aiSettings) {
+    if (settings.provider === 'copilot' || aiKeyChecking) return;
+    const workspace = layoutKey;
+    const isCurrent = () => layoutKey === workspace && aiSettings === settings;
+    aiKeyChecking = true;
+    try {
+      const saved = await aiKeys.status(aiCredentialScope(), settings);
+      if (!isCurrent()) return;
+      if (saved && !aiSavedKey) { aiGeneration++; aiSavedKey = true; }
+      if (!saved && aiSavedKey && !aiSessionKey) aiIssue = 'The saved AI key is missing. Replace it or forget it in AI Completion settings.';
+    } catch (reason) {
+      if (isCurrent() && aiSavedKey && !aiSessionKey) aiIssue = String(reason);
+    } finally { if (isCurrent()) aiKeyChecking = false; }
+  }
+
+  async function applyAiSettings(settings: AiSettings, key: string, storage: 'session' | 'remember' | 'forget') {
+    const workspace = layoutKey;
+    const scope = aiCredentialScope();
+    ++aiGeneration;
+    if (storage === 'remember' && key) await aiKeys.save(scope, settings, key);
+    if (storage === 'forget' && aiSavedKey) await aiKeys.remove(scope, settings);
+    if (storage !== 'forget' && settings.mode !== 'off') await configureAi(scope, settings);
+    if (layoutKey !== workspace) return false;
+    const sameEndpoint = sameAiEndpoint(aiSettings, settings);
+    aiSessionKey = storage === 'forget' || (storage === 'remember' && key) ? '' : key || (sameEndpoint ? aiSessionKey : '');
+    aiSavedKey = storage !== 'forget' && ((storage === 'remember' && !!key) || (sameEndpoint ? aiSavedKey : rememberedAiKey(settings)));
+    aiKeyChecking = false;
+    aiSettings = settings;
+    aiIssue = '';
+    storeAiSettings(workspace, settings, aiSavedKey);
+    if (storage !== 'forget' && settings.mode === 'off') await configureAi(scope, settings);
+    if (settings.provider === 'copilot' && settings.mode !== 'off') await resumeAiCopilot(settings);
+    else if (!sameEndpoint && !key && storage !== 'forget') await checkAiKey(settings);
+    return !!aiSessionKey || aiSavedKey;
+  }
+
+  async function testAiSettings(settings: AiSettings, key: string) {
+    const same = sameAiEndpoint(aiSettings, settings);
+    const configured = aiSettings;
+    const result = await testAi(aiCredentialScope(), settings, key || (same ? aiSessionKey : ''), same ? aiSavedKey : rememberedAiKey(settings));
+    if (same && !key && configured === aiSettings && settings.model === configured.model) aiIssue = '';
+    return result;
+  }
+
+  function sendAiCompletion(context: AiContext) {
+    if (aiSettings.provider === 'copilot' && !aiCopilotAuthorized) throw new Error('Connect GitHub Copilot in AI Completion settings.');
+    if (aiProviders[aiSettings.provider].keyRequired && !aiSessionKey && !aiSavedKey) throw new Error('Add or repair the API key in AI Completion settings.');
+    return completeAi(aiCredentialScope(), aiSettings, aiSessionKey, context, aiSavedKey);
+  }
+
   function persistLayout() {
     // Keep the legacy projection readable, but restore by stable keys so two
     // tabs can show the same note or gallery without sharing their history.
@@ -654,6 +746,18 @@
         const state = newEditorState(note.text, positions[id] ?? { anchor: 0, head: 0 }, live, modal, {
           onUpdate: update => editorUpdate(identity.id, update),
           onParkedEscape: returnToGallery,
+          ai: (!note.summary.path || /\.(?:md|markdown)$/i.test(note.summary.path)) ? {
+            mode: () => aiSettings.mode === 'automatic' && (aiIssue || (aiSettings.provider === 'copilot' ? !aiCopilotAuthorized
+              : aiProviders[aiSettings.provider].keyRequired && !aiSessionKey && !aiSavedKey)) ? 'manual' : aiSettings.mode,
+            allowed: () => active === identity.id && (workspaceInfo.kind !== 'folder' || identity.id.startsWith('vault-')) &&
+              !galleryVisible && !openingNote && !switchingWorkspace && !quitting && !vaultChanging && !settingsOpen && !palette && !nativeMenuOpen,
+            generation: () => aiGeneration,
+            request: sendAiCompletion,
+            report: result => {
+              if (result === 'No AI completion returned.') { message = result; aiIssue = ''; }
+              else aiIssue = result;
+            },
+          } : undefined,
           follow: (target, section, relative, inNewTab) => followLink(target, section, identity.id, inNewTab, relative),
           wiki: { resolve: previewLinks, source: id },
           linkCompletion: caretCompletionSource(async ({ kind, query, from, to }, state) => {
@@ -1176,6 +1280,12 @@
         { id: 'insert-attachment', label: 'Insert Attachment', icon: Paperclip, run: showAttachments },
       ] : []),
       { id: 'settings', label: 'Settings', shortcut: `${mod} ,`, keywords: 'preferences options', run: () => { void showSettings(); } },
+      { id: 'ai-settings', label: 'Configure or Repair AI Completion', keywords: 'copilot ollama openai anthropic google llama auth settings', run: () => { void showSettings('ai'); } },
+      ...(aiSettings.mode !== 'off' ? [{ id: 'ai-off', label: 'Turn Off AI Completion for This Workspace', run: () => { void applyAiSettings({ ...aiSettings, mode: 'off' }, '', 'session').catch(reason => message = String(reason)); } }] : []),
+      ...(view && aiSettings.mode !== 'off' ? [{ id: 'ai-complete', label: 'Request AI Completion', shortcut: `${mod} Shift Enter`, run: withView(view => {
+        view.focus();
+        if (!requestAiCompletion(view)) message = 'Place a single caret in an editable Markdown note (in Vim, use Insert mode).';
+      }) }] : []),
       { id: 'focus-mode', label: 'Toggle Focus Mode', run: toggleFocusMode },
       { id: 'open-file', label: 'Open File', run: showFiles },
       { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
@@ -1396,6 +1506,16 @@
     message = '';
     status = '';
     layoutKey = info.kind === 'folder' ? `${key}.vault:${info.root}` : info.kind === 'preview' ? key : `${key}.local-files`;
+    ++aiGeneration;
+    aiSettings = readAiSettings(layoutKey);
+    aiSessionKey = '';
+    aiKeyChecking = false;
+    aiSavedKey = rememberedAiKey(aiSettings);
+    aiIssue = '';
+    if (aiSettings.mode !== 'off') {
+      if (aiSettings.provider === 'copilot') void resumeAiCopilot();
+      else if (aiSavedKey) void checkAiKey();
+    }
     const layout = readLayout(layoutKey);
     try { snippetSource = localStorage.getItem(`${layoutKey}.html-snippet`) ?? ''; }
     catch { snippetSource = ''; }
@@ -3053,6 +3173,7 @@
       </div>
     {/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
+    {#if aiIssue && aiSettings.mode !== 'off'}<div class="status-banner" role="status"><span>{aiIssue}</span><button onclick={() => showSettings('ai')}>AI settings</button><button aria-label="Dismiss AI message" onclick={() => aiIssue = ''}><X size={14} /></button></div>{/if}
     <div class="editor-frame" hidden={!active || !!activeNote?.attachment} bind:this={editorFrame}>
       <div id="note-editor" class="editor-host" bind:this={editorHost} bind:clientWidth={editorAvailable}></div>
       {#if active && !activeNote?.attachment && readableWidth && editorAvailable && editorFrame}
@@ -3181,7 +3302,12 @@
     onPropertiesMode={setPropertiesMode} onFontSize={setEditorFont} onReadableWidth={toggleReadableWidth} onFocusMode={toggleFocusMode}
     onResetWidth={() => { editorWidth = defaultEditorWidth; persistLayout(); }} onApplySnippet={applySnippet}
     onOpenVault={() => openWorkspace()} onOpenPreview={() => openWorkspace(true)}
-    onPalette={() => fromSettings(showCommandPalette)} onTags={() => fromSettings(showTags)} onInsertAttachment={() => fromSettings(showAttachments)} />
+    onPalette={() => fromSettings(showCommandPalette)} onTags={() => fromSettings(showTags)} onInsertAttachment={() => fromSettings(showAttachments)}>
+    {#snippet aiPanel()}
+      <AiSettingsPanel current={aiSettings} keySet={!!aiSessionKey || aiSavedKey} savedOnDevice={aiSavedKey} {mod} issue={aiIssue}
+        profileFor={provider => readAiProfile(layoutKey, provider)} onApply={applyAiSettings} onTest={testAiSettings} onCopilotStatus={setAiCopilotStatus} />
+    {/snippet}
+  </Settings>
 {/if}
 
 {#if noteMenu}

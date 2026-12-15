@@ -32,6 +32,7 @@ import { loadVaultImage, type VaultImageLoader } from './image-preview';
 import { noteCaret, parkedEscape } from './note-caret';
 import { autoPair } from './auto-pair';
 import { caretCompletions } from './caret-completions';
+import { aiCompletions, type AiEditorOptions } from './ai-completion';
 import { vimSurround } from './vim-surround';
 import { setHeadingLevel } from './editor-palette-commands';
 
@@ -206,6 +207,7 @@ export type EditorHooks = {
     trail?: readonly string[];
     budget?: { remaining: number };
   };
+  ai?: Omit<AiEditorOptions, 'isLive'>;
   linkMenu?(event: MouseEvent, id: string, heading?: string, relative?: boolean, source?: string): void;
 };
 
@@ -273,6 +275,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(hooks.loadImage ? [loadVaultImage.of(hooks.loadImage)] : []),
     ...(hooks.query ? [runEmbeddedQuery.of(hooks.query)] : []),
     ...(!hooks.readOnly ? [caretCompletions(hooks.linkCompletion)] : []),
+    ...(!hooks.readOnly && hooks.ai ? [aiCompletions({ ...hooks.ai, isLive: state => previewMode.get(state) === livePreview })] : []),
     ...(hooks.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
     ...(hooks.onParkedEscape ? [parkedEscape.of(hooks.onParkedEscape)] : []),
     ...(hooks.embeds ? [renderNoteEmbed.of(embedRenderer(hooks, hooks.embeds)), embedRevisions] : []),

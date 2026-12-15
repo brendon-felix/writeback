@@ -403,6 +403,9 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-emphasis { font-style: italic; }
 .wb-strike { text-decoration: line-through; }
 .wb-inline-code { background: var(--inset); border-radius: 4px; color: var(--teal); font: .84em/1.3 var(--mono); }
+.editor-host .wb-ai-ghost { display: inline; color: var(--ink); opacity: .46; pointer-events: none; user-select: none; }
+.wb-ai-ghost .wb-ai-ghost-link { color: var(--teal); text-decoration: underline; }
+.wb-ai-ghost .wb-ai-ghost-heading { font-weight: 650; }
 .editor-host .wb-code-line { position: relative; font: .9em/1.65 var(--mono); padding-inline: 12px; }
 .editor-host .wb-code-line::before { content: ''; position: absolute; z-index: -2; inset: 0; border-radius: inherit; background: var(--inset); pointer-events: none; }
 .editor-host .wb-code-line.wb-list-line { padding-inline-start: var(--wb-list-padding); }

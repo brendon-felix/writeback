@@ -60,6 +60,10 @@ Use the **Back / Forward** arrows beside the breadcrumbs to revisit notes, headi
 
 Open **Settings** from the sidebar, the command palette, or `⌘,` / `Ctrl+,`. **General** shows the current workspace and lets you switch vaults. **Editor** and **Appearance** control Live Preview, Vim, line numbers, spellcheck, Properties, text size, and readable width. These preferences are saved per workspace; Focus Mode is temporary. Press `?` outside text fields to open **Shortcuts** directly. **Advanced** holds the workspace’s HTML CSS snippet.
 
+### AI completion
+
+In **Settings → AI Completion**, choose **On request** or **As you type**. Writeback supports GitHub Copilot, OpenAI, Anthropic, Google Gemini, Ollama (local or remote), and llama.cpp/OpenAI-compatible servers. Request with `⌘⇧Enter` / `Ctrl+Shift+Enter`, accept with `Tab`, or dismiss with `Esc`. Suggestions are off by default and the first time you enable a destination, Writeback asks before sending note text. See [AI completion setup and troubleshooting](docs/ai-completion.md) for Copilot sign-in, API keys, and local models.
+
 ### Keyboard shortcuts
 
 - **Command palette:** Press `⌘K` / `Ctrl+K` anywhere in the workspace, with Vim on or off. Use `↑` / `↓` to select an action, `Enter` to run it, or `Esc` to return to what you were doing. In Vim Normal or Visual mode, `:` opens the same palette with Ex commands enabled: type `w` to save, enter a full Ex expression, or search for a Writeback action like **Insert Wikilink** or **Add File Property**. **Insert Markdown Link** selects the placeholder label, or the URL placeholder if you selected text first. **Add Alias** appends to the note’s existing `aliases` list. The palette also includes Markdown formatting and insertions, note navigation (outline, outgoing links, and a bounded backlinks scan), file actions, editor preferences, and tab history. Open it from an editable table cell for row and column actions. See the [Obsidian palette audit](docs/obsidian-command-palette.md) for what carries over and what is still undecided.

@@ -14,6 +14,7 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 regex = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 serde_yaml_ng = "0.10"
@@ -26,6 +27,7 @@ tauri-plugin-clipboard-manager = "2"
 walkdir = "2"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }
@@ -37,13 +39,17 @@ tauri-plugin-single-instance = "2"
 wry = "0.58.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+# Secret Service with encrypted D-Bus transport and no libdbus/OpenSSL build dependency.
+keyring = { version = "3.6.3", default-features = false, features = ["async-secret-service", "async-io", "crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSObject", "NSString", "NSURL", "NSURLRequest"] }

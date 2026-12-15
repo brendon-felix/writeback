@@ -80,7 +80,8 @@ function continueList(view: EditorView) {
 export const listEditing = [
   Prec.high(keymap.of([{ key: 'Enter', run: continueList }])),
   EditorState.transactionFilter.of(tr => {
-    if (preparingContinuation || !tr.docChanged || (!tr.isUserEvent('input') && !tr.isUserEvent('delete'))) return tr;
+    // A ghost suggestion is an exact insertion, never a rewrite of existing list markers.
+    if (preparingContinuation || !tr.docChanged || tr.isUserEvent('input.aiCompletion') || (!tr.isUserEvent('input') && !tr.isUserEvent('delete'))) return tr;
     const changed: { from: number; to: number; nextFrom: number; nextTo: number }[] = [];
     tr.changes.iterChanges((from, to, nextFrom, nextTo, inserted) => {
       const before = tr.startState.doc.lineAt(from);

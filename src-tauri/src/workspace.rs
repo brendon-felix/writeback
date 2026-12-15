@@ -161,6 +161,14 @@ impl Workspace {
         self.selection.info()
     }
 
+    pub fn ai_credential_scope(&self) -> String {
+        match &self.selection {
+            vault::Selection::Folder { root } => format!("folder:{}", root.to_string_lossy()),
+            vault::Selection::Preview => "preview".into(),
+            vault::Selection::None => "none".into(),
+        }
+    }
+
     pub fn folder(&self) -> Option<&Path> {
         self.selection.root()
     }

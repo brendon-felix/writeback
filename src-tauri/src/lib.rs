@@ -1,3 +1,7 @@
+mod ai_consent;
+mod ai_copilot;
+mod ai_http;
+mod ai_keys;
 mod aliases;
 #[cfg(target_os = "macos")]
 mod chrome;
@@ -44,6 +48,16 @@ fn with_workspace<T>(
         .lock()
         .map_err(|_| "The workspace is busy.".to_string())?;
     f(&workspace)
+}
+
+fn verify_ai_credential_scope(window: &tauri::WebviewWindow, expected: &str) -> Result<()> {
+    main_window(window)?;
+    with_workspace(window.state::<Desktop>(), |workspace| {
+        if workspace.ai_credential_scope() != expected {
+            return Err("The workspace changed. Try again in AI Completion settings.".into());
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -1053,7 +1067,9 @@ pub fn run() {
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let startup_files = Vec::new();
     // Launch Services can deliver documents before Tauri's setup callback.
-    let builder = tauri::Builder::default().manage(PendingFiles(Mutex::new(startup_files)));
+    let builder = tauri::Builder::default()
+        .manage(PendingFiles(Mutex::new(startup_files)))
+        .manage(ai_copilot::CopilotState::default());
     #[cfg(target_os = "macos")]
     let builder = builder.menu(workspace_menu);
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -1138,6 +1154,20 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            ai_consent::ai_configure,
+            ai_consent::ai_allow_test,
+            ai_http::ai_http_complete,
+            ai_keys::ai_key_status,
+            ai_keys::ai_key_save,
+            ai_keys::ai_key_remove,
+            ai_copilot::copilot_status,
+            ai_copilot::copilot_resume,
+            ai_copilot::copilot_reconnect,
+            ai_copilot::copilot_sign_in_start,
+            ai_copilot::copilot_sign_in_finish,
+            ai_copilot::copilot_sign_out,
+            ai_copilot::copilot_stop,
+            ai_copilot::copilot_complete,
             list_notes,
             vault_catalog,
             change_vault_tree,
@@ -1176,6 +1206,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to launch Writeback")
         .run(|app, event| match event {
+            tauri::RunEvent::Exit => app.state::<ai_copilot::CopilotState>().shutdown(),
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Opened { urls } => {
                 let paths: Vec<_> = urls

@@ -1,9 +1,9 @@
 <script module lang="ts">
-  export type SettingsSection = 'general' | 'editor' | 'appearance' | 'shortcuts' | 'advanced';
+  export type SettingsSection = 'general' | 'editor' | 'appearance' | 'shortcuts' | 'advanced' | 'ai';
 </script>
 
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { FolderOpen, Keyboard, PencilLine, Settings2, SlidersHorizontal, Sparkles, X } from 'lucide-svelte';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { snippetLimit } from './html-style';
@@ -17,6 +17,7 @@
     { id: 'appearance', label: 'Appearance', icon: Sparkles },
     { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
     { id: 'advanced', label: 'Advanced', icon: SlidersHorizontal },
+    { id: 'ai', label: 'AI Completion', icon: Sparkles },
   ] as const satisfies readonly { id: SettingsSection; label: string; icon: typeof Settings2 }[];
   type Props = {
     dialog?: HTMLDialogElement; section: SettingsSection; mod: string; workspace: WorkspaceInfo;
@@ -28,13 +29,13 @@
     onSpellcheck: () => void; onPropertiesMode: (value: PropertyDisplay) => void; onFontSize: (value: number) => void;
     onReadableWidth: () => void; onResetWidth: () => void; onFocusMode: () => void;
     onOpenVault: () => void; onOpenPreview: () => void; onPalette: () => void; onTags: () => void;
-    onInsertAttachment: () => void; onApplySnippet: () => void;
+    onInsertAttachment: () => void; onApplySnippet: () => void; aiPanel: Snippet;
   };
   let {
     dialog = $bindable(), section = $bindable(), mod, workspace, live, modal, lineNumbers, spellcheck, propertiesMode,
     editorFontSize, defaultFontSize, readableWidth, canResetWidth, focusMode, snippetDraft = $bindable(), snippetMessage,
     gallerySize, onGallerySize, canInsertAttachment, onClose, onLive, onVim, onLineNumbers, onSpellcheck, onPropertiesMode, onFontSize,
-    onReadableWidth, onResetWidth, onFocusMode, onOpenVault, onOpenPreview, onPalette, onTags, onInsertAttachment, onApplySnippet,
+    onReadableWidth, onResetWidth, onFocusMode, onOpenVault, onOpenPreview, onPalette, onTags, onInsertAttachment, onApplySnippet, aiPanel,
   }: Props = $props();
   let body: HTMLDivElement;
   const heading = $derived(sections.find(item => item.id === section)?.label ?? 'General');
@@ -141,6 +142,8 @@
         {:else if section === 'shortcuts'}
           <p>Common Writeback shortcuts on this device.</p>
           <dl>{#each shortcuts as [label, ...keys] (label)}<div><dt>{label}</dt><dd>{#each keys as key (key)}<kbd>{key}</kbd>{/each}</dd></div>{/each}</dl>
+        {:else if section === 'ai'}
+          {@render aiPanel()}
         {:else}
           <label for="html-snippet-css"><strong>HTML CSS snippet</strong></label>
           <p id="settings-css-help">Style HTML classes in notes in this workspace. Writeback applies only supported formatting. To remove an applied snippet, clear the field and apply again.</p>

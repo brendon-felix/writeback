@@ -61,6 +61,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Gallery cards, file tree items, and vault-backed tabs share drag-and-drop moves. Drop onto a Gallery folder, its empty space, a folder breadcrumb, or a file tree folder; ordinary tab reordering and editor link drops still work. Verify with `scripts/gallery-drag.js` and `scripts/vault-multiselect.js`.
 
+- Added opt-in inline AI completion with Copilot device sign-in and repair, OpenAI, Anthropic, Gemini, Ollama, and llama.cpp adapters. Settings use native approval for note egress, device credential storage, and a separate synthetic test. Editor predictions are inert until accepted, with Markdown styling in Live Preview, exact source insertion, Vim/IME guards, and stale-response checks. See `docs/ai-completion.md` and `scripts/ai-completion.js` (mock IPC). Live service sign-in and desktop credential dialogs remain to be verified.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.
