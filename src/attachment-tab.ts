@@ -15,10 +15,16 @@ export function attachmentTab(path: string) {
 }
 
 export function catalogFiles(catalog: VaultCatalog): NoteSummary[] {
-  return [...catalog.notes, ...(catalog.attachments ?? []).filter(path => attachmentTab(path)).map(path => ({
-    id: `attachment:${path}`, title: baseName(path), path, group: 'Workspace' as const, attachment: true,
+  const entry = (path: string, generic = false): NoteSummary => ({
+    id: `attachment:${path}`, title: baseName(path), path, group: 'Workspace', attachment: true,
+    ...(generic ? { generic: true } : {}),
     modifiedMs: catalog.attachmentTimes?.[path]?.modifiedMs ?? 0, createdMs: catalog.attachmentTimes?.[path]?.createdMs,
-  }))];
+  });
+  const generic = new Set(catalog.files);
+  return [...catalog.notes,
+    ...(catalog.attachments ?? []).filter(path => !generic.has(path) && attachmentTab(path)).map(path => entry(path)),
+    ...[...generic].map(path => entry(path, true)),
+  ];
 }
 
 export function attachmentResolver(files: readonly NoteSummary[]) {

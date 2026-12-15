@@ -27,6 +27,12 @@ describe('attachment navigation', () => {
     expect(get('Unique.gif', 'Index.md', false)).toBeUndefined();
     expect(get('../../Private.png', 'Assets/Index.md', false)).toBeUndefined();
   });
+  it('lists arbitrary files and oversized attachments once without advertising previews', () => {
+    const files = catalogFiles({ folders: [], notes: [], attachments: ['Big.pdf', 'Small.pdf'], files: ['Big.pdf', 'Data.bin'],
+      attachmentTimes: { 'Data.bin': { modifiedMs: 4 } } });
+    expect(files.map(file => [file.path, file.generic])).toEqual([['Small.pdf', undefined], ['Big.pdf', true], ['Data.bin', true]]);
+    expect(attachmentResolver(files)('/Data.bin', 'Index.md', true)).toMatchObject({ id: 'attachment:Data.bin', modifiedMs: 4 });
+  });
   it('treats a literal fragment character in a filename as part of the path', () => {
     expect(attachmentTab('Assets/Chart #1.png')).toEqual({ kind: 'image', mime: 'image/png' });
     expect(get('/Assets/Chart #1.png', 'Index.md', false)?.path).toBe('Assets/Chart #1.png');

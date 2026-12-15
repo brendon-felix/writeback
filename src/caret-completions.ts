@@ -175,7 +175,7 @@ type NoteCatalog = {
 export function caretNoteChoices(kind: 'link' | 'embed', query: string, catalog: NoteCatalog): Choice[] {
   const { aliases, source, vaultPath, fallback, resolve } = catalog;
   const recent = new Map(catalog.recent.map((id, rank) => [id, rank]));
-  const notes = catalog.notes.filter(note => note.id !== source && note.group !== 'Files' && (!note.attachment || (kind === 'embed' && vaultPath(note))));
+  const notes = catalog.notes.filter(note => note.id !== source && note.group !== 'Files' && (!note.attachment || (kind === 'embed' && !note.generic && vaultPath(note))));
   notes.sort((a, b) => (recent.get(a.id) ?? Infinity) - (recent.get(b.id) ?? Infinity) || a.title.localeCompare(b.title));
   return aliasChoices(notes, aliases, query, true, 50).flatMap(({ note, alias }): Choice[] => {
     const path = vaultPath(note);

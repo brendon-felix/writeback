@@ -28,13 +28,13 @@ describe('file destinations', () => {
   });
 
   it('persists independent, per-vault settings and handles malformed data', () => {
-    const locations = { notes: { mode: 'current' as const, path: 'Inbox' }, attachments: { mode: 'subfolder' as const, path: 'Central', subfolder: 'Media' }, trash: 'vault' as const };
+    const locations = { notes: { mode: 'current' as const, path: 'Inbox' }, attachments: { mode: 'subfolder' as const, path: 'Central', subfolder: 'Media' }, trash: 'vault' as const, archiveFolder: 'Archive/Processed' };
     storeFileLocations('vault-a', locations);
     expect(readFileLocations('vault-a')).toEqual(locations);
-    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system' });
+    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system', archiveFolder: '' });
     localStorage.setItem('vault-b.file-locations', '{garbled');
-    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system' });
-    localStorage.setItem('vault-b.file-locations', JSON.stringify({ notes: { mode: 'subfolder', path: 3 }, trash: 'permanent' }));
-    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system' });
+    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system', archiveFolder: '' });
+    localStorage.setItem('vault-b.file-locations', JSON.stringify({ notes: { mode: 'subfolder', path: 3 }, trash: 'permanent', archiveFolder: 42 }));
+    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system', archiveFolder: '' });
   });
 });

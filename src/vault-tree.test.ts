@@ -1,10 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import type { NoteSummary } from './native';
 import { readVaultSort, type VaultSort } from './vault-sort';
-import { ancestors, batchMoveProblem, buildVaultTree, canMove, relocatedPaths, topLevelTargets, treeRange, vaultPaths, visibleTargets, type VaultTarget } from './vault-tree';
+import { ancestors, archiveSuccessors, batchMoveProblem, buildVaultTree, canMove, relocatedPaths, topLevelTargets, treeRange, vaultPaths, visibleTargets, type VaultTarget } from './vault-tree';
 
 const note = (id: string, path: string, group: NoteSummary['group'] = 'Workspace'): NoteSummary =>
   ({ id, path, group, title: 'Different display title', modifiedMs: 0 });
+
+describe('Quick Archive successors', () => {
+  const files = [
+    note('other', 'Elsewhere/Note 1.md'), note('nested', 'Inbox/Child/Note 3.md'),
+    { ...note('2', 'Inbox/Note 2.md'), modifiedMs: 20, createdMs: 2 },
+    { ...note('3', 'Inbox/Note 3.png'), modifiedMs: 30, createdMs: 3, attachment: true },
+    { ...note('10', 'Inbox/Note 10.bin'), modifiedMs: 10, createdMs: 10, attachment: true, generic: true },
+  ];
+  it('uses the File Tree order across file types and wraps within the original folder only', () => {
+    expect(archiveSuccessors(files, 'Inbox/Note 10.bin', 'name-asc')).toEqual(['Inbox/Note 2.md', 'Inbox/Note 3.png']);
+    expect(archiveSuccessors(files, 'Inbox/Note 10.bin', 'name-desc')).toEqual(['Inbox/Note 3.png', 'Inbox/Note 2.md']);
+    expect(archiveSuccessors(files, 'Inbox/Note 3.png', 'modified-desc')).toEqual(['Inbox/Note 2.md', 'Inbox/Note 10.bin']);
+    expect(archiveSuccessors(files, 'Inbox/Note 2.md', 'created-asc')).toEqual(['Inbox/Note 3.png', 'Inbox/Note 10.bin']);
+    expect(archiveSuccessors(files, 'Elsewhere/Note 1.md', 'name-asc')).toEqual([]);
+    expect(archiveSuccessors(files, 'Inbox/Missing.md', 'name-asc')).toEqual([]);
+  });
+});
 
 describe('vault tree', () => {
   it('includes empty folders and implied ancestors and uses natural filename ordering', () => {

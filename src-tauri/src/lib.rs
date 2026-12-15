@@ -1058,6 +1058,8 @@ struct VaultCatalog {
     notes: Vec<Summary>,
     folders: Vec<String>,
     attachments: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    files: Vec<String>,
     #[serde(
         rename = "attachmentTimes",
         skip_serializing_if = "std::collections::HashMap::is_empty"
@@ -1092,6 +1094,11 @@ enum VaultAction {
         folder: bool,
         #[serde(default, rename = "updateLinks")]
         update_links: bool,
+    },
+    Archive {
+        root: PathBuf,
+        path: String,
+        parent: String,
     },
     Remove {
         path: String,
@@ -1154,6 +1161,19 @@ async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Res
                 link_warnings = (skipped > 0).then_some(skipped);
                 None
             }
+            Some(VaultAction::Archive {
+                root: expected,
+                path,
+                parent,
+            }) => {
+                if root != expected {
+                    return Err("The active vault changed before archiving this file.".into());
+                }
+                let (updates, skipped) = workspace.archive_vault_file(&root, &path, &parent)?;
+                link_updates = updates;
+                link_warnings = (skipped > 0).then_some(skipped);
+                None
+            }
             Some(VaultAction::Remove {
                 path,
                 folder,
@@ -1172,6 +1192,7 @@ async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Res
             notes: workspace.list()?,
             folders,
             attachments: workspace.vault_attachments.clone(),
+            files: workspace.vault_other_files.clone(),
             attachment_times: (*workspace.vault_attachment_times).clone(),
             recovery,
             link_updates,

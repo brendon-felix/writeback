@@ -44,7 +44,7 @@
   import type { NavigatorMode } from './note-navigator';
   import { editorPaletteCommands } from './editor-palette-commands';
   import { tablePaletteCommands } from './table-editor';
-  import { ancestors, baseName, batchMoveProblem, buildVaultTree, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
+  import { ancestors, archiveSuccessors, baseName, batchMoveProblem, buildVaultTree, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import { destinationFolder, readFileLocations, storeFileLocations, type FileLocations, type TrashDestination } from './file-locations';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
@@ -291,7 +291,7 @@
   const activePath = $derived(vaultPath(activeNote));
   let attachmentViewer = $state<ReturnType<typeof AttachmentView>>();
   let workbookViewer = $state<ReturnType<typeof WorkbookEditor>>();
-  const activeWorkbookPath = $derived(isWorkbook(activePath) ? activePath : workbooks.get(active)?.path);
+  const activeWorkbookPath = $derived(!activeNote?.generic && isWorkbook(activePath) ? activePath : workbooks.get(active)?.path);
   let attachmentPage = $state<number>();
   const resolveAttachment = $derived(attachmentResolver(summaries));
   const resolveWiki = $derived(wikiResolver(summaries.filter(note => !note.attachment), workspaceInfo.kind === 'folder'));
@@ -321,7 +321,7 @@
   const recentNotes = $derived(recent.map(card).filter((note): note is NoteSummary => !!note).slice(0, 6));
   const sidebarLimit = 200;
   const noteInsertionPicker = $derived(picker === 'link' || picker === 'embed');
-  const results = $derived(aliasChoices(summaries.filter(note => !noteInsertionPicker || (note.id !== active && note.group !== 'Files')), knownAliases, query, noteInsertionPicker));
+  const results = $derived(aliasChoices(summaries.filter(note => !noteInsertionPicker || (note.id !== active && note.group !== 'Files' && (picker !== 'embed' || !note.generic))), knownAliases, query, noteInsertionPicker));
 
   function loadAliasCatalog(force = false) {
     const workspace = workspaceInfo;
@@ -1416,6 +1416,7 @@
         { id: 'reveal-in-tree', label: 'Reveal Current File in File Tree', run: () => { void focusFileTree(fileActions.path); } },
         { id: 'gallery-current-folder', label: 'Open Containing Folder in Gallery', run: () => { void showGallery(folder); } },
         { id: 'move-current-file', label: 'Move Current File to Folder', run: () => { void requestVaultAction({ kind: 'move', path: fileActions.path, entry: 'note' }); } },
+        ...(canQuickArchive(fileActions.path) ? [{ id: 'quick-archive', label: 'Quick Archive', keywords: 'archive current file chuck next', run: () => { void quickArchive(fileActions.path, tab); } }] : []),
         { id: 'trash-current-file', label: 'Move Current File to Trash', keywords: 'delete remove', run: () => { void requestVaultAction({ kind: 'remove', path: fileActions.path, entry: 'note' }); } },
       ] : []),
       ...(workspaceInfo.kind === 'folder' ? [
@@ -1957,6 +1958,76 @@
     remapVaultEntries(mapping);
   }
 
+  function applyVaultLinkUpdates(catalog: VaultCatalog) {
+    let stale = 0;
+    for (const update of catalog.linkUpdates ?? []) {
+      const session = sessions.get(update.id);
+      if (!session) continue;
+      if (session.revision !== update.previous || session.text !== session.saved) { stale++; continue; }
+      const transaction = session.state.update({ changes: update.changes, userEvent: 'input.rename-links', annotations: isolateHistory.of('full') });
+      if (!transaction.docChanged) continue;
+      session.saved = session.text = transaction.state.sliceDoc();
+      session.revision = update.revision;
+      clearTimeout(session.timer);
+      if (editor && active === update.id) editor.dispatch(transaction);
+      else session.state = transaction.state;
+      editor?.dispatch({ effects: refreshEmbeddedNote.of(update.id) });
+    }
+    return (catalog.linkWarnings ?? 0) + stale;
+  }
+
+  function archiveFolder() {
+    return destinationFolder({ mode: 'specified', path: fileLocations.archiveFolder });
+  }
+
+  function canQuickArchive(path: string) {
+    const folder = archiveFolder();
+    return workspaceInfo.kind === 'folder' && (!folder || folder !== parentPath(path));
+  }
+
+  async function quickArchive(path: string, tab = activeTab) {
+    if (!loaded || workspaceInfo.kind !== 'folder' || switchingWorkspace || vaultChanging || quitting || openingNote) return;
+    const parent = archiveFolder();
+    if (!parent) {
+      await showSettings('files');
+      await tick();
+      settings?.querySelector<HTMLInputElement>('#settings-archive-folder')?.focus();
+      return;
+    }
+    if (parent === parentPath(path)) return;
+    const root = workspaceInfo.root;
+    const sort = fileTreeSort;
+    const destination = joinPath(parent, baseName(path));
+    vaultChanging = true;
+    ++catalogOrdinal;
+    let next: NoteSummary | undefined;
+    let notice = '';
+    try {
+      const affected = affectedVaultPaths();
+      // Take the order before saving, which could change the current file's mtime.
+      const before = catalogFiles(await desktop.vaultCatalog());
+      if (!before.some(note => note.path === path && note.group === 'Workspace')) throw new Error('The source file is no longer in this vault.');
+      const candidates = archiveSuccessors(before, path, sort);
+      await saveBeforeVaultChange(affected, [path], true);
+      if (quitting) return;
+      const catalog = await desktop.changeVault({ kind: 'archive', root, path, parent });
+      reconcileVaultChange(catalog, affected, { path, entry: 'note' }, destination);
+      const missed = applyVaultLinkUpdates(catalog);
+      persistLayout();
+      notice = `Archived to ${destination}${missed ? ` · ${missed} note(s) could not be updated or refreshed.` : ''}`;
+      const byPath = new Map(summaries.filter(note => note.group === 'Workspace').map(note => [note.path, note]));
+      for (const candidate of candidates) {
+        next = byPath.get(candidate);
+        if (next) break;
+      }
+    } catch (reason) { error = `Could not archive this file. ${reason}`; }
+    finally { vaultChanging = false; }
+    if (!notice || quitting || switchingWorkspace) return;
+    if (next) await openNote(next.id, undefined, true, { tab: tab ?? activeTab, replaceTab: true });
+    else await showGallery(parentPath(path), tab ?? activeTab);
+    message = notice;
+  }
+
   async function applyVaultBatch(action: Extract<VaultTreeAction, { items: VaultTarget[] }>, trash: TrashDestination) {
     const moving = action.kind === 'move-many';
     const parent = vaultDestination;
@@ -2046,21 +2117,7 @@
           ? { kind: 'remove', path, folder: entry === 'folder', destination: trash }
           : { kind: 'relocate', path, parent, name: filename, folder: entry === 'folder', ...(updateLinks ? { updateLinks } : {}) });
         reconcileVaultChange(catalog, affected, { path, entry }, destination);
-        let stale = 0;
-        for (const update of catalog.linkUpdates ?? []) {
-          const session = sessions.get(update.id);
-          if (!session) continue;
-          if (session.revision !== update.previous || session.text !== session.saved) { stale++; continue; }
-          const transaction = session.state.update({ changes: update.changes, userEvent: 'input.rename-links', annotations: isolateHistory.of('full') });
-          if (!transaction.docChanged) continue;
-          session.saved = session.text = transaction.state.sliceDoc();
-          session.revision = update.revision;
-          clearTimeout(session.timer);
-          if (editor && active === update.id) editor.dispatch(transaction);
-          else session.state = transaction.state;
-          editor?.dispatch({ effects: refreshEmbeddedNote.of(update.id) });
-        }
-        const missed = (catalog.linkWarnings ?? 0) + stale;
+        const missed = applyVaultLinkUpdates(catalog);
         message = action.kind === 'remove' ? `Moved to ${trash === 'vault' ? catalog.recovery ?? '.trash' : 'system trash'}`
           : action.kind === 'rename' ? `Renamed to ${filename}` : `Moved to ${destination}`;
         if (catalog.linkUpdates?.length) message += ` · Updated links in ${catalog.linkUpdates.length} note(s)`;
@@ -2201,7 +2258,7 @@
   function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string, tab?: string, open = navigateNote) {
     const file = card(id);
     const items: (MenuAction | null)[] = [
-      { label: file?.attachment ? 'Open attachment' : 'Open note', run: () => tab ? void activateTab(tab) : open(id, heading) },
+      { label: file?.generic ? 'Open file' : file?.attachment ? 'Open attachment' : 'Open note', run: () => tab ? void activateTab(tab) : open(id, heading) },
       { label: 'Open in new tab', run: () => open(id, heading, true) },
     ];
     if (file?.group !== 'Files') items.push({ label: file?.attachment ? 'Copy link' : 'Copy wikilink', run: () => void copyNoteLink(id, heading) });
@@ -2209,6 +2266,8 @@
       const path = file.path;
       items.push({ label: 'Rename attachment…', run: () => void requestVaultAction({ kind: 'rename', path, entry: 'note' }) });
     }
+    const path = vaultPath(file);
+    if (path && canQuickArchive(path)) items.push({ label: 'Quick Archive', run: () => void quickArchive(path, tab) });
     const target = tab ?? tabWithNote(id);
     if (target) items.push(null, ...tabMenuActions(target));
     void showContextMenu(event, items);
@@ -2258,13 +2317,14 @@
       null,
       ...vaultCreationItems(path),
     ] : noteId ? [
-      { label: card(noteId)?.attachment ? 'Open attachment' : 'Open note', run: () => openNoteItem(noteId) },
+      { label: card(noteId)?.generic ? 'Open file' : card(noteId)?.attachment ? 'Open attachment' : 'Open note', run: () => openNoteItem(noteId) },
       { label: 'Open in new tab', run: () => openNoteItem(noteId, true) },
       { label: 'Copy wikilink', run: () => void copyNoteLink(noteId) },
     ] : [];
     if (path) items.push(null,
       vaultChangeItem('Rename…', { kind: 'rename', path, entry }),
       vaultChangeItem('Move to folder…', { kind: 'move', path, entry }),
+      ...(entry === 'note' && canQuickArchive(path) ? [{ label: 'Quick Archive', run: () => void quickArchive(path) }] : []),
       vaultChangeItem('Move to Trash…', { kind: 'remove', path, entry }, true),
     );
     else items.push(null, { label: 'Refresh files', run: () => void refreshCatalog() });
@@ -2637,7 +2697,7 @@
       const file = item.noteId && item.noteId !== active ? catalog.get(item.noteId) : undefined;
       const path = vaultPath(file);
       if (!file || !path || path !== item.path) return [];
-      if (file.attachment) return [attachmentMarkup(path)];
+      if (file.attachment) return [file.generic ? wikiText(file.id) : attachmentMarkup(path)];
       const label = file.title.replace(/[\[\]|\r\n]/g, '').trim() || 'Note';
       const target = /[#\[\]|\r\n]/.test(path) || path.split('/').some(part => part.trim() !== part) ? file.id : `/${path}`;
       return [`[[${target}|${label}]]`];
@@ -3387,7 +3447,8 @@
       {/key}
     {:else if !galleryVisible && activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
       {#key active}
-        <AttachmentView bind:this={attachmentViewer} root={workspaceInfo.root} path={activePath} modifiedMs={activeNote.modifiedMs} page={attachmentPage} onrename={renameActiveNote} />
+        <AttachmentView bind:this={attachmentViewer} root={workspaceInfo.root} path={activePath} modifiedMs={activeNote.modifiedMs} page={attachmentPage}
+          generic={activeNote.generic} onrename={renameActiveNote} onopen={() => void openManagedFile(active)} />
       {/key}
     {:else if !galleryVisible && !active && loaded}
       <div class="launcher-frame" tabindex="-1" bind:this={launcher}>

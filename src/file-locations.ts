@@ -2,7 +2,7 @@ import { joinPath, parentPath } from './vault-tree';
 
 export type FileLocation = { mode: 'root' | 'specified' | 'current' | 'subfolder'; path: string; subfolder?: string };
 export type TrashDestination = 'system' | 'vault';
-export type FileLocations = { notes: FileLocation; attachments: FileLocation; trash: TrashDestination };
+export type FileLocations = { notes: FileLocation; attachments: FileLocation; trash: TrashDestination; archiveFolder: string };
 
 function readLocation(value: unknown, allowSubfolder: boolean): FileLocation {
   const { mode, path, subfolder } = (value ?? {}) as Partial<FileLocation>;
@@ -16,9 +16,12 @@ function readLocation(value: unknown, allowSubfolder: boolean): FileLocation {
 export function readFileLocations(storageKey: string): FileLocations {
   try {
     const saved = JSON.parse(localStorage.getItem(`${storageKey}.file-locations`) ?? '{}') as Partial<FileLocations> | null;
-    return { notes: readLocation(saved?.notes, false), attachments: readLocation(saved?.attachments, true), trash: saved?.trash === 'vault' ? 'vault' : 'system' };
+    return {
+      notes: readLocation(saved?.notes, false), attachments: readLocation(saved?.attachments, true),
+      trash: saved?.trash === 'vault' ? 'vault' : 'system', archiveFolder: typeof saved?.archiveFolder === 'string' ? saved.archiveFolder : '',
+    };
   } catch {
-    return { notes: readLocation(null, false), attachments: readLocation(null, true), trash: 'system' };
+    return { notes: readLocation(null, false), attachments: readLocation(null, true), trash: 'system', archiveFolder: '' };
   }
 }
 

@@ -3,16 +3,17 @@ import { listen } from '@tauri-apps/api/event';
 import type { WorkspaceShortcut } from './shortcuts';
 import type { TrashDestination } from './file-locations';
 
-export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture' | 'Files'; modifiedMs: number; createdMs?: number; path?: string; attachment?: boolean };
+export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture' | 'Files'; modifiedMs: number; createdMs?: number; path?: string; attachment?: boolean; generic?: boolean };
 export type Note = { summary: NoteSummary; text: string; revision: string };
 
 export type WorkspaceInfo = { kind: 'none' | 'preview' } | { kind: 'folder'; root: string; name: string };
 
 export type VaultLinkUpdate = { id: string; previous: string; revision: string; changes: { from: number; to: number; insert: string }[] };
-export type VaultCatalog = { notes: NoteSummary[]; folders: string[]; attachments?: string[]; attachmentTimes?: Record<string, Pick<NoteSummary, 'modifiedMs' | 'createdMs'>>; recovery?: string | null; linkUpdates?: VaultLinkUpdate[]; linkWarnings?: number };
+export type VaultCatalog = { notes: NoteSummary[]; folders: string[]; attachments?: string[]; files?: string[]; attachmentTimes?: Record<string, Pick<NoteSummary, 'modifiedMs' | 'createdMs'>>; recovery?: string | null; linkUpdates?: VaultLinkUpdate[]; linkWarnings?: number };
 export type VaultChange = { kind: 'new-folder'; parent: string; name: string }
   | { kind: 'relocate'; path: string; parent: string; name: string; folder: boolean; updateLinks?: boolean }
-  | { kind: 'remove'; path: string; folder: boolean; destination: TrashDestination };
+  | { kind: 'remove'; path: string; folder: boolean; destination: TrashDestination }
+  | { kind: 'archive'; root: string; path: string; parent: string };
 
 export type FileMatch = { path: string; label: string };
 export type NoteHit = { id: string; title: string; group: NoteSummary['group']; line: number; column: number; snippet: string };

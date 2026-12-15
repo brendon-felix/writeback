@@ -166,9 +166,15 @@
                 <option value="vault">Move to vault trash (.trash folder)</option>
               </select>
             </div>
-            {#if fileLocations.notes.mode === 'specified' || fileLocations.attachments.mode === 'specified'}
-              <datalist id="settings-vault-folders">{#each vaultFolders as folder (folder)}<option value={folder}></option>{/each}</datalist>
-            {/if}
+            <h3>Quick Archive</h3>
+            <div class="row destination">
+              <div><label for="settings-archive-folder"><strong>Archive folder location</strong></label>
+                <small>Quick Archive moves the file here and opens the next file in its original folder. Enter a path relative to the vault.</small></div>
+              <input class="control" id="settings-archive-folder" list="settings-vault-folders" type="text" spellcheck="false"
+                placeholder="e.g. Archive/Processed" value={fileLocations.archiveFolder}
+                oninput={event => onFileLocationsChange({ ...fileLocations, archiveFolder: event.currentTarget.value })} />
+            </div>
+            <datalist id="settings-vault-folders">{#each vaultFolders as folder (folder)}<option value={folder}></option>{/each}</datalist>
           {:else}
             <p>Open a folder as a vault to configure where new notes and attachments are saved.</p>
             <button type="button" class="control" onclick={onOpenVault}>Open Folder as Vault…</button>

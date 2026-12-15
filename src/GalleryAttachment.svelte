@@ -6,11 +6,11 @@
   import { videoThumbnail } from './gallery-video';
   import { sanitizedSvg } from './svg-preview';
 
-  let { path, modifiedMs, read, compact = false }: { path: string; modifiedMs: number; read: (path: string) => Promise<ArrayBuffer>; compact?: boolean } = $props();
-  const format = $derived(attachmentTab(path));
+  let { path, modifiedMs, read, compact = false, generic = false }: { path: string; modifiedMs: number; read: (path: string) => Promise<ArrayBuffer>; compact?: boolean; generic?: boolean } = $props();
+  const format = $derived(generic ? undefined : attachmentTab(path));
   const icons = { image: FileImage, pdf: FileText, canvas: Network, audio: AudioLines, video: Video, workbook: FileSpreadsheet };
   const labels = { image: 'Image', pdf: 'PDF document', canvas: 'Canvas', audio: 'Audio', video: 'Video', workbook: 'Excel workbook' };
-  const Icon = $derived(icons[format?.kind ?? 'image']);
+  const Icon = $derived(format ? icons[format.kind] : FileText);
   let visible = $state(false);
   let url = $state('');
   let diagram = $state.raw<HTMLElement>();
@@ -90,7 +90,7 @@
 <span class="attachment-preview" class:compact class:intrinsic={thumbnailRatio !== undefined} style:--thumbnail-ratio={thumbnailRatio}
   data-attachment-kind={format?.kind} aria-hidden="true" use:observe>
   {#if !ready}
-    <span class="attachment-placeholder"><Icon size={compact ? 17 : 27} strokeWidth={1.5} /><span>{labels[format?.kind ?? 'image']}</span></span>
+    <span class="attachment-placeholder"><Icon size={compact ? 17 : 27} strokeWidth={1.5} /><span>{format ? labels[format.kind] : 'File'}</span></span>
   {/if}
   {#if !failed && url}
     {#key url}

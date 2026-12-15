@@ -64,6 +64,7 @@ pub struct Workspace {
     vault_files: HashMap<String, PathBuf>,
     vault_images: std::sync::Arc<HashMap<String, vault::ImageMatch>>,
     pub(crate) vault_attachments: Vec<String>,
+    pub(crate) vault_other_files: Vec<String>,
     pub(crate) vault_attachment_times: std::sync::Arc<HashMap<String, vault::AttachmentTimes>>,
     external: HashMap<String, PathBuf>,
     pub search_folder: Option<PathBuf>,
@@ -94,6 +95,7 @@ impl Workspace {
             vault_files: HashMap::new(),
             vault_images: Default::default(),
             vault_attachments: Vec::new(),
+            vault_other_files: Vec::new(),
             vault_attachment_times: Default::default(),
             external: HashMap::new(),
             search_folder: None,
@@ -141,6 +143,7 @@ impl Workspace {
             self.vault_files.clear();
             self.vault_images = Default::default();
             self.vault_attachments.clear();
+            self.vault_other_files.clear();
             self.vault_attachment_times = Default::default();
             self.external.clear();
             self.search_folder = None;
@@ -184,6 +187,7 @@ impl Workspace {
         self.vault_files = index.notes;
         self.vault_images = index.images.into();
         self.vault_attachments = index.attachment_paths;
+        self.vault_other_files = index.other_files;
         self.vault_attachment_times = index.attachment_times.into();
         index.folders
     }
@@ -221,10 +225,15 @@ impl Workspace {
         // open_local_file must not grant access to native OS open actions.
         let (root, path) = if let Some(root) = self.folder() {
             if let Some(relative) = id.strip_prefix("attachment:") {
-                if !self.vault_attachments.iter().any(|path| path == relative) {
-                    return Err("Unknown vault attachment.".into());
+                if self
+                    .vault_attachments
+                    .iter()
+                    .chain(&self.vault_other_files)
+                    .any(|path| path == relative)
+                {
+                    return vault::regular_file(root, relative);
                 }
-                return vault::attachment_file(root, relative);
+                return Err("Unknown vault file.".into());
             }
             let path = self.vault_files.get(id).ok_or("Unknown vault note ID.")?;
             (root.to_owned(), path.clone())
@@ -342,6 +351,16 @@ impl Workspace {
         Ok(ids)
     }
 
+    pub(crate) fn archive_vault_file(
+        &mut self,
+        root: &Path,
+        path: &str,
+        parent: &str,
+    ) -> Result<(Vec<LinkUpdate>, usize)> {
+        let name = vault::prepare_archive(root, path, parent)?;
+        self.relocate_vault_entry(root, path, parent, name, false, true)
+    }
+
     pub(crate) fn relocate_vault_entry(
         &mut self,
         root: &Path,
@@ -357,8 +376,8 @@ impl Workspace {
             format!("{parent}/{name}")
         };
         let renaming_attachment = !folder
-            && !vault::text_path(root, &root.join(old))
-            && old.rsplit('/').next() != Some(name);
+            && old.rsplit('/').next() != Some(name)
+            && vault::attachment_file(root, old).is_ok();
         let update = (update || renaming_attachment) && !folder && old != destination;
         if update {
             self.refresh_vault();
@@ -369,6 +388,9 @@ impl Workspace {
                 .filter(|note| note.group == "Workspace")
                 .filter_map(|note| note.path)
                 .chain(self.vault_attachments.iter().cloned())
+                .chain(self.vault_other_files.iter().cloned())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
                 .collect()
         } else {
             Vec::new()
@@ -1097,6 +1119,72 @@ mod tests {
             fs::read_to_string(root.join("Source.md")).unwrap(),
             "[[NOTE]]\n"
         );
+    }
+
+    #[test]
+    fn quick_archive_moves_arbitrary_files_without_clobbering_and_updates_links() {
+        let data = tempfile::tempdir().unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let root = vault.path().canonicalize().unwrap();
+        fs::create_dir(root.join("Inbox")).unwrap();
+        let source = "Inbox/Dump #[1].zst";
+        let archive = "Storage/Archive";
+        let target = "Storage/Archive/Dump #[1].zst";
+        let bytes = b"\x00\xff\xf0binary fixture";
+        fs::write(root.join(source), bytes).unwrap();
+        fs::write(
+            root.join("Inbox/photo #[1].png"),
+            b"\x89PNG\r\n\x1a\nfixture",
+        )
+        .unwrap();
+        fs::write(root.join("Inbox/Payload"), b"extensionless").unwrap();
+        fs::write(
+            root.join("Index.md"),
+            "[dump](/Inbox/Dump%20%23%5B1%5D.zst)\n",
+        )
+        .unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(&root).unwrap()).unwrap();
+        ws.refresh_vault();
+        assert_eq!(ws.vault_other_files, [source, "Inbox/Payload"]);
+        assert!(vault::index(&root, 1)
+            .other_files
+            .iter()
+            .any(|path| path == "Index.md"));
+        assert_eq!(
+            ws.desktop_file(&format!("attachment:{source}")).unwrap(),
+            root.join(source)
+        );
+        assert!(vault::attachment_file(&root, source).is_err());
+        assert!(ws.archive_vault_file(&root, source, "").is_err());
+        assert!(ws.archive_vault_file(&root, source, "Inbox").is_err());
+        assert!(ws.archive_vault_file(&root, source, "../Outside").is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(data.path(), root.join("Redirect")).unwrap();
+            assert!(ws
+                .archive_vault_file(&root, source, "Redirect/Subfolder")
+                .is_err());
+            assert!(!data.path().join("Subfolder").exists());
+        }
+        let (updates, skipped) = ws.archive_vault_file(&root, source, archive).unwrap();
+        assert_eq!((updates.len(), skipped), (1, 0));
+        assert_eq!(ws.vault_other_files, ["Inbox/Payload", target]);
+        assert!(!root.join(source).exists());
+        assert_eq!(fs::read(root.join(target)).unwrap(), bytes);
+        assert_eq!(
+            fs::read_to_string(root.join("Index.md")).unwrap(),
+            "[dump](/Storage/Archive/Dump%20%23%5B1%5D.zst)\n"
+        );
+        fs::write(root.join(source), b"another file").unwrap();
+        assert!(ws.archive_vault_file(&root, source, archive).is_err());
+        assert_eq!(fs::read(root.join(source)).unwrap(), b"another file");
+        assert_eq!(fs::read(root.join(target)).unwrap(), bytes);
+        for file in ["Payload", "photo #[1].png"] {
+            ws.archive_vault_file(&root, &format!("Inbox/{file}"), archive)
+                .unwrap();
+            assert!(root.join(archive).join(file).is_file());
+        }
     }
 
     #[test]

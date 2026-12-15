@@ -81,22 +81,36 @@ export function buildVaultTree(folders: string[], notes: NoteSummary[], order: V
   for (const path of folders) folder(path);
   for (const note of notes) if (note.group === 'Workspace' && note.path) folder(parentPath(note.path)).notes.push(note);
   const nameDirection = order === 'name-desc' ? -1 : 1;
-  const timeKey = order.startsWith('modified') ? 'modifiedMs' : order.startsWith('created') ? 'createdMs' : undefined;
-  const timeDirection = order.endsWith('-desc') ? -1 : 1;
+  const compareFiles = compareVaultFiles(order);
   for (const node of index.values()) {
     // Like Obsidian, folders stay first and alphabetical for time-based sorts.
     node.folders.sort((a, b) => nameDirection * compareNames(a.path, b.path));
-    node.notes.sort((a, b) => {
-      if (timeKey) {
-        const left = a[timeKey], right = b[timeKey];
-        if (left === undefined && right !== undefined) return 1;
-        if (right === undefined && left !== undefined) return -1;
-        if (left !== undefined && right !== undefined && left !== right) return timeDirection * (left - right);
-      }
-      return nameDirection * compareNames(a.path!, b.path!);
-    });
+    node.notes.sort(compareFiles);
   }
   return root;
+}
+
+function compareVaultFiles(order: VaultSort) {
+  const nameDirection = order === 'name-desc' ? -1 : 1;
+  const timeKey = order.startsWith('modified') ? 'modifiedMs' : order.startsWith('created') ? 'createdMs' : undefined;
+  const timeDirection = order.endsWith('-desc') ? -1 : 1;
+  return (a: NoteSummary, b: NoteSummary) => {
+    if (timeKey) {
+      const left = a[timeKey], right = b[timeKey];
+      if (left === undefined && right !== undefined) return 1;
+      if (right === undefined && left !== undefined) return -1;
+      if (left !== undefined && right !== undefined && left !== right) return timeDirection * (left - right);
+    }
+    return nameDirection * compareNames(a.path!, b.path!);
+  };
+}
+
+/** Candidate paths after an archived file, wrapping to the start of its original folder. */
+export function archiveSuccessors(files: readonly NoteSummary[], path: string, order: VaultSort): string[] {
+  const parent = parentPath(path);
+  const siblings = files.filter(file => file.group === 'Workspace' && file.path && parentPath(file.path) === parent).sort(compareVaultFiles(order));
+  const at = siblings.findIndex(file => file.path === path);
+  return at < 0 ? [] : [...siblings.slice(at + 1), ...siblings.slice(0, at)].map(file => file.path!);
 }
 
 export function vaultPaths(notes: NoteSummary[]) {

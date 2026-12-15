@@ -9,7 +9,9 @@
   import type { PDFDocumentLoadingTask } from 'pdfjs-dist/types/src/display/api';
   import type { PDFViewer } from 'pdfjs-dist/types/web/pdf_viewer';
 
-  let { root, path, modifiedMs, page, onrename }: { root: string; path: string; modifiedMs: number; page?: number; onrename: () => void } = $props();
+  let { root, path, modifiedMs, page, generic = false, onrename, onopen }: {
+    root: string; path: string; modifiedMs: number; page?: number; generic?: boolean; onrename: () => void; onopen: () => void;
+  } = $props();
   let pane: HTMLDivElement;
   let toolsHeight = $state(38);
   let pdfScroll = $state<HTMLDivElement>();
@@ -17,7 +19,7 @@
   let canvasHost = $state<HTMLDivElement>();
   let image = $state<HTMLImageElement>();
   let fitWidth = $state(0);
-  let spec = $derived(attachmentTab(path));
+  let spec = $derived(generic ? undefined : attachmentTab(path));
   let loading = $state(true);
   let problem = $state('');
   let url = $state('');
@@ -148,11 +150,13 @@
       <button class="attachment-fit" title={spec.kind === 'pdf' ? 'Fit page width' : 'Fit image'} aria-label={spec.kind === 'pdf' ? 'Fit page width' : 'Fit image'} disabled={loading || !!problem} onclick={fit}>{magnification === null ? 'Fit' : `${Math.round(magnification * 100)}%`}</button>
       <button title="Zoom in" aria-label="Zoom in" disabled={loading || !!problem} onclick={() => zoom(1)}><Plus size={16} /></button>
     {/if}
-    <button class="attachment-rename" title="Rename attachment" aria-label="Rename attachment" onclick={onrename}><Pencil size={15} /></button>
+    <button class="attachment-rename" title={generic ? 'Rename file' : 'Rename attachment'} aria-label={generic ? 'Rename file' : 'Rename attachment'} onclick={onrename}><Pencil size={15} /></button>
   </div>
   <div class="attachment-stage" tabindex="-1" bind:this={pane}>
-    {#if loading}<p role="status">Loading attachment…</p>{/if}
-    {#if problem}<p role="alert">{problem}</p>{/if}
+    {#if !spec}
+      <div class="attachment-fallback"><p>No preview is available for this file.</p><button type="button" onclick={onopen}>Open in Default App</button></div>
+    {:else if loading}<p role="status">Loading attachment…</p>{/if}
+    {#if spec && problem}<p role="alert">{problem}</p>{/if}
     {#if spec?.kind === 'pdf'}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users scroll the document surface) -->
       <div class="attachment-pdf-scroll" data-main-scroll role="region" aria-label="PDF pages" tabindex="0" bind:this={pdfScroll}><div class="pdfViewer" bind:this={pdfPages}></div></div>
@@ -183,6 +187,9 @@
   .attachment-page input { width: 3.2em; text-align: center; padding: 3px 4px; color: var(--ink); background: var(--inset); border: 1px solid var(--line); border-radius: 5px; }
   .attachment-stage { position: absolute; inset: 0; }
   .attachment-stage > p { position: absolute; z-index: 1; inset: var(--attachment-content-top) auto auto 10px; margin: 8px; padding: 7px 10px; border-radius: 6px; background: var(--paper); color: var(--muted); width: fit-content; }
+  .attachment-fallback { padding: calc(var(--attachment-content-top) + 32px) 12px 12px; text-align: center; color: var(--muted); }
+  .attachment-fallback button { border: 1px solid var(--line); background: var(--rail-control); color: var(--ink); padding: 5px 12px; border-radius: 8px; }
+  .attachment-fallback button:hover { background: var(--teal-wash); }
   .attachment-stage > p[role='alert'] { color: var(--danger); }
   .attachment-pdf-scroll, .attachment-image-scroll, .attachment-media { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; scroll-padding-block-start: var(--attachment-content-top); }
   .attachment-pdf-scroll { padding: calc(var(--attachment-content-top) + 8px) 10px 0; --page-border: 1px solid var(--line); }

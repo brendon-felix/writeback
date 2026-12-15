@@ -491,15 +491,32 @@ fn managed_entry(root: &Path, relative: &str, folder: bool) -> Result<PathBuf, S
         return Err("The vault root cannot be changed here.".into());
     }
     let (source, metadata) = entry(root, relative)?;
-    if (folder && metadata.is_dir())
-        || (!folder
-            && metadata.is_file()
-            && (text_path(root, &source) || image_extension(&source).is_some()))
-    {
+    if (folder && metadata.is_dir()) || (!folder && metadata.is_file()) {
         Ok(source)
     } else {
-        Err("Choose an existing folder, text file, or supported attachment.".into())
+        Err("Choose an existing file or folder in this vault.".into())
     }
+}
+
+pub(crate) fn regular_file(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    managed_entry(root, relative, false)
+}
+
+/// Resolve the archive folder and retain the original file name, regardless of type.
+pub(crate) fn prepare_archive<'a>(
+    root: &Path,
+    relative: &'a str,
+    parent: &str,
+) -> Result<&'a str, String> {
+    let source = regular_file(root, relative)?;
+    if parent.is_empty() {
+        return Err("Choose an archive folder in Settings → Files and links first.".into());
+    }
+    let directory = ensure_directory(root, parent)?;
+    if source.parent() == Some(directory.as_path()) {
+        return Err("This file is already in the archive folder.".into());
+    }
+    Ok(relative.rsplit('/').next().expect("validated file path"))
 }
 
 pub fn attachment_file(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -518,14 +535,16 @@ pub fn relocate(
     folder: bool,
 ) -> Result<(), String> {
     let source = managed_entry(root, relative, folder)?;
-    let destination = directory(root, parent)?.join(name(value)?);
+    let same_name = source.file_name().and_then(|name| name.to_str()) == Some(value);
+    // Moving an existing entry does not impose new-name rules on its name.
+    let destination = directory(root, parent)?.join(if same_name { value } else { name(value)? });
     if destination == source {
         return Ok(());
     }
     if folder && destination.starts_with(&source) {
         return Err("A folder cannot be moved into itself or one of its subfolders.".into());
     }
-    if !folder {
+    if !folder && !same_name {
         if markdown_path(root, &source) {
             if !markdown_path(root, &destination) {
                 return Err("A note name must end in .md or .markdown.".into());
@@ -542,7 +561,7 @@ pub fn relocate(
                         .into(),
                 );
             }
-        } else {
+        } else if image_extension(&source).is_some() {
             let ext = image_extension(&source);
             let next = image_extension(&destination);
             if ext != next {
@@ -686,6 +705,7 @@ pub struct Index {
     pub images: HashMap<String, ImageMatch>,
     pub attachments: Vec<String>,
     pub attachment_paths: Vec<String>,
+    pub other_files: Vec<String>,
     pub(crate) attachment_times: HashMap<String, AttachmentTimes>,
 }
 
@@ -696,6 +716,7 @@ pub fn index(root: &Path, max_bytes: u64) -> Index {
         images: HashMap::new(),
         attachments: Vec::new(),
         attachment_paths: Vec::new(),
+        other_files: Vec::new(),
         attachment_times: HashMap::new(),
     };
     if directory(root, "").is_err() {
@@ -720,45 +741,56 @@ pub fn index(root: &Path, max_bytes: u64) -> Index {
             if let Ok(path) = entry.path().strip_prefix(root) {
                 index.folders.push(relative_path(path));
             }
-        } else if entry.file_type().is_file()
-            && text_path(root, entry.path())
-            && entry.metadata().is_ok_and(|meta| meta.len() <= max_bytes)
-        {
-            index.notes.insert(id(entry.path()), entry.into_path());
-        } else if entry.file_type().is_file() && image_extension(entry.path()).is_some() {
-            if let Some(name) = entry.file_name().to_str() {
-                if let Ok(relative) = entry.path().strip_prefix(root) {
-                    let path = relative_path(relative);
-                    if path.split('/').all(|segment| part(segment).is_ok()) {
-                        if let Ok(metadata) = entry.metadata() {
-                            if image_extension(entry.path())
-                                .and_then(|ext| preview_limit(&ext))
-                                .is_some_and(|limit| metadata.len() <= limit)
-                            {
-                                index.attachments.push(path.clone());
-                            }
-                            let millis = |time: std::io::Result<std::time::SystemTime>| {
-                                time.ok()?
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .ok()
-                                    .map(|duration| duration.as_millis() as u64)
-                            };
-                            index.attachment_times.insert(
-                                path.clone(),
-                                AttachmentTimes {
-                                    modified_ms: millis(metadata.modified()).unwrap_or_default(),
-                                    created_ms: millis(metadata.created()),
-                                },
-                            );
-                        }
-                        index.attachment_paths.push(path);
-                    }
+        } else if entry.file_type().is_file() {
+            let Ok(relative) = entry.path().strip_prefix(root) else {
+                continue;
+            };
+            let path = relative_path(relative);
+            if !path.split('/').all(|segment| part(segment).is_ok()) {
+                continue;
+            }
+            let metadata = entry.metadata().ok();
+            if text_path(root, entry.path())
+                && metadata
+                    .as_ref()
+                    .is_some_and(|meta| meta.len() <= max_bytes)
+            {
+                index.notes.insert(id(entry.path()), entry.into_path());
+                continue;
+            }
+            if let Some(metadata) = &metadata {
+                let millis = |time: std::io::Result<std::time::SystemTime>| {
+                    time.ok()?
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map(|duration| duration.as_millis() as u64)
+                };
+                index.attachment_times.insert(
+                    path.clone(),
+                    AttachmentTimes {
+                        modified_ms: millis(metadata.modified()).unwrap_or_default(),
+                        created_ms: millis(metadata.created()),
+                    },
+                );
+            }
+            if let Some(extension) = image_extension(entry.path()) {
+                if preview_limit(&extension)
+                    .is_some_and(|limit| metadata.as_ref().is_some_and(|meta| meta.len() <= limit))
+                {
+                    index.attachments.push(path.clone());
+                } else {
+                    index.other_files.push(path.clone());
                 }
-                index
-                    .images
-                    .entry(name.to_owned())
-                    .and_modify(|previous| *previous = ImageMatch::Ambiguous)
-                    .or_insert_with(|| ImageMatch::Unique(entry.into_path()));
+                index.attachment_paths.push(path);
+                if let Some(name) = entry.file_name().to_str() {
+                    index
+                        .images
+                        .entry(name.to_owned())
+                        .and_modify(|previous| *previous = ImageMatch::Ambiguous)
+                        .or_insert_with(|| ImageMatch::Unique(entry.into_path()));
+                }
+            } else {
+                index.other_files.push(path);
             }
         }
     }

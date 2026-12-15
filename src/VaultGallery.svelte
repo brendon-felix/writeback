@@ -279,7 +279,7 @@
                 {@const key = `folder-preview:${note.id}`}
                 {@const excerpt = snippets.get(key)}
                 {@const image = excerpt?.lines.find(line => line.kind === 'image')}
-                {@const below = !!(note.attachment && note.path && captionBelow(note.path))}
+                {@const below = !!(note.attachment && !note.generic && note.path && captionBelow(note.path))}
                 <span class="folder-entry" class:caption-below={below}
                   style:--depth={depth / Math.max(2, recentFiles.length - 1)} style:z-index={recentFiles.length - depth} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
                   attachment: note.attachment, format: fileFormat(note.path), delimiter: tableDelimiter(note.path), previewKey: key }}>
@@ -289,7 +289,7 @@
                   {#if !below}{@render miniTitle()}{/if}
                   <span class="folder-entry-body" class:media={note.attachment || !!(image && excerpt?.imageUrl)}>
                     {#if note.attachment && note.path}
-                      <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} compact />
+                      <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} generic={note.generic} read={readAttachment} compact />
                     {:else if image?.kind === 'image' && excerpt?.imageUrl}
                       <span class="mini-image" class:wb-image-invert={image.image.invert}>
                         <img src={excerpt.imageUrl} alt="" decoding="async" draggable="false"
@@ -331,12 +331,12 @@
           onclick={event => activate(event, target)}
           oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
           {#if note.attachment && note.path}
-            {@const below = captionBelow(note.path)}
+            {@const below = !note.generic && captionBelow(note.path)}
             {#snippet attachmentLabel()}
               <span class="card-label attachment-label" title={label}><strong>{label}</strong></span>
             {/snippet}
             {#if !below}{@render attachmentLabel()}{/if}
-            <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} />
+            <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} generic={note.generic} read={readAttachment} />
             {#if below}{@render attachmentLabel()}{/if}
           {:else}
           <span class="card-label" title={source ? label : undefined}><strong>{label}</strong>{#if delimiter}<span class="source-format">{delimiter === ',' ? 'CSV' : 'TSV'}</span>{:else if source && format !== 'text'}<span class="source-format">{formatLabel(format)}</span>{/if}</span>
