@@ -66,7 +66,15 @@ async (page) => page.evaluate(async () => {
     const card = name => find(`[data-gallery-note="attachment:Assets/${name}"]`);
     const imageCard = await wait(() => card('Diagram.png'), 'Missing image card');
     await wait(() => imageCard.querySelector('img')?.naturalWidth, 'Image card did not render its thumbnail');
-    await wait(() => card('Report.pdf')?.querySelector('img')?.naturalWidth, 'PDF card did not render a first-page thumbnail');
+    const pdfCard = await wait(() => {
+      const image = card('Report.pdf')?.querySelector('img');
+      return image?.naturalWidth && image;
+    }, 'PDF card did not render a first-page thumbnail');
+    const pdfStyle = getComputedStyle(pdfCard);
+    if (pdfCard.naturalHeight <= pdfCard.naturalWidth || pdfStyle.objectFit !== 'cover' ||
+        pdfStyle.objectPosition !== '50% 0%' || pdfStyle.padding !== '0px') {
+      throw Error('A portrait PDF thumbnail should fill the card from the top without padding');
+    }
     await wait(() => card('Board.canvas')?.querySelector('.wb-canvas-diagram rect'), 'Canvas card did not render a diagram');
     const gallery = find('#vault-gallery');
     gallery.scrollTop = gallery.scrollHeight;

@@ -86,7 +86,7 @@
   /* Don't override the retained Gallery frame's inherited visibility. */
   img { opacity: 0; object-fit: cover; }
   img.ready { opacity: 1; }
-  img.document { object-fit: contain; padding: 8px; }
+  img.document { object-position: center top; }
   .canvas { display: grid; place-items: center; padding: 10px; text-align: center; }
   .canvas :global(div) { width: 100%; height: 100%; align-content: center; }
   .canvas :global(svg) { display: block; width: 100%; height: 100%; }
