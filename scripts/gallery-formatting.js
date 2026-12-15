@@ -46,7 +46,12 @@ async (page) => page.evaluate(async () => {
       const tasks = [...editor().querySelectorAll('.wb-checkbox')];
       return tasks.length === 2 && tasks.map(box => ({ styles: taskStyles(box), ratio: taskRatio(box) }));
     }, 'Missing tasks in Live Preview');
-    const highlightBackground = getComputedStyle(editor().querySelector('.wb-highlight')).backgroundColor;
+    const highlightStyle = element => {
+      const style = getComputedStyle(element);
+      return { radius: parseFloat(style.borderTopLeftRadius), font: parseFloat(style.fontSize), background: style.backgroundColor };
+    };
+    const liveHighlight = highlightStyle(editor().querySelector('.wb-highlight'));
+    const highlightBackground = liveHighlight.background;
     const liveLinks = [...editor().querySelectorAll('.wb-wiki, [data-web-link]')];
     assert(liveLinks.length === 3 && liveLinks.every(link => getComputedStyle(link).textDecorationLine.includes('underline')),
       'Live Preview links should stay underlined');
@@ -74,6 +79,11 @@ async (page) => page.evaluate(async () => {
       'Gallery highlight did not use the Live Preview background');
     assert(colored?.querySelector('s')?.textContent === 'revised' && getComputedStyle(colored).backgroundColor !== highlightBackground,
       'Gallery lost a colored highlight or the nested strikethrough');
+    const galleryHighlight = highlightStyle(plain);
+    assert(galleryHighlight.radius > 2 && galleryHighlight.radius < liveHighlight.radius &&
+      Math.abs(galleryHighlight.radius / galleryHighlight.font - liveHighlight.radius / liveHighlight.font) < .01 &&
+      highlightStyle(colored).radius === galleryHighlight.radius,
+      'Highlights should have rounder corners that scale with their text size in Live Preview and Gallery');
     const tasks = [...preview.querySelectorAll('.wb-task-box')];
     assert(tasks.length === 2 && !tasks[0].hasAttribute('data-filled') && tasks[1].hasAttribute('data-filled'), 'Gallery lost the two task states');
     assert(tasks.every((box, i) => JSON.stringify(taskStyles(box)) === JSON.stringify(liveTasks[i].styles)), 'Gallery checkboxes did not share the Live Preview appearance');
