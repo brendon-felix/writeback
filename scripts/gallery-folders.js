@@ -26,6 +26,14 @@ async (page) => page.evaluate(async () => {
   try {
     assert(meta('Projects') === '4 notes · 1 subfolder', 'Folder counts should cover its immediate children');
     assert(titles('Projects') === 'Launch,Brief,Draft', 'Preview should show only the three newest direct notes, newest first');
+    const projectCard = card('Projects');
+    const preview = projectCard.querySelector('.folder-preview');
+    const surface = getComputedStyle(projectCard);
+    const icon = getComputedStyle(projectCard.querySelector('.folder-icon'));
+    assert(surface.backgroundImage === 'none' && icon.borderTopWidth === '0px', 'Folder card should be flat with a borderless icon');
+    assert([...preview.children].every(row => row.matches('.folder-entry')), 'Folder preview should contain only note rows');
+    assert([surface.paddingLeft, surface.paddingRight, surface.paddingBottom].every(padding => parseFloat(padding) <= 10),
+      'Folder preview should sit close to the side and bottom edges');
     assert(meta('Empty') === 'Empty folder' && !titles('Empty'), 'Empty folders should have no note preview');
     assert(meta('Reference') === '1 subfolder' && !titles('Reference'), 'Subfolder-only cards should not preview nested notes');
     assert(projects.notes[0].title === 'Alpha', 'Folder preview sorting should not change the underlying order');

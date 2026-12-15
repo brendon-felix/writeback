@@ -244,7 +244,6 @@
           </span>
           {#if recentNotes.length}
             <span class="folder-preview" aria-hidden="true">
-              <span class="folder-preview-label">Recently edited</span>
               {#each recentNotes as note (note.id)}
                 <span class="folder-entry"><FileText size={13} /><span class="folder-note-title">{note.title}</span></span>
               {/each}
@@ -322,17 +321,14 @@
   .gallery-card.marked { border-color: var(--teal); box-shadow: inset 0 0 0 1px var(--teal), 0 2px 5px #0001; }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
   .card-label strong { flex: 1; font-size: 15px; font-weight: 650; line-height: 1.3; }
-  .folder-card { gap: 12px; background: linear-gradient(155deg, color-mix(in srgb, var(--raised) 88%, var(--teal)) 0, var(--raised) 110px); }
-  .folder-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .folder-icon { display: grid; place-items: center; flex: none; inline-size: 40px; block-size: 40px; border: 1px solid var(--ring); border-radius: 12px; background: var(--teal-wash); color: var(--teal); }
-  .folder-icon :global(svg) { fill: color-mix(in srgb, currentColor 18%, transparent); }
+  .folder-card { gap: 8px; padding: 12px 8px 8px; }
+  .folder-heading { display: flex; align-items: center; gap: 10px; min-width: 0; padding-inline: 7px; }
+  .folder-icon { display: grid; place-items: center; flex: none; inline-size: 36px; block-size: 36px; border-radius: 10px; background: var(--inset); color: var(--muted); }
   .folder-heading-text { display: grid; flex: 1; min-width: 0; gap: 3px; }
   .folder-heading strong { color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.3; }
   .folder-meta { color: var(--muted); font-size: 11px; }
-  .folder-card:hover .folder-heading > :global(svg) { color: var(--teal); }
   .folder-preview, .note-preview { min-width: 0; overflow: hidden; color: var(--muted); }
-  .folder-preview { display: grid; gap: 5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); font-size: 12px; line-height: 16px; }
-  .folder-preview-label { color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+  .folder-preview { display: grid; gap: 5px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--line) 65%, transparent); border-radius: 10px; background: var(--inset); font-size: 12px; line-height: 16px; }
   .folder-entry { display: flex; align-items: center; min-width: 0; gap: 7px; }
   .placeholder { color: var(--faint); font-size: 11px; }
   .note-preview { display: block; font-size: 13px; line-height: 1.45; }
