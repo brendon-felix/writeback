@@ -48,7 +48,11 @@ async (page) => page.evaluate(async () => {
     }, 'Missing tasks in Live Preview');
     const highlightStyle = element => {
       const style = getComputedStyle(element);
-      return { radius: parseFloat(style.borderTopLeftRadius), font: parseFloat(style.fontSize), background: style.backgroundColor };
+      return {
+        radius: parseFloat(style.borderTopLeftRadius), font: parseFloat(style.fontSize), background: style.backgroundColor,
+        inline: [style.paddingInlineStart, style.paddingInlineEnd].map(parseFloat),
+        block: [style.paddingBlockStart, style.paddingBlockEnd].map(parseFloat),
+      };
     };
     const liveHighlight = highlightStyle(editor().querySelector('.wb-highlight'));
     const highlightBackground = liveHighlight.background;
@@ -84,6 +88,9 @@ async (page) => page.evaluate(async () => {
       Math.abs(galleryHighlight.radius / galleryHighlight.font - liveHighlight.radius / liveHighlight.font) < .01 &&
       highlightStyle(colored).radius === galleryHighlight.radius,
       'Highlights should have rounder corners that scale with their text size in Live Preview and Gallery');
+    assert([liveHighlight, galleryHighlight, highlightStyle(colored)].every(({ inline, block, font }) =>
+      inline.every(padding => Math.abs(padding / font - .12) < .01) && block.every(padding => padding === 0)),
+      'Highlights should have subtle text-relative padding on the sides only');
     const tasks = [...preview.querySelectorAll('.wb-task-box')];
     assert(tasks.length === 2 && !tasks[0].hasAttribute('data-filled') && tasks[1].hasAttribute('data-filled'), 'Gallery lost the two task states');
     assert(tasks.every((box, i) => JSON.stringify(taskStyles(box)) === JSON.stringify(liveTasks[i].styles)), 'Gallery checkboxes did not share the Live Preview appearance');
