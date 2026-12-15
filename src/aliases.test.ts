@@ -1,9 +1,5 @@
-// @vitest-environment jsdom
-import { CompletionContext } from '@codemirror/autocomplete';
-import { EditorState } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
-import { aliasChoices, aliasesIn, linkWithAlias, wikilinkCompletion } from './aliases';
-import { newEditorState } from './editor';
+import { aliasChoices, aliasesIn, linkWithAlias } from './aliases';
 import type { NoteSummary } from './native';
 import { wikiResolver } from './wiki-links';
 
@@ -30,16 +26,5 @@ describe('note aliases', () => {
     expect(linkWithAlias(ai, 'Ai', source.id, resolve)).toBe('[[Technology/Artificial Intelligence|Ai]]');
     expect(linkWithAlias(same, 'AI', source.id, resolve)).toBe('[[History/Artificial Intelligence|AI]]');
     expect(linkWithAlias(ai, 'not|a label', source.id, resolve)).toBeUndefined();
-  });
-
-  it('offers suggestions only in a regular unfinished wikilink', async () => {
-    const completion = wikilinkCompletion(async () => [{ note: ai, alias: 'AI' }], () => '[[Artificial Intelligence|AI]]');
-    const context = (doc: string, at = doc.length) => new CompletionContext(newEditorState(doc, {anchor: at, head: at}, false, false, {onUpdate() {}, follow() {}}), at, false);
-    expect(await completion(context('text [[AI'))).toMatchObject({from: 5, to: 9, options: [{label: 'AI', detail: '↪ Technology/Artificial Intelligence.md'}]});
-    for (const [text, at] of [['`[[AI`', 5], ['![[AI', 5], ['[[AI|label]]', 4], ['---\ntitle: "[[AI"\n---', 16]]) {
-      expect(await completion(context(String(text), Number(at)))).toBeNull();
-    }
-    const state = EditorState.create({doc: '[[AI', extensions: [EditorState.readOnly.of(true)]});
-    expect(await completion(new CompletionContext(state, 4, false))).toBeNull();
   });
 });

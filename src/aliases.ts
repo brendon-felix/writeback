@@ -1,10 +1,5 @@
-import { syntaxTree } from '@codemirror/language';
-import type { CompletionSource } from '@codemirror/autocomplete';
-import { Transaction } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
 import type { NoteSummary } from './native';
 import type { wikiResolver } from './wiki-links';
-import { frontmatterEnd } from './frontmatter';
 import { propertyBlock } from './properties';
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 
@@ -61,34 +56,4 @@ export function linkWithAlias(note: NoteSummary, alias: string, source: string, 
   const candidates = path && stem ? [...short, stem, path, `/${stem}`, `/${path}`] : [note.id];
   const target = candidates.find(candidate => !unsafeLabel.test(candidate) && !candidate.includes('#') && resolve(candidate, source) === note.id);
   return target ? `[[${target}|${alias}]]` : undefined;
-}
-
-export function wikilinkCompletion(getChoices: (query: string) => Promise<AliasChoice[]>, makeLink: (choice: AliasChoice) => string | undefined): CompletionSource {
-  return async context => {
-    const { state, pos } = context;
-    if (state.readOnly || pos < frontmatterEnd(state.doc)) return null;
-    const line = state.doc.lineAt(pos);
-    const prefix = line.text.slice(0, pos - line.from);
-    const match = /(?<!!)(?<!\\)\[\[([^\[\]#|]{0,160})$/u.exec(prefix);
-    if (!match || (!context.explicit && !match[1].trim()) || state.selection.ranges.length !== 1) return null;
-    for (let node = syntaxTree(state).resolveInner(pos, -1); node; node = node.parent!) {
-      if (/^(?:InlineCode|FencedCode|CodeBlock|HTMLBlock|InlineHtmlSpan|Comment|CommentBlock|ObsidianComment|ObsidianCommentBlock|Link|Image)$/.test(node.name)) return null;
-    }
-    const from = line.from + match.index;
-    const suffix = line.text.slice(pos - line.from);
-    // Do not change part of an existing completed link or its label.
-    if (!suffix.startsWith(']]') && /^[^\[\]\n]*(?:\]\]|[|#])/.test(suffix)) return null;
-    const choices = await getChoices(match[1]);
-    if (context.aborted) return null;
-    const options = choices.flatMap(choice => {
-      const text = makeLink(choice);
-      if (!text) return [];
-      return [{ label: choice.alias ?? choice.note.title, detail: choice.alias ? `↪ ${choice.note.path ?? choice.note.title}` : choice.note.path,
-        apply(view: EditorView, _completion: unknown, from: number, to: number) {
-          const close = view.state.doc.sliceString(to, to + 2) === ']]' ? 2 : 0;
-          view.dispatch({ changes: { from, to: to + close, insert: text }, selection: { anchor: from + text.length }, annotations: Transaction.userEvent.of('input.complete') });
-        } }];
-    });
-    return options.length ? { from, to: pos, options, filter: false } : null;
-  };
 }

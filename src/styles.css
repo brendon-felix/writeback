@@ -296,6 +296,31 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 @media (forced-colors: active) {
   .wb-selection path { fill: Highlight; stroke: none; forced-color-adjust: none; opacity: .55; }
 }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete.wb-caret-completions {
+  z-index: 160;
+  overflow: hidden;
+  border: 1px solid var(--legible-rim);
+  border-radius: 9px;
+  background: var(--raised);
+  box-shadow: 0 6px 24px var(--shadow);
+  color: var(--ink);
+}
+.cm-editor .cm-tooltip.wb-caret-completions > ul {
+  min-width: min(230px, calc(100vw - 20px));
+  max-width: min(390px, calc(100vw - 20px));
+  max-height: 216px;
+  padding: 3px;
+  font: 13px/1.35 var(--font);
+}
+.cm-editor .cm-tooltip.wb-caret-completions > ul > li { padding: 5px 8px; border-radius: 5px; }
+.cm-editor .cm-tooltip.wb-caret-completions > ul > li:hover { background: var(--teal-wash); }
+.cm-editor .cm-tooltip.wb-caret-completions > ul > li[aria-selected] { background: var(--selection-fill); color: var(--ink); }
+.cm-editor .cm-tooltip.wb-caret-completions.cm-tooltip-autocomplete-disabled > ul { opacity: .65; }
+.wb-caret-completions .cm-completionDetail { color: var(--faint); font-size: 11px; font-style: normal; }
+.wb-caret-completions .cm-completionIcon { color: var(--teal); }
+.wb-caret-completions .cm-completionIcon-document::after { content: '▤'; }
+.wb-caret-completions .cm-completionIcon-file::after { content: '◇'; }
+.wb-caret-completions .cm-completionIcon-tag::after { content: '#'; }
 .editor-host .cm-panels { color: var(--ink); }
 .editor-host .cm-panels:not(:has(> .cm-search)) { background: var(--inset); border-color: var(--line); }
 .editor-host .cm-panels-top:has(> .cm-search) { position: absolute; inset: 62px 14px auto auto; max-width: calc(100% - 28px); border-radius: 9px; }

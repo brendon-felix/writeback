@@ -61,7 +61,8 @@
   import Settings, { type SettingsSection } from './Settings.svelte';
   import { propertyBlock, readProperties, propertyTypes as supportedPropertyTypes } from './properties';
   import AliasMentions from './AliasMentions.svelte';
-  import { aliasChoices, aliasesIn, linkWithAlias, wikilinkCompletion } from './aliases';
+  import { aliasChoices, aliasesIn, linkWithAlias } from './aliases';
+  import { caretCompletionSource, caretNoteChoices, caretTagChoices } from './caret-completions';
   import type { AliasChoice, AliasMap } from './aliases';
   import type { PropertyInput, PropertyType, PropertyTypes } from './properties';
   import { propertyControls, propertyDisplay, propertyTypes, propertyView, startPropertyDraft, updateProperty } from './property-preview';
@@ -184,6 +185,7 @@
   const knownAliases = $derived(new Map([...catalogAliases, ...draftAliases]));
   let aliasCatalogFor: WorkspaceInfo | undefined;
   let aliasRequest: { workspace: WorkspaceInfo; promise: Promise<void> } | undefined;
+  let caretTagRequest: { workspace: WorkspaceInfo; drafts: Record<string, string>; until: number; promise: ReturnType<typeof desktop.tags> } | undefined;
   let tagsOpen = $state(false);
   let attachmentPicker = $state<{ root: string; view: EditorView }>();
   const pendingAttachments = new Map<EditorView, InsertRange>();
@@ -609,10 +611,22 @@
           onParkedEscape: returnToGallery,
           follow: (target, section, relative, inNewTab) => followLink(target, section, identity.id, inNewTab, relative),
           wiki: { resolve: previewLinks, source: id },
-          linkCompletion: wikilinkCompletion(async query => {
+          linkCompletion: caretCompletionSource(async ({ kind, query, from, to }, state) => {
+            const workspace = workspaceInfo;
+            if (kind === 'tag') {
+              // The index overlays unsaved notes. Omit the token being typed,
+              // so it doesn't appear as its own suggestion or change the cache key.
+              const draft = state.sliceDoc(0, from) + state.sliceDoc(to);
+              const tags = await completionTags(identity.id, draft);
+              return workspaceInfo === workspace ? caretTagChoices(tags, query) : [];
+            }
             if (query.trim()) await loadAliasCatalog();
-            return aliasChoices(summaries.filter(note => note.id !== identity.id && note.group !== 'Files'), knownAliases, query, true, 35);
-          }, choice => choice.alias ? linkWithAlias(choice.note, choice.alias, identity.id, resolveWiki) : wikiText(choice.note.id)),
+            if (workspaceInfo !== workspace) return [];
+            return caretNoteChoices(kind, query, {
+              notes: summaries, recent, aliases: knownAliases, source: identity.id,
+              vaultPath, resolve: previewLinks, fallback: note => wikiText(note.id),
+            });
+          }),
           query: (query) => {
             const drafts = searchDrafts();
             return embeddedQuery(query, term => desktop.search(term, drafts));
@@ -2353,6 +2367,22 @@
 
   function searchDrafts() {
     return Object.fromEntries([...sessions].filter(([, session]) => session.text !== session.saved).map(([id, session]) => [id, session.text]));
+  }
+
+  function completionTags(id: string, text: string) {
+    if (switchingWorkspace || workspaceInfo.kind === 'none') return Promise.resolve([]);
+    const drafts = { ...searchDrafts(), [id]: text };
+    const entries = Object.entries(drafts);
+    const cached = caretTagRequest;
+    const now = Date.now();
+    if (cached?.workspace === workspaceInfo && cached.until > now && Object.keys(cached.drafts).length === entries.length &&
+      entries.every(([key, draft]) => cached.drafts[key] === draft)) return cached.promise;
+    const promise = desktop.tags(drafts).catch(() => {
+      if (caretTagRequest?.promise === promise) caretTagRequest = undefined;
+      return [];
+    });
+    caretTagRequest = { workspace: workspaceInfo, drafts, until: now + 10_000, promise };
+    return promise;
   }
 
   async function showSettings(section: SettingsSection = 'general', opener?: HTMLElement) {

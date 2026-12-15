@@ -1,4 +1,3 @@
-import { autocompletion } from '@codemirror/autocomplete';
 import type { CompletionSource } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
@@ -31,12 +30,16 @@ import { markdownExtras } from './markdown-extras';
 import { installVimClipboard } from './vim-clipboard';
 import { loadVaultImage, type VaultImageLoader } from './image-preview';
 import { noteCaret, parkedEscape } from './note-caret';
+import { autoPair } from './auto-pair';
+import { caretCompletions } from './caret-completions';
+import { vimSurround } from './vim-surround';
 
 export const previewMode = new Compartment();
 export const vimMode = new Compartment();
 const vimForState = new WeakMap<EditorState, NonNullable<ReturnType<typeof getCM>>>();
 export const vimEditing: Extension = [
   Prec.high(vim()),
+  vimSurround(),
   ViewPlugin.define(view => {
     // Vim mode is view-local; expose it to the pointer transaction filter.
     const cm = getCM(view);
@@ -268,7 +271,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     ...(hooks.loadImage ? [loadVaultImage.of(hooks.loadImage)] : []),
     ...(hooks.query ? [runEmbeddedQuery.of(hooks.query)] : []),
-    ...(hooks.linkCompletion && !hooks.readOnly ? [autocompletion({ override: [hooks.linkCompletion] })] : []),
+    ...(hooks.linkCompletion && !hooks.readOnly ? [caretCompletions(hooks.linkCompletion)] : []),
     ...(hooks.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
     ...(hooks.onParkedEscape ? [parkedEscape.of(hooks.onParkedEscape)] : []),
     ...(hooks.embeds ? [renderNoteEmbed.of(embedRenderer(hooks, hooks.embeds)), embedRevisions] : []),
@@ -279,7 +282,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     keepCaretOutsideFrontmatter,
     vimMode.of(modal ? vimEditing : []),
     lineNumberMode.of([]),
-    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, ...(hooks.readOnly ? [] : [multipleCursors, noteCaret, drawSelection(), textSelection, history()]), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
+    headingFolding, markdownLanguage, search({ top: true }), folding, foldSlide, listEditing, tabIndentation, ...(hooks.readOnly ? [] : [multipleCursors, noteCaret, autoPair, drawSelection(), textSelection, history()]), syntaxHighlighting(highlighting), EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
     EditorView.scrollMargins.of(() => editorScrollMargins),
     EditorView.contentAttributes.of({ 'aria-label': hooks.readOnly ? 'Embedded Markdown' : 'Markdown note' }),
     spellcheckMode.of(spellcheckOff),
