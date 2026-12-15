@@ -403,8 +403,8 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .wb-code-last { border-end-start-radius: 8px; border-end-end-radius: 8px; padding-block-end: 4px; }
 .wb-code-fence { opacity: 0; }
 .wb-code-revealed .wb-code-fence, .wb-code-first:focus-within .wb-code-fence { opacity: 1; }
-.wb-code-copy { position: absolute; inset-block-start: 3px; inset-inline-end: 5px; }
-.wb-code-copy button { display: grid; place-items: center; width: 23px; height: 23px; opacity: 0; pointer-events: none; cursor: pointer; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); color: var(--muted); }
+/* Keep the widget wrapper at its inline document position for caret measurement. */
+.wb-code-copy button { position: absolute; inset-block-start: 3px; inset-inline-end: 5px; display: grid; place-items: center; width: 23px; height: 23px; opacity: 0; pointer-events: none; cursor: pointer; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); color: var(--muted); }
 .wb-code-revealed .wb-code-copy button, .wb-code-copy button:focus-visible { opacity: 1; pointer-events: auto; }
 .wb-code-copy button:hover, .wb-code-copy button:focus-visible { color: var(--ink); border-color: var(--ring); }
 .wb-code-copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -582,7 +582,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .wb-callout-block { display: flow-root; min-width: 0; }
 .editor-host .wb-callout.wb-code-line { padding-inline: calc(var(--wb-callout-inset) + 10px); }
 .editor-host .wb-callout.wb-code-line::before { inset-inline: var(--wb-callout-inset); }
-.wb-callout .wb-code-copy { inset-inline-end: calc(var(--wb-callout-inset) + 5px); }
+.wb-callout .wb-code-copy button { inset-inline-end: calc(var(--wb-callout-inset) + 5px); }
 .editor-host .wb-callout-nested { position: relative; }
 .wb-callout-nested::after {
   content: ''; pointer-events: none; position: absolute; inset-block: 0;

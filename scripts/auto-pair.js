@@ -30,6 +30,15 @@ async (page) => page.evaluate(async () => {
     await type('`', '``', 1);
     await type('`', '``', 2);
     await type('`', '```\n```', 3);
+    // The copy control floats at the right edge, but the caret must stay at
+    // the end of the actual fence text even as the widget is added.
+    const fence = view.contentDOM.querySelector('.wb-code-first .wb-code-fence');
+    const copy = view.contentDOM.querySelector('.wb-code-first .wb-code-copy button');
+    const caret = view.dom.querySelector('.cm-cursor-primary');
+    const x = element => element?.getBoundingClientRect().left;
+    const fenceEnd = () => fence?.getBoundingClientRect().right;
+    await waitFor(() => Math.abs(x(caret) - fenceEnd()) < 2 && x(copy) - x(caret) > 20,
+      () => `Opening fence caret misplaced (caret ${x(caret)}, fence ${fenceEnd()}, copy ${x(copy)})`);
     key('Enter');
     await type('x', '```\nx\n```', 5);
     view.dispatch({ selection: { anchor: 3 } });
@@ -51,6 +60,6 @@ async (page) => page.evaluate(async () => {
     await type('x', '{ line }\n(word) $$x$$', at + 3);
     await type('$', '{ line }\n(word) $$x$$', at + 4);
     await type('$', '{ line }\n(word) $$x$$', at + 5);
-    return { wikiClosers: true, fence: true, fenceDeletion: true, vim: true, insertMode: true };
+    return { wikiClosers: true, fence: true, fenceCaret: true, fenceDeletion: true, vim: true, insertMode: true };
   } finally { view.destroy(); parent.remove(); }
 })
