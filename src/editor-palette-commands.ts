@@ -486,7 +486,7 @@ const guardedDeleteLine: Command = view => {
   return deleteLine(view);
 };
 
-async function copyLines(view: EditorView, write: (text: string) => Promise<void>, cut: boolean) {
+async function copyLines(view: EditorView, write: (text: string) => Promise<void>, cut: boolean, markdown = true) {
   const { state } = view;
   const groups: { first: number; last: number }[] = [];
   for (const range of state.selection.ranges) {
@@ -496,7 +496,7 @@ async function copyLines(view: EditorView, write: (text: string) => Promise<void
     else groups.push(group);
   }
   const spans = groups.map(({ first, last }) => ({ from: state.doc.line(first).from, to: state.doc.line(last).to }));
-  const yamlEnd = frontmatterEnd(state.doc);
+  const yamlEnd = markdown ? frontmatterEnd(state.doc) : 0;
   if (cut && (state.readOnly || view.composing || spans.some(({ from }) => from < yamlEnd))) return;
   await write(spans.map(({ from, to }) => state.sliceDoc(from, to) + state.lineBreak).join(''));
   if (!cut || view.state !== state || !view.dom.isConnected) return;
@@ -509,7 +509,7 @@ async function copyLines(view: EditorView, write: (text: string) => Promise<void
 }
 
 /** Commands are bound to one view; state and selection are read on invocation. */
-export function editorPaletteCommands(view: EditorView, clipboard?: { write: (text: string) => Promise<void>; error: () => void }): AppCommand[] {
+export function editorPaletteCommands(view: EditorView, clipboard?: { write: (text: string) => Promise<void>; error: () => void }, markdown = true): AppCommand[] {
   const action = (id: string, label: string, run: Command, keywords?: string): AppCommand => ({
     id: 'editor:' + id, label, keywords, run() { if (run(view)) view.focus(); },
   });
@@ -519,6 +519,7 @@ export function editorPaletteCommands(view: EditorView, clipboard?: { write: (te
     edit(id, label, view => toggleStyle(view, { marker, node }), keywords);
   return [
     ...(!view.state.readOnly ? [
+      ...(markdown ? [
       style('toggle-bold', 'Toggle Bold', '**', 'StrongEmphasis'),
       style('toggle-italics', 'Toggle Italic', '*', 'Emphasis', 'italics emphasis'),
       style('toggle-strikethrough', 'Toggle Strikethrough', '~~', 'Strikethrough'),
@@ -555,16 +556,17 @@ export function editorPaletteCommands(view: EditorView, clipboard?: { write: (te
       edit('toggle-blockquote', 'Toggle Blockquote', view => toggleListOrQuote(view, 'quote')),
       edit('cycle-list-checklist', 'Toggle Checklist', view => toggleListOrQuote(view, 'task'), 'cycle bullet checkbox'),
       edit('toggle-checklist-status', 'Toggle Checkbox Status', view => toggleListOrQuote(view, 'status')),
-      edit('swap-line-up', 'Move Line Up', guardLineCommand(moveLineUp)),
-      edit('swap-line-down', 'Move Line Down', guardLineCommand(moveLineDown)),
-      edit('duplicate-lines', 'Duplicate Lines', guardLineCommand(copyLineDown), 'copy line'),
-      edit('delete-line', 'Delete Line', guardedDeleteLine),
+      ] : []),
+      edit('swap-line-up', 'Move Line Up', markdown ? guardLineCommand(moveLineUp) : moveLineUp),
+      edit('swap-line-down', 'Move Line Down', markdown ? guardLineCommand(moveLineDown) : moveLineDown),
+      edit('duplicate-lines', 'Duplicate Lines', markdown ? guardLineCommand(copyLineDown) : copyLineDown, 'copy line'),
+      edit('delete-line', 'Delete Line', markdown ? guardedDeleteLine : deleteLine),
       edit('undo', 'Undo', undo),
       edit('redo', 'Redo', redo),
     ] : []),
     ...(clipboard ? [
-      { id: 'editor:copy-lines', label: 'Copy Lines', run: () => { void copyLines(view, clipboard.write, false).catch(clipboard.error); } },
-      ...(!view.state.readOnly ? [{ id: 'editor:cut-lines', label: 'Cut Lines', run: () => { void copyLines(view, clipboard.write, true).catch(clipboard.error); } }] : []),
+      { id: 'editor:copy-lines', label: 'Copy Lines', run: () => { void copyLines(view, clipboard.write, false, markdown).catch(clipboard.error); } },
+      ...(!view.state.readOnly ? [{ id: 'editor:cut-lines', label: 'Cut Lines', run: () => { void copyLines(view, clipboard.write, true, markdown).catch(clipboard.error); } }] : []),
     ] : []),
     action('select-lines', 'Select Lines', selectLine),
     action('add-cursor-above', 'Add Cursor Above', addCursorAbove),

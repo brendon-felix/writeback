@@ -30,7 +30,8 @@ async (page) => page.evaluate(async () => {
     const preview = projectCard.querySelector('.folder-preview');
     const surface = getComputedStyle(projectCard);
     const icon = getComputedStyle(projectCard.querySelector('.folder-icon'));
-    assert(surface.backgroundImage === 'none' && icon.borderTopWidth === '0px', 'Folder card should be flat with a borderless icon');
+    assert(surface.backgroundImage === 'none' && icon.borderTopWidth === '0px' && icon.backgroundColor === 'rgba(0, 0, 0, 0)',
+      'Folder card should be flat with a transparent, borderless icon');
     assert([...preview.children].every(row => row.matches('.folder-entry')), 'Folder preview should contain only note rows');
     assert([surface.paddingLeft, surface.paddingRight, surface.paddingBottom].every(padding => parseFloat(padding) <= 10),
       'Folder preview should sit close to the side and bottom edges');

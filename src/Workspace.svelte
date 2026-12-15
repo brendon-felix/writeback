@@ -26,6 +26,8 @@
   import AttachmentNames from './AttachmentNames.svelte';
   import AttachmentView from './AttachmentView.svelte';
   import { attachmentResolver, attachmentTab, catalogFiles } from './attachment-tab';
+  import { fileFormat, formatLabel, isSourceFile, sourceFilename } from './source-formats';
+  import { loadSourceLanguage } from './source-language';
   import { attachmentNameParts, namedAttachment } from './attachment-names';
   import { stopInlineYouTube } from './youtube-player';
   import NewTab from './NewTab.svelte';
@@ -44,7 +46,7 @@
   import type { WorkspaceShortcut } from './shortcuts';
   import EditorWidthHandle from './EditorWidthHandle.svelte';
   import { defaultEditorWidth, readEditorWidth } from './editor-width';
-  import { gotoHeading, lineNumberMode, newEditorState, numberedGutter, previewMode, sourceDisplay, spellcheckMode, spellcheckOff, spellcheckOn, vimEditing, vimMode } from './editor';
+  import { gotoHeading, lineNumberMode, newEditorState, newSourceState, numberedGutter, previewMode, sourceDisplay, spellcheckMode, spellcheckOff, spellcheckOn, vimEditing, vimMode } from './editor';
   import { insertAtSelection, linkAt, livePreview } from './preview';
   import { focusParkedCaret, parkCaret } from './note-caret';
   import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
@@ -259,6 +261,8 @@
 
   const card = (id: string) => summaries.find(note => note.id === id);
   const activeNote = $derived(card(active));
+  const activeFormat = $derived(fileFormat(activeNote?.path));
+  const activeSource = $derived(activeFormat !== undefined && activeFormat !== 'markdown');
   const activePath = $derived(vaultPath(activeNote));
   let attachmentViewer = $state<ReturnType<typeof AttachmentView>>();
   let attachmentPage = $state<number>();
@@ -276,6 +280,7 @@
   });
 
   function configureWiki(view: EditorView, source: string, resolve: typeof resolveWiki) {
+    if (!previewMode.get(view.state)) return;
     const current = view.state.facet(wikiContext);
     if (current?.resolve !== resolve || current.source !== source) {
       view.dispatch({ effects: wikiCatalog.reconfigure(wikiContext.of({ source, resolve })) });
@@ -590,13 +595,16 @@
 
   function configureView(view: EditorView) {
     const effects = [];
-    if (view.state.facet(propertyControls) !== propertyActions || view.state.facet(propertyDisplay) !== propertiesMode || view.state.facet(propertyTypes) !== propertySchema) {
-      effects.push(propertyView.reconfigure([propertyControls.of(propertyActions), propertyDisplay.of(propertiesMode), propertyTypes.of(propertySchema)]));
+    const markdown = previewMode.get(view.state);
+    if (markdown) {
+      if (view.state.facet(propertyControls) !== propertyActions || view.state.facet(propertyDisplay) !== propertiesMode || view.state.facet(propertyTypes) !== propertySchema) {
+        effects.push(propertyView.reconfigure([propertyControls.of(propertyActions), propertyDisplay.of(propertiesMode), propertyTypes.of(propertySchema)]));
+      }
+      if ((markdown === livePreview) !== live) effects.push(previewMode.reconfigure(live ? livePreview : sourceDisplay));
     }
-    if ((previewMode.get(view.state) === livePreview) !== live) effects.push(previewMode.reconfigure(live ? livePreview : sourceDisplay));
     if ((vimMode.get(view.state) === vimEditing) !== modal) effects.push(vimMode.reconfigure(modal ? vimEditing : []));
     if ((lineNumberMode.get(view.state) === numberedGutter) !== lineNumbers) effects.push(lineNumberMode.reconfigure(lineNumbers ? numberedGutter : []));
-    const spellcheckExtension = spellcheck ? spellcheckOn : spellcheckOff;
+    const spellcheckExtension = markdown && spellcheck ? spellcheckOn : spellcheckOff;
     if (spellcheckMode.get(view.state) !== spellcheckExtension) effects.push(spellcheckMode.reconfigure(spellcheckExtension));
     if (effects.length) view.dispatch({ effects });
   }
@@ -702,7 +710,7 @@
         return block ? source.slice(0, block.end) : '';
       };
       const prefix = leading(update.state.doc);
-      if (prefix !== leading(update.startState.doc)) draftAliases = new Map([...draftAliases, [id, aliasesIn(prefix)]]);
+      if (previewMode.get(update.state) && prefix !== leading(update.startState.doc)) draftAliases = new Map([...draftAliases, [id, aliasesIn(prefix)]]);
       session.text = update.state.sliceDoc();
       scheduleSave(id, session);
     }
@@ -743,10 +751,16 @@
         // Vault IDs are path-derived. Keep callbacks attached to the session
         // when a move changes its ID, so Vim, undo, and the mounted view survive.
         const identity = session?.identity ?? { id };
-        const state = newEditorState(note.text, positions[id] ?? { anchor: 0, head: 0 }, live, modal, {
-          onUpdate: update => editorUpdate(identity.id, update),
-          onParkedEscape: returnToGallery,
-          ai: (!note.summary.path || /\.(?:md|markdown)$/i.test(note.summary.path)) ? {
+        const format = fileFormat(note.summary.path);
+        const source = format && format !== 'markdown';
+        const language = source ? await loadSourceLanguage(format)?.catch(() => undefined) : undefined;
+        if (ordinal !== openOrdinal) return;
+        const start = positions[id] ?? { anchor: 0, head: 0 };
+        const updateHooks = { onUpdate: (update: ViewUpdate) => editorUpdate(identity.id, update), onParkedEscape: returnToGallery };
+        const state = source ? newSourceState(note.text, start, modal, updateHooks, language)
+          : newEditorState(note.text, start, live, modal, {
+          ...updateHooks,
+          ai: {
             mode: () => aiSettings.mode === 'automatic' && (aiIssue || (aiSettings.provider === 'copilot' ? !aiCopilotAuthorized
               : aiProviders[aiSettings.provider].keyRequired && !aiSessionKey && !aiSavedKey)) ? 'manual' : aiSettings.mode,
             allowed: () => active === identity.id && (workspaceInfo.kind !== 'folder' || identity.id.startsWith('vault-')) &&
@@ -757,7 +771,7 @@
               if (result === 'No AI completion returned.') { message = result; aiIssue = ''; }
               else aiIssue = result;
             },
-          } : undefined,
+          },
           follow: (target, section, relative, inNewTab) => followLink(target, section, identity.id, inNewTab, relative),
           wiki: { resolve: previewLinks, source: id },
           linkCompletion: caretCompletionSource(async ({ kind, query, from, to }, state) => {
@@ -802,7 +816,7 @@
         });
         session = { identity, path: vaultPath(note.summary), state, text: note.text, saved: note.text, revision: note.revision };
         sessions.set(id, session);
-        draftAliases = new Map([...draftAliases, [id, aliasesIn(note.text)]]);
+        if (!source) draftAliases = new Map([...draftAliases, [id, aliasesIn(note.text)]]);
         replaceSummary(note.summary);
       }
       if (tab === sourceTab && from && from !== id) {
@@ -879,7 +893,7 @@
         status = session.error ? 'Not saved' : session.text === session.saved ? 'Saved locally' : 'Unsaved changes';
         configureVimPrompt();
       }
-      const hasHeading = !resume && heading ? gotoHeading(view, heading) : false;
+      const hasHeading = !resume && heading && previewMode.get(view.state) ? gotoHeading(view, heading) : false;
       if (!resume && heading && !hasHeading) message = `Heading not found: ${heading}`;
       if (resume) {
         const anchor = Math.min(view.state.doc.length, resume.anchor);
@@ -1145,6 +1159,7 @@
   }
 
   function switchLive(value: boolean) {
+    if (activeSource) return;
     live = value;
     if (editor) configureView(editor);
     persistLayout();
@@ -1208,8 +1223,8 @@
     const trigger = paletteTrigger ?? document.activeElement;
     const table = view ? tablePaletteCommands(trigger, view) : [];
     const editorCommands = view && !trigger?.closest('.wb-table-editor')
-      ? editorPaletteCommands(view, { write: writeClipboard, error: () => { error = 'Could not copy the selected lines.'; } }) : [];
-    const target = view && !table.length ? linkAt(view.state, view.state.selection.main.head) : undefined;
+      ? editorPaletteCommands(view, { write: writeClipboard, error: () => { error = 'Could not copy the selected lines.'; } }, !activeSource) : [];
+    const target = view && !activeSource && !table.length ? linkAt(view.state, view.state.selection.main.head) : undefined;
     const withView = (run: (view: EditorView) => void) => () => { if (view && editor === view && active === id && !galleryVisible) run(view); };
     const vaultRoot = workspaceInfo.kind === 'folder' ? workspaceInfo.root : undefined;
     const fileActions = path && vaultRoot ? { path, root: vaultRoot } : undefined;
@@ -1235,6 +1250,7 @@
       }) },
       { id: 'find-next', label: 'Find Next', run: () => runShortcut('find-next') },
       { id: 'find-previous', label: 'Find Previous', run: () => runShortcut('find-previous') },
+      ...(!activeSource ? [
       { id: 'insert-embed', label: 'Insert Embed', keywords: 'transclude note attachment', run: () => { void showPicker('embed'); } },
       { id: 'insert-date', label: 'Insert Current Date', run: withView(view => insertLocalDateOrTime(view, false)) },
       { id: 'insert-time', label: 'Insert Current Time', run: withView(view => insertLocalDateOrTime(view, true)) },
@@ -1253,9 +1269,10 @@
       { id: 'alias-mentions', label: 'Find Unlinked Alias Mentions', run: showAliasMentions },
       { id: 'live-preview', label: 'Switch to Live Preview', run: () => switchLive(true) },
       { id: 'source', label: 'Switch to Source Mode', run: () => switchLive(false) },
+      ] : []),
       { id: 'save-note', label: 'Save Current Note', icon: FileText, shortcut: `${mod} S`, run: () => runShortcut('save') },
       { id: 'refresh-note', label: 'Refresh Note from Disk', run: () => runShortcut('refresh') },
-      ...(path ? [{ id: 'duplicate-note', label: 'Duplicate Current Note', run: withView(view => { void duplicateCurrentNote(view, path); }) }] : []),
+      ...(path && !activeSource ? [{ id: 'duplicate-note', label: 'Duplicate Current Note', run: withView(view => { void duplicateCurrentNote(view, path); }) }] : []),
       ...(previous ? [{ id: 'previous-note-in-folder', label: 'Previous Note in Folder', keywords: 'neighbouring alphabetical', run: () => navigateNote(previous.id) }] : []),
       ...(next ? [{ id: 'next-note-in-folder', label: 'Next Note in Folder', keywords: 'neighbouring alphabetical', run: () => navigateNote(next.id) }] : []),
       ...(older ? [{ id: 'older-note-in-folder', label: 'Go to Older Note in Folder', keywords: 'neighbouring modified', run: () => navigateNote(older.id) }] : []),
@@ -1282,12 +1299,12 @@
       { id: 'browse-tags', label: 'Browse Tags', run: () => { void showTags(); } },
       ...(editor && activePath && !galleryVisible ? [
         { id: 'rename-note', label: 'Rename Current Note', run: () => { renameActiveNote(); } },
-        { id: 'insert-attachment', label: 'Insert Attachment', icon: Paperclip, run: showAttachments },
+        ...(!activeSource ? [{ id: 'insert-attachment', label: 'Insert Attachment', icon: Paperclip, run: showAttachments }] : []),
       ] : []),
       { id: 'settings', label: 'Settings', shortcut: `${mod} ,`, keywords: 'preferences options', run: () => { void showSettings(); } },
       { id: 'ai-settings', label: 'Configure or Repair AI Completion', keywords: 'copilot ollama openai anthropic google llama auth settings', run: () => { void showSettings('ai'); } },
       ...(aiSettings.mode !== 'off' ? [{ id: 'ai-off', label: 'Turn Off AI Completion for This Workspace', run: () => { void applyAiSettings({ ...aiSettings, mode: 'off' }, '', 'session').catch(reason => message = String(reason)); } }] : []),
-      ...(view && aiSettings.mode !== 'off' ? [{ id: 'ai-complete', label: 'Request AI Completion', shortcut: `${mod} Shift Enter`, run: withView(view => {
+      ...(view && !activeSource && aiSettings.mode !== 'off' ? [{ id: 'ai-complete', label: 'Request AI Completion', shortcut: `${mod} Shift Enter`, run: withView(view => {
         view.focus();
         if (!requestAiCompletion(view)) message = 'Place a single caret in an editable Markdown note (in Vim, use Insert mode).';
       }) }] : []),
@@ -1682,7 +1699,7 @@
     vaultTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     vaultInput = action.kind === 'rename' ? baseName(action.path) : '';
     if (action.kind === 'rename' && action.entry === 'note') {
-      vaultInput = isAttachmentPath(action.path) ? attachmentNameParts(vaultInput).stem : vaultInput.replace(/\.(?:md|markdown|txt)$/i, '');
+      vaultInput = isAttachmentPath(action.path) || isSourceFile(action.path) ? attachmentNameParts(vaultInput).stem : vaultInput.replace(/\.(?:md|markdown)$/i, '');
     }
     updateRenameLinks = true;
     vaultDestination = action.kind === 'move' ? action.parent ?? parentPath(action.path) : action.kind === 'move-many' ? action.parent ?? '' : '';
@@ -1869,8 +1886,8 @@
             const result = namedAttachment(name, filename);
             if ('error' in result) throw new Error(result.error);
             filename = result.name;
-          } else if (entry === 'note' && /\.txt$/i.test(path)) {
-            filename = /\.txt$/i.test(name) ? name : name + path.slice(-4);
+          } else if (entry === 'note' && isSourceFile(path)) {
+            filename = sourceFilename(path, name);
           } else filename = entry === 'note' && !/\.(?:md|markdown)$/i.test(name) ? name + (path.match(/\.(?:md|markdown)$/i)?.[0] ?? '.md') : name;
         }
         await saveBeforeVaultChange(affected, [path], updateLinks);
@@ -2342,7 +2359,7 @@
   }
 
   function vaultEditor(view: EditorView) {
-    return editor === view && active.startsWith('vault-');
+    return editor === view && !activeSource && active.startsWith('vault-');
   }
 
   function editorAt(target: EventTarget | null) {
@@ -2747,7 +2764,7 @@
       case 'open-file': showFiles(); break;
       case 'browse-file': void browseDirect(); break;
       case 'quick-open': void showPicker('open'); break;
-      case 'link': if (galleryVisible) return false; void showPicker('link'); break;
+      case 'link': if (galleryVisible || activeSource) return false; void showPicker('link'); break;
       case 'save': if (active) void flush(active); break;
       case 'refresh': if (!picker) void refreshCurrent(); break;
       case 'sidebar': toggleRail(); break;
@@ -2758,7 +2775,7 @@
       case 'focus-mode': toggleFocusMode(); break;
       case 'new-note': if (!picker) void createNote(); break;
       case 'add-property':
-        if (galleryVisible || !editor || picker || editor.state.readOnly) return false;
+        if (galleryVisible || activeSource || !editor || picker || editor.state.readOnly) return false;
         if (!live) switchLive(true);
         startPropertyDraft(editor);
         break;
@@ -3208,9 +3225,13 @@
       </div>
     {/if}
     {#if active && !activeNote?.attachment && !galleryVisible}
-      <button type="button" class="display-toggle glass" aria-label={displayAction} title={displayAction} onclick={() => switchLive(!live)}>
-        {#if live}<Braces size={17} aria-hidden="true" />{:else}<BookOpen size={17} aria-hidden="true" />{/if}
-      </button>
+      {#if activeSource && activeFormat}
+        <span class="source-mode-label glass" title="Source mode">{formatLabel(activeFormat)}</span>
+      {:else}
+        <button type="button" class="display-toggle glass" aria-label={displayAction} title={displayAction} onclick={() => switchLive(!live)}>
+          {#if live}<Braces size={17} aria-hidden="true" />{:else}<BookOpen size={17} aria-hidden="true" />{/if}
+        </button>
+      {/if}
       <div class="sr-only" role="status">{status}</div><span class="sr-only">Ln {cursorLine}</span>
     {/if}
   </main>
@@ -3304,7 +3325,7 @@
     {live} {modal} {lineNumbers} {spellcheck} {propertiesMode} {editorFontSize} {defaultFontSize} {readableWidth} {focusMode}
     {gallerySize} onGallerySize={(size) => { gallerySize = size; persistLayout(); }}
     canResetWidth={editorWidth !== defaultEditorWidth} bind:snippetDraft {snippetMessage}
-    canInsertAttachment={workspaceInfo.kind === 'folder' && !galleryVisible && !activeNote?.attachment && active.startsWith('vault-')}
+    canInsertAttachment={workspaceInfo.kind === 'folder' && !galleryVisible && !activeSource && !activeNote?.attachment && active.startsWith('vault-')}
     onClose={dismissSettings} onLive={switchLive} onVim={toggleVim} onLineNumbers={toggleLineNumbers} onSpellcheck={toggleSpellcheck}
     onPropertiesMode={setPropertiesMode} onFontSize={setEditorFont} onReadableWidth={toggleReadableWidth} onFocusMode={toggleFocusMode}
     onResetWidth={() => { editorWidth = defaultEditorWidth; persistLayout(); }} onApplySnippet={applySnippet}

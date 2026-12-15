@@ -102,7 +102,7 @@ pub(crate) fn mentions(
     if aliases.is_empty() {
         return result;
     }
-    for doc in documents {
+    for doc in documents.into_iter().filter(|doc| doc.markdown) {
         if doc.id == target || doc.group == "Files" {
             continue;
         }
@@ -223,6 +223,7 @@ mod tests {
                 title: "Source".into(),
                 group: "Workspace",
                 text: text.into(),
+                markdown: true,
             }],
         );
         let hits: Vec<_> = result

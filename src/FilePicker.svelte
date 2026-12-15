@@ -81,7 +81,7 @@
     {#each results as result, i (result.path)}
       <button id={`file-choice-${i}`} class:current={i === selected} disabled={busy} title={result.path} onclick={() => open(result.path)}><FileText size={15} /><span>{result.label}</span></button>
     {:else}
-      <p>{loading ? 'Finding files…' : query ? 'No matches. Press Enter to open the typed path.' : 'No Markdown or text files in this search folder.'}</p>
+      <p>{loading ? 'Finding files…' : query ? 'No matches. Press Enter to open the typed path.' : 'No supported text or source files in this search folder.'}</p>
     {/each}
   </div>
   {#if error}<p class="file-error" role="alert">{error}</p>{/if}

@@ -497,9 +497,9 @@ async fn browse_local_file(
                 .set_title("Choose Search Folder")
                 .blocking_pick_folder()
         } else {
+            // An extension filter would hide supported names like Dockerfile.
             dialog
-                .set_title("Open File")
-                .add_filter("Markdown and text", local_files::EXTENSIONS)
+                .set_title("Open Text or Source File")
                 .blocking_pick_file()
         }
     })

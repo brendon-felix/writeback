@@ -12,10 +12,10 @@
   import { mathElement } from './preview-widgets';
   import { sanitizedSvg } from './svg-preview';
   import { taskAppearance } from './tasks';
+  import { fileFormat, isSourceFile, formatLabel, type SourceFormat } from './source-formats';
 
-  type NotePreview = { lines: GalleryLine[]; imageUrl?: string; plain?: string };
-  type PreviewRequest = { id: string; title: string; modifiedMs: number; attachment?: boolean; plain?: boolean };
-  const plainText = (path?: string) => !!path && /\.txt$/i.test(path);
+  type NotePreview = { lines: GalleryLine[]; imageUrl?: string; source?: { text: string; format: SourceFormat } };
+  type PreviewRequest = { id: string; title: string; modifiedMs: number; attachment?: boolean; format?: SourceFormat };
 
   let { folder: current, cardSize, readPreview, readImage, readAttachment, onFolder, onNote, onMenu, onDrag, tab, busy }: {
     folder: VaultFolder;
@@ -110,7 +110,7 @@
 
   function folderSummary({ notes, folders }: VaultFolder) {
     const count = (total: number, name: string) => `${total} ${name}${total === 1 ? '' : 's'}`;
-    const noun = notes.some(note => note.attachment || plainText(note.path)) ? 'file' : 'note';
+    const noun = notes.some(note => note.attachment || isSourceFile(note.path)) ? 'file' : 'note';
     return [notes.length && count(notes.length, noun), folders.length && count(folders.length, 'subfolder')]
       .filter(Boolean).join(' · ') || 'Empty folder';
   }
@@ -169,7 +169,11 @@
       try {
         const text = await readPreview(id);
         if (!isCurrent()) return;
-        if (current.plain) { publish({ lines: [], plain: text.trim().slice(0, 800) }); return; }
+        if (current.format && current.format !== 'markdown') {
+          const excerpt = text.slice(0, 1800).replace(/^(?:[\t ]*\r?\n)+/, '').split(/\r?\n/).slice(0, 7).join('\n').trimEnd();
+          publish({ lines: [], source: { text: excerpt, format: current.format } });
+          return;
+        }
         lines = galleryExcerpt(text, current.title);
       }
       catch { if (isCurrent() && !snippets.has(id)) snippets.set(id, null); return; }
@@ -255,7 +259,7 @@
           {#if recentFiles.length}
             <span class="folder-preview" aria-hidden="true">
               {#each recentFiles as note (note.id)}
-                <span class="folder-entry">{#if note.attachment}<Paperclip size={13} />{:else}<FileText size={13} />{/if}<span class="folder-note-title">{plainText(note.path) ? baseName(note.path!) : note.title}</span></span>
+                <span class="folder-entry">{#if note.attachment}<Paperclip size={13} />{:else}<FileText size={13} />{/if}<span class="folder-note-title">{isSourceFile(note.path) ? baseName(note.path!) : note.title}</span></span>
               {/each}
             </span>
           {/if}
@@ -265,12 +269,13 @@
         {@const excerpt = snippets.get(note.id)}
         {@const position = layout.positions[current.folders.length + index]}
         {@const target = noteTarget(note)}
-        {@const plain = plainText(note.path)}
-        {@const label = plain ? baseName(note.path!) : note.title}
+        {@const format = fileFormat(note.path)}
+        {@const source = format && format !== 'markdown'}
+        {@const label = source ? baseName(note.path!) : note.title}
         <button class="gallery-card note-card" class:attachment-card={note.attachment} class:marked={selectedPaths.has(target.path)} type="button" data-gallery-note={note.id}
-          aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open ${note.attachment || plain ? 'file' : 'note'} ${label}`}
+          aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open ${note.attachment || source ? 'file' : 'note'} ${label}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
-          use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs, attachment: note.attachment, plain }}
+          use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs, attachment: note.attachment, format }}
           draggable={!busy} ondragstart={event => cardDrag(event, target)}
           onclick={event => activate(event, target)}
           oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
@@ -278,9 +283,11 @@
             <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} />
             <span class="card-label attachment-label" title={label}><strong>{label}</strong></span>
           {:else}
-          <span class="card-label" title={plain ? label : undefined}><strong>{label}</strong></span>
+          <span class="card-label" title={source ? label : undefined}><strong>{label}</strong>{#if source && format !== 'text'}<span class="source-format">{formatLabel(format)}</span>{/if}</span>
           <span class="note-preview" aria-hidden="true">
-            {#if excerpt?.plain}<span class="plain-preview">{excerpt.plain}</span>
+            {#if excerpt?.source?.text}
+              {#if excerpt.source.format === 'text'}<span class="plain-preview">{excerpt.source.text}</span>
+              {:else}<span class="gallery-code source-preview"><code use:highlightGalleryCode={excerpt.source}></code></span>{/if}
             {:else if excerpt?.lines.length}
               <span class="note-preview-content" use:fitGalleryPreview>
                 {#each excerpt.lines as line}
@@ -342,10 +349,12 @@
   .attachment-card { padding: 0; gap: 0; }
   .attachment-label { padding: 9px 13px 10px; }
   .attachment-label strong { font-size: 13px; }
+  .source-format { flex: none; color: var(--faint); font-size: 10px; }
+  .source-preview { display: block; }
   .plain-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
   .folder-card { gap: 8px; padding: 12px 8px 8px; }
   .folder-heading { display: flex; align-items: center; gap: 10px; min-width: 0; padding-inline: 7px; }
-  .folder-icon { display: grid; place-items: center; flex: none; inline-size: 36px; block-size: 36px; border-radius: 10px; background: var(--inset); color: var(--muted); }
+  .folder-icon { display: grid; place-items: center; flex: none; inline-size: 36px; block-size: 36px; color: var(--muted); }
   .folder-heading-text { display: grid; flex: 1; min-width: 0; gap: 3px; }
   .folder-heading strong { color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.3; }
   .folder-meta { color: var(--muted); font-size: 11px; }

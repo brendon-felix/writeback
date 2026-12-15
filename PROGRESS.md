@@ -63,6 +63,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added opt-in inline AI completion with Copilot device sign-in and repair, OpenAI, Anthropic, Gemini, Ollama, and llama.cpp adapters. Settings use native approval for note egress, device credential storage, and a separate synthetic test. Editor predictions are inert until accepted, with Markdown styling in Live Preview, exact source insertion, Vim/IME guards, and stale-response checks. See `docs/ai-completion.md` and `scripts/ai-completion.js` (mock IPC). Live service sign-in and desktop credential dialogs remain to be verified.
 
+- Added source-only editing and lazy syntax-highlighted Gallery excerpts for common UTF-8 code, text, and configuration formats. Rust and the frontend share `src/source-formats.json`. `scripts/source-files.js` covers vault and loose-file opening, plain-text fidelity, CRLF saves, and Markdown mode isolation. Gallery folder icons are transparent; attachment thumbnails inherit retained Gallery visibility so the existing viewer doesn't overlap them.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.

@@ -157,7 +157,7 @@ pub(crate) struct Count {
 
 pub(crate) fn catalog(documents: impl IntoIterator<Item = crate::search::Document>) -> Vec<Count> {
     let mut counts = BTreeMap::<String, Count>::new();
-    for doc in documents {
+    for doc in documents.into_iter().filter(|doc| doc.markdown) {
         let mut seen = HashSet::new();
         for tag in extract(&doc.text) {
             let mut prefix = tag.name.as_str();

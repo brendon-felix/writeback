@@ -1,7 +1,7 @@
 import type { CompletionSource } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { codeFolding, ensureSyntaxTree, HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
+import { bracketMatching, codeFolding, ensureSyntaxTree, HighlightStyle, indentOnInput, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { fenceLanguages } from './fence-languages';
 import { search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorSelection, EditorState, findClusterBreak, Prec, Text } from '@codemirror/state';
@@ -268,10 +268,28 @@ function embedRenderer(hooks: EditorHooks, embeds: NonNullable<EditorHooks['embe
   };
 }
 
-export function newEditorState(doc: string, start: { anchor: number; head: number }, live: boolean, modal: boolean, hooks: EditorHooks) {
-  const crlf = doc.includes('\r\n') && !/(?<!\r)\n/.test(doc);
+const lineEnding = (doc: string) => doc.includes('\r\n') && !/(?<!\r)\n/.test(doc) ? EditorState.lineSeparator.of('\r\n') : [];
+
+export function newSourceState(doc: string, start: { anchor: number; head: number }, modal: boolean,
+  hooks: Pick<EditorHooks, 'onUpdate' | 'onParkedEscape'>, language: Extension = []) {
   const state = EditorState.create({ doc, extensions: [
-    ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
+    lineEnding(doc), language, syntaxHighlighting(highlighting), bracketMatching(), indentOnInput(),
+    vimMode.of(modal ? vimEditing : []), lineNumberMode.of([]), spellcheckMode.of(spellcheckOff),
+    search({ top: true }), folding, foldSlide, multipleCursors, noteCaret, drawSelection(), textSelection, history(),
+    ...(hooks.onParkedEscape ? [parkedEscape.of(hooks.onParkedEscape)] : []),
+    EditorView.lineWrapping, alignCursorOnResize, trackCaretWindowFocus, smoothScroll,
+    EditorView.scrollMargins.of(() => editorScrollMargins),
+    EditorView.editorAttributes.of({ class: 'wb-source wb-source-file' }),
+    EditorView.contentAttributes.of({ 'aria-label': 'Source file' }),
+    EditorView.updateListener.of(hooks.onUpdate),
+    keymap.of([indentWithTab, ...searchKeymap, ...defaultKeymap, ...historyKeymap]),
+  ] });
+  return state.update({ selection: selectionAt(state, start.anchor, start.head) }).state;
+}
+
+export function newEditorState(doc: string, start: { anchor: number; head: number }, live: boolean, modal: boolean, hooks: EditorHooks) {
+  const state = EditorState.create({ doc, extensions: [
+    lineEnding(doc),
     ...(hooks.loadImage ? [loadVaultImage.of(hooks.loadImage)] : []),
     ...(hooks.query ? [runEmbeddedQuery.of(hooks.query)] : []),
     ...(!hooks.readOnly ? [caretCompletions(hooks.linkCompletion)] : []),

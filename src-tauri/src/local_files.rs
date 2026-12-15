@@ -1,17 +1,57 @@
-use serde::Serialize;
-use std::path::{Path, PathBuf};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 use walkdir::WalkDir;
 
-pub const EXTENSIONS: &[&str] = &["md", "markdown", "txt"];
+#[derive(Deserialize)]
+struct Format {
+    extensions: Vec<String>,
+    #[serde(default)]
+    filenames: Vec<String>,
+}
+
+#[derive(Default)]
+struct Formats {
+    extensions: HashMap<String, String>,
+    filenames: HashMap<String, String>,
+}
+
+pub fn format(path: &Path) -> Option<&'static str> {
+    static FORMATS: OnceLock<Formats> = OnceLock::new();
+    let formats = FORMATS.get_or_init(|| {
+        let manifest: HashMap<String, Format> =
+            serde_json::from_str(include_str!("../../src/source-formats.json"))
+                .expect("valid bundled source format manifest");
+        let mut formats = Formats::default();
+        for (kind, format) in manifest {
+            formats
+                .extensions
+                .extend(format.extensions.into_iter().map(|ext| (ext, kind.clone())));
+            formats.filenames.extend(
+                format
+                    .filenames
+                    .into_iter()
+                    .map(|name| (name, kind.clone())),
+            );
+        }
+        formats
+    });
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    formats
+        .filenames
+        .get(&name)
+        .or_else(|| {
+            let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+            formats.extensions.get(&ext)
+        })
+        .map(String::as_str)
+}
 
 pub fn supported(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            EXTENSIONS
-                .iter()
-                .any(|known| ext.eq_ignore_ascii_case(known))
-        })
+    format(path).is_some()
 }
 
 pub fn resolve(path: &str, base: &Path, home: &Path) -> PathBuf {

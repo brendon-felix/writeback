@@ -9,6 +9,7 @@ pub(crate) struct Document {
     pub title: String,
     pub group: &'static str,
     pub text: String,
+    pub markdown: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -46,7 +47,7 @@ pub(crate) fn matches(query: &str, documents: impl IntoIterator<Item = Document>
         let target = target.to_lowercase();
         let prefix = format!("{target}/");
         let mut results = Results::default();
-        for doc in documents {
+        for doc in documents.into_iter().filter(|doc| doc.markdown) {
             let Some(tag) = crate::tags::extract(&doc.text).into_iter().find(|tag| {
                 let name = tag.name.to_lowercase();
                 name == target || name.starts_with(&prefix)
@@ -99,7 +100,8 @@ pub(crate) fn matches(query: &str, documents: impl IntoIterator<Item = Document>
             .then(|| {
                 doc.text.lines().enumerate().find(|(_, line)| {
                     let line = line.trim();
-                    line == doc.title || line.strip_prefix("# ") == Some(doc.title.as_str())
+                    line == doc.title
+                        || (doc.markdown && line.strip_prefix("# ") == Some(doc.title.as_str()))
                 })
             })
             .flatten();
@@ -171,7 +173,19 @@ mod tests {
             title: title.into(),
             group: "Workspace",
             text: text.into(),
+            markdown: true,
         }
+    }
+
+    #[test]
+    fn source_text_is_searchable_but_has_no_markdown_tags() {
+        let source = || Document {
+            markdown: false,
+            ..doc("code", "main.py", "# comment")
+        };
+        assert_eq!(matches("comment", [source()]).hits.len(), 1);
+        assert!(matches("tag:comment", [source()]).hits.is_empty());
+        assert!(crate::tags::catalog([source()]).is_empty());
     }
 
     #[test]

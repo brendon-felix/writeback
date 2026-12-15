@@ -403,7 +403,7 @@ impl Workspace {
             let Some(path) = note.summary.path.as_deref() else {
                 continue;
             };
-            if vault::plain_text_path(Path::new(path)) {
+            if local_files::format(Path::new(path)) != Some("markdown") {
                 continue;
             }
             let source = if path == destination { old } else { path };
@@ -460,6 +460,9 @@ impl Workspace {
                     return None;
                 }
                 let path = self.path(&id).ok()?;
+                if local_files::format(&path) != Some("markdown") {
+                    return None;
+                }
                 let metadata = fs::symlink_metadata(&path).ok()?;
                 if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
                     return None;
@@ -499,8 +502,14 @@ impl Workspace {
         Ok(self.search_ids()?.into_iter().filter_map(move |id| {
             let note = self.read(&id).ok()?;
             let Summary {
-                id, title, group, ..
+                id,
+                title,
+                group,
+                path,
+                ..
             } = note.summary;
+            let markdown =
+                path.is_none_or(|path| local_files::format(Path::new(&path)) == Some("markdown"));
             let text = drafts
                 .get(&id)
                 .filter(|text| text.len() <= MAX_BYTES)
@@ -511,6 +520,7 @@ impl Workspace {
                 title,
                 group,
                 text,
+                markdown,
             })
         }))
     }
@@ -518,7 +528,7 @@ impl Workspace {
     pub fn open_file(&mut self, path: &Path) -> Result<Note> {
         let path = path.canonicalize().map_err(io)?;
         if !local_files::supported(&path) {
-            return Err("Choose a Markdown (.md, .markdown) or plain text (.txt) file.".into());
+            return Err("Choose a supported Markdown, plain text, or source file.".into());
         }
         if self
             .folder()
@@ -567,7 +577,7 @@ impl Workspace {
         let path = self.path(id)?;
         let metadata = fs::symlink_metadata(&path).map_err(io)?;
         if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
-            return Err("This note is not a regular Markdown file or exceeds 2 MiB.".into());
+            return Err("This is not a regular text file or exceeds 2 MiB.".into());
         }
         let mut text = String::new();
         fs::File::open(&path)
@@ -729,11 +739,14 @@ fn vault_summary(root: &Path, id: &str, path: &Path, metadata: &fs::Metadata) ->
     let relative = path.strip_prefix(root).unwrap_or(path);
     Summary {
         id: id.into(),
-        title: path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
+        title: if local_files::format(path) == Some("markdown") {
+            path.file_stem()
+        } else {
+            path.file_name()
+        }
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned(),
         group: "Workspace",
         path: Some(vault::relative_path(relative)),
         created_ms: created_ms(metadata),
@@ -978,6 +991,40 @@ mod tests {
         assert!(missing.folder().is_none());
         assert!(missing.list().unwrap().is_empty());
         assert!(!folder.path().exists());
+    }
+
+    #[test]
+    fn indexes_and_edits_source_files_without_rewriting_them_as_markdown() {
+        let data = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Example.TS");
+        let original = "// [[Target]]\r\nexport const value = 1;\r\n";
+        fs::write(&path, original).unwrap();
+        fs::write(root.path().join("Target.md"), "# Target").unwrap();
+        fs::write(root.path().join("Dockerfile"), "FROM scratch\n").unwrap();
+        fs::write(root.path().join("Bad.py"), [0, 159]).unwrap();
+        fs::write(root.path().join("Raw.bin"), "not supported").unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(root.path()).unwrap()).unwrap();
+        ws.refresh_vault();
+        let files = ws.list().unwrap();
+        assert!(files.iter().any(|entry| entry.title == "Example.TS"));
+        assert!(files.iter().any(|entry| entry.title == "Dockerfile"));
+        assert!(!files.iter().any(|entry| entry.title == "Raw.bin"));
+        assert!(ws.open_file(&root.path().join("Bad.py")).is_err());
+        let note = ws.open_file(&path).unwrap();
+        let changed = original.replace("= 1", "= 2");
+        ws.save(&note.summary.id, &changed, &note.revision).unwrap();
+        let vault_root = ws.folder().unwrap().to_owned();
+        ws.relocate_vault_entry(&vault_root, "Target.md", "", "Renamed.md", false, true)
+            .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), changed.as_bytes());
+        assert!(vault::relocate(&vault_root, "Example.TS", "", "Wrong.md", false).is_err());
+        vault::relocate(&vault_root, "Example.TS", "", "New.ts", false).unwrap();
+        assert_eq!(
+            fs::read(root.path().join("New.ts")).unwrap(),
+            changed.as_bytes()
+        );
     }
 
     #[test]

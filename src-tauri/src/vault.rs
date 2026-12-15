@@ -61,18 +61,11 @@ impl Selection {
 }
 
 pub fn markdown_path(root: &Path, path: &Path) -> bool {
-    text_path(root, path) && !plain_text_path(path)
-}
-
-pub fn plain_text_path(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+    crate::local_files::format(path) == Some("markdown") && text_path(root, path)
 }
 
 pub fn text_path(root: &Path, path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| crate::local_files::EXTENSIONS.iter().any(|known| ext.eq_ignore_ascii_case(known)))
+    crate::local_files::supported(path)
         && path.strip_prefix(root).is_ok_and(|relative| {
             relative.components().all(|part| matches!(part, std::path::Component::Normal(name) if name.to_str().is_some_and(|name| !name.starts_with('.'))))
         })
@@ -439,7 +432,7 @@ fn managed_entry(root: &Path, relative: &str, folder: bool) -> Result<PathBuf, S
     {
         Ok(source)
     } else {
-        Err("Choose an existing folder, Markdown note, or supported attachment.".into())
+        Err("Choose an existing folder, text file, or supported attachment.".into())
     }
 }
 
@@ -471,9 +464,17 @@ pub fn relocate(
             if !markdown_path(root, &destination) {
                 return Err("A note name must end in .md or .markdown.".into());
             }
-        } else if plain_text_path(&source) {
-            if !plain_text_path(&destination) {
-                return Err("A plain text file name must end in .txt.".into());
+        } else if let Some(format) = crate::local_files::format(&source) {
+            let same_extension = match (source.extension(), destination.extension()) {
+                (Some(before), Some(after)) => before.eq_ignore_ascii_case(after),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same_extension || crate::local_files::format(&destination) != Some(format) {
+                return Err(
+                    "Keep the original file extension and format when renaming a source file."
+                        .into(),
+                );
             }
         } else {
             let ext = image_extension(&source);
