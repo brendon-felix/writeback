@@ -20,14 +20,17 @@ export type AttachmentDrop = AttachmentSelection & { x: number; y: number };
 export type ContextMenuChoice = { request: number; index: number };
 export type ImportedAttachments = { paths: string[]; errors: string[] };
 
-async function importAttachment(root: string, name: string, file: File) {
-  const header = new TextEncoder().encode(JSON.stringify({ root, name }));
-  const data = await file.arrayBuffer();
+function filePayload(details: Record<string, string>, data: Uint8Array) {
+  const header = new TextEncoder().encode(JSON.stringify(details));
   const body = new Uint8Array(4 + header.length + data.byteLength);
   new DataView(body.buffer).setUint32(0, header.length, true);
   body.set(header, 4);
-  body.set(new Uint8Array(data), 4 + header.length);
-  return invoke<string>('import_attachment', body);
+  body.set(data, 4 + header.length);
+  return body;
+}
+
+async function importAttachment(root: string, name: string, file: File) {
+  return invoke<string>('import_attachment', filePayload({ root, name }, new Uint8Array(await file.arrayBuffer())));
 }
 
 export type TagCount = { name: string; count: number };
@@ -50,6 +53,8 @@ export const desktop = {
   importDrop: (root: string, token: string, names: string[]) => invoke<ImportedAttachments>('import_dropped_attachments', { root, token, names }),
   prepareClipboard: () => invoke<AttachmentSelection | null>('prepare_clipboard_attachments'),
   readAttachment: (root: string, path: string) => invoke<ArrayBuffer>('read_vault_attachment', { root, path }),
+  saveWorkbook: (root: string, path: string, revision: string, bytes: Uint8Array) =>
+    invoke<string>('save_workbook', filePayload({ root, path, revision }, bytes)),
   attachments: (root: string) => invoke<string[]>('list_vault_attachments', { root }),
   onAttachmentDrop: (receive: (drop: AttachmentDrop) => void) => listen<AttachmentDrop>('attachment-drop', ({ payload }) => receive(payload)),
   vaultImage: (noteId: string, path: string, wiki: boolean) => invoke<ArrayBuffer>('read_vault_image', { noteId, path, wiki }),

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { AudioLines, FileImage, FileText, Network, Video } from 'lucide-svelte';
+  import { AudioLines, FileImage, FileSpreadsheet, FileText, Network, Video } from 'lucide-svelte';
+  import TableExcerpt from './TableExcerpt.svelte';
   import { attachmentTab } from './attachment-tab';
   import { canvasPreview } from './canvas-preview';
   import { videoThumbnail } from './gallery-video';
@@ -7,12 +8,13 @@
 
   let { path, modifiedMs, read }: { path: string; modifiedMs: number; read: (path: string) => Promise<ArrayBuffer> } = $props();
   const format = $derived(attachmentTab(path));
-  const icons = { image: FileImage, pdf: FileText, canvas: Network, audio: AudioLines, video: Video };
-  const labels = { image: 'Image', pdf: 'PDF document', canvas: 'Canvas', audio: 'Audio', video: 'Video' };
+  const icons = { image: FileImage, pdf: FileText, canvas: Network, audio: AudioLines, video: Video, workbook: FileSpreadsheet };
+  const labels = { image: 'Image', pdf: 'PDF document', canvas: 'Canvas', audio: 'Audio', video: 'Video', workbook: 'Excel workbook' };
   const Icon = $derived(icons[format?.kind ?? 'image']);
   let visible = $state(false);
   let url = $state('');
   let diagram = $state.raw<HTMLElement>();
+  let table = $state.raw<{ rows: string[][]; label: string }>();
   let diagramHost = $state<HTMLSpanElement>();
   let ready = $state(false);
   let failed = $state(false);
@@ -42,6 +44,7 @@
     void modifiedMs;
     url = '';
     diagram = undefined;
+    table = undefined;
     thumbnailRatio = undefined;
     failed = ready = false;
     // An audio tile is a static preview; opening it loads the player.
@@ -53,6 +56,14 @@
       if (signal.aborted) return;
       if (spec.kind === 'canvas') {
         diagram = canvasPreview(document, bytes);
+        ready = true;
+        return;
+      }
+      if (spec.kind === 'workbook') {
+        const { readWorkbook } = await import('./xlsx-table');
+        if (signal.aborted) return;
+        const book = readWorkbook(bytes);
+        table = { rows: book.grid(0, 6, 5).rows, label: book.sheets[0].name };
         ready = true;
         return;
       }
@@ -88,6 +99,8 @@
     {/key}
   {:else if diagram}
     <span class="canvas" bind:this={diagramHost}></span>
+  {:else if table}
+    <span class="workbook-preview"><TableExcerpt rows={table.rows} label={table.label} /></span>
   {/if}
 </span>
 
@@ -95,6 +108,8 @@
   .attachment-preview { position: relative; display: grid; place-items: center; inline-size: 100%; aspect-ratio: var(--thumbnail-ratio, 2 / 1); min-height: 104px; max-height: 190px; overflow: hidden; background: var(--inset); color: var(--muted); }
   .attachment-preview.intrinsic { max-height: 320px; }
   .attachment-preview.intrinsic[data-attachment-kind='pdf'] { max-height: none; }
+  .attachment-preview:has(.workbook-preview) { aspect-ratio: auto; max-height: none; }
+  .workbook-preview { display: block; min-width: 0; width: 100%; padding: 8px; }
   .attachment-placeholder { display: grid; justify-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
   img, .canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   /* Don't override the retained Gallery frame's inherited visibility. */

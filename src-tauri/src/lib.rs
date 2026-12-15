@@ -774,13 +774,11 @@ fn attachment_root<'a>(
         .ok_or_else(|| "The active vault changed before importing the attachment.".into())
 }
 
-#[tauri::command]
-async fn import_attachment(
-    window: tauri::WebviewWindow,
+fn unpack_file<T: serde::de::DeserializeOwned>(
     request: tauri::ipc::Request<'_>,
-) -> Result<String> {
-    main_window(&window)?;
-    // Raw IPC keeps media out of JSON. A small UTF-8 envelope precedes the bytes.
+    limit: usize,
+) -> Result<(T, Vec<u8>)> {
+    // Raw IPC keeps file contents out of JSON. A small UTF-8 envelope precedes the bytes.
     let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
         return Err("Missing attachment bytes.".into());
     };
@@ -788,12 +786,49 @@ async fn import_attachment(
         return Err("Missing attachment details.".into());
     };
     let size = u32::from_le_bytes(header.try_into().expect("four header bytes")) as usize;
-    if size > 16 * 1024 || body.len() < 4 + size || body.len() - 4 - size > 32 * 1024 * 1024 {
+    if size > 16 * 1024 || body.len() < 4 + size || body.len() - 4 - size > limit {
         return Err("The attachment is too large or invalid.".into());
     }
-    let details: AttachmentPayload =
-        serde_json::from_slice(&body[4..4 + size]).map_err(|error| error.to_string())?;
-    let bytes = body[4 + size..].to_vec();
+    let details = serde_json::from_slice(&body[4..4 + size]).map_err(|error| error.to_string())?;
+    Ok((details, body[4 + size..].to_vec()))
+}
+
+#[derive(serde::Deserialize)]
+struct WorkbookPayload {
+    root: PathBuf,
+    path: String,
+    revision: String,
+}
+
+#[tauri::command]
+async fn save_workbook(
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String> {
+    main_window(&window)?;
+    let (details, bytes) = unpack_file::<WorkbookPayload>(request, 8 * 1024 * 1024)?;
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        with_workspace(app.state::<Desktop>(), |workspace| {
+            vault::save_workbook(
+                attachment_root(workspace, &details.root)?,
+                &details.path,
+                &details.revision,
+                &bytes,
+            )
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn import_attachment(
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String> {
+    main_window(&window)?;
+    let (details, bytes) = unpack_file::<AttachmentPayload>(request, 32 * 1024 * 1024)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let desktop = app.state::<Desktop>();
@@ -1232,6 +1267,7 @@ pub fn run() {
             import_dropped_attachments,
             prepare_clipboard_attachments,
             read_vault_attachment,
+            save_workbook,
             list_vault_attachments,
             find_local_files,
             browse_local_file,

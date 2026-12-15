@@ -67,6 +67,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added recursive native notifications for the active vault. Files and Gallery reconcile external copies, creates, moves, removals and edits without a reload. Clean open files pick up disk edits; dirty buffers remain open and keep their original save revision. Verify with `cargo test --locked --lib vault_watch::tests` (real filesystem operations) and `scripts/vault-watch.js` (mock IPC through the workspace).
 
+- Added table-style Gallery excerpts and editable grids for CSV, TSV and vault XLSX files. Delimited edits retain unmodified fields and use existing autosave; XLSX edits patch worksheet XML in the original package, keep formulas read-only, and save atomically with a content revision check. Verify with `scripts/spreadsheets.js`, `src/delimited-table.test.ts`, `src/xlsx-table.test.ts`, and `cargo test --locked --lib workbook`.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.

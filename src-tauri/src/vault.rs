@@ -83,7 +83,7 @@ const MAX_MEDIA_BYTES: u64 = 32 * 1024 * 1024;
 
 fn preview_limit(extension: &str) -> Option<u64> {
     Some(match extension {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "canvas" => {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif" | "canvas" | "xlsx" => {
             MAX_IMAGE_BYTES
         }
         "pdf" | "mp3" | "m4a" | "ogg" | "flac" | "wav" | "webm" | "3gp" | "mkv" | "mov" | "mp4"
@@ -212,6 +212,7 @@ fn validate_attachment(extension: &str, bytes: &[u8]) -> Result<(), String> {
                     .any(|brand| matches!(brand, b"avif" | b"avis"))
         }
         "pdf" => bytes.starts_with(b"%PDF-"),
+        "xlsx" => bytes.starts_with(b"PK\x03\x04"),
         "wav" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"),
         "flac" => bytes.starts_with(b"fLaC"),
         "ogg" | "ogv" => bytes.starts_with(b"OggS"),
@@ -235,6 +236,26 @@ fn validate_attachment(extension: &str, bytes: &[u8]) -> Result<(), String> {
         return Err("The attachment contents do not match its file type.".into());
     }
     Ok(())
+}
+
+pub(crate) fn save_workbook(
+    root: &Path,
+    relative: &str,
+    expected: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    if image_extension(Path::new(relative)).as_deref() != Some("xlsx") {
+        return Err("Choose an XLSX workbook inside the vault.".into());
+    }
+    validate_attachment("xlsx", bytes)?;
+    let path = attachment_file(root, relative)?;
+    let previous = read_image(root, root, &format!("/{relative}"), None)?;
+    let revision = format!("{:x}", Sha256::digest(&previous));
+    if revision != expected {
+        return Err("The workbook changed on disk. Your edits have not been saved.".into());
+    }
+    crate::workspace::write_bytes(&path, bytes, true)?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
 pub(crate) fn import_attachment(
@@ -675,6 +696,29 @@ pub fn index(root: &Path, max_bytes: u64) -> Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workbook_saves_check_the_current_revision_and_only_replace_xlsx_files() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().canonicalize().unwrap();
+        let path = root.join("Budget.xlsx");
+        let old = b"PK\x03\x04original fixture";
+        let next = b"PK\x03\x04updated fixture";
+        fs::write(&path, old).unwrap();
+        let revision = format!("{:x}", Sha256::digest(old));
+        let index = index(&root, 0);
+        assert_eq!(index.attachments, ["Budget.xlsx"]);
+        assert!(save_workbook(&root, "Budget.xlsx", "wrong revision", next).is_err());
+        assert!(save_workbook(&root, "Budget.xlsx", &revision, b"not an xlsx").is_err());
+        assert!(save_workbook(&root, "../Budget.xlsx", &revision, next).is_err());
+        assert_eq!(fs::read(&path).unwrap(), old);
+        assert_eq!(
+            save_workbook(&root, "Budget.xlsx", &revision, next).unwrap(),
+            format!("{:x}", Sha256::digest(next))
+        );
+        assert!(save_workbook(&root, "Budget.xlsx", &revision, old).is_err());
+        assert_eq!(fs::read(&path).unwrap(), next);
+    }
 
     #[test]
     fn imports_with_unique_names_and_lists_attachments_downloaded_directly() {

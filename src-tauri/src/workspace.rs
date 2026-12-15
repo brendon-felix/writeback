@@ -766,9 +766,13 @@ fn write_file(path: &Path, text: &str, replace: bool) -> Result<()> {
     if text.len() > MAX_BYTES {
         return Err("A note cannot exceed 2 MiB.".into());
     }
+    write_bytes(path, text.as_bytes(), replace)
+}
+
+pub(crate) fn write_bytes(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     let dir = path
         .parent()
-        .ok_or_else(|| "Missing note directory.".to_string())?;
+        .ok_or_else(|| "Missing parent directory.".to_string())?;
     let mut temporary = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
     if replace {
         let metadata = fs::metadata(path).map_err(io)?;
@@ -789,7 +793,7 @@ fn write_file(path: &Path, text: &str, replace: bool) -> Result<()> {
             .set_permissions(metadata.permissions())
             .map_err(io)?;
     }
-    temporary.write_all(text.as_bytes()).map_err(io)?;
+    temporary.write_all(bytes).map_err(io)?;
     temporary.as_file().sync_all().map_err(io)?;
     if replace {
         temporary.persist(path).map_err(io)?;

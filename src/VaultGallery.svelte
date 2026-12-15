@@ -1,6 +1,8 @@
 <script lang="ts">
   import { ChevronRight, FileText, Folder, Paperclip } from 'lucide-svelte';
   import GalleryAttachment from './GalleryAttachment.svelte';
+  import TableExcerpt from './TableExcerpt.svelte';
+  import { parseDelimited, tableDelimiter, type Delimiter } from './delimited-table';
   import { SvelteMap } from 'svelte/reactivity';
   import type { NoteSummary } from './native';
   import { baseName, treeRange, type VaultFolder, type VaultTarget } from './vault-tree';
@@ -14,8 +16,8 @@
   import { taskAppearance } from './tasks';
   import { fileFormat, isSourceFile, formatLabel, type SourceFormat } from './source-formats';
 
-  type NotePreview = { lines: GalleryLine[]; imageUrl?: string; source?: { text: string; format: SourceFormat } };
-  type PreviewRequest = { id: string; title: string; modifiedMs: number; attachment?: boolean; format?: SourceFormat };
+  type NotePreview = { lines: GalleryLine[]; imageUrl?: string; table?: string[][]; source?: { text: string; format: SourceFormat } };
+  type PreviewRequest = { id: string; title: string; modifiedMs: number; attachment?: boolean; format?: SourceFormat; delimiter?: Delimiter };
 
   let { folder: current, cardSize, readPreview, readImage, readAttachment, onFolder, onNote, onMenu, onDrag, tab, busy }: {
     folder: VaultFolder;
@@ -170,6 +172,12 @@
         const text = await readPreview(id);
         if (!isCurrent()) return;
         if (current.format && current.format !== 'markdown') {
+          if (current.delimiter) {
+            try {
+              const { rows } = parseDelimited(text, current.delimiter, 6);
+              if (rows.length) { publish({ lines: [], table: rows.map(row => row.cells.slice(0, 5).map(cell => cell.value.slice(0, 120))) }); return; }
+            } catch { /* Use the literal excerpt for malformed table files. */ }
+          }
           const maxLines = current.format === 'text' ? 7 : 11;
           const excerpt = text.slice(0, 1800).replace(/^(?:[\t ]*\r?\n)+/, '').split(/\r?\n/).slice(0, maxLines).join('\n').trimEnd();
           publish({ lines: [], source: { text: excerpt, format: current.format } });
@@ -272,11 +280,12 @@
         {@const target = noteTarget(note)}
         {@const format = fileFormat(note.path)}
         {@const source = format && format !== 'markdown'}
+        {@const delimiter = tableDelimiter(note.path)}
         {@const label = source ? baseName(note.path!) : note.title}
         <button class="gallery-card note-card" class:source-card={source} class:attachment-card={note.attachment} class:marked={selectedPaths.has(target.path)} type="button" data-gallery-note={note.id}
           aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open ${note.attachment || source ? 'file' : 'note'} ${label}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
-          use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs, attachment: note.attachment, format }}
+          use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs, attachment: note.attachment, format, delimiter }}
           draggable={!busy} ondragstart={event => cardDrag(event, target)}
           onclick={event => activate(event, target)}
           oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
@@ -284,9 +293,11 @@
             <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} read={readAttachment} />
             <span class="card-label attachment-label" title={label}><strong>{label}</strong></span>
           {:else}
-          <span class="card-label" title={source ? label : undefined}><strong>{label}</strong>{#if source && format !== 'text'}<span class="source-format">{formatLabel(format)}</span>{/if}</span>
+          <span class="card-label" title={source ? label : undefined}><strong>{label}</strong>{#if delimiter}<span class="source-format">{delimiter === ',' ? 'CSV' : 'TSV'}</span>{:else if source && format !== 'text'}<span class="source-format">{formatLabel(format)}</span>{/if}</span>
           <span class="note-preview" aria-hidden="true">
-            {#if excerpt?.source?.text}
+            {#if excerpt?.table}
+              <TableExcerpt rows={excerpt.table} />
+            {:else if excerpt?.source?.text}
               {#if excerpt.source.format === 'text'}<span class="plain-preview">{excerpt.source.text}</span>
               {:else}<span class="gallery-code source-preview"><code use:highlightGalleryCode={excerpt.source}></code></span>{/if}
             {:else if excerpt?.lines.length}

@@ -30,6 +30,7 @@
     "@lezer/markdown": "^1",
     "@replit/codemirror-vim": "^6",
     "@tauri-apps/api": "^2",
+    "fflate": "0.8.4",
     "katex": "^0.19.1",
     "lucide-svelte": "^0.468.0",
     "mermaid": "12.4.1",

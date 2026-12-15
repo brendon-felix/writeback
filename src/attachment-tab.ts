@@ -3,7 +3,10 @@ import { imageSpec } from './image-preview';
 import type { NoteSummary, VaultCatalog } from './native';
 import { baseName, parentPath } from './vault-tree';
 
+export function isWorkbook(path?: string) { return /\.xlsx$/i.test(path ?? ''); }
+
 export function attachmentTab(path: string) {
+  if (isWorkbook(path)) return { kind: 'workbook' as const, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
   // Paths here are already decoded literal filenames, not Markdown destinations.
   const encoded = path.split('/').map(segment => encodeURIComponent(segment)).join('/');
   const image = imageSpec(encoded, '');

@@ -25,7 +25,11 @@
   import AttachmentPicker from './AttachmentPicker.svelte';
   import AttachmentNames from './AttachmentNames.svelte';
   import AttachmentView from './AttachmentView.svelte';
-  import { attachmentResolver, attachmentTab, catalogFiles } from './attachment-tab';
+  import DelimitedEditor from './DelimitedEditor.svelte';
+  import WorkbookEditor from './WorkbookEditor.svelte';
+  import type { WorkbookSession } from './workbook-session.svelte';
+  import { tableDelimiter } from './delimited-table';
+  import { attachmentResolver, attachmentTab, catalogFiles, isWorkbook } from './attachment-tab';
   import { fileFormat, formatLabel, isSourceFile, sourceFilename } from './source-formats';
   import { loadSourceLanguage } from './source-language';
   import { attachmentNameParts, namedAttachment } from './attachment-names';
@@ -103,6 +107,8 @@
   const nativeWindow = getCurrentWindow();
   const clampRail = (width: number) => Number.isFinite(width) ? Math.min(310, Math.max(190, width)) : defaultRailWidth;
   const sessions = new Map<string, Session>();
+  const workbooks = new SvelteMap<string, WorkbookSession>();
+  const bufferIds = () => [...sessions.keys(), ...workbooks.keys()];
   const vaultDrag = createVaultDrag();
   const tabDragType = 'application/x-writeback-tab';
   let galleryDragToken: string | undefined;
@@ -264,10 +270,17 @@
 
   const card = (id: string) => summaries.find(note => note.id === id);
   const activeNote = $derived(card(active));
+  const activeDelimiter = $derived(tableDelimiter(activeNote?.path));
+  let tableSource = $state(false);
+  let tableText = $state('');
+  let tableGrid = $state<ReturnType<typeof DelimitedEditor>>();
+  const showTable = $derived(!!activeDelimiter && !tableSource && !galleryVisible);
   const activeFormat = $derived(fileFormat(activeNote?.path));
   const activeSource = $derived(activeFormat !== undefined && activeFormat !== 'markdown');
   const activePath = $derived(vaultPath(activeNote));
   let attachmentViewer = $state<ReturnType<typeof AttachmentView>>();
+  let workbookViewer = $state<ReturnType<typeof WorkbookEditor>>();
+  const activeWorkbookPath = $derived(isWorkbook(activePath) ? activePath : workbooks.get(active)?.path);
   let attachmentPage = $state<number>();
   const resolveAttachment = $derived(attachmentResolver(summaries));
   const resolveWiki = $derived(wikiResolver(summaries.filter(note => !note.attachment), workspaceInfo.kind === 'folder'));
@@ -399,7 +412,9 @@
   }
   function tabTitle(tab: string) {
     const view = tabView(tab);
-    return 'galleryPath' in view ? baseName(view.galleryPath) || 'Gallery' : card(view.id)?.title ?? 'New tab';
+    if ('galleryPath' in view) return baseName(view.galleryPath) || 'Gallery';
+    const workbook = workbooks.get(view.id);
+    return card(view.id)?.title ?? (workbook ? baseName(workbook.path) : 'New tab');
   }
   function nextTabKey() {
     let key: string;
@@ -433,7 +448,7 @@
   function viewExists(entry: ViewLocation) {
     return 'galleryPath' in entry
       ? workspaceInfo.kind === 'folder' && (!entry.galleryPath || vaultFolders.includes(entry.galleryPath))
-      : !entry.id || summaries.some(note => note.id === entry.id);
+      : !entry.id || workbooks.has(entry.id) || summaries.some(note => note.id === entry.id);
   }
   function nearestGalleryPath(path: string) {
     while (path && !vaultFolders.includes(path)) path = parentPath(path);
@@ -558,8 +573,10 @@
 
   function pruneTabs(protectedTabs: ReadonlySet<string>) {
     const kept = tabsToKeep(tabs, tabActivity, Date.now(), id => {
-      const session = sessions.get(tabNote(id));
-      return protectedTabs.has(id) || closingTabs.has(id) || (!!session &&
+      const note = tabNote(id);
+      const session = sessions.get(note);
+      const workbook = workbooks.get(note);
+      return protectedTabs.has(id) || closingTabs.has(id) || workbook?.dirty === true || workbook?.saving === true || (!!session &&
         (session.text !== session.saved || !!session.pending || !!session.error));
     });
     if (kept === tabs) return false;
@@ -629,6 +646,8 @@
 
   async function flush(id: string): Promise<boolean> {
     if (discarding.has(id)) return true;
+    const workbook = workbooks.get(id);
+    if (workbook) return workbook.flush();
     const session = sessions.get(id);
     if (!session) return true;
     clearTimeout(session.timer);
@@ -671,7 +690,7 @@
     persistLayout();
     persistVaultExpanded();
     try {
-      const ids = [...sessions.keys()];
+      const ids = bufferIds();
       if (discard) {
         // Do not start new writes; let writes already handed to the OS finish.
         for (const [id, session] of sessions) {
@@ -679,6 +698,7 @@
           clearTimeout(session.timer);
         }
         await Promise.all([...sessions.values()].map(session => session.pending));
+        await Promise.all([...workbooks.values()].map(workbook => workbook.settle()));
       }
       const saved = discard ? [] : await Promise.all(ids.map(flush));
       const failed = ids[saved.indexOf(false)];
@@ -715,6 +735,7 @@
       const prefix = leading(update.state.doc);
       if (previewMode.get(update.state) && prefix !== leading(update.startState.doc)) draftAliases = new Map([...draftAliases, [id, aliasesIn(prefix)]]);
       session.text = update.state.sliceDoc();
+      if (id === active && activeDelimiter) tableText = session.text;
       scheduleSave(id, session);
     }
     if ((update.docChanged || update.selectionSet) && active === id && editor === update.view) rememberView(id, update.view);
@@ -740,7 +761,7 @@
     heading ??= replay?.heading;
     const ordinal = ++openOrdinal;
     openingNote = { tab, ordinal };
-    const attachment = card(id)?.attachment;
+    const attachment = card(id)?.attachment || workbooks.has(id);
     try {
       let session = sessions.get(id);
       if (!attachment && (!session || options?.reload)) {
@@ -824,6 +845,11 @@
         replaceSummary(note.summary);
       }
       if (tab === sourceTab && from && from !== id) {
+        if (workbooks.has(from)) {
+          const saved = await flush(from);
+          if (ordinal !== openOrdinal) return;
+          if (!saved) { error = workbooks.get(from)?.problem ?? 'Could not save the workbook.'; return; }
+        }
         const previous = sessions.get(from);
         while (previous && (previous.text !== previous.saved || previous.pending)) {
           const saved = await flush(from);
@@ -868,6 +894,8 @@
       const scroll = resume?.scroll ?? positions[id]?.scroll ?? 0;
       if (leavingGallery && options?.tab === sourceTab && index === undefined) railView = 'tabs';
       activeTab = tab;
+      if (from !== id) tableSource = false;
+      tableText = session && tableDelimiter(card(id)?.path) ? session.text : '';
       active = id;
       markTabUsed(tab);
       recent = [id, ...recent.filter(note => note !== id)].slice(0, 24);
@@ -878,7 +906,10 @@
         error = '';
         message = '';
         persistLayout();
-        if (focus) void attachmentViewer?.focus();
+        if (focus) {
+          if (activeWorkbookPath) workbookViewer?.focus();
+          else void attachmentViewer?.focus();
+        }
         return;
       }
       if (!session || !editorHost) return;
@@ -923,7 +954,8 @@
       if (focus) {
         await tick();
         if (ordinal === openOrdinal && active === id) {
-          if (startParked) focusParkedCaret(view);
+          if (showTable) tableGrid?.focus();
+          else if (startParked) focusParkedCaret(view);
           else view.focus();
           const cm = options?.created && modal ? getCM(view) : null;
           if (cm && !cm.state.vim?.insertMode) Vim.handleKey(cm, 'i', 'user');
@@ -931,6 +963,30 @@
       }
     } catch (e) { if (ordinal === openOrdinal) error = String(e); }
     finally { if (openingNote?.ordinal === ordinal) openingNote = undefined; }
+  }
+
+  function discardWorkbook(id: string) {
+    workbooks.delete(id);
+    if (closeProblem?.id === id) closeProblem = undefined;
+    if (!card(id)) remapVaultEntries(new Map([[id, undefined]]));
+    if (active === id || !active) error = '';
+  }
+
+  function editTable(text: string) {
+    if (!editor || !showTable || text === tableText) return;
+    const doc = editor.state.toText(text);
+    const before = editor.state.doc.toString(), after = doc.toString();
+    let from = 0, to = before.length, end = after.length;
+    while (from < to && from < end && before[from] === after[from]) from++;
+    while (to > from && end > from && before[to - 1] === after[end - 1]) { to--; end--; }
+    if (to !== from || end !== from) editor.dispatch({ changes: { from, to, insert: doc.slice(from, end) }, userEvent: 'input.table' });
+  }
+
+  async function toggleTableSource() {
+    tableSource = !tableSource;
+    await tick();
+    if (showTable) tableGrid?.focus();
+    else { editor?.requestMeasure(); editor?.focus(); }
   }
 
   function leaveEditor(save = true) {
@@ -1094,6 +1150,20 @@
   }
 
   async function closeTab(tab: string, discard = false) {
+    if (quitting || closingTabs.has(tab) || !tabs.includes(tab)) return;
+    const workbookId = tabNote(tab);
+    const workbook = workbooks.get(workbookId);
+    if (workbook && !tabs.some(other => other !== tab && tabNote(other) === workbookId)) {
+      closingTabs.add(tab);
+      try {
+        if (discard) await workbook.settle();
+        else if (!await flush(workbookId)) {
+          closeProblem = { id: workbookId, text: `Could not save the workbook. The tab is still available. ${workbook.problem}` };
+          return;
+        }
+        workbooks.delete(workbookId);
+      } finally { closingTabs.delete(tab); }
+    }
     const index = tabs.indexOf(tab);
     if (quitting || closingTabs.has(tab) || index < 0) return;
     const before = tabs[index - 1], after = tabs[index + 1];
@@ -1513,6 +1583,7 @@
     destroyEditor();
     clearTimeout(positionTimer);
     sessions.clear();
+    workbooks.clear();
     workspaceInfo = info;
     tabHistories.clear();
     activeTab = undefined;
@@ -1617,7 +1688,7 @@
       await tick();
       rememberPosition();
       persistLayout();
-      if ((await Promise.all([...sessions.keys()].map(flush))).includes(false)) {
+      if ((await Promise.all(bufferIds().map(flush))).includes(false)) {
         error = 'Save pending edits before opening another vault.';
         return;
       }
@@ -1664,7 +1735,8 @@
       const session = sessions.get(file.id);
       // A revision check still protects dirty buffers on save. Never replace
       // or close one just because its file changed or went away on disk.
-      if (session && (session.pending || session.text !== session.saved)) {
+      const workbook = workbooks.get(file.id);
+      if (workbook?.dirty || workbook?.saving || session && (session.pending || session.text !== session.saved)) {
         if (!next && active === file.id) error = 'This file moved or was deleted outside Writeback. Your unsaved edits are still open.';
         continue;
       }
@@ -1810,6 +1882,12 @@
           sessions.set(next, session);
         }
       }
+      const workbook = workbooks.get(old);
+      if (workbook) {
+        workbooks.delete(old);
+        const path = next && vaultPath(card(next));
+        if (next && path) { workbook.path = path; workbooks.set(next, workbook); }
+      }
       if (next !== undefined && positions[old]) positions[next] = positions[old];
       delete positions[old];
     }
@@ -1823,12 +1901,14 @@
     const affected = vaultPaths(summaries);
     // Keep stale buffers in the preflight even if their disk paths have vanished.
     for (const [id, session] of sessions) if (session.path) affected.set(id, session.path);
+    for (const [id, workbook] of workbooks) affected.set(id, workbook.path);
     return affected;
   }
 
   async function saveBeforeVaultChange(affected: Map<string, string>, paths: string[], updateLinks = false) {
     for (const [id, previous] of affected) {
       if (!updateLinks && !paths.some(path => containsPath(path, previous))) continue;
+      if (workbooks.has(id) && !await flush(id)) throw new Error(`Save pending edits in “${previous}” before changing the vault.`);
       while (sessions.has(id)) {
         if (!await flush(id)) throw new Error(`Save pending edits in “${previous}” before changing the vault.`);
         const session = sessions.get(id);
@@ -3238,7 +3318,7 @@
           {#if activePath}
             <button type="button" class="note-title" title={`${activePath} — Rename file (F2)`} aria-label={`Rename ${baseName(activePath)}`} onclick={renameActiveNote}>{baseName(activePath)}</button>
           {:else}
-            <strong title={activeNote?.path}>{activeNote?.title ?? (loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
+            <strong title={activeNote?.path}>{activeNote?.title ?? (activeWorkbookPath ? baseName(activeWorkbookPath) : loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
           {/if}
         {/if}
       </nav>
@@ -3255,12 +3335,19 @@
     {/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
     {#if aiIssue && aiSettings.mode !== 'off'}<div class="status-banner" role="status"><span>{aiIssue}</span><button onclick={() => showSettings('ai')}>AI settings</button><button aria-label="Dismiss AI message" onclick={() => aiIssue = ''}><X size={14} /></button></div>{/if}
-    <div class="editor-frame" hidden={!active || !!activeNote?.attachment} bind:this={editorFrame}>
+    <div class="editor-frame" hidden={!active || !!activeNote?.attachment || !!activeWorkbookPath || showTable} bind:this={editorFrame}>
       <div id="note-editor" class="editor-host" bind:this={editorHost} bind:clientWidth={editorAvailable}></div>
       {#if active && !activeNote?.attachment && readableWidth && editorAvailable && editorFrame}
         <EditorWidthHandle bind:width={editorWidth} available={editorAvailable} frame={editorFrame} oncommit={persistLayout} />
       {/if}
     </div>
+    {#if showTable && activeDelimiter}
+      {#key active}
+        <section class="spreadsheet-pane" aria-label="Table editor">
+          <DelimitedEditor bind:this={tableGrid} text={tableText} delimiter={activeDelimiter} onedit={editTable} />
+        </section>
+      {/key}
+    {/if}
     {#if renderedGalleryPath !== undefined && workspaceInfo.kind === 'folder'}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Escape also clears the selection) -->
       <div class="gallery-frame" id="vault-gallery" role="group" data-gallery-scroll data-main-scroll={galleryVisible ? '' : undefined}
@@ -3271,7 +3358,16 @@
           onMenu={(event, { path, entry, noteId }, selection) => showVaultMenu(event, path, entry, noteId, selection, openGalleryNote)} onDrag={startGalleryDrag} />
       </div>
     {/if}
-    {#if !galleryVisible && activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
+    {#if !galleryVisible && activeWorkbookPath && workspaceInfo.kind === 'folder'}
+      {@const id = active}
+      {#key id}
+        <section class="spreadsheet-pane" aria-label="Workbook editor">
+          <WorkbookEditor bind:this={workbookViewer} root={workspaceInfo.root} path={activeWorkbookPath}
+            modifiedMs={activeNote?.modifiedMs ?? workbooks.get(id)?.modifiedMs ?? 0}
+            session={workbooks.get(id)} onloaded={book => workbooks.set(id, book)} ondiscard={() => discardWorkbook(id)} />
+        </section>
+      {/key}
+    {:else if !galleryVisible && activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
       {#key active}
         <AttachmentView bind:this={attachmentViewer} root={workspaceInfo.root} path={activePath} modifiedMs={activeNote.modifiedMs} page={attachmentPage} onrename={renameActiveNote} />
       {/key}
@@ -3281,8 +3377,12 @@
           onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={() => createNote()} />
       </div>
     {/if}
-    {#if active && !activeNote?.attachment && !galleryVisible}
-      {#if activeSource && activeFormat}
+    {#if active && !activeNote?.attachment && !activeWorkbookPath && !galleryVisible}
+      {#if activeDelimiter}
+        <button type="button" class="display-toggle glass" aria-label={showTable ? 'Show Source' : 'Show Table'} title={showTable ? 'Show Source' : 'Show Table'} onclick={toggleTableSource}>
+          {#if showTable}<Braces size={17} aria-hidden="true" />{:else}<Grid2X2 size={17} aria-hidden="true" />{/if}
+        </button>
+      {:else if activeSource && activeFormat}
         <span class="source-mode-label glass" title="Source mode">{formatLabel(activeFormat)}</span>
       {:else}
         <button type="button" class="display-toggle glass" aria-label={displayAction} title={displayAction} onclick={() => switchLive(!live)}>
