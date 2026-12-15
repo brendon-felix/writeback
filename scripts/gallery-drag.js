@@ -65,7 +65,7 @@ async (page) => page.evaluate(async () => {
   try {
     await wait(() => card('Card.md'), 'Gallery did not load');
     await move(card('Card.md'), folder('Notebook'), () => !card('Card.md') && folder('Notebook').textContent.includes('Card'), 'Gallery note into folder');
-    await move(folder('Bundle'), folder('Notebook'), () => !folder('Bundle') && folder('Notebook').textContent.includes('Bundle'), 'Gallery folder into folder');
+    await move(folder('Bundle'), folder('Notebook'), () => !folder('Bundle') && folder('Notebook').querySelector('.folder-meta')?.textContent === '1 note · 1 subfolder', 'Gallery folder into folder');
     folder('Notebook').click();
     await wait(() => folder('Notebook/Bundle'), 'Notebook did not open');
     assert(folders.includes('Notebook/Bundle/Inside'), 'Moving a Gallery folder lost its subtree');

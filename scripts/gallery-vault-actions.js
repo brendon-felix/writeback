@@ -89,7 +89,7 @@ async (page) => page.evaluate(async () => {
     const newFolder = await action(notebook, 'New folder…');
     assert(newFolder.textContent.includes('In Notebook'), 'Folder-card creation did not target the clicked folder');
     submit(newFolder, 'Drafts');
-    await wait(() => !dialog() && notebook.textContent.includes('Drafts'), 'Creating a subfolder did not refresh the folder card');
+    await wait(() => !dialog() && notebook.querySelector('.folder-meta')?.textContent === '1 note · 1 subfolder', 'Creating a subfolder did not refresh the folder card');
     notebook.click();
     const draftFolder = await wait(() => folder('Notebook/Drafts'), 'Created folder was not in Notebook');
     const renameFolder = await action(draftFolder, 'Rename…');
