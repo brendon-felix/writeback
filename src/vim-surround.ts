@@ -1,4 +1,4 @@
-import { Prec, type Extension, type Text } from '@codemirror/state';
+import { EditorSelection, Prec, type Extension, type Text } from '@codemirror/state';
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { Vim, getCM, type OperatorArgs } from '@replit/codemirror-vim';
 
@@ -14,9 +14,9 @@ const bracketKeys: Partial<Record<string, string>> = {
 type Pair = { open: string; close: string };
 type Span = { from: number; to: number };
 type Pending =
-  | { kind: 'add'; spans: Span[]; linewise: boolean; args: OperatorArgs }
+  | { kind: 'add'; spans: Span[]; linewise: boolean; args: OperatorArgs[]; mainIndex?: number }
   | { kind: 'delete' | 'change'; count: number }
-  | { kind: 'replace'; span?: Span; target: string };
+  | { kind: 'replace'; spans: (Span | undefined)[]; target: string };
 
 // Like vim-surround, the opening bracket requests inner spaces; the closing
 // bracket and aliases are tight. Other printable punctuation is symmetric.
@@ -51,23 +51,53 @@ function enclosing(doc: Text, pos: number, key: string, count: number): Span | u
     }
   } else if (pairFor(key) && count === 1) {
     const line = doc.lineAt(pos);
-    let from = -1;
+    let from = -1, left = -1, right = -1;
+    let empty: Span | undefined;
+    const cursor = pos - line.from;
+    const stacked = /^[*_`~=$%]$/.test(key);
+    const onInnerClose = stacked && line.text[cursor] === key && line.text[cursor + 1] === key
+      && /\S/.test(line.text[cursor - 1] ?? '') && line.text[cursor - 1] !== key;
     for (let i = 0; i < line.length; i++) {
       if (line.text[i] !== key || escaped(line.text, i)) continue;
-      if (from < 0) from = line.from + i;
+      const at = line.from + i;
+      if (at < pos || (at === pos && !onInnerClose)) left = at;
+      else if (right < 0) right = at;
+      if (from < 0) from = at;
       else {
-        const to = line.from + i + 1;
-        if (from <= pos && pos < to) return { from, to };
+        if (from <= pos && pos <= at) {
+          const span = { from, to: at + 1 };
+          if (!stacked || from + 1 < at) return span;
+          empty = span;
+        }
         from = -1;
       }
     }
+    // Stacked Markdown delimiters look like empty pairs to the scan above.
+    // Match their inner edges without crossing the gap between separate spans.
+    if (stacked && left >= line.from && right > left + 1 &&
+        /\S/.test(line.text[left - line.from + 1] ?? '') && /\S/.test(line.text[right - line.from - 1] ?? '')) {
+      return { from: left, to: right + 1 };
+    }
+    return empty;
   }
   return undefined;
 }
 
-function addPair(view: EditorView, spans: Span[], linewise: boolean, pair: Pair) {
-  const { doc } = view.state;
-  const changes = spans.flatMap(({ from, to }) => {
+function addPair(view: EditorView, spans: Span[], linewise: boolean, pair: Pair, mainIndex?: number) {
+  const { state } = view;
+  const { doc } = state;
+  const ends: { to: number; offset: number }[] = [];
+  // Multiple motions can select the same word or overlapping lines.
+  const merged: Span[] = [];
+  const mergedIndices: number[] = [];
+  const ordered = spans.map((span, index) => ({ span, index })).sort((a, b) => a.span.from - b.span.from);
+  for (const { span, index } of ordered) {
+    const last = merged.at(-1);
+    if (last && (span.from < last.to || span.from === last.from)) last.to = Math.max(last.to, span.to);
+    else merged.push({ ...span });
+    mergedIndices[index] = merged.length - 1;
+  }
+  const edits = merged.flatMap(({ from, to }) => {
     let { open, close } = pair;
     if (linewise) {
       // A linewise range includes its trailing newline when there is one.
@@ -76,30 +106,45 @@ function addPair(view: EditorView, spans: Span[], linewise: boolean, pair: Pair)
       open = indent + open.trimEnd() + view.state.lineBreak;
       close = view.state.lineBreak + indent + close.trimStart();
     }
+    ends.push({ to, offset: state.toText(from === to ? open + close : close).length - 1 });
     return from === to ? [{ from, insert: open + close }]
       : [{ from, insert: open }, { from: to, insert: close }];
   });
-  view.dispatch({ changes, selection: { anchor: spans[0].from }, userEvent: 'input.vim.surround' });
+  const changes = state.changes(edits);
+  // Normal mode sits on the closing delimiter, not the next character or EOL.
+  const markers = ends.map(({ to, offset }) => EditorSelection.cursor(changes.mapPos(to, -1) + offset));
+  const selection = mainIndex === undefined ? markers.at(-1)! : EditorSelection.create(markers, mergedIndices[mainIndex]);
+  view.dispatch({ changes, selection, scrollIntoView: true, userEvent: 'input.vim.surround' });
+  return view.state.selection.main.head;
 }
 
-function replacePair(view: EditorView, { from, to }: Span, target: string, pair?: Pair) {
-  const { doc } = view.state;
-  let innerFrom = from + 1;
-  let innerTo = to - 1;
-  if (target === bracketKeys[target]?.[0]) {
-    // An opening bracket also requests trimming padding when removed.
-    const inner = doc.sliceString(innerFrom, innerTo);
-    innerFrom += inner.length - inner.trimStart().length;
-    innerTo = Math.max(innerFrom, innerTo - (inner.length - inner.trimEnd().length));
-  }
-  view.dispatch({
-    changes: [
-      { from, to: innerFrom, insert: pair?.open ?? '' },
-      { from: innerTo, to, insert: pair?.close ?? '' },
-    ],
-    selection: { anchor: from },
-    userEvent: 'input.vim.surround',
-  });
+function replacePairs(view: EditorView, spans: (Span | undefined)[], target: string, pair?: Pair) {
+  const { state } = view;
+  const { doc } = state;
+  const seen = new Set<string>();
+  const edits = spans.flatMap(span => {
+    if (!span) return [];
+    const { from, to } = span;
+    const key = `${from}:${to}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    let innerFrom = from + 1;
+    let innerTo = to - 1;
+    if (target === bracketKeys[target]?.[0]) {
+      // An opening bracket also requests trimming padding when removed.
+      const inner = doc.sliceString(innerFrom, innerTo);
+      innerFrom += inner.length - inner.trimStart().length;
+      innerTo = Math.max(innerFrom, innerTo - (inner.length - inner.trimEnd().length));
+    }
+    return [{ from, to: innerFrom, insert: pair?.open ?? '' }, { from: innerTo, to, insert: pair?.close ?? '' }];
+  }).sort((a, b) => a.from - b.from);
+  if (!edits.length || edits.some((edit, i) => i > 0 && edit.from < edits[i - 1].to)) return;
+  const changes = state.changes(edits);
+  const selection = EditorSelection.create(state.selection.ranges.map((range, i) => {
+    const span = spans[i];
+    return span ? EditorSelection.cursor(pair ? changes.mapPos(span.to, -1) - 1 : changes.mapPos(span.from, -1)) : range.map(changes);
+  }), state.selection.mainIndex);
+  view.dispatch({ changes, selection, scrollIntoView: true, userEvent: 'input.vim.surround' });
 }
 
 const lineArgs = new WeakSet<OperatorArgs>();
@@ -107,6 +152,27 @@ const repeatPairs = new WeakMap<OperatorArgs, Pair>();
 
 const surroundPlugin = ViewPlugin.fromClass(class {
   pending?: Pending;
+  private keySelection?: EditorSelection;
+  private nextRange = 0;
+
+  startKey(selection: EditorSelection) {
+    this.keySelection = selection.ranges.length > 1 ? selection : undefined;
+    this.nextRange = 0;
+  }
+
+  collect(spans: Span[], linewise: boolean, args: OperatorArgs, virtual: boolean) {
+    // Vim calls the operator once per independent selection, but passes all
+    // rows of a Visual Block in one call. Keep the two cases distinct.
+    const selection = this.keySelection;
+    if (virtual && selection && !args.lastSel?.visualBlock) {
+      const primary = this.nextRange++ === selection.mainIndex;
+      const pending = this.pending?.kind === 'add' ? this.pending : { kind: 'add' as const, spans: [], linewise, args: [] };
+      if (primary) pending.mainIndex = pending.spans.length;
+      pending.spans.push(...spans);
+      pending.args.push(args);
+      this.pending = pending;
+    } else this.pending = { kind: 'add', spans, linewise, args: [args] };
+  }
 
   update(update: ViewUpdate) {
     if (update.docChanged || update.transactions.some(tr => tr.isUserEvent('select.pointer'))) this.pending = undefined;
@@ -127,17 +193,19 @@ const surroundPlugin = ViewPlugin.fromClass(class {
         const pair = pairFor(event.key);
         if (!pair) return true;
         if (pending.kind === 'add') {
-          repeatPairs.set(pending.args, pair);
-          addPair(view, pending.spans, pending.linewise, pair);
+          for (const args of pending.args) repeatPairs.set(args, pair);
+          addPair(view, pending.spans, pending.linewise, pair, pending.mainIndex);
         } else if (pending.kind === 'replace') {
-          if (pending.span) replacePair(view, pending.span, pending.target, pair);
+          replacePairs(view, pending.spans, pending.target, pair);
         } else {
-          const span = enclosing(view.state.doc, view.state.selection.main.head, event.key, pending.count);
-          if (pending.kind === 'change') this.pending = { kind: 'replace', span, target: event.key };
-          else if (span) replacePair(view, span, event.key);
+          const { doc, selection } = view.state;
+          const spans = selection.ranges.map(range => enclosing(doc, range.head, event.key, pending.count));
+          if (pending.kind === 'change') this.pending = { kind: 'replace', spans, target: event.key };
+          else replacePairs(view, spans, event.key);
         }
         return true;
       }
+      this.startKey(view.state.selection);
       if (state.visualMode || event.key !== 's' || event.ctrlKey || event.altKey || event.metaKey) return false;
       const input = state.inputState;
       const bufferedCount = input.keyBuffer.join('');
@@ -182,9 +250,9 @@ export function vimSurround(): Extension {
       }).sort((a, b) => a.from - b.from);
       const linewise = Boolean(args.linewise);
       const repeat = repeatPairs.get(args);
-      if (repeat) addPair(view, spans, linewise, repeat);
-      else plugin.pending = { kind: 'add', spans, linewise, args };
-      return repeat ? cm.posFromIndex(spans[0].from) : oldAnchor;
+      if (repeat) return cm.posFromIndex(addPair(view, spans, linewise, repeat));
+      plugin.collect(spans, linewise, args, cm.virtualSelectionMode());
+      return oldAnchor;
     });
     Vim.defineMotion(surroundLine, (cm, head, { repeat }, _vim, input) => {
       if (input.operator !== surroundOperator || !input.operatorArgs) return;

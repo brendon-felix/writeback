@@ -8,7 +8,9 @@ async (page) => page.evaluate(async () => {
   parent.style.cssText = 'position:fixed;inset:0 auto auto 0;height:540px;width:810px';
   const hooks = { onUpdate() {}, follow() {} };
   const view = new EditorView({ parent, state: newEditorState('', { anchor: 0, head: 0 }, true, false, hooks) });
-  const key = (key) => view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  const key = (key) => view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', {
+    key, shiftKey: /^[A-Z(){}]$/.test(key), bubbles: true, cancelable: true,
+  }));
   const waitFor = async (test, message) => {
     for (let i = 0; i < 80; i++) { if (test()) return; await new Promise(resolve => requestAnimationFrame(resolve)); }
     throw new Error(message());
@@ -49,8 +51,10 @@ async (page) => page.evaluate(async () => {
     view.focus();
     for (const k of 'yss{') key(k);
     if (text() !== '{ line }\nword') throw new Error(`yss{ produced ${JSON.stringify(text())}`);
+    if (view.state.selection.main.head !== text().indexOf('}')) throw new Error('yss{ did not leave the caret on its closing brace');
     for (const k of 'j0veS)') key(k);
     if (text() !== '{ line }\n(word)') throw new Error(`Visual S) produced ${JSON.stringify(text())}`);
+    if (view.state.selection.main.head !== text().indexOf(')')) throw new Error('Visual surround did not leave the caret at the end');
     key('A');
     if (!getCM(view).state.vim.insertMode) throw new Error('Vim did not enter Insert mode');
     let at = view.state.selection.main.head;
