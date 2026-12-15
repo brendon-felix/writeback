@@ -238,22 +238,28 @@ fn validate_attachment(extension: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn read_workbook(root: &Path, relative: &str) -> Result<(Vec<u8>, String), String> {
+    if image_extension(Path::new(relative)).as_deref() != Some("xlsx") {
+        return Err("Choose an XLSX workbook inside the vault.".into());
+    }
+    attachment_file(root, relative)?;
+    let bytes = read_image(root, root, &format!("/{relative}"), None)?;
+    let revision = format!("{:x}", Sha256::digest(&bytes));
+    Ok((bytes, revision))
+}
+
 pub(crate) fn save_workbook(
     root: &Path,
     relative: &str,
     expected: &str,
     bytes: &[u8],
 ) -> Result<String, String> {
-    if image_extension(Path::new(relative)).as_deref() != Some("xlsx") {
-        return Err("Choose an XLSX workbook inside the vault.".into());
-    }
     validate_attachment("xlsx", bytes)?;
-    let path = attachment_file(root, relative)?;
-    let previous = read_image(root, root, &format!("/{relative}"), None)?;
-    let revision = format!("{:x}", Sha256::digest(&previous));
+    let (_, revision) = read_workbook(root, relative)?;
     if revision != expected {
         return Err("The workbook changed on disk. Your edits have not been saved.".into());
     }
+    let path = attachment_file(root, relative)?;
     crate::workspace::write_bytes(&path, bytes, true)?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
@@ -708,6 +714,10 @@ mod tests {
         let revision = format!("{:x}", Sha256::digest(old));
         let index = index(&root, 0);
         assert_eq!(index.attachments, ["Budget.xlsx"]);
+        assert_eq!(
+            read_workbook(&root, "Budget.xlsx").unwrap(),
+            (old.to_vec(), revision.clone())
+        );
         assert!(save_workbook(&root, "Budget.xlsx", "wrong revision", next).is_err());
         assert!(save_workbook(&root, "Budget.xlsx", &revision, b"not an xlsx").is_err());
         assert!(save_workbook(&root, "../Budget.xlsx", &revision, next).is_err());

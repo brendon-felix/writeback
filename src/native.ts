@@ -53,6 +53,12 @@ export const desktop = {
   importDrop: (root: string, token: string, names: string[]) => invoke<ImportedAttachments>('import_dropped_attachments', { root, token, names }),
   prepareClipboard: () => invoke<AttachmentSelection | null>('prepare_clipboard_attachments'),
   readAttachment: (root: string, path: string) => invoke<ArrayBuffer>('read_vault_attachment', { root, path }),
+  readWorkbook: async (root: string, path: string) => {
+    const result = await invoke<ArrayBuffer>('read_workbook', { root, path });
+    const revision = new TextDecoder().decode(result.slice(0, 64));
+    if (!/^[0-9a-f]{64}$/.test(revision) || result.byteLength <= 64) throw Error('Invalid workbook response.');
+    return { revision, bytes: result.slice(64) };
+  },
   saveWorkbook: (root: string, path: string, revision: string, bytes: Uint8Array) =>
     invoke<string>('save_workbook', filePayload({ root, path, revision }, bytes)),
   attachments: (root: string) => invoke<string[]>('list_vault_attachments', { root }),

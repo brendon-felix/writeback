@@ -801,6 +801,28 @@ struct WorkbookPayload {
 }
 
 #[tauri::command]
+async fn read_workbook(
+    window: tauri::WebviewWindow,
+    root: PathBuf,
+    path: String,
+) -> Result<tauri::ipc::Response> {
+    main_window(&window)?;
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = with_workspace(app.state::<Desktop>(), |workspace| {
+            Ok(attachment_root(workspace, &root)?.to_owned())
+        })?;
+        let (bytes, revision) = vault::read_workbook(&root, &path)?;
+        // Binary envelope: 64 ASCII hex characters followed by the workbook.
+        let mut response = revision.into_bytes();
+        response.extend_from_slice(&bytes);
+        Ok(tauri::ipc::Response::new(response))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn save_workbook(
     window: tauri::WebviewWindow,
     request: tauri::ipc::Request<'_>,
@@ -1267,6 +1289,7 @@ pub fn run() {
             import_dropped_attachments,
             prepare_clipboard_attachments,
             read_vault_attachment,
+            read_workbook,
             save_workbook,
             list_vault_attachments,
             find_local_files,

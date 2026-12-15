@@ -9,7 +9,7 @@ async (page) => page.evaluate(async () => {
   const root = '/Synthetic/Spreadsheets';
   let book = workbookFixture();
   let previousWorkbookRevision;
-  let workbookConflict = false;
+  let diskRevision = 'a'.repeat(64);
   const notes = Object.fromEntries([
     ['csv', 'Fruit.csv', '\ufeff"Name",Qty\r\nApple,3\r\n'], ['tsv', 'Notes.tsv', 'Key\tValue\nID\t001'],
   ].map(([id, path, text]) => [id, { summary: { id, path, title: path, group: 'Workspace', modifiedMs: 1 }, text, revision: '1' }]));
@@ -26,14 +26,20 @@ async (page) => page.evaluate(async () => {
       return note;
     }
     if (command === 'read_vault_attachment') return book.slice(0);
+    if (command === 'read_workbook') {
+      const response = new Uint8Array(64 + book.byteLength);
+      response.set(new TextEncoder().encode(diskRevision));
+      response.set(new Uint8Array(book), 64);
+      return response.buffer;
+    }
     if (command === 'save_workbook') {
       const payload = new Uint8Array(args);
       const size = new DataView(payload.buffer).getUint32(0, true);
       const header = JSON.parse(new TextDecoder().decode(payload.subarray(4, 4 + size)));
-      if (workbookConflict || header.path !== 'Budget.xlsx' || header.root !== root || !/^[0-9a-f]{64}$/.test(header.revision)) throw Error('The workbook changed on disk.');
+      if (header.path !== 'Budget.xlsx' || header.root !== root || header.revision !== diskRevision) throw Error('The workbook changed on disk.');
       previousWorkbookRevision = header.revision;
       book = payload.slice(4 + size).buffer;
-      return 'new revision';
+      return diskRevision = 'b'.repeat(64);
     }
     if (command === 'pending_local_files') return { notes: [], errors: [] };
   }, { shouldMockEvents: true });
@@ -95,7 +101,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => previousWorkbookRevision && save()?.disabled && find('.workbook-tools [role="status"]')?.textContent === 'Saved', 'XLSX did not save');
     const reopened = readWorkbook(book);
     assert(reopened.grid(0).rows[0][1] === '7' && reopened.grid(1).rows[0][0] === 'Leave this alone', 'XLSX save failed or changed another sheet');
-    workbookConflict = true;
+    diskRevision = 'c'.repeat(64);
     type('A1', 'Unsaved change');
     (await wait(() => save() && !save().disabled && save(), 'Missing workbook save')).click();
     await wait(() => find('.workbook [role="alert"]')?.textContent.includes('changed on disk'), 'Workbook conflict was not shown');

@@ -46,8 +46,6 @@ export class WorkbookSession {
 }
 
 export async function openWorkbook(root: string, path: string, modifiedMs: number) {
-  const [bytes, { readWorkbook }] = await Promise.all([desktop.readAttachment(root, path), import('./xlsx-table')]);
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  const revision = [...hash].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const [{ bytes, revision }, { readWorkbook }] = await Promise.all([desktop.readWorkbook(root, path), import('./xlsx-table')]);
   return new WorkbookSession(root, path, modifiedMs, revision, readWorkbook(bytes));
 }
