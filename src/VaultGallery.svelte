@@ -408,13 +408,11 @@
   .folder-meta { color: var(--muted); font-size: 11px; }
   .folder-preview, .note-preview { min-width: 0; overflow: hidden; color: var(--muted); }
   .folder-preview { position: relative; display: block; isolation: isolate; aspect-ratio: 2 / 1; min-height: 106px; max-height: 158px; border-radius: 10px; background: var(--inset); }
-  .folder-preview.pair { --stack-center: 57.5%; }
-  .folder-entry { position: absolute; display: flex; flex-direction: column; min-width: 0; width: 61%; inset-block: 18px 8px; inset-inline-start: var(--stack-center, 50%); translate: -50% 0; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 6px #0003; }
-  .folder-entry:first-child { z-index: 1; }
-  .folder-entry:not(:first-child) { inset-block: 10px 16px; }
-  .folder-entry:nth-child(2) { inset-inline-start: calc(var(--stack-center, 50%) - 15%); }
-  .folder-entry:nth-child(3) { inset-inline-start: calc(var(--stack-center, 50%) + 15%); }
-  .folder-preview.solo .folder-entry { inset-block: 9px; width: 80%; }
+  .folder-preview.pair { --stack-start: 10.5%; }
+  .folder-entry { position: absolute; display: flex; flex-direction: column; min-width: 0; left: var(--stack-start, 5%); width: 69%; inset-block: 6%; z-index: 3; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 6px #0003; }
+  .folder-entry:nth-child(2) { left: calc(var(--stack-start, 5%) + 18%); width: 61%; inset-block: 12%; z-index: 2; }
+  .folder-entry:nth-child(3) { left: calc(var(--stack-start, 5%) + 36%); width: 53%; inset-block: 18%; z-index: 1; }
+  .folder-preview.solo .folder-entry { left: 10%; width: 80%; }
   .folder-note-title { display: block; flex: none; padding: 4px 6px; border-bottom: 1px solid var(--line); color: var(--ink); font: 650 10px/13px var(--font); }
   .folder-entry-body { display: block; flex: 1; min-height: 0; overflow: hidden; padding: 4px 6px; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
   .folder-entry-body.media { padding: 0; }
