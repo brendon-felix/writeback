@@ -65,10 +65,14 @@ it('ranks recent notes, retains aliases, and includes attachments only for embed
     notes: [source, local, other, image, unusual], recent: [image.id, other.id], aliases: new Map([[other.id, ['Primer']]]),
     source: source.id, vaultPath: (note: NoteSummary) => note.path, resolve: wikiResolver([source, local, other], true), fallback: () => '',
   };
-  expect(caretNoteChoices('link', '', catalog).map(row => row.text)).toEqual(['[[Away/Guide]]', '[[Guide]]']);
+  expect(caretNoteChoices('link', '', catalog).map(({ label, detail, text }) => [label, detail, text])).toEqual([
+    ['Guide', 'Away/Guide.md', '[[Away/Guide]]'],
+    ['Primer', '↪ Away/Guide.md', '[[Away/Guide|Primer]]'],
+    ['Guide', 'Local/Guide.md', '[[Guide]]'],
+  ]);
   expect(caretNoteChoices('link', 'Primer', catalog).map(row => row.text)).toEqual(['[[Away/Guide|Primer]]']);
   expect(caretNoteChoices('embed', '', catalog).map(row => row.text)).toEqual([
-    '![[/Assets/Guide Image.png]]', '![[Away/Guide]]', '![[Guide]]', '![](/Assets/Guide%20%231.png)',
+    '![[/Assets/Guide Image.png]]', '![[Away/Guide]]', '![[Away/Guide|Primer]]', '![[Guide]]', '![](/Assets/Guide%20%231.png)',
   ]);
   expect(caretTagChoices([
     { name: 'work', count: 1 }, { name: 'work/project', count: 2 }, { name: 'old/work', count: 20 }, { name: 'homework', count: 80 },

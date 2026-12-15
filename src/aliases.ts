@@ -34,8 +34,16 @@ export function aliasChoices(notes: NoteSummary[], aliases: AliasMap, query: str
     if (`${title} ${note.group} ${note.path ?? ''}`.toLowerCase().includes(needle)) {
       rows.push({ score: title === needle ? 0 : title.startsWith(needle) ? 2 : 4, choice: { note } });
     }
-    if (!needle) continue;
-    const matches = (aliases.get(note.id) ?? []).filter(alias => alias.toLowerCase().includes(needle));
+    const available = aliases.get(note.id) ?? [];
+    if (!needle) {
+      if (linking) available.forEach((alias, index) => {
+        // Put the first alias next to its note in the recent list. Keep the
+        // others available without pushing every other note out of the popup.
+        rows.push({ score: index === 0 ? 2 : 6, choice: { note, alias } });
+      });
+      continue;
+    }
+    const matches = available.filter(alias => alias.toLowerCase().includes(needle));
     for (const alias of linking ? matches : matches.sort((a, b) => Number(b.toLowerCase() === needle) - Number(a.toLowerCase() === needle)).slice(0, 1)) {
       if (!linking && rows.at(-1)?.choice.note === note && title === needle) continue;
       if (!linking && rows.at(-1)?.choice.note === note) rows.pop();

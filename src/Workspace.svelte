@@ -620,7 +620,7 @@
               const tags = await completionTags(identity.id, draft);
               return workspaceInfo === workspace ? caretTagChoices(tags, query) : [];
             }
-            if (query.trim()) await loadAliasCatalog();
+            await loadAliasCatalog();
             if (workspaceInfo !== workspace) return [];
             return caretNoteChoices(kind, query, {
               notes: summaries, recent, aliases: knownAliases, source: identity.id,

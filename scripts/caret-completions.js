@@ -18,7 +18,7 @@ async (page) => page.evaluate(async () => {
     if (command === 'vault_catalog') return { notes: items.map(item => item.summary), folders: ['Assets'] };
     if (command === 'read_note') return items.find(item => item.summary.id === args.id);
     if (command === 'pending_local_files') return { notes: [], errors: [] };
-    if (command === 'list_aliases') return [];
+    if (command === 'list_aliases') return [{ id: 'beta', aliases: ['Second Note', 'Second Alias'] }];
     if (command === 'list_tags') {
       draftOverlay = args.drafts.source;
       return [{ name: 'work/project', count: 3 }];
@@ -55,17 +55,20 @@ async (page) => page.evaluate(async () => {
     };
     await type('[', '[]');
     await type('[', '[[]]');
-    await wait(() => rows().length === 2, 'Missing recent wiki suggestions');
+    await wait(() => choice('Beta') && choice('Second Note') && choice('Second Alias'), 'Missing recent note or aliases in the empty wikilink popup');
     if (rows()[0] !== choice('Beta')) throw new Error('Recent note was not shown first');
-    choice('Beta').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
-    await wait(() => view.state.sliceDoc() === '[[Beta]]', 'Click did not insert the recent file');
+    const alias = choice('Second Note');
+    if (alias.querySelector('.cm-completionDetail')?.textContent !== '↪ Beta.md') throw new Error('Alias did not identify its destination');
+    alias.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+    const linked = '[[Beta|Second Note]]';
+    await wait(() => view.state.sliceDoc() === linked, 'Click did not insert the note target with the alias as its label');
     press('Enter');
-    await type('!', '[[Beta]]\n!');
-    await type('[', '[[Beta]]\n![]');
-    await type('[', '[[Beta]]\n![[]]');
+    await type('!', linked + '\n!');
+    await type('[', linked + '\n![]');
+    await type('[', linked + '\n![[]]');
     await wait(() => choice('Diagram.png'), 'Missing embed attachment');
     choice('Diagram.png').dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
-    const embedded = '[[Beta]]\n![[/Assets/Diagram.png]]';
+    const embedded = linked + '\n![[/Assets/Diagram.png]]';
     await wait(() => view.state.sliceDoc() === embedded, 'Embed choice did not reuse the wiki closers');
     (await wait(() => document.querySelector('.display-toggle[aria-label="Switch to Source"]'), 'Missing source toggle')).click();
     await wait(() => view.dom.classList.contains('wb-source'), 'Editor did not switch to Source');
@@ -76,7 +79,7 @@ async (page) => page.evaluate(async () => {
     if (draftOverlay !== embedded + '\n') throw new Error('The active tag leaked into the indexed draft text');
     press('Tab');
     await wait(() => view.state.sliceDoc() === embedded + '\n#work/project', 'Tab did not insert a tag');
-    return { recent: true, embed: true, tag: true, sourceAndLive: true };
+    return { recent: true, aliases: true, embed: true, tag: true, sourceAndLive: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);
