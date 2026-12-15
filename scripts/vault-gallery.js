@@ -245,10 +245,12 @@ async (page) => page.evaluate(async () => {
     const map = view.state.doc.toString().indexOf('map.');
     view.dispatch({ changes: { from: map, to: map + 3, insert: 'bag' } });
     keydown('Escape');
-    await wait(() => parked() && !gallery(), 'First Escape should park the caret without navigating');
-    assert(!getCM(view)?.state.vim?.insertMode, 'First Escape did not exit Vim Insert');
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    assert(!getCM(view)?.state.vim?.insertMode && !parked() && !gallery(), 'First Escape should exit Vim Insert without parking or navigating');
     keydown('Escape');
-    await wait(() => location() === 'Trips', 'Second Escape did not return to Gallery');
+    await wait(() => parked() && !gallery(), 'Second Escape should park the Normal-mode caret without navigating');
+    keydown('Escape');
+    await wait(() => location() === 'Trips', 'Third Escape did not return to Gallery');
     assert(gallery() === tripsFrame && folder('Trips/Plans') === childFolder && tripsFrame.scrollTop === savedScroll,
       `Returning after an edit did not preserve the gallery render and scroll (${gallery() === tripsFrame}, ${folder('Trips/Plans') === childFolder}, ${tripsFrame.scrollTop} vs ${savedScroll})`);
     await wait(() => field.textContent.includes('Pack water and a bag.'), 'The saved edit did not refresh its existing card');

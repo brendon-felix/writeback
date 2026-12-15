@@ -126,6 +126,39 @@ it('clears additional cursors on Escape without swallowing Vim Escape', () => {
   }
 });
 
+it('exits Vim Insert, parks the Normal-mode caret, then leaves on consecutive Escapes', async () => {
+  const onParkedEscape = vi.fn(() => true);
+  const parent = document.body.appendChild(document.createElement('div'));
+  const start = { anchor: 2, head: 2 };
+  const view = new EditorView({ parent, state: newEditorState('Note', start, true, true, {
+    onUpdate() {}, follow() {}, onParkedEscape,
+  }) });
+  const press = (key: string, repeat = false) => view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }));
+  try {
+    view.focus();
+    press('i');
+    expect(getCM(view)!.state.vim!.insertMode).toBe(true);
+    view.dispatch({ ...view.state.replaceSelection('!'), userEvent: 'input.type' });
+    press('Escape');
+    expect(getCM(view)!.state.vim!.insertMode).toBeFalsy();
+    await Promise.resolve();
+    expect(caretParked(view.state)).toBe(false);
+    expect(onParkedEscape).not.toHaveBeenCalled();
+
+    press('Escape', true);
+    expect(caretParked(view.state)).toBe(false);
+    const bookmark = view.state.selection.main.head;
+    press('Escape');
+    expect(caretParked(view.state)).toBe(true);
+    expect(view.state.selection.main.head).toBe(bookmark);
+    expect(onParkedEscape).not.toHaveBeenCalled();
+
+    press('Escape');
+    expect(onParkedEscape).toHaveBeenCalledExactlyOnceWith(view);
+    expect(view.state.sliceDoc()).toBe('No!te');
+  } finally { view.destroy(); parent.remove(); }
+});
+
 it.each(['Enter', 'Tab'])('parks a live preview selection and restores it with %s without editing', key => {
   const text = 'Opening\n\n**bold** and more';
   const anchor = text.indexOf('bold');

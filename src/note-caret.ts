@@ -68,12 +68,15 @@ export const noteCaret = [
       if (event.key === 'Escape') {
         if (completionStatus(view.state) || searchPanelOpen(view.state)) return false;
         const vim = getCM(view)?.state.vim;
-        if (vim?.insertMode || vim?.visualMode) {
-          // Let the adapter finish exiting Insert/Visual and settle the head.
+        // Insert's Escape belongs to Vim. Park only on a fresh press in Normal mode.
+        if (vim?.insertMode) return false;
+        if (vim?.visualMode) {
+          // Let the adapter finish exiting Visual and settle the head.
           queueMicrotask(() => { if (view.dom.isConnected) parkCaret(view); });
           return false;
         }
         if (vim?.inputState.operator || vim?.inputState.keyBuffer.length || vim?.status) return false;
+        if (event.repeat) return true;
         if (caretParked(view.state)) handleParkedEscape(event, view);
         else parkCaret(view);
         return true;

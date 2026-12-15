@@ -74,7 +74,10 @@ async (page) => {
       if (modal) {
         await page.keyboard.press('i');
         await page.keyboard.press('Escape');
-        assert(await isParked(), 'Escape should finish Vim Insert before parking');
+        await cursor.waitFor({ state: 'visible', timeout: 2000 });
+        assert(!await isParked(), 'Escaping Vim Insert should keep the Normal-mode caret visible');
+        await page.keyboard.press('Escape');
+        assert(await isParked(), 'A second Escape should park the Vim Normal-mode caret');
         const before = await head();
         await page.keyboard.press('h');
         assert(!await isParked() && await head() === before - 1, 'The first Vim motion should run from the bookmark');
