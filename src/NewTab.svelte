@@ -29,7 +29,7 @@
       <h1>New tab</h1>
       <div class="actions" role="group" aria-label="Create or open a note">
         {#each actions as action (action.label)}
-          <button type="button" class:primary={action.label === 'New note'} aria-label={action.label} onclick={action.run}>
+          <button type="button" aria-label={action.label} onclick={action.run}>
             <span class="action-icon"><action.icon size={17} aria-hidden="true" /></span>
             <span class="action-copy"><strong>{action.label}</strong><small>{action.description}</small></span>
             <kbd>{mod} {action.shortcut}</kbd>
@@ -64,10 +64,8 @@
   button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; text-align: start; border-radius: 8px; }
   button:hover { background: var(--teal-wash); color: var(--teal); }
   .actions button { min-height: 56px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
-  .actions button.primary { background: var(--teal-wash); border-color: var(--ring); }
   .actions button:hover { background: var(--teal-wash); border-color: var(--teal); }
   .action-icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--inset); color: var(--teal); }
-  .primary .action-icon { background: var(--teal); color: var(--paper); }
   .action-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
   .action-copy strong { font-size: 13px; font-weight: 650; }
   .action-copy small { color: var(--muted); }
