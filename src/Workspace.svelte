@@ -309,6 +309,10 @@
     void openNote(id, heading, true, { replaceTab: !inNewTab });
   }
 
+  function navigateLinkedNote(id: string, heading?: string, inNewTab = false) {
+    void openNote(id, heading, true, { replaceTab: !inNewTab, openedFrom: 'link' });
+  }
+
   function fileLink(target: string, sourceId: string, relative?: boolean) {
     if (workspaceInfo.kind !== 'folder') return resolveWiki(target, sourceId) ?? target;
     const path = vaultPath(card(sourceId));
@@ -318,7 +322,7 @@
 
   function followLink(target: string, heading: string | undefined, sourceId: string, inNewTab?: boolean, relative?: boolean) {
     const id = fileLink(target, sourceId, relative);
-    if (id) { navigateNote(id, heading, inNewTab); return; }
+    if (id) { navigateLinkedNote(id, heading, inNewTab); return; }
     if (workspaceInfo.kind === 'folder' && missingLinkDestination(summaries, sourceId, target)) {
       void createLinkedNote(target, heading, sourceId, inNewTab, relative);
     } else message = `No unique vault file found for “${target}”.`;
@@ -334,7 +338,7 @@
       await refreshCatalog();
       if (!stillHere()) return;
       const existing = fileLink(target, sourceId, relative);
-      if (existing) { navigateNote(existing, heading, inNewTab); return; }
+      if (existing) { navigateLinkedNote(existing, heading, inNewTab); return; }
       const destination = missingLinkDestination(summaries, sourceId, target);
       if (!destination) { message = `No unique vault file found for “${target}”.`; return; }
       const note = await desktop.createNote(null, destination.folder, destination.name);
@@ -349,7 +353,7 @@
       await refreshCatalog();
       if (!stillHere()) return;
       const existing = fileLink(target, sourceId, relative);
-      if (existing) navigateNote(existing, heading, inNewTab);
+      if (existing) navigateLinkedNote(existing, heading, inNewTab);
       else error = `Could not create the linked note: ${reason}`;
     } finally { creatingNote = false; }
   }
@@ -678,7 +682,7 @@
           linkMenu: (event, target, section, relative, source) => {
             const from = source ?? identity.id;
             const resolved = fileLink(target, from, relative);
-            if (resolved) void showNoteMenu(event, resolved, section);
+            if (resolved) void showNoteMenu(event, resolved, section, undefined, navigateLinkedNote);
             else if (workspaceInfo.kind === 'folder' && missingLinkDestination(summaries, from, target)) {
               void showContextMenu(event, [{ label: 'Create linked note', run: () => followLink(target, section, from, false, relative) }]);
             } else { event.preventDefault(); message = `No unique vault file found for “${target}”.`; }
@@ -1885,11 +1889,11 @@
     scroller.scrollBy(event.deltaX * unit, event.deltaY * unit);
   }
 
-  function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string, tab?: string) {
+  function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string, tab?: string, open = navigateNote) {
     const file = card(id);
     const items: (MenuAction | null)[] = [
-      { label: file?.attachment ? 'Open attachment' : 'Open note', run: () => tab ? void activateTab(tab) : navigateNote(id, heading) },
-      { label: 'Open in new tab', run: () => navigateNote(id, heading, true) },
+      { label: file?.attachment ? 'Open attachment' : 'Open note', run: () => tab ? void activateTab(tab) : open(id, heading) },
+      { label: 'Open in new tab', run: () => open(id, heading, true) },
     ];
     if (file?.group !== 'Files') items.push({ label: file?.attachment ? 'Copy link' : 'Copy wikilink', run: () => void copyNoteLink(id, heading) });
     if (file?.attachment && file.path) {
@@ -2942,7 +2946,7 @@
 {#if noteNavigator && activeNote && noteNavigator.id === active && !galleryVisible}
   <NoteNavigator mode={noteNavigator.mode} noteId={active} noteTitle={activeNote.title} text={noteNavigator.text} notes={summaries}
     resolve={fileLink} read={readNavigatorNote} jump={(id, offset) => { void openNote(id, undefined, true, { offset, replaceTab: true }); }}
-    follow={navigateNote} dismiss={dismissNavigator} />
+    follow={navigateLinkedNote} dismiss={dismissNavigator} />
 {/if}
 
 {#if palette}<CommandPalette {...palette} choose={chooseCommand} dismiss={() => { void dismissCommandPalette(); }} />{/if}

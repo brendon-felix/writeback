@@ -264,6 +264,11 @@ async (page) => page.evaluate(async () => {
     failSave = false;
     link.click();
     await wait(() => currentText() === 'Synthetic topic text', 'Existing vault wikilink did not resolve');
+    const linkView = EditorView.findFromDOM(editor());
+    await wait(() => linkView.dom.hasAttribute('data-wb-caret-parked') && document.activeElement === linkView.contentDOM,
+      'Following a wikilink did not park the destination caret');
+    linkView.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    assert(!linkView.dom.hasAttribute('data-wb-caret-parked'), 'Enter did not restore the linked note caret');
     await wait(() => tabCount() === 1 && !rail().querySelector('[aria-label="Close Index"]'), 'Plain wikilink did not replace the current tab');
     assert(folders.Alpha[0].text.endsWith('Navigation draft'), 'Replacing the tab did not save its text');
     const indexRow = button('Index.md', tree());
@@ -286,11 +291,13 @@ async (page) => page.evaluate(async () => {
     link.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     const linkMenu = await wait(() => document.querySelector('.note-menu[open]'), 'Link context menu did not open');
     button('Open in new tab', linkMenu).click();
-    await wait(() => currentText() === 'Synthetic topic text' && tabCount() === 2, 'Link menu did not open a new tab');
+    await wait(() => currentText() === 'Synthetic topic text' && tabCount() === 2 && editor().hasAttribute('data-wb-caret-parked'),
+      'Link menu did not open a new tab with the caret parked');
     rail().querySelector('[aria-label="Close Topic"]').click();
     link = await wait(() => editor()?.querySelector('[data-note="Topics/Topic"]'), 'Closing Topic did not return to Index');
     modifierClick(link, 'metaKey');
-    await wait(() => currentText() === 'Synthetic topic text' && tabCount() === 2, 'Cmd-clicking a link did not open a new tab');
+    await wait(() => currentText() === 'Synthetic topic text' && tabCount() === 2 && editor().hasAttribute('data-wb-caret-parked'),
+      'Cmd-clicking a link did not open a new tab with the caret parked');
     await showRail('files');
     const topicView = EditorView.findFromDOM(editor());
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));

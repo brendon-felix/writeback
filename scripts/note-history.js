@@ -94,12 +94,14 @@ async (page) => page.evaluate(async () => {
     sameNote.dispatch({ selection: { anchor: origin } });
     const jump = await wait(() => sameNote.dom.querySelector('[data-heading="Section"]'), 'Heading link not visible');
     jump.click();
-    await wait(() => sameNote.state.doc.lineAt(sameNote.state.selection.main.head).text === '## Section', 'Heading did not open');
+    await wait(() => sameNote.state.doc.lineAt(sameNote.state.selection.main.head).text === '## Section' && sameNote.dom.hasAttribute('data-wb-caret-parked'),
+      'Heading link did not jump and park the caret');
     assert(button('Forward').disabled, 'Heading visit did not clear the forward branch');
     button('Back').click();
     await wait(() => sameNote.state.selection.main.head === origin, 'Back did not restore the position before the heading jump');
     button('Forward').click();
-    await wait(() => sameNote.state.doc.lineAt(sameNote.state.selection.main.head).text === '## Section', 'Forward did not restore the heading jump');
+    await wait(() => sameNote.state.doc.lineAt(sameNote.state.selection.main.head).text === '## Section' && sameNote.dom.hasAttribute('data-wb-caret-parked'),
+      'Forward did not restore the heading jump with the caret parked');
     const rail = document.querySelector('.rail-dock');
     const currentTab = () => rail.querySelector('.tab-main[aria-current=page]')?.closest('[data-tab-key]').dataset.tabKey;
     const tab = key => rail.querySelector(`[data-tab-key="${key}"] .tab-main`);
