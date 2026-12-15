@@ -17,6 +17,7 @@ import { iframeEmbed, providerEmbed, webEmbedElement } from './web-embed';
 import { EditableTable } from './table-editor';
 import { readTable } from './table-model';
 import { caretParked, editingRanges } from './note-caret';
+import { inlineCodeBackground } from './selection';
 import { fenceContent, runEmbeddedQuery } from './fenced-embeds';
 import type { Extension } from '@codemirror/state';
 import { EditorSelection, EditorState, StateField } from '@codemirror/state';
@@ -153,7 +154,7 @@ function noteMetadata(state: EditorState): NoteMetadata {
 const inline: Record<string, { className: string; marker: string }> = {
   StrongEmphasis: { className: 'wb-strong', marker: 'EmphasisMark' },
   Emphasis: { className: 'wb-emphasis', marker: 'EmphasisMark' },
-  InlineCode: { className: 'wb-inline-code', marker: 'CodeMark' },
+  InlineCode: { className: 'wb-inline-code wb-inline-code-mark', marker: 'CodeMark' },
   Strikethrough: { className: 'wb-strike', marker: 'StrikethroughMark' },
 };
 
@@ -513,7 +514,7 @@ const previewField = StateField.define<DecorationSet>({
   provide: field => EditorView.decorations.from(field),
 });
 
-export const livePreview: Extension = [frontmatterPreview, codeHover, calloutState, propertyDraft, previewField, codeHoverEvents];
+export const livePreview: Extension = [frontmatterPreview, codeHover, calloutState, propertyDraft, previewField, codeHoverEvents, inlineCodeBackground];
 
 export function insertAtSelection(view: EditorView, text: string) {
   view.dispatch(view.state.replaceSelection(text), { userEvent: 'input' });

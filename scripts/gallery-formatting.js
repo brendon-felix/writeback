@@ -36,7 +36,8 @@ async (page) => page.evaluate(async () => {
   try {
     const noteCode = await wait(() => editor()?.querySelector('.wb-inline-code'), 'Missing inline code in note');
     const codeStyle = getComputedStyle(noteCode);
-    const noteCodeStyle = { color: codeStyle.color, background: codeStyle.backgroundColor, font: codeStyle.fontFamily };
+    const codeBackplate = await wait(() => editor().querySelector('.wb-inline-code-backplate'), 'Missing inline code background in note');
+    const noteCodeStyle = { color: codeStyle.color, background: getComputedStyle(codeBackplate).backgroundColor, font: codeStyle.fontFamily };
     const taskStyles = box => {
       const shape = getComputedStyle(box, '::before');
       return [shape.backgroundColor, shape.borderColor, shape.borderRadius, box.querySelector('path')?.getAttribute('d')];

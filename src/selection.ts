@@ -1,4 +1,4 @@
-import { Direction, layer } from '@codemirror/view';
+import { Direction, RectangleMarker, layer } from '@codemirror/view';
 import type { EditorView, LayerMarker } from '@codemirror/view';
 
 type Box = { left: number; right: number; top: number; bottom: number };
@@ -73,14 +73,21 @@ class SelectionShape implements LayerMarker {
   }
 }
 
+function layerOrigin({ scrollDOM, scaleX, scaleY, textDirection }: EditorView) {
+  const scroller = scrollDOM.getBoundingClientRect();
+  const rtl = textDirection === Direction.RTL;
+  return {
+    x: (rtl ? scroller.right - scrollDOM.clientWidth * scaleX : scroller.left) - scrollDOM.scrollLeft * scaleX,
+    y: scroller.top - scrollDOM.scrollTop * scaleY,
+  };
+}
+
 function selectionMarkers(view: EditorView): LayerMarker[] {
   const selections = view.state.selection.ranges.filter(range => !range.empty);
   if (!selections.length) return [];
-  const { scrollDOM, scaleX, scaleY, state } = view;
-  const scroller = scrollDOM.getBoundingClientRect();
+  const { scaleX, scaleY, state } = view;
   const rtl = view.textDirection === Direction.RTL;
-  const x = (rtl ? scroller.right - scrollDOM.clientWidth * scaleX : scroller.left) - scrollDOM.scrollLeft * scaleX;
-  const y = scroller.top - scrollDOM.scrollTop * scaleY;
+  const { x, y } = layerOrigin(view);
   const range = view.dom.ownerDocument.createRange();
   const markers: LayerMarker[] = [];
   for (const selection of selections) {
@@ -159,6 +166,29 @@ function selectionMarkers(view: EditorView): LayerMarker[] {
   }
   return markers;
 }
+
+// Use the browser's inline fragments so soft-wrapped code has a separate
+// backplate on each row, not one rectangle covering adjacent prose.
+export const inlineCodeBackground = layer({
+  above: false,
+  class: 'wb-inline-code-layer',
+  update: update => update.selectionSet || update.docChanged || update.viewportChanged,
+  markers(view) {
+    const spans = view.contentDOM.querySelectorAll('.wb-inline-code-mark');
+    if (!spans.length) return [];
+    const { x, y } = layerOrigin(view);
+    const markers: RectangleMarker[] = [];
+    for (const span of spans) {
+      if (span.closest('.cm-content') !== view.contentDOM) continue;
+      for (const rect of span.getClientRects()) {
+        if (rect.width > 0 && rect.height > 0) {
+          markers.push(new RectangleMarker('wb-inline-code-backplate', rect.left - x, rect.top - y, rect.width, rect.height));
+        }
+      }
+    }
+    return markers;
+  },
+});
 
 export const textSelection = layer({
   above: false,
