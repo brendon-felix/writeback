@@ -235,6 +235,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .editor-width-grip span, .editor-width-guide { transition: none; } }
 .editor-host { flex: 1; min-height: 0; min-width: 0; --wb-editor-padding: clamp(44px, min(6.5vw, calc(var(--wb-editor-width, 798px) / 10)), 80px); }
 .editor-host .cm-editor { height: 100%; font-size: var(--wb-editor-font-size, 15px); }
+.editor-host .cm-editor.wb-source { font-size: calc(var(--wb-editor-font-size, 15px) - 1px); }
 .editor-host .cm-editor.cm-focused { outline: none; }
 .editor-host .cm-scroller { height: 100%; font-family: var(--font); line-height: 1.65; }
 .editor-host .wb-source .cm-scroller { font-family: 'Fira Code', var(--mono); }
