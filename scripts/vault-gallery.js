@@ -26,7 +26,7 @@ async (page) => page.evaluate(async () => {
       return note;
     }
     if (command === 'read_vault_image' && args.noteId === 'home' && args.path === 'Map.svg' && args.wiki) {
-      return new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320"><rect width="640" height="320" fill="teal"/></svg>').buffer;
+      return new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="480"><rect width="320" height="480" fill="teal"/></svg>').buffer;
     }
     if (command === 'pending_local_files') return { notes: [], errors: [] };
   }, { shouldMockEvents: true });
@@ -147,8 +147,9 @@ async (page) => page.evaluate(async () => {
       assert(getComputedStyle(img).mixBlendMode === 'screen', 'The gallery image lost its inverted blend');
     }
     const imageBox = img.getBoundingClientRect();
-    assert(imageBox.width <= homePreview.clientWidth && imageBox.height <= 84 && Math.abs(imageBox.width / imageBox.height - 2) < 0.02,
-      'The gallery image did not fit the card at its intrinsic aspect ratio');
+    assert(Math.abs(imageBox.width - homePreview.clientWidth) <= 1 && imageBox.height <= 160 &&
+      imageBox.height < imageBox.width * img.naturalHeight / img.naturalWidth && getComputedStyle(img).objectFit === 'cover',
+      'Portrait images should fill the preview width and crop vertically');
     assert(homePreview.textContent.trim() === opening, 'The excerpt lost part of the opening paragraph or showed hidden metadata');
     const paragraph = homePreview.querySelector('[data-preview-prose]');
     assert(paragraph.getBoundingClientRect().bottom <= homePreview.getBoundingClientRect().bottom + 1 && getComputedStyle(homePreview).maskImage === 'none',

@@ -92,7 +92,7 @@
 </span>
 
 <style>
-  .attachment-preview { position: relative; display: grid; place-items: center; aspect-ratio: var(--thumbnail-ratio, 2 / 1); min-height: 104px; max-height: 190px; overflow: hidden; background: var(--inset); color: var(--muted); }
+  .attachment-preview { position: relative; display: grid; place-items: center; inline-size: 100%; aspect-ratio: var(--thumbnail-ratio, 2 / 1); min-height: 104px; max-height: 190px; overflow: hidden; background: var(--inset); color: var(--muted); }
   .attachment-preview.intrinsic { max-height: 320px; }
   .attachment-preview.intrinsic[data-attachment-kind='pdf'] { max-height: none; }
   .attachment-placeholder { display: grid; justify-items: center; gap: 7px; color: var(--muted); font-size: 11px; }

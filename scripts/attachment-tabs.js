@@ -105,6 +105,7 @@ async (page) => page.evaluate(async () => {
       const { width, height } = image.getBoundingClientRect();
       const naturalHeight = width * image.naturalHeight / image.naturalWidth;
       const expected = shape === 'fit' ? naturalHeight : shape === 'min' ? 104 : 320;
+      if (Math.abs(width - card(file).clientWidth) > 1) throw Error(`${file} preview should fill the card width`);
       if (Math.abs(height - expected) > 1 || getComputedStyle(image).objectFit !== 'cover') {
         throw Error(`${file} preview should use ${shape} sizing: expected ${expected}px, got ${height}px`);
       }
