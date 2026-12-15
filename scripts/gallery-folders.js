@@ -39,6 +39,8 @@ async (page) => page.evaluate(async () => {
     const [middle, before, after] = [front, left, right].map(entry => entry.getBoundingClientRect());
     assert(before.left < middle.left && before.right > middle.left && after.left < middle.right && after.right > middle.right &&
       Number(getComputedStyle(front).zIndex) > 0, 'Recent file previews should overlap with the newest in front');
+    assert([front, left, right].every(entry => getComputedStyle(entry).rotate === 'none') &&
+      Math.abs(before.top - after.top) < 1, 'The stack should have straight cards and aligned rear edges');
     assert(preview.getAttribute('aria-hidden') === 'true' && !preview.querySelector('button, a, [tabindex]'), 'Miniatures should be decorative, not separate controls');
     assert([surface.paddingLeft, surface.paddingRight, surface.paddingBottom].every(padding => parseFloat(padding) <= 10),
       'Folder preview should sit close to the side and bottom edges');
