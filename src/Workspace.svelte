@@ -30,7 +30,7 @@
   import { stopInlineYouTube } from './youtube-player';
   import NewTab from './NewTab.svelte';
   import VaultTree from './VaultTree.svelte';
-  import { createVaultDrag, vaultDragType } from './vault-drag';
+  import { canMoveVaultItems, createVaultDrag, vaultDragType } from './vault-drag';
   import VaultGallery from './VaultGallery.svelte';
   import { gallerySizePreset, type GallerySize } from './gallery-size';
   import NoteNavigator from './NoteNavigator.svelte';
@@ -98,6 +98,10 @@
   const clampRail = (width: number) => Number.isFinite(width) ? Math.min(310, Math.max(190, width)) : defaultRailWidth;
   const sessions = new Map<string, Session>();
   const vaultDrag = createVaultDrag();
+  const tabDragType = 'application/x-writeback-tab';
+  let galleryDragToken: string | undefined;
+  let tabVaultDragToken: string | undefined;
+  let vaultDropTarget: HTMLElement | undefined;
   const closingTabs = new Set<string>();
   const discarding = new Set<string>();
   // The launcher has no document. Tab keys are independent of document IDs.
@@ -1362,6 +1366,7 @@
     loaded = false;
     ++openOrdinal;
     finishTabDrag();
+    finishGalleryDrag();
     persistVaultExpanded();
     destroyEditor();
     clearTimeout(positionTimer);
@@ -1689,8 +1694,7 @@
   }
 
   function validBatchDestination(items: readonly VaultTarget[], parent: string) {
-    return items.some(item => canMove(item.path, item.entry, parent))
-      && !items.some(item => item.entry === 'folder' && containsPath(item.path, parent));
+    return canMoveVaultItems(items, parent);
   }
 
   async function applyVaultAction() {
@@ -2330,7 +2334,10 @@
 
   function dragAttachment(event: DragEvent) {
     const transfer = event.dataTransfer;
-    if (transfer && Array.from(transfer.types).includes(vaultDragType)) return dropVaultFiles(event, transfer);
+    if (transfer && Array.from(transfer.types).includes(vaultDragType)) {
+      if (!Array.from(transfer.types).includes(tabDragType)) dropVaultFiles(event, transfer);
+      return;
+    }
     if (!containsFiles(transfer)) return;
     event.preventDefault();
     const view = editorAt(event.target);
@@ -2654,11 +2661,82 @@
     tabAnnouncement = `${tabTitle(id)} moved to position ${tabs.indexOf(id) + 1} of ${tabs.length}.`;
   }
 
+  function startGalleryDrag(event: DragEvent, path: string, entry: VaultEntry, noteId?: string) {
+    if (!event.dataTransfer || !galleryVisible || !canDropVaultItems()) { event.preventDefault(); return; }
+    finishGalleryDrag();
+    galleryDragToken = vaultDrag.start(event.dataTransfer, [{ path, entry, noteId }]);
+  }
+
+  function finishGalleryDrag() {
+    vaultDrag.finish(galleryDragToken);
+    galleryDragToken = undefined;
+    clearVaultDropTarget();
+  }
+
+  function clearVaultDropTarget() {
+    vaultDropTarget?.removeAttribute('data-vault-drop-active');
+    vaultDropTarget = undefined;
+  }
+
+  function canDropVaultItems() {
+    return loaded && workspaceInfo.kind === 'folder' && !switchingWorkspace && !vaultChanging && !quitting &&
+      !creatingNote && !openingNote && !vaultAction && !closingTabs.size;
+  }
+
+  function vaultDropDestination(event: DragEvent) {
+    if (!canDropVaultItems() || !(event.target instanceof Element)) return;
+    const area = event.currentTarget;
+    if (area === galleryFrame) {
+      if (!galleryVisible) return;
+      const folder = event.target.closest<HTMLElement>('[data-gallery-folder]');
+      // A note card is not a folder. In particular, don't fall back to the
+      // current folder when the user aims at an invalid folder card.
+      if (folder) return { target: folder, parent: folder.dataset.galleryFolder! };
+      if (!event.target.closest('[data-gallery-note]')) return { target: galleryFrame, parent: galleryPath };
+    } else {
+      const target = event.target.closest<HTMLElement>('[data-vault-drop-folder]');
+      if (target) return { target, parent: target.dataset.vaultDropFolder! };
+    }
+  }
+
+  function vaultSurfaceDragOver(event: DragEvent) {
+    const destination = vaultDropDestination(event);
+    const transfer = event.dataTransfer;
+    if (!destination || !transfer || !vaultDrag.moveTo(transfer, destination.parent)) { clearVaultDropTarget(); return; }
+    event.preventDefault();
+    transfer.dropEffect = 'move';
+    if (vaultDropTarget !== destination.target) {
+      clearVaultDropTarget();
+      vaultDropTarget = destination.target;
+      vaultDropTarget.setAttribute('data-vault-drop-active', '');
+    }
+  }
+
+  function vaultSurfaceDragLeave(event: DragEvent) {
+    if (vaultDropTarget && event.target instanceof Node && vaultDropTarget.contains(event.target) &&
+      !(event.relatedTarget instanceof Node && vaultDropTarget.contains(event.relatedTarget))) clearVaultDropTarget();
+  }
+
+  function vaultSurfaceDrop(event: DragEvent) {
+    const destination = vaultDropDestination(event);
+    clearVaultDropTarget();
+    const action = destination && vaultDrag.takeMove(event.dataTransfer, destination.parent);
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void requestVaultAction(action);
+  }
+
   function startTabDrag(event: DragEvent, id: string, floating: boolean) {
-    if (!event.dataTransfer) return;
-    event.dataTransfer.effectAllowed = 'move';
+    const transfer = event.dataTransfer;
+    if (!transfer) return;
+    finishTabDrag();
+    const noteId = tabNote(id);
+    const path = vaultPath(card(noteId));
+    if (path) tabVaultDragToken = vaultDrag.start(transfer, [{ path, entry: 'note', noteId }]);
+    transfer.effectAllowed = 'move';
     // WebKit requires a payload. Do not expose the note's ID or contents.
-    event.dataTransfer.setData('application/x-writeback-tab', 'tab');
+    transfer.setData(tabDragType, 'tab');
     clearTimeout(drawerTimer);
     drawerTimer = undefined;
     tabDrag = { id, floating };
@@ -2666,6 +2744,9 @@
   }
 
   function finishTabDrag() {
+    vaultDrag.finish(tabVaultDragToken);
+    tabVaultDragToken = undefined;
+    clearVaultDropTarget();
     tabDrag = undefined;
     tabDrop = undefined;
   }
@@ -2737,6 +2818,9 @@
     window.addEventListener('paste', pasteAttachment, true);
     window.addEventListener('dragover', dragAttachment, true);
     window.addEventListener('drop', dragAttachment, true);
+    window.addEventListener('drop', clearVaultDropTarget, true);
+    window.addEventListener('dragend', finishGalleryDrag, true);
+    window.addEventListener('dragend', finishTabDrag, true);
     window.addEventListener('pagehide', persistLayout);
     window.addEventListener('pagehide', persistVaultExpanded);
     window.addEventListener('focus', checkIdleTabs);
@@ -2771,6 +2855,11 @@
       window.removeEventListener('paste', pasteAttachment, true);
       window.removeEventListener('dragover', dragAttachment, true);
       window.removeEventListener('drop', dragAttachment, true);
+      window.removeEventListener('drop', clearVaultDropTarget, true);
+      window.removeEventListener('dragend', finishGalleryDrag, true);
+      window.removeEventListener('dragend', finishTabDrag, true);
+      finishGalleryDrag();
+      finishTabDrag();
       window.removeEventListener('pagehide', persistLayout);
       window.removeEventListener('pagehide', persistVaultExpanded);
       persistVaultExpanded();
@@ -2886,25 +2975,26 @@
       <HistoryControls canBack={loaded && !switchingWorkspace && !vaultChanging && backTarget >= 0}
         canForward={loaded && !switchingWorkspace && !vaultChanging && forwardTarget >= 0}
         onBack={() => goInHistory(backTarget)} onForward={() => goInHistory(forwardTarget)} />
-      <nav class="breadcrumbs" aria-label={galleryVisible ? 'Gallery path' : 'Note path'}>
+      <nav class="breadcrumbs" aria-label={galleryVisible ? 'Gallery path' : 'Note path'}
+        ondragover={vaultSurfaceDragOver} ondragleave={vaultSurfaceDragLeave} ondrop={vaultSurfaceDrop}>
         {#if galleryVisible && workspaceInfo.kind === 'folder'}
           {#if galleryPath}
-            <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => showGallery('')}>{workspaceName}</button>
+            <button type="button" class="path-folder" data-vault-drop-folder="" title={workspaceInfo.root} onclick={() => showGallery('')}>{workspaceName}</button>
             {#each ancestors(galleryPath).reverse() as folder (folder)}
               <ChevronRight size={13} aria-hidden="true" />
-              <button type="button" class="path-folder" title={folder} onclick={() => showGallery(folder)}>{baseName(folder)}</button>
+              <button type="button" class="path-folder" data-vault-drop-folder={folder} title={folder} onclick={() => showGallery(folder)}>{baseName(folder)}</button>
             {/each}
             <ChevronRight size={13} aria-hidden="true" />
           {/if}
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the focused breadcrumb provides keyboard access to the folder menu) -->
-          <strong aria-current="page" tabindex="-1" bind:this={galleryCrumb} title={galleryPath || workspaceInfo.root}
+          <strong aria-current="page" tabindex="-1" bind:this={galleryCrumb} data-vault-drop-folder={galleryPath} title={galleryPath || workspaceInfo.root}
             oncontextmenu={galleryBackgroundMenu} onkeydown={galleryBackgroundMenu}>{galleryPath ? baseName(galleryPath) : workspaceName}</strong>
         {:else}
           {#if workspaceInfo.kind === 'folder' && (!active || activePath)}
-            <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => showGallery('')}>{workspaceInfo.name}</button>
+            <button type="button" class="path-folder" data-vault-drop-folder="" title={workspaceInfo.root} onclick={() => showGallery('')}>{workspaceInfo.name}</button>
             {#each ancestors(activePath ?? '').reverse() as folder (folder)}
               <ChevronRight size={13} aria-hidden="true" />
-              <button type="button" class="path-folder" title={folder} onclick={() => showGallery(folder)}>{baseName(folder)}</button>
+              <button type="button" class="path-folder" data-vault-drop-folder={folder} title={folder} onclick={() => showGallery(folder)}>{baseName(folder)}</button>
             {/each}
           {:else}
             <span class="path-group">{activeNote?.group === 'Files' ? 'Files' : activeNote?.group === 'Capture' ? 'Capture' : workspaceName}</span>
@@ -2935,10 +3025,11 @@
     </div>
     {#if renderedGalleryPath !== undefined && workspaceInfo.kind === 'folder'}
       <div class="gallery-frame" id="vault-gallery" role="group" data-gallery-scroll data-main-scroll={galleryVisible ? '' : undefined}
-        class:retained={!galleryVisible} inert={!galleryVisible} bind:this={galleryFrame} oncontextmenu={galleryBackgroundMenu}>
+        class:retained={!galleryVisible} inert={!galleryVisible} bind:this={galleryFrame} oncontextmenu={galleryBackgroundMenu}
+        ondragover={vaultSurfaceDragOver} ondragleave={vaultSurfaceDragLeave} ondrop={vaultSurfaceDrop}>
         <VaultGallery folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage}
           busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote}
-          onMenu={(event, path, entry, id) => showVaultMenu(event, path, entry, id, undefined, openGalleryNote)} />
+          onMenu={(event, path, entry, id) => showVaultMenu(event, path, entry, id, undefined, openGalleryNote)} onDrag={startGalleryDrag} />
       </div>
     {/if}
     {#if !galleryVisible && activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}

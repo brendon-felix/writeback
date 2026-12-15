@@ -59,6 +59,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added the Obsidian highlight color picker after typing `==`. The editor inserts the chosen emoji inside the existing delimiter pair and preserves plain highlights when the picker is skipped. Verify with `scripts/highlight-colors.js` and `npm test`.
 
+- Gallery cards, file tree items, and vault-backed tabs share drag-and-drop moves. Drop onto a Gallery folder, its empty space, a folder breadcrumb, or a file tree folder; ordinary tab reordering and editor link drops still work. Verify with `scripts/gallery-drag.js` and `scripts/vault-multiselect.js`.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.

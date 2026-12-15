@@ -15,7 +15,7 @@
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string };
   type PreviewRequest = { id: string; title: string; modifiedMs: number };
 
-  let { folder: current, cardSize, readPreview, readImage, onFolder, onNote, onMenu, busy }: {
+  let { folder: current, cardSize, readPreview, readImage, onFolder, onNote, onMenu, onDrag, busy }: {
     folder: VaultFolder;
     cardSize: GallerySize;
     readPreview: (id: string) => Promise<string>;
@@ -23,6 +23,7 @@
     onFolder: (path: string) => void;
     onNote: (id: string) => void;
     onMenu: (event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, id?: string) => void;
+    onDrag: (event: DragEvent, path: string, entry: VaultEntry, id?: string) => void;
     busy: boolean;
   } = $props();
   function cardMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, id?: string) {
@@ -165,6 +166,7 @@
         {@const position = layout.positions[index]}
         <button class="gallery-card folder-card" type="button" data-gallery-folder={folder.path} aria-haspopup="menu" aria-label={`Open folder ${baseName(folder.path)}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
+          draggable={!busy} ondragstart={event => onDrag(event, folder.path, 'folder')}
           use:measureCard={folderKey(folder)} onclick={() => { if (!busy) onFolder(folder.path); }}
           oncontextmenu={event => cardMenu(event, folder.path, 'folder')} onkeydown={event => cardMenu(event, folder.path, 'folder')}>
           <span class="card-label"><Folder size={17} /><strong>{baseName(folder.path)}</strong><ChevronRight size={14} /></span>
@@ -179,6 +181,7 @@
         <button class="gallery-card note-card" type="button" data-gallery-note={note.id} aria-haspopup="menu" aria-label={`Open note ${note.title}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
           use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs }}
+          draggable={!busy && !!note.path} ondragstart={event => { if (note.path) onDrag(event, note.path, 'note', note.id); }}
           onclick={() => { if (!busy) onNote(note.id); }}
           oncontextmenu={event => { if (note.path) cardMenu(event, note.path, 'note', note.id); }}
           onkeydown={event => { if (note.path) cardMenu(event, note.path, 'note', note.id); }}>
@@ -190,7 +193,7 @@
                   {@const list = line.list}
                   {@const incomplete = line.listIncomplete ? '' : undefined}
                   {#if line.kind === 'image' && excerpt.imageUrl}
-                    <span class:wb-image-invert={line.image.invert} class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async"
+                    <span class:wb-image-invert={line.image.invert} class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async" draggable="false"
                       onerror={() => { if (snippets.get(note.id) === excerpt) snippets.set(note.id, { lines: excerpt.lines }); }} /></span>
                   {:else if line.kind === 'table'}
                     <span class="gallery-table" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}>

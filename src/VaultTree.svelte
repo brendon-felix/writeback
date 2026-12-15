@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { ChevronRight, FileText, Folder, FolderOpen, Paperclip } from 'lucide-svelte';
-  import { baseName, buildVaultTree, canMove, containsPath, parentPath, treeRange, visibleTargets, type VaultEntry, type VaultFolder, type VaultTarget, type VaultTreeAction } from './vault-tree';
+  import { baseName, buildVaultTree, parentPath, treeRange, visibleTargets, type VaultEntry, type VaultFolder, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import type { NoteSummary } from './native';
   import type { VaultDrag } from './vault-drag';
 
@@ -186,15 +186,9 @@
   function clearDropTarget() { clearTimeout(expandTimer); expandTimer = undefined; over = undefined; }
   function finish() { vaultDrag.finish(dragToken); dragToken = undefined; clearDropTarget(); }
   onDestroy(finish);
-  function moveSelection(transfer: DataTransfer | null, parent: string) {
-    const selection = vaultDrag.peek(transfer);
-    if (busy || !selection) return;
-    const items = selection.moveItems;
-    if (items.some(item => canMove(item.path, item.entry, parent)) && !items.some(item => item.entry === 'folder' && containsPath(item.path, parent))) return selection;
-  }
   function dragOver(event: DragEvent, parent: string) {
     const transfer = event.dataTransfer;
-    const selection = moveSelection(transfer, parent);
+    const selection = !busy && vaultDrag.moveTo(transfer, parent);
     if (!transfer || !selection) { clearDropTarget(); return; }
     event.preventDefault();
     transfer.dropEffect = 'move';
@@ -209,12 +203,12 @@
     if (over === parent && !(event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget))) clearDropTarget();
   }
   function drop(event: DragEvent, parent: string) {
-    const items = moveSelection(event.dataTransfer, parent)?.moveItems;
     clearDropTarget();
-    if (!items || !vaultDrag.take(event.dataTransfer)) return;
+    const action = !busy && vaultDrag.takeMove(event.dataTransfer, parent);
+    if (!action) return;
     event.preventDefault();
     event.stopPropagation();
-    onAction(items.length > 1 ? { kind: 'move-many', items, parent } : { kind: 'move', path: items[0].path, entry: items[0].entry, parent });
+    onAction(action);
   }
 </script>
 

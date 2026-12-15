@@ -212,6 +212,10 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 [data-main-scroll] { scroll-padding-block-start: var(--workspace-top-edge); }
 .gallery-frame { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--paper); }
 .gallery-frame.retained { position: absolute; inset: 0; visibility: hidden; }
+.gallery-frame[data-vault-drop-active] { box-shadow: inset 0 0 0 2px var(--teal); }
+.gallery-frame .folder-card[data-vault-drop-active], .breadcrumbs [data-vault-drop-active] {
+  outline: 2px solid var(--teal); outline-offset: -2px; background: var(--teal-wash);
+}
 .note-preview-content > .gallery-paragraph-gap { --gallery-block-gap: 9px; }
 .note-preview-content :is(.wb-wiki, .wb-web-link) { color: var(--teal); }
 .launcher-frame { display: flex; flex: 1; min-height: 0; }
