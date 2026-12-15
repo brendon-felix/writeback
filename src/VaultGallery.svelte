@@ -411,7 +411,7 @@
   .folder-entry-body.media { padding: 0; }
   .mini-image, .mini-image img { display: block; width: 100%; height: 100%; }
   .mini-image { --wb-image-surface: var(--raised); }
-  .mini-image img { object-fit: cover; }
+  .mini-image img { object-fit: cover; object-position: left top; }
   .mini-source { display: block; white-space: pre; }
   .mini-line { display: block; margin-bottom: 2px; }
   .mini-heading { color: var(--ink); font-weight: 650; }

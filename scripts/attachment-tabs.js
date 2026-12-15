@@ -85,7 +85,7 @@ async (page) => page.evaluate(async () => {
     }, 'PDF card did not render a first-page thumbnail');
     const pdfStyle = getComputedStyle(pdfCard);
     if (pdfCard.naturalHeight <= pdfCard.naturalWidth || pdfStyle.objectFit !== 'cover' ||
-        pdfStyle.objectPosition !== '50% 0%' || pdfStyle.padding !== '0px') {
+        pdfStyle.objectPosition !== '0% 0%' || pdfStyle.padding !== '0px') {
       throw Error('A portrait PDF thumbnail should fill the card from the top without padding');
     }
     const pdfRect = pdfCard.getBoundingClientRect();
@@ -110,7 +110,9 @@ async (page) => page.evaluate(async () => {
       const naturalHeight = width * image.naturalHeight / image.naturalWidth;
       const expected = shape === 'fit' ? naturalHeight : shape === 'min' ? 104 : 320;
       if (Math.abs(width - card(file).clientWidth) > 1) throw Error(`${file} preview should fill the card width`);
-      if (Math.abs(height - expected) > 1 || getComputedStyle(image).objectFit !== 'cover') {
+      const style = getComputedStyle(image);
+      if (style.objectPosition !== '0% 0%') throw Error(`${file} preview should crop from the bottom or right only`);
+      if (Math.abs(height - expected) > 1 || style.objectFit !== 'cover') {
         throw Error(`${file} preview should use ${shape} sizing: expected ${expected}px, got ${height}px`);
       }
     }

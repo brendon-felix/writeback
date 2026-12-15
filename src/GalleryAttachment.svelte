@@ -94,7 +94,7 @@
   {/if}
   {#if !failed && url}
     {#key url}
-      <img class:ready class:document={format?.kind === 'pdf'} src={url} alt="" decoding="async" draggable="false"
+      <img class:ready src={url} alt="" decoding="async" draggable="false"
         onload={event => thumbnailLoaded(event.currentTarget as HTMLImageElement)} onerror={() => { ready = false; failed = true; }} />
     {/key}
   {:else if diagram}
@@ -117,7 +117,7 @@
   /* Don't override the retained Gallery frame's inherited visibility. */
   img { opacity: 0; object-fit: cover; }
   img.ready { opacity: 1; }
-  img.document { object-position: center top; }
+  [data-attachment-kind='image'] > img, [data-attachment-kind='pdf'] > img { object-position: left top; }
   .canvas { display: grid; place-items: center; padding: 10px; text-align: center; }
   .canvas :global(div) { width: 100%; height: 100%; align-content: center; }
   .canvas :global(svg) { display: block; width: 100%; height: 100%; }
