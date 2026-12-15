@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { WorkspaceShortcut } from './shortcuts';
 
-export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture' | 'Files'; modifiedMs: number; path?: string; attachment?: boolean };
+export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture' | 'Files'; modifiedMs: number; createdMs?: number; path?: string; attachment?: boolean };
 export type Note = { summary: NoteSummary; text: string; revision: string };
 
 export type WorkspaceInfo = { kind: 'none' | 'preview' } | { kind: 'folder'; root: string; name: string };
@@ -58,7 +58,7 @@ export const desktop = {
   onFilesOpened: (receive: () => void) => listen('local-files-opened', receive),
   onBrowseRequested: (receive: () => void) => listen('browse-file-requested', receive),
   onShortcut: (receive: (shortcut: WorkspaceShortcut) => void) => listen<WorkspaceShortcut>('workspace-shortcut', ({ payload }) => receive(payload)),
-  popupContextMenu: (request: number, items: (string | null)[], x: number, y: number) => invoke<void>('popup_context_menu', { request, items, x, y }),
+  popupContextMenu: (request: number, items: (string | null)[], x: number, y: number, checkedIndex?: number) => invoke<void>('popup_context_menu', { request, items, x, y, checkedIndex }),
   onContextMenuChoice: (receive: (choice: ContextMenuChoice) => void) => listen<ContextMenuChoice>('context-menu-choice', ({ payload }) => receive(payload)),
   list: () => invoke<NoteSummary[]>('list_notes'),
   tags: (drafts: Record<string, string>) => invoke<TagCount[]>('list_tags', { drafts }),

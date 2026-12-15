@@ -1,4 +1,5 @@
 import type { NoteSummary } from './native';
+import { defaultVaultSort, type VaultSort } from './vault-sort';
 
 export type VaultEntry = 'note' | 'folder';
 export type VaultTarget = { path: string; entry: VaultEntry; noteId?: string };
@@ -63,7 +64,10 @@ export function ancestors(path: string) {
   return result;
 }
 
-export function buildVaultTree(folders: string[], notes: NoteSummary[]) {
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const compareNames = (a: string, b: string) => collator.compare(baseName(a), baseName(b)) || (a < b ? -1 : a > b ? 1 : 0);
+
+export function buildVaultTree(folders: string[], notes: NoteSummary[], order: VaultSort = defaultVaultSort) {
   const root: VaultFolder = { path: '', folders: [], notes: [] };
   const index = new Map([['', root]]);
   function folder(path: string): VaultFolder {
@@ -76,11 +80,21 @@ export function buildVaultTree(folders: string[], notes: NoteSummary[]) {
   }
   for (const path of folders) folder(path);
   for (const note of notes) if (note.group === 'Workspace' && note.path) folder(parentPath(note.path)).notes.push(note);
-  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-  const compare = (a: string, b: string) => collator.compare(baseName(a), baseName(b)) || (a < b ? -1 : a > b ? 1 : 0);
+  const nameDirection = order === 'name-desc' ? -1 : 1;
+  const timeKey = order.startsWith('modified') ? 'modifiedMs' : order.startsWith('created') ? 'createdMs' : undefined;
+  const timeDirection = order.endsWith('-desc') ? -1 : 1;
   for (const node of index.values()) {
-    node.folders.sort((a, b) => compare(a.path, b.path));
-    node.notes.sort((a, b) => compare(a.path!, b.path!));
+    // Like Obsidian, folders stay first and alphabetical for time-based sorts.
+    node.folders.sort((a, b) => nameDirection * compareNames(a.path, b.path));
+    node.notes.sort((a, b) => {
+      if (timeKey) {
+        const left = a[timeKey], right = b[timeKey];
+        if (left === undefined && right !== undefined) return 1;
+        if (right === undefined && left !== undefined) return -1;
+        if (left !== undefined && right !== undefined && left !== right) return timeDirection * (left - right);
+      }
+      return nameDirection * compareNames(a.path!, b.path!);
+    });
   }
   return root;
 }

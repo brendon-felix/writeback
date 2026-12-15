@@ -29,6 +29,8 @@ pub struct Summary {
     group: &'static str,
     modified_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    created_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
 }
 
@@ -620,6 +622,7 @@ impl Workspace {
                 },
                 path: external.then(|| path.to_string_lossy().into_owned()),
                 modified_ms,
+                created_ms: created_ms(&metadata),
             },
             revision: revision(&text),
             text,
@@ -702,6 +705,11 @@ impl Workspace {
     }
 }
 
+fn created_ms(metadata: &fs::Metadata) -> Option<u64> {
+    let duration = metadata.created().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(duration.as_millis() as u64)
+}
+
 fn vault_summary(root: &Path, id: &str, path: &Path, metadata: &fs::Metadata) -> Summary {
     let relative = path.strip_prefix(root).unwrap_or(path);
     Summary {
@@ -713,6 +721,7 @@ fn vault_summary(root: &Path, id: &str, path: &Path, metadata: &fs::Metadata) ->
             .into_owned(),
         group: "Workspace",
         path: Some(vault::relative_path(relative)),
+        created_ms: created_ms(metadata),
         modified_ms: metadata
             .modified()
             .ok()
@@ -734,9 +743,22 @@ fn write_file(path: &Path, text: &str, replace: bool) -> Result<()> {
         .ok_or_else(|| "Missing note directory.".to_string())?;
     let mut temporary = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
     if replace {
+        let metadata = fs::metadata(path).map_err(io)?;
+        // Atomic replacement creates a new file. Carry over the creation time
+        // on platforms that let us set it without changing modification time.
+        #[cfg(any(target_vendor = "apple", windows))]
+        if let Ok(created) = metadata.created() {
+            #[cfg(target_vendor = "apple")]
+            use std::os::darwin::fs::FileTimesExt;
+            #[cfg(windows)]
+            use std::os::windows::fs::FileTimesExt;
+            let _ = temporary
+                .as_file()
+                .set_times(fs::FileTimes::new().set_created(created));
+        }
         temporary
             .as_file()
-            .set_permissions(fs::metadata(path).map_err(io)?.permissions())
+            .set_permissions(metadata.permissions())
             .map_err(io)?;
     }
     temporary.write_all(text.as_bytes()).map_err(io)?;
@@ -756,6 +778,38 @@ fn write_file(path: &Path, text: &str, replace: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vault_summaries_expose_the_filesystem_creation_time_when_available() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Note.md");
+        fs::write(&path, "# Note").unwrap();
+        let metadata = fs::metadata(&path).unwrap();
+        let summary = vault_summary(root.path(), "note", &path, &metadata);
+        let json = serde_json::to_value(summary).unwrap();
+        assert_eq!(
+            json.get("createdMs").and_then(|value| value.as_u64()),
+            created_ms(&metadata)
+        );
+    }
+
+    #[cfg(any(target_vendor = "apple", windows))]
+    #[test]
+    fn atomic_saves_preserve_the_original_creation_time() {
+        #[cfg(target_vendor = "apple")]
+        use std::os::darwin::fs::FileTimesExt;
+        #[cfg(windows)]
+        use std::os::windows::fs::FileTimesExt;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Note.md");
+        let original = UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        fs::File::create(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_created(original))
+            .unwrap();
+        write_file(&path, "updated", true).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().created().unwrap(), original);
+    }
 
     #[test]
     fn desktop_actions_require_indexed_items_in_the_current_workspace() {

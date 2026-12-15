@@ -227,14 +227,16 @@ async fn popup_context_menu(
     items: Vec<Option<String>>,
     x: f64,
     y: f64,
+    checked_index: Option<usize>,
 ) -> Result<()> {
-    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 
     main_window(&window)?;
     if !(0.0..=32768.0).contains(&x)
         || !(0.0..=32768.0).contains(&y)
         || items.len() > 12
         || !items.iter().any(Option::is_some)
+        || checked_index.is_some_and(|index| !items.get(index).is_some_and(Option::is_some))
         || items.iter().flatten().any(|label| {
             label.trim().is_empty() || label.len() > 128 || label.chars().any(char::is_control)
         })
@@ -245,13 +247,19 @@ async fn popup_context_menu(
         let menu = Menu::new(&window)?;
         for (index, label) in items.into_iter().enumerate() {
             if let Some(label) = label {
-                menu.append(&MenuItem::with_id(
-                    &window,
-                    format!("{CONTEXT_ITEM_PREFIX}{request}:{index}"),
-                    label,
-                    true,
-                    None::<&str>,
-                )?)?;
+                let id = format!("{CONTEXT_ITEM_PREFIX}{request}:{index}");
+                if checked_index == Some(index) {
+                    menu.append(&CheckMenuItem::with_id(
+                        &window,
+                        id,
+                        label,
+                        true,
+                        true,
+                        None::<&str>,
+                    )?)?;
+                } else {
+                    menu.append(&MenuItem::with_id(&window, id, label, true, None::<&str>)?)?;
+                }
             } else {
                 menu.append(&PredefinedMenuItem::separator(&window)?)?;
             }

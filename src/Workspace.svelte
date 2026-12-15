@@ -4,7 +4,7 @@
   import { restoreTabActivity, tabsToKeep, type TabActivity } from './tab-lifecycle';
   import { reorderTabs } from './tab-order';
   import type { DropSide } from './tab-order';
-  import { BookOpen, Braces, ChevronRight, CornerDownRight, FileText, Grid2X2, Image as ImageIcon, Inbox, Paperclip, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, Settings2, X } from 'lucide-svelte';
+  import { ArrowDownUp, BookOpen, Braces, Check, ChevronRight, CornerDownRight, FileText, Grid2X2, Image as ImageIcon, Inbox, Paperclip, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, Settings2, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { isTauri } from '@tauri-apps/api/core';
   import WindowControls from './WindowControls.svelte';
@@ -32,6 +32,7 @@
   import VaultTree from './VaultTree.svelte';
   import { canMoveVaultItems, createVaultDrag, vaultDragType } from './vault-drag';
   import VaultGallery from './VaultGallery.svelte';
+  import { defaultVaultSort, readVaultSort, vaultSortGroups, type VaultSort } from './vault-sort';
   import { gallerySizePreset, type GallerySize } from './gallery-size';
   import NoteNavigator from './NoteNavigator.svelte';
   import type { NavigatorMode } from './note-navigator';
@@ -69,7 +70,7 @@
   import { propertyControls, propertyDisplay, propertyTypes, propertyView, startPropertyDraft, updateProperty } from './property-preview';
   import type { PropertyControls, PropertyDisplay } from './property-preview';
 
-  type MenuAction = { label: string; run: () => void; danger?: boolean };
+  type MenuAction = { label: string; run: () => void; danger?: boolean; checked?: boolean };
   type NoteMenu = { items: (MenuAction | null)[]; x: number; y: number; returnTo?: HTMLElement };
   type Session = { identity: { id: string }; path?: string; state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
   type RailView = 'tabs' | 'files';
@@ -77,7 +78,7 @@
   type ClosedTab = { history: ViewHistory; pinned: boolean };
   const defaultFontSize = 15;
   const clampFontSize = (size: number) => Number.isFinite(size) ? Math.min(28, Math.max(10, Math.round(size))) : defaultFontSize;
-  type Layout = { railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; activeTab?: string; tabViews?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number; editorFontSize?: number; spellcheck?: boolean; readableWidth?: boolean; gallerySize?: GallerySize };
+  type Layout = { fileTreeSort?: VaultSort; gallerySort?: VaultSort; railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; activeTab?: string; tabViews?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number; editorFontSize?: number; spellcheck?: boolean; readableWidth?: boolean; gallerySize?: GallerySize };
   const defaultRailWidth = 242;
   const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
@@ -162,7 +163,9 @@
   const galleryReturn = $derived('id' in activeLocation && activeLocation.openedFrom === 'gallery' && backLocation && 'galleryPath' in backLocation ? backLocation : undefined);
   // Keep the gallery mounted behind the note, including measured cards and image URLs.
   const renderedGalleryPath = $derived(galleryVisible ? galleryPath : galleryReturn?.galleryPath);
-  const galleryTree = $derived(buildVaultTree(vaultFolders, summaries.filter(note => !note.attachment)));
+  let fileTreeSort = $state<VaultSort>(defaultVaultSort);
+  let gallerySort = $state<VaultSort>(defaultVaultSort);
+  const galleryTree = $derived(buildVaultTree(vaultFolders, summaries.filter(note => !note.attachment), gallerySort));
   const galleryFolder = $derived((renderedGalleryPath ? [...ancestors(renderedGalleryPath).reverse(), renderedGalleryPath] : [])
     .reduce((node, child) => node.folders.find(folder => folder.path === child) ?? node, galleryTree));
   const galleryCount = $derived(galleryFolder.folders.length + galleryFolder.notes.length);
@@ -439,7 +442,7 @@
     // tabs can show the same note or gallery without sharing their history.
     const tabViews = tabs.map(tab => ({ key: tab, view: tab === activeTab ? captureView(tabView(tab)) : tabView(tab), activity: tabActivity.get(tab) }));
     const ids = tabViews.map(({ view }) => 'id' in view ? view.id : '');
-    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs: ids, tabActivity: Object.fromEntries(tabViews.map(({ activity }, i) => [ids[i], activity])), activeTab, tabViews, recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth, editorFontSize, spellcheck, readableWidth, gallerySize })); }
+    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs: ids, tabActivity: Object.fromEntries(tabViews.map(({ activity }, i) => [ids[i], activity])), activeTab, tabViews, recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth, editorFontSize, spellcheck, readableWidth, gallerySize, fileTreeSort, gallerySort })); }
     catch { /* Layout is optional; it never holds note text. */ }
   }
 
@@ -1429,6 +1432,8 @@
     lineNumbers = layout.lineNumbers === true;
     rail = layout.rail;
     railView = layout.railView === 'tabs' || layout.railView === 'files' ? layout.railView : info.kind === 'folder' ? 'files' : 'tabs';
+    fileTreeSort = readVaultSort(layout.fileTreeSort);
+    gallerySort = readVaultSort(layout.gallerySort);
     railWidth = clampRail(layout.railWidth);
     try {
       const catalog = info.kind === 'folder' ? await desktop.vaultCatalog() : { notes: await desktop.list(), folders: [] };
@@ -1971,6 +1976,20 @@
     void showContextMenu(event, items);
   }
 
+  function showVaultSort(event: MouseEvent, view: 'files' | 'gallery') {
+    const current = view === 'files' ? fileTreeSort : gallerySort;
+    const items: (MenuAction | null)[] = [];
+    for (const group of vaultSortGroups) {
+      if (items.length) items.push(null);
+      items.push(...group.map(({ order, label }) => ({ label, checked: order === current, run: () => {
+        if (view === 'files') fileTreeSort = order;
+        else gallerySort = order;
+        persistLayout();
+      } })));
+    }
+    void showContextMenu(event, items);
+  }
+
   async function showContextMenu(event: MouseEvent | KeyboardEvent, items: (MenuAction | null)[], returnTo?: HTMLElement) {
     event.preventDefault();
     if (!loaded || switchingWorkspace || vaultChanging || quitting || nativeMenuOpen || noteMenu) return;
@@ -1988,7 +2007,8 @@
       pendingMenu = { request, menu, workspace };
       nativeMenuOpen = true;
       try {
-        await desktop.popupContextMenu(request, items.map(item => item?.label ?? null), menu.x, menu.y);
+        const checked = items.findIndex(item => item?.checked);
+        await desktop.popupContextMenu(request, items.map(item => item?.label ?? null), menu.x, menu.y, checked < 0 ? undefined : checked);
         // The menu event may be delivered just after the popup returns.
         return;
       } catch {
@@ -2924,8 +2944,12 @@
       </div>
       <div class="rail-inner rail-files-view" id={`rail-${panel}-files`} hidden={railView !== 'files'}>
         {#if workspaceInfo.kind === 'folder'}
+          <div class="rail-tabs-heading"><div class="rail-heading">Vault files</div>
+            <button type="button" class="icon-button" aria-label="Sort file tree" aria-haspopup="menu" title="Sort file tree" disabled={!loaded || vaultChanging}
+              onclick={event => showVaultSort(event, 'files')}><ArrowDownUp size={14} aria-hidden="true" /></button>
+          </div>
           {#key workspaceInfo.root}
-            <VaultTree folders={vaultFolders} notes={summaries} name={workspaceInfo.name} {active} {vaultDrag} expanded={vaultExpanded}
+            <VaultTree folders={vaultFolders} notes={summaries} sort={fileTreeSort} name={workspaceInfo.name} {active} {vaultDrag} expanded={vaultExpanded}
               busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={openTreeNote}
               onAction={requestVaultAction} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
           {/key}
@@ -3019,6 +3043,8 @@
       </nav>
       {#if galleryVisible && workspaceInfo.kind === 'folder'}
         <span class="gallery-count">{galleryCount} {galleryCount === 1 ? 'item' : 'items'}</span>
+        <button type="button" class="icon-button" aria-label="Sort Gallery" aria-haspopup="menu" title="Sort Gallery" disabled={!loaded || vaultChanging}
+          onclick={event => showVaultSort(event, 'gallery')}><ArrowDownUp size={15} aria-hidden="true" /></button>
       {/if}
     </header>
     {#if closeProblem || error}
@@ -3166,7 +3192,13 @@
     <div role="menu" aria-label="Actions">
       {#each noteMenu.items as action}
         {#if action}
-          <button role="menuitem" class:danger={action.danger} onclick={() => chooseNoteMenuItem(action)}>{action.label}</button>
+          {#if action.checked === undefined}
+            <button role="menuitem" class:danger={action.danger} onclick={() => chooseNoteMenuItem(action)}>{action.label}</button>
+          {:else}
+            <button role="menuitemradio" aria-checked={action.checked} onclick={() => chooseNoteMenuItem(action)}>
+              <span class="sort-menu-check" aria-hidden="true">{#if action.checked}<Check size={14} />{/if}</span>{action.label}
+            </button>
+          {/if}
         {:else}
           <hr />
         {/if}

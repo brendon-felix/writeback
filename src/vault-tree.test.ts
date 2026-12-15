@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NoteSummary } from './native';
+import { readVaultSort, type VaultSort } from './vault-sort';
 import { ancestors, batchMoveProblem, buildVaultTree, canMove, relocatedPaths, topLevelTargets, treeRange, vaultPaths, visibleTargets, type VaultTarget } from './vault-tree';
 
 const note = (id: string, path: string, group: NoteSummary['group'] = 'Workspace'): NoteSummary =>
@@ -13,6 +14,29 @@ describe('vault tree', () => {
     expect(tree.folders[2].folders[0]).toEqual({ path: 'Z/Empty', folders: [], notes: [] });
     expect(tree.notes).toEqual([]);
     expect(ancestors('Implicit/Nested/Note.md')).toEqual(['Implicit/Nested', 'Implicit']);
+  });
+
+  it.each<{ order: VaultSort; ids: string[]; folders: string[] }>([
+    { order: 'name-asc', ids: ['a', 'b', 'c', 'd'], folders: ['A', 'Z'] },
+    { order: 'name-desc', ids: ['d', 'c', 'b', 'a'], folders: ['Z', 'A'] },
+    { order: 'modified-desc', ids: ['b', 'c', 'a', 'd'], folders: ['A', 'Z'] },
+    { order: 'modified-asc', ids: ['d', 'a', 'b', 'c'], folders: ['A', 'Z'] },
+    { order: 'created-desc', ids: ['c', 'b', 'a', 'd'], folders: ['A', 'Z'] },
+    { order: 'created-asc', ids: ['a', 'b', 'c', 'd'], folders: ['A', 'Z'] },
+  ])('sorts siblings by $order without mixing folders and notes', ({ order, ids, folders }) => {
+    const files = [
+      { ...note('c', 'C.md'), modifiedMs: 3, createdMs: 30 },
+      { ...note('b', 'B.md'), modifiedMs: 3, createdMs: 20 },
+      { ...note('a', 'A.md'), modifiedMs: 2, createdMs: 10 },
+      { ...note('d', 'D.md'), modifiedMs: 1 },
+    ];
+    const tree = buildVaultTree(['Z', 'A'], [...files, ...files.map(file => ({ ...file, path: `A/${file.path}` }))], order);
+    expect(tree.folders.map(folder => folder.path)).toEqual(folders);
+    expect(tree.notes.map(item => item.id)).toEqual(ids);
+    expect(tree.folders.find(folder => folder.path === 'A')?.notes.map(item => item.id)).toEqual(ids);
+    expect(files.map(item => item.id)).toEqual(['c', 'b', 'a', 'd']);
+    expect(readVaultSort(order)).toBe(order);
+    expect(readVaultSort('obsolete')).toBe('name-asc');
   });
 
   it('rejects no-op and descendant destinations but permits a similarly named sibling', () => {

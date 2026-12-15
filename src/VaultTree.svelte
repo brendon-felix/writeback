@@ -4,14 +4,15 @@
   import { baseName, buildVaultTree, parentPath, treeRange, visibleTargets, type VaultEntry, type VaultFolder, type VaultTarget, type VaultTreeAction } from './vault-tree';
   import type { NoteSummary } from './native';
   import type { VaultDrag } from './vault-drag';
+  import type { VaultSort } from './vault-sort';
 
-  let { folders, notes, name, active, expanded, busy, onToggle, onOpen, onAction, vim, onExit, onMenu, vaultDrag }: {
-    folders: string[]; notes: NoteSummary[]; name: string; active: string; expanded: ReadonlySet<string>; busy: boolean;
+  let { folders, notes, sort, name, active, expanded, busy, onToggle, onOpen, onAction, vim, onExit, onMenu, vaultDrag }: {
+    folders: string[]; notes: NoteSummary[]; sort?: VaultSort; name: string; active: string; expanded: ReadonlySet<string>; busy: boolean;
     onToggle: (path: string) => void; onOpen: (id: string, newTab?: boolean, focus?: boolean) => void; onAction: (action: VaultTreeAction) => void;
     vim: boolean; onExit: () => void; vaultDrag: VaultDrag;
     onMenu: (event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string, selection?: VaultTarget[]) => void;
   } = $props();
-  const tree = $derived(buildVaultTree(folders, notes));
+  const tree = $derived(buildVaultTree(folders, notes, sort));
   const visible = $derived(visibleTargets(tree, expanded));
   const mac = /Mac/.test(navigator.platform);
   let selected = $state.raw<ReadonlySet<string>>(new Set());
