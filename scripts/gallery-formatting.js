@@ -46,6 +46,9 @@ async (page) => page.evaluate(async () => {
       return tasks.length === 2 && tasks.map(taskStyles);
     }, 'Missing tasks in Live Preview');
     const highlightBackground = getComputedStyle(editor().querySelector('.wb-highlight')).backgroundColor;
+    const liveLinks = [...editor().querySelectorAll('.wb-wiki, [data-web-link]')];
+    assert(liveLinks.length === 3 && liveLinks.every(link => getComputedStyle(link).textDecorationLine.includes('underline')),
+      'Live Preview links should stay underlined');
     (await wait(() => document.querySelector('.rail-gallery:not([disabled])'), 'Missing Gallery entry')).click();
     const preview = await wait(() => card('format'), 'Missing formatting card');
     const inline = preview.querySelector('code.wb-inline-code');
@@ -55,7 +58,7 @@ async (page) => page.evaluate(async () => {
       'Gallery inline code did not share the note style');
     const links = [...preview.querySelectorAll('.wb-wiki, .wb-web-link')];
     assert(links.map(link => link.textContent).join(',') === 'wiki,Markdown link,external', 'Gallery lost a link label or style');
-    assert(links.every(link => getComputedStyle(link).textDecorationLine.includes('underline')), 'Gallery links were not underlined');
+    assert(links.every(link => !getComputedStyle(link).textDecorationLine.includes('underline')), 'Gallery links should not be underlined');
     assert(!preview.querySelector('a[href], [role="link"], [tabindex]'), 'Card excerpts must not add interactive links');
     const block = preview.querySelector('.gallery-code');
     assert(block?.textContent.includes('const value = 2;') && getComputedStyle(block).backgroundColor !== 'rgba(0, 0, 0, 0)', 'Code block was missing its background');

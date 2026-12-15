@@ -213,8 +213,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .gallery-frame { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--paper); }
 .gallery-frame.retained { position: absolute; inset: 0; visibility: hidden; }
 .note-preview-content > .gallery-paragraph-gap { --gallery-block-gap: 9px; }
-.note-preview-content :is(.wb-wiki, .wb-web-link) { color: var(--teal); text-decoration: underline; text-underline-offset: .18em; }
-.note-preview-content .wb-wiki { text-decoration-color: var(--ring); }
+.note-preview-content :is(.wb-wiki, .wb-web-link) { color: var(--teal); }
 .launcher-frame { display: flex; flex: 1; min-height: 0; }
 .launcher-frame:focus { outline: none; }
 .editor-width-guide, .editor-width-grip { position: absolute; left: calc(50% + var(--wb-editor-edge)); }
