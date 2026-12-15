@@ -79,13 +79,16 @@ async (page) => page.evaluate(async () => {
     await wait(() => imageCard.querySelector('img')?.naturalWidth, 'Image card did not render its thumbnail');
     const pdfCard = await wait(() => {
       const image = card('Report.pdf')?.querySelector('img');
-      return image?.naturalWidth && image;
+      return image?.classList.contains('ready') && image;
     }, 'PDF card did not render a first-page thumbnail');
     const pdfStyle = getComputedStyle(pdfCard);
     if (pdfCard.naturalHeight <= pdfCard.naturalWidth || pdfStyle.objectFit !== 'cover' ||
         pdfStyle.objectPosition !== '50% 0%' || pdfStyle.padding !== '0px') {
       throw Error('A portrait PDF thumbnail should fill the card from the top without padding');
     }
+    const pdfRect = pdfCard.getBoundingClientRect();
+    const fullPageHeight = pdfRect.width * pdfCard.naturalHeight / pdfCard.naturalWidth;
+    if (Math.abs(pdfRect.height - fullPageHeight) > 1) throw Error('A standard portrait PDF should show the entire first page at full width');
     await wait(() => card('Board.canvas')?.querySelector('.wb-canvas-diagram rect'), 'Canvas card did not render a diagram');
     const gallery = find('#vault-gallery');
     gallery.scrollTop = gallery.scrollHeight;

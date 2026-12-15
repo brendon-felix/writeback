@@ -19,9 +19,10 @@
   let thumbnailRatio = $state<number>();
 
   function thumbnailLoaded(image: HTMLImageElement) {
-    // PDFs keep their top-aligned page crop; photos and video frames fit when within the height limits.
-    if ((format?.kind === 'image' || format?.kind === 'video') && image.naturalWidth && image.naturalHeight) {
-      thumbnailRatio = image.naturalWidth / image.naturalHeight;
+    if (image.naturalWidth && image.naturalHeight) {
+      const ratio = image.naturalWidth / image.naturalHeight;
+      // Fit standard portrait pages at any column width, but crop unusually tall pages from the top.
+      thumbnailRatio = format?.kind === 'pdf' ? Math.max(2 / 3, ratio) : ratio;
     }
     ready = true;
   }
@@ -93,6 +94,7 @@
 <style>
   .attachment-preview { position: relative; display: grid; place-items: center; aspect-ratio: var(--thumbnail-ratio, 2 / 1); min-height: 104px; max-height: 190px; overflow: hidden; background: var(--inset); color: var(--muted); }
   .attachment-preview.intrinsic { max-height: 320px; }
+  .attachment-preview.intrinsic[data-attachment-kind='pdf'] { max-height: none; }
   .attachment-placeholder { display: grid; justify-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
   img, .canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   /* Don't override the retained Gallery frame's inherited visibility. */
