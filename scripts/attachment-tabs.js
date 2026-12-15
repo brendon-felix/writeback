@@ -97,6 +97,9 @@ async (page) => page.evaluate(async () => {
     await wait(() => find('.attachment-pane img')?.naturalWidth, 'Dedicated image did not load');
     const reachesTopEdge = selector => Math.abs(find(selector).getBoundingClientRect().top - find('.top-edge').getBoundingClientRect().top) < 1;
     if (!reachesTopEdge('.attachment-image-scroll')) throw Error('Image view is clipped below the shared top edge');
+    const toolbar = getComputedStyle(find('.attachment-tools'));
+    if (toolbar.backgroundImage !== 'none' || toolbar.backgroundColor !== 'rgba(0, 0, 0, 0)') throw Error('Attachment toolbar adds a second fade below the shared top edge');
+    if (getComputedStyle(find('.top-edge'), '::after').backgroundImage === 'none') throw Error('Shared top-edge fade was removed');
     find('.attachment-pane [aria-label="Zoom in"]').click();
     await wait(() => find('.attachment-pane .attachment-fit')?.textContent === '125%', 'Image zoom did not change');
     find('.attachment-pane [aria-label="Rename attachment"]').click();

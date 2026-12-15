@@ -173,7 +173,7 @@
 
 <style>
   .attachment-pane { position: absolute; inset: 0 0 10px; --attachment-content-top: calc(var(--workspace-top-edge) + var(--attachment-tools-height)); }
-  .attachment-tools { position: absolute; z-index: 2; inset: var(--workspace-top-edge) 0 auto; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 5px 8px; color: var(--muted); font: 12px/1.4 system-ui, sans-serif; background: linear-gradient(to bottom, color-mix(in srgb, var(--paper) 85%, transparent), transparent); }
+  .attachment-tools { position: absolute; z-index: 2; inset: var(--workspace-top-edge) 0 auto; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 5px 8px; color: var(--muted); font: 12px/1.4 system-ui, sans-serif; }
   .attachment-tools button { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; border-radius: 6px; }
   .attachment-tools button:enabled:hover { background: var(--teal-wash); color: var(--ink); cursor: pointer; }
   .attachment-tools .attachment-fit { min-width: 42px; }
