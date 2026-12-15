@@ -2,7 +2,7 @@
   import { ChevronRight, FileText, Folder } from 'lucide-svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { NoteSummary } from './native';
-  import { baseName, type VaultFolder } from './vault-tree';
+  import { baseName, type VaultEntry, type VaultFolder } from './vault-tree';
   import { galleryExcerpt, type GalleryInline, type GalleryLine } from './gallery-preview';
   import { highlightGalleryCode } from './gallery-code';
   import { gallerySizePreset, type GallerySize } from './gallery-size';
@@ -15,15 +15,23 @@
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string };
   type PreviewRequest = { id: string; title: string; modifiedMs: number };
 
-  let { folder: current, cardSize, readPreview, readImage, onFolder, onNote, busy }: {
+  let { folder: current, cardSize, readPreview, readImage, onFolder, onNote, onMenu, busy }: {
     folder: VaultFolder;
     cardSize: GallerySize;
     readPreview: (id: string) => Promise<string>;
     readImage: (id: string, path: string, wiki: boolean) => Promise<ArrayBuffer>;
     onFolder: (path: string) => void;
     onNote: (id: string) => void;
+    onMenu: (event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, id?: string) => void;
     busy: boolean;
   } = $props();
+  function cardMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, id?: string) {
+    if (event instanceof KeyboardEvent && (event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+        !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10'))) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!busy && !(event instanceof KeyboardEvent && event.repeat)) onMenu(event, path, entry, id);
+  }
   const snippets = new SvelteMap<string, NotePreview | null>();
   const pending = new Map<Element, () => void>();
   let observer: IntersectionObserver | undefined;
@@ -155,9 +163,10 @@
       style:--gallery-card-width={gridWidth ? `${tracks.cardWidth}px` : '100%'}>
       {#each current.folders as folder, index (folder.path)}
         {@const position = layout.positions[index]}
-        <button class="gallery-card folder-card" type="button" data-gallery-folder={folder.path} aria-label={`Open folder ${baseName(folder.path)}`}
+        <button class="gallery-card folder-card" type="button" data-gallery-folder={folder.path} aria-haspopup="menu" aria-label={`Open folder ${baseName(folder.path)}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
-          use:measureCard={folderKey(folder)} onclick={() => { if (!busy) onFolder(folder.path); }}>
+          use:measureCard={folderKey(folder)} onclick={() => { if (!busy) onFolder(folder.path); }}
+          oncontextmenu={event => cardMenu(event, folder.path, 'folder')} onkeydown={event => cardMenu(event, folder.path, 'folder')}>
           <span class="card-label"><Folder size={17} /><strong>{baseName(folder.path)}</strong><ChevronRight size={14} /></span>
           <span class="folder-preview" aria-hidden="true">
             {#if size(folder)}{@render folderContents(folder)}{:else}<span class="placeholder">Empty folder</span>{/if}
@@ -167,10 +176,12 @@
       {#each current.notes as note, index (note.id)}
         {@const excerpt = snippets.get(note.id)}
         {@const position = layout.positions[current.folders.length + index]}
-        <button class="gallery-card note-card" type="button" data-gallery-note={note.id} aria-label={`Open note ${note.title}`}
+        <button class="gallery-card note-card" type="button" data-gallery-note={note.id} aria-haspopup="menu" aria-label={`Open note ${note.title}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
           use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs }}
-          onclick={() => { if (!busy) onNote(note.id); }}>
+          onclick={() => { if (!busy) onNote(note.id); }}
+          oncontextmenu={event => { if (note.path) cardMenu(event, note.path, 'note', note.id); }}
+          onkeydown={event => { if (note.path) cardMenu(event, note.path, 'note', note.id); }}>
           <span class="card-label"><strong>{note.title}</strong></span>
           <span class="note-preview" aria-hidden="true">
             {#if excerpt?.lines.length}

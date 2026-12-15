@@ -53,6 +53,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Matched Gallery task markers to Live Preview without making cards interactive, and preserved nested inline formatting and colored highlights in excerpts. Lists and their headings stay together at the preview cutoff: show the whole list, fade a long opening list, or stop before it when enough content precedes it. Verify with `npm test` and the `scripts/gallery-formatting.js` and `scripts/gallery-lists.js` browser smokes.
 
+- Added Gallery card and background context menus using the file tree’s vault actions. Create notes and folders, rename and move items, and send them to recoverable Trash without opening the tree. Verify with `scripts/gallery-vault-actions.js`.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.

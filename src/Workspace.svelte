@@ -881,8 +881,8 @@
     } else focusGallery();
   }
 
-  function openGalleryNote(id: string) {
-    if (activeTab) void openNote(id, undefined, true, { tab: activeTab, openedFrom: 'gallery' });
+  function openGalleryNote(id: string, inNewTab = false) {
+    if (activeTab) void openNote(id, undefined, true, { tab: inNewTab ? undefined : activeTab, openedFrom: 'gallery' });
   }
 
   function openTreeNote(id: string, inNewTab = false, focus = true) {
@@ -1701,6 +1701,7 @@
     if (action.kind === 'move' && !canMove(action.path, action.entry, vaultDestination)) { vaultProblem = 'Choose a different destination folder.'; return; }
     if (action.kind === 'move-many' && !validBatchDestination(action.items, vaultDestination)) { vaultProblem = 'Choose a different destination outside the selected folders.'; return; }
     const triggerTree = vaultTrigger?.closest('.vault-tree');
+    const fromGallery = vaultTrigger && (vaultTrigger === galleryCrumb || galleryFrame?.contains(vaultTrigger));
     const batchFocus = action.kind === 'move-many' ? vaultDestination : action.kind === 'remove-many' ? parentPath(action.items[0].path) : undefined;
     vaultChanging = true;
     vaultProblem = '';
@@ -1765,11 +1766,12 @@
     if (succeeded) {
       dismissVaultAction();
       await tick();
-      if (created) await openNote(created.summary.id, undefined, true, { created });
+      if (created) await openNote(created.summary.id, undefined, true, { created, tab: fromGallery && galleryVisible ? activeTab : undefined });
       else if (!(document.activeElement instanceof HTMLElement) || document.activeElement === document.body) {
         const rows = batchFocus !== undefined && triggerTree?.isConnected ? [...triggerTree.querySelectorAll<HTMLButtonElement>('[data-tree-path]')] : [];
         const row = rows.find(row => row.dataset.treePath === batchFocus) ?? rows[0];
         if (row) row.focus();
+        else if (galleryVisible) focusGallery();
         else if (editor) editor.focus();
         else if (!active) focusLauncher();
       }
@@ -1918,38 +1920,51 @@
     else void showContextMenu(event, tabMenuActions(tab));
   }
 
-  function showVaultMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string, selection?: VaultTarget[]) {
-    const change = (label: string, action: VaultTreeAction, danger = false): MenuAction => ({
-      label, danger, run: () => void requestVaultAction(action),
-    });
+  function vaultChangeItem(label: string, action: VaultTreeAction, danger = false): MenuAction {
+    return { label, danger, run: () => void requestVaultAction(action) };
+  }
+
+  function vaultCreationItems(parent: string) {
+    return [vaultChangeItem('New note here…', { kind: 'new-note', parent }), vaultChangeItem('New folder…', { kind: 'new-folder', parent })];
+  }
+
+  function galleryBackgroundMenu(event: MouseEvent | KeyboardEvent) {
+    if (!(galleryVisible && !event.defaultPrevented)) return;
+    if (event instanceof KeyboardEvent && (event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+        !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10'))) return;
+    event.preventDefault();
+    if (openingNote || event instanceof KeyboardEvent && event.repeat) return;
+    void showContextMenu(event, vaultCreationItems(galleryPath), galleryCrumb);
+  }
+
+  function showVaultMenu(event: MouseEvent | KeyboardEvent, path: string, entry: VaultEntry, noteId?: string, selection?: VaultTarget[], openNoteItem = openTreeNote) {
     if (selection?.length) {
       const qty = selection.length;
       void showContextMenu(event, [
-        change(`Move ${qty} items to folder…`, { kind: 'move-many', items: selection }),
-        change(`Move ${qty} items to Trash…`, { kind: 'remove-many', items: selection }, true),
+        vaultChangeItem(`Move ${qty} items to folder…`, { kind: 'move-many', items: selection }),
+        vaultChangeItem(`Move ${qty} items to Trash…`, { kind: 'remove-many', items: selection }, true),
       ]);
       return;
     }
     const items: (MenuAction | null)[] = entry === 'folder' ? [
       { label: 'Open in Gallery', run: () => void showGallery(path) },
       null,
-      change('New note here…', { kind: 'new-note', parent: path }),
-      change('New folder…', { kind: 'new-folder', parent: path }),
+      ...vaultCreationItems(path),
     ] : noteId ? [
-      { label: card(noteId)?.attachment ? 'Open attachment' : 'Open note', run: () => openTreeNote(noteId) },
-      { label: 'Open in new tab', run: () => openTreeNote(noteId, true) },
+      { label: card(noteId)?.attachment ? 'Open attachment' : 'Open note', run: () => openNoteItem(noteId) },
+      { label: 'Open in new tab', run: () => openNoteItem(noteId, true) },
       { label: 'Copy wikilink', run: () => void copyNoteLink(noteId) },
     ] : [];
     if (path) items.push(null,
-      change('Rename…', { kind: 'rename', path, entry }),
-      change('Move to folder…', { kind: 'move', path, entry }),
-      change('Move to Trash…', { kind: 'remove', path, entry }, true),
+      vaultChangeItem('Rename…', { kind: 'rename', path, entry }),
+      vaultChangeItem('Move to folder…', { kind: 'move', path, entry }),
+      vaultChangeItem('Move to Trash…', { kind: 'remove', path, entry }, true),
     );
     else items.push(null, { label: 'Refresh files', run: () => void refreshCatalog() });
     void showContextMenu(event, items);
   }
 
-  async function showContextMenu(event: MouseEvent | KeyboardEvent, items: (MenuAction | null)[]) {
+  async function showContextMenu(event: MouseEvent | KeyboardEvent, items: (MenuAction | null)[], returnTo?: HTMLElement) {
     event.preventDefault();
     if (!loaded || switchingWorkspace || vaultChanging || quitting || nativeMenuOpen || noteMenu) return;
     clearTimeout(drawerTimer);
@@ -1959,7 +1974,7 @@
     const anchor = trigger ?? (event.target instanceof Element ? event.target : undefined);
     const rect = anchor?.getBoundingClientRect();
     const menu: NoteMenu = { items, x: Math.max(0, atPointer ? event.clientX : rect?.left ?? 16),
-      y: Math.max(0, atPointer ? event.clientY : rect?.bottom ?? 16), returnTo: trigger };
+      y: Math.max(0, atPointer ? event.clientY : rect?.bottom ?? 16), returnTo: returnTo ?? trigger };
     if (isTauri()) {
       const request = ++menuRequest;
       const workspace = workspaceInfo;
@@ -2881,7 +2896,9 @@
             {/each}
             <ChevronRight size={13} aria-hidden="true" />
           {/if}
-          <strong aria-current="page" tabindex="-1" bind:this={galleryCrumb} title={galleryPath || workspaceInfo.root}>{galleryPath ? baseName(galleryPath) : workspaceName}</strong>
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the focused breadcrumb provides keyboard access to the folder menu) -->
+          <strong aria-current="page" tabindex="-1" bind:this={galleryCrumb} title={galleryPath || workspaceInfo.root}
+            oncontextmenu={galleryBackgroundMenu} onkeydown={galleryBackgroundMenu}>{galleryPath ? baseName(galleryPath) : workspaceName}</strong>
         {:else}
           {#if workspaceInfo.kind === 'folder' && (!active || activePath)}
             <button type="button" class="path-folder" title={workspaceInfo.root} onclick={() => showGallery('')}>{workspaceInfo.name}</button>
@@ -2917,10 +2934,11 @@
       {/if}
     </div>
     {#if renderedGalleryPath !== undefined && workspaceInfo.kind === 'folder'}
-      <div class="gallery-frame" id="vault-gallery" data-gallery-scroll data-main-scroll={galleryVisible ? '' : undefined}
-        class:retained={!galleryVisible} inert={!galleryVisible} bind:this={galleryFrame}>
+      <div class="gallery-frame" id="vault-gallery" role="group" data-gallery-scroll data-main-scroll={galleryVisible ? '' : undefined}
+        class:retained={!galleryVisible} inert={!galleryVisible} bind:this={galleryFrame} oncontextmenu={galleryBackgroundMenu}>
         <VaultGallery folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage}
-          busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote} />
+          busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote}
+          onMenu={(event, path, entry, id) => showVaultMenu(event, path, entry, id, undefined, openGalleryNote)} />
       </div>
     {/if}
     {#if !galleryVisible && activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
