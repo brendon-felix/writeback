@@ -147,9 +147,11 @@ async (page) => page.evaluate(async () => {
       assert(getComputedStyle(img).mixBlendMode === 'screen', 'The gallery image lost its inverted blend');
     }
     const imageBox = img.getBoundingClientRect();
-    assert(Math.abs(imageBox.width - homePreview.clientWidth) <= 1 && imageBox.height <= 160 &&
-      imageBox.height < imageBox.width * img.naturalHeight / img.naturalWidth && getComputedStyle(img).objectFit === 'cover',
-      'Portrait images should fill the preview width and crop vertically');
+    const imageStyle = getComputedStyle(img);
+    assert(Math.abs(imageBox.width - homePreview.clientWidth) <= 1 && Math.abs(imageBox.height - 160) <= 1 &&
+      imageBox.height < imageBox.width * img.naturalHeight / img.naturalWidth &&
+      imageStyle.objectFit === 'contain' && imageStyle.objectPosition === '0% 50%',
+      'Tall images embedded in notes should fit uncropped and align left at the preview height limit');
     assert(homePreview.textContent.trim() === opening, 'The excerpt lost part of the opening paragraph or showed hidden metadata');
     const paragraph = homePreview.querySelector('[data-preview-prose]');
     assert(paragraph.getBoundingClientRect().bottom <= homePreview.getBoundingClientRect().bottom + 1 && getComputedStyle(homePreview).maskImage === 'none',

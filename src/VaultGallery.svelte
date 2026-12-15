@@ -382,7 +382,7 @@
   .note-preview-content > span + span { margin-block-start: var(--gallery-block-gap, 4px); }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
   .note-preview-content > .wb-image-invert { --wb-image-surface: var(--raised); }
-  .gallery-image { display: block; width: 100%; height: auto; max-height: 160px; object-fit: cover; border-radius: 4px; }
+  .gallery-image { display: block; width: 100%; height: auto; max-height: 160px; object-fit: contain; object-position: left center; border-radius: 4px; }
   .note-preview-content > .gallery-table { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
   .gallery-row { display: table-row; }
   .gallery-cell { display: table-cell; padding: 3px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-block-end: 1px solid var(--line); }
