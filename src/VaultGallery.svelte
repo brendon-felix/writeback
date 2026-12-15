@@ -176,11 +176,13 @@
             {#if excerpt?.lines.length}
               <span class="note-preview-content" use:fitGalleryPreview>
                 {#each excerpt.lines as line}
+                  {@const list = line.list}
+                  {@const incomplete = line.listIncomplete ? '' : undefined}
                   {#if line.kind === 'image' && excerpt.imageUrl}
-                    <span class:wb-image-invert={line.image.invert} class:gallery-paragraph-gap={line.gapBefore}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async"
+                    <span class:wb-image-invert={line.image.invert} class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async"
                       onerror={() => { if (snippets.get(note.id) === excerpt) snippets.set(note.id, { lines: excerpt.lines }); }} /></span>
                   {:else if line.kind === 'table'}
-                    <span class="gallery-table" class:gallery-paragraph-gap={line.gapBefore}>
+                    <span class="gallery-table" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}>
                       {#each line.rows as row, i}
                         <span class="gallery-row" class:table-heading={i === 0}>
                           {#each row as cell, j}
@@ -190,12 +192,12 @@
                       {/each}
                     </span>
                   {:else if line.kind === 'math'}
-                    <span class="gallery-math" class:gallery-paragraph-gap={line.gapBefore} use:renderMath={{ text: line.text, display: true }}></span>
+                    <span class="gallery-math" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete} use:renderMath={{ text: line.text, display: true }}></span>
                   {:else if line.kind === 'code'}
-                    <span class="gallery-code" class:gallery-paragraph-gap={line.gapBefore}><code use:highlightGalleryCode={line}></code></span>
+                    <span class="gallery-code" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}><code use:highlightGalleryCode={line}></code></span>
                   {:else}
                     {@const task = 'task' in line && line.task !== undefined ? taskAppearance(line.task) : undefined}
-                    <span data-preview-prose class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'} class:gallery-paragraph-gap={line.gapBefore} class:gallery-task={task}>
+                    <span data-preview-prose data-preview-list={list} data-preview-list-incomplete={incomplete} class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'} class:gallery-paragraph-gap={line.gapBefore} class:gallery-task={task}>
                       {#if task}
                         <span class="wb-task-box" data-tone={task.tone} data-filled={task.filled ? '' : undefined}>
                           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={task.path} /></svg>

@@ -14,7 +14,7 @@ test('pulls readable lines from the note rather than metadata or active embeds',
       { kind: 'text', text: 'Pack ' }, { kind: 'strong', text: 'water' }, { kind: 'text', text: ' and see ' },
       { kind: 'wiki-link', text: 'the list' }, { kind: 'text', text: '.' },
     ] },
-    { kind: 'text', text: 'Reserve a room', task: 'x' },
+    { kind: 'text', text: 'Reserve a room', task: 'x', list: expect.any(Number) },
     { kind: 'quote', text: 'Directions', inline: [{ kind: 'external-link', text: 'Directions' }] },
     { kind: 'text', text: 'The end.' },
   ]);
@@ -118,10 +118,10 @@ test('preserves nested inline styles and highlight colors without exposing delim
 
 test('keeps task status separate from its formatted label, including nested and ordered tasks', () => {
   expect(galleryExcerpt('- [ ] First\n  - [X] **Nested**\n\n> 1. [/] In progress\n\n- [z] Not a task')).toEqual([
-    { kind: 'text', text: 'First', task: ' ' },
-    { kind: 'text', text: 'Nested', task: 'x', inline: [{ kind: 'strong', text: 'Nested' }] },
-    { kind: 'quote', text: 'In progress', task: '/', gapBefore: true },
-    { kind: 'text', text: '• [z] Not a task', gapBefore: true },
+    { kind: 'text', text: 'First', task: ' ', list: expect.any(Number) },
+    { kind: 'text', text: 'Nested', task: 'x', list: expect.any(Number), inline: [{ kind: 'strong', text: 'Nested' }] },
+    { kind: 'quote', text: 'In progress', task: '/', list: expect.any(Number), gapBefore: true },
+    { kind: 'text', text: '• [z] Not a task', list: expect.any(Number), gapBefore: true },
   ]);
 });
 
@@ -132,8 +132,8 @@ test('adds a gap only across blank lines, including around rich blocks', () => {
     { kind: 'heading', text: 'Heading' },
     { kind: 'text', text: 'First line still first paragraph' },
     { kind: 'text', text: 'Second paragraph', gapBefore: true },
-    { kind: 'text', text: '• One' },
-    { kind: 'text', text: '• Two' },
+    { kind: 'text', text: '• One', list: expect.any(Number) },
+    { kind: 'text', text: '• Two', list: expect.any(Number) },
     { kind: 'code', text: '  echo hi', language: 'sh', gapBefore: true },
   ]);
 });
@@ -157,6 +157,28 @@ test.each(['## Next section', 'Next section\n------------'])('does not strand a 
   const intro = Array.from({ length: 5 }, (_, i) => `Paragraph ${i}`).join('\n\n');
   expect(galleryExcerpt(`${intro}\n\n${heading}\n\nIts body.`)).toHaveLength(5);
   expect(galleryExcerpt(`${intro}\n\n${heading}`).at(-1)).toMatchObject({ kind: 'heading', text: 'Next section' });
+});
+
+test('keeps whole lists through the six-block excerpt limit', () => {
+  const intro = Array.from({ length: 4 }, (_, i) => `Paragraph ${i}`).join('\n\n');
+  const list = ['- One', '  - [x] Nested task', '- Three', '- Four', '- Five', '- Last'].join('\n');
+  const lines = galleryExcerpt(`${intro}\n\n## Checklist\n\n${list}\n\nClosing prose.`);
+  expect(lines.map(line => line.text)).toEqual([
+    'Paragraph 0', 'Paragraph 1', 'Paragraph 2', 'Paragraph 3', 'Checklist', '• One', 'Nested task', '• Three', '• Four', '• Five', '• Last',
+  ]);
+  expect(lines.slice(5).every(line => line.list !== undefined && line.list === lines[5].list && !line.listIncomplete)).toBe(true);
+  const separate = galleryExcerpt('> 1. One\n> 2. Two\n\n- Three');
+  expect(separate[0].list).toBeDefined();
+  expect(separate[0].list).toBe(separate[1].list);
+  expect(separate[2].list).not.toBe(separate[0].list);
+});
+
+test('marks a bounded list as incomplete instead of claiming the last row is the end', () => {
+  const many = galleryExcerpt(Array.from({ length: 100 }, (_, i) => `- Item ${i}`).join('\n'));
+  expect(many.length).toBeLessThan(100);
+  expect(many.at(-1)).toMatchObject({ list: 0, listIncomplete: true });
+  const wide = galleryExcerpt(`- First\n- ${'very long label '.repeat(400)}`);
+  expect(wide.at(-1)).toMatchObject({ list: 0, listIncomplete: true });
 });
 
 test('keeps the complete opening paragraph after an image for visual fitting', () => {

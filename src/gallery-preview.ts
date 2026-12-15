@@ -17,7 +17,12 @@ export type GalleryLine = ({ kind: 'heading' | 'quote' | 'text'; task?: TaskStat
   | { kind: 'image'; text: string; image: LocalImage }
   | { kind: 'math'; text: string }
   | { kind: 'code'; text: string; language: string }
-  | { kind: 'table'; text: string; rows: GalleryText[][]; alignments: TableAlignment[] }) & { gapBefore?: true };
+  | { kind: 'table'; text: string; rows: GalleryText[][]; alignments: TableAlignment[] }) & { gapBefore?: true; list?: number; listIncomplete?: true };
+
+const sourceLimit = 3600;
+const blockLimit = 6;
+// More rows than the tallest card can show, even for one-line list items.
+const rowLimit = 48;
 
 const galleryParser = parser.configure([Table, Strikethrough, Autolink, alternateTasks, wikiMarkdown, markdownExtras]);
 const formatting = {
@@ -180,7 +185,8 @@ function skipLeadingTags(body: string, keepGap = false) {
 // Cards are bounded, inert excerpts; only local images can load attachments.
 export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine[] {
   const start = propertyBlock(markdown)?.end ?? 0;
-  let body = skipLeadingTags(markdown.slice(start, start + 3600));
+  let body = skipLeadingTags(markdown.slice(start, start + sourceLimit));
+  const sourceIncomplete = !!markdown.slice(start + sourceLimit).trim();
   let tree = galleryParser.parse(body);
   const firstBlock = tree.topNode.firstChild;
   for (let heading = firstBlock; heading; heading = heading.nextSibling) {
@@ -201,7 +207,11 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
   }
   const references = new Map<string, string>();
   const tasks = new Map<number, TaskStatus>();
+  const lists: { from: number; to: number }[] = [];
   tree.iterate({ enter(node) {
+    if ((node.name === 'BulletList' || node.name === 'OrderedList') && node.from >= (lists.at(-1)?.to ?? 0)) {
+      lists.push({ from: node.from, to: node.to });
+    }
     if (node.name === 'TaskMarker') {
       const status = taskStatus(body[node.from + 1]);
       if (status !== undefined) tasks.set(node.from, status);
@@ -217,9 +227,12 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
   } });
 
   const result: GalleryLine[] = [];
-  let visibleEnd = 0;
+  let visibleEnd = 0, listIndex = 0;
   function append(line: GalleryLine, from: number, to: number) {
     if (result.length && /\n[\t \r]*\n/.test(body.slice(visibleEnd, from))) line.gapBefore = true;
+    while (lists[listIndex] && from >= lists[listIndex].to) listIndex++;
+    const list = lists[listIndex];
+    if (list && to > list.from) line.list = list.from;
     result.push(line);
     visibleEnd = to;
   }
@@ -271,8 +284,19 @@ export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine
     end = range.to;
   }
   appendText(end, body.length);
-  let count = Math.min(6, result.length);
-  const hasMoreBody = result.slice(count).some(line => line.kind !== 'heading') || markdown.slice(start + 3600).trim().length > 0;
-  if (hasMoreBody) while (result[count - 1]?.kind === 'heading') count--;
+  let count = 0;
+  for (let block = 0; block < blockLimit && count < result.length && count < rowLimit; block++) {
+    const list = result[count++].list;
+    if (list !== undefined) while (count < rowLimit && result[count]?.list === list) count++;
+  }
+  const last = result[count - 1];
+  const lastList = lists.at(-1);
+  if (last?.list !== undefined && (result[count]?.list === last.list ||
+      (sourceIncomplete && lastList?.from === last.list && !body.slice(lastList.to).trim()))) {
+    last.listIncomplete = true;
+  }
+  if (sourceIncomplete || result.slice(count).some(line => line.kind !== 'heading')) {
+    while (result[count - 1]?.kind === 'heading' && result[count - 1].list === undefined) count--;
+  }
   return result.slice(0, count);
 }
