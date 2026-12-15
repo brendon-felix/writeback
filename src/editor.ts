@@ -34,6 +34,7 @@ import { noteCaret, parkedEscape } from './note-caret';
 import { autoPair } from './auto-pair';
 import { caretCompletions } from './caret-completions';
 import { aiCompletions, type AiEditorOptions } from './ai-completion';
+import { vimRepeatHistory } from './vim-repeat-history';
 import { vimSurround } from './vim-surround';
 import { setHeadingLevel } from './editor-palette-commands';
 
@@ -42,6 +43,7 @@ export const vimMode = new Compartment();
 const vimForState = new WeakMap<EditorState, NonNullable<ReturnType<typeof getCM>>>();
 export const vimEditing: Extension = [
   Prec.high(vim()),
+  vimRepeatHistory,
   vimSurround(),
   ViewPlugin.define(view => {
     // Vim mode is view-local; expose it to the pointer transaction filter.
