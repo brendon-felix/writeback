@@ -59,7 +59,7 @@ async (page) => page.evaluate(async () => {
         recovery.push(...notes.filter(row => matches(row.summary.path)));
         folders[selected.name] = notes.filter(row => !matches(row.summary.path));
         paths[selected.name] = paths[selected.name].filter(path => !matches(path));
-        return { ...catalog(), recovery: '.writeback-trash/example' };
+        return { ...catalog(), recovery: null };
       }
       return { ...catalog(), linkUpdates };
     }

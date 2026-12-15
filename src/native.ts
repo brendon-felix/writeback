@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { WorkspaceShortcut } from './shortcuts';
+import type { TrashDestination } from './file-locations';
 
 export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture' | 'Files'; modifiedMs: number; createdMs?: number; path?: string; attachment?: boolean };
 export type Note = { summary: NoteSummary; text: string; revision: string };
@@ -11,7 +12,7 @@ export type VaultLinkUpdate = { id: string; previous: string; revision: string; 
 export type VaultCatalog = { notes: NoteSummary[]; folders: string[]; attachments?: string[]; attachmentTimes?: Record<string, Pick<NoteSummary, 'modifiedMs' | 'createdMs'>>; recovery?: string | null; linkUpdates?: VaultLinkUpdate[]; linkWarnings?: number };
 export type VaultChange = { kind: 'new-folder'; parent: string; name: string }
   | { kind: 'relocate'; path: string; parent: string; name: string; folder: boolean; updateLinks?: boolean }
-  | { kind: 'remove'; path: string; folder: boolean };
+  | { kind: 'remove'; path: string; folder: boolean; destination: TrashDestination };
 
 export type FileMatch = { path: string; label: string };
 export type NoteHit = { id: string; title: string; group: NoteSummary['group']; line: number; column: number; snippet: string };

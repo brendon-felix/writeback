@@ -578,11 +578,19 @@ pub fn relocate(
     rename_new(&source, &destination)
 }
 
-const TRASH_DIRECTORY: &str = ".writeback-trash";
+const TRASH_DIRECTORY: &str = ".trash";
+const LEGACY_TRASH_DIRECTORY: &str = ".writeback-trash";
 
 pub fn trash_directory(root: &Path) -> Result<PathBuf, String> {
     let root = directory(root, "")?;
     let recovery = root.join(TRASH_DIRECTORY);
+    // Keep old recovery entries reachable until a vault starts using .trash.
+    let recovery = match fs::symlink_metadata(&recovery) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            root.join(LEGACY_TRASH_DIRECTORY)
+        }
+        _ => recovery,
+    };
     match fs::symlink_metadata(&recovery) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Err("The vault trash is created when you first delete a vault item.".into())
@@ -604,16 +612,35 @@ pub fn trash(root: &Path, relative: &str, folder: bool) -> Result<String, String
     if !exact_entry(&recovery)?.is_dir() {
         return Err("The recovery folder is unavailable.".into());
     }
-    let slot = recovery.join(uuid::Uuid::new_v4().to_string());
-    fs::create_dir(&slot).map_err(|error| error.to_string())?;
-    let destination = slot.join(source.file_name().ok_or("Missing entry name.")?);
-    if let Err(error) = rename_new(&source, &destination) {
-        let _ = fs::remove_dir(slot);
-        return Err(error);
-    }
+    let filename = source.file_name().ok_or("Missing entry name.")?;
+    let destination = recovery.join(filename);
+    let destination = match fs::symlink_metadata(&destination) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            rename_new(&source, &destination)?;
+            destination
+        }
+        Err(error) => return Err(error.to_string()),
+        Ok(_) => {
+            // Preserve the original name even when an older item has that name.
+            let slot = recovery.join(uuid::Uuid::new_v4().to_string());
+            fs::create_dir(&slot).map_err(|error| error.to_string())?;
+            let destination = slot.join(filename);
+            if let Err(error) = rename_new(&source, &destination) {
+                let _ = fs::remove_dir(slot);
+                return Err(error);
+            }
+            destination
+        }
+    };
     Ok(relative_path(
         destination.strip_prefix(root).unwrap_or(&destination),
     ))
+}
+
+pub fn trash_system(root: &Path, relative: &str, folder: bool) -> Result<(), String> {
+    let source = managed_entry(root, relative, folder)?;
+    crate::desktop_files::trash(&source)
+        .map_err(|error| format!("Could not move this item to the system trash. {error}"))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -885,7 +912,7 @@ mod tests {
         let id = id(&root.join("Archive/Notes/Draft.md"));
         assert!(index(&root, 1024).notes.contains_key(&id));
         let removed = trash(&root, "Archive/Notes", true).unwrap();
-        assert!(removed.starts_with(".writeback-trash/"));
+        assert_eq!(removed, ".trash/Notes");
         let removed = root.join(removed);
         assert_eq!(
             fs::read(removed.join("Draft.md")).unwrap(),
@@ -896,6 +923,97 @@ mod tests {
         assert_eq!(catalog.folders, ["Archive"]);
         assert!(catalog.notes.is_empty());
         assert!(root.join(".obsidian").is_dir());
+    }
+
+    #[test]
+    fn vault_trash_keeps_collisions_and_leaves_legacy_entries_untouched() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().canonicalize().unwrap();
+        let old = root.join(".writeback-trash");
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("Old.md"), "previously trashed").unwrap();
+        assert_eq!(trash_directory(&root).unwrap(), old);
+        fs::write(root.join("Note.md"), "first").unwrap();
+        let first = trash(&root, "Note.md", false).unwrap();
+        fs::write(root.join("Note.md"), "second").unwrap();
+        let second = trash(&root, "Note.md", false).unwrap();
+        assert_eq!(first, ".trash/Note.md");
+        assert!(second.starts_with(".trash/") && second.ends_with("/Note.md"));
+        assert_ne!(first, second);
+        assert_eq!(fs::read_to_string(root.join(first)).unwrap(), "first");
+        assert_eq!(fs::read_to_string(root.join(second)).unwrap(), "second");
+        assert_eq!(trash_directory(&root).unwrap(), root.join(".trash"));
+        assert_eq!(
+            fs::read_to_string(old.join("Old.md")).unwrap(),
+            "previously trashed"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn system_trash_moves_a_note_and_folder_to_isolated_linux_trash() {
+        // GLib caches XDG_DATA_HOME. Use a separate process rather than change
+        // the environment of the test runner or touch the user's trash.
+        const CHILD: &str = "WRITEBACK_TEST_SYSTEM_TRASH_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let data = PathBuf::from(
+                std::env::var_os("XDG_DATA_HOME").expect("isolated Trash data directory"),
+            );
+            let scratch = tempfile::tempdir_in(&data).unwrap();
+            let root = scratch.path().canonicalize().unwrap();
+            fs::write(root.join("Note.md"), "note contents").unwrap();
+            fs::create_dir(root.join("Folder")).unwrap();
+            fs::write(root.join("Folder/Child.md"), "child contents").unwrap();
+            let blocked = data.join("Trash");
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&blocked)
+                .unwrap();
+            assert!(trash_system(&root, "Note.md", false).is_err());
+            assert_eq!(
+                fs::read_to_string(root.join("Note.md")).unwrap(),
+                "note contents"
+            );
+            assert!(!root.join(".trash").exists());
+            fs::remove_file(blocked).unwrap();
+            trash_system(&root, "Note.md", false).unwrap();
+            trash_system(&root, "Folder", true).unwrap();
+            assert!(!root.join("Note.md").exists());
+            assert!(!root.join("Folder").exists());
+            assert!(!root.join(".trash").exists());
+            return;
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().canonicalize().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "vault::tests::system_trash_moves_a_note_and_folder_to_isolated_linux_trash",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", &path)
+            .env("XDG_DATA_HOME", &path)
+            .env("GIO_USE_VFS", "local")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let trash = path.join("Trash");
+        assert_eq!(
+            fs::read_to_string(trash.join("files/Note.md")).unwrap(),
+            "note contents"
+        );
+        assert_eq!(
+            fs::read_to_string(trash.join("files/Folder/Child.md")).unwrap(),
+            "child contents"
+        );
+        assert!(trash.join("info/Note.md.trashinfo").is_file());
     }
 
     #[test]
@@ -911,13 +1029,16 @@ mod tests {
             assert!(create_folder(&root, "", invalid).is_err());
         }
         assert!(trash(&root, "", true).is_err());
+        assert!(trash_system(&root, "", true).is_err());
+        assert!(trash_system(&root, "../Note.md", false).is_err());
         assert!(relocate(&root, "Note.md", "", "Note.png", false).is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(parent.path(), root.join("redirect")).unwrap();
-            std::os::unix::fs::symlink(parent.path(), root.join(".writeback-trash")).unwrap();
+            std::os::unix::fs::symlink(parent.path(), root.join(".trash")).unwrap();
             assert!(create_folder(&root, "redirect", "outside").is_err());
             assert!(relocate(&root, "redirect", "", "Moved", true).is_err());
+            assert!(trash_system(&root, "redirect", true).is_err());
             assert!(trash(&root, "Note.md", false).is_err());
         }
         assert_eq!(fs::read(root.join("Note.md")).unwrap(), b"Inside");

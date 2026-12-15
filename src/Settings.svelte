@@ -58,7 +58,7 @@
     ...(mod === '⌘' ? [['Minimize / hide', '⌘ M', '⌘ H']] : []), ['Quit', `${mod} Q`],
   ]);
 
-  function setLocation(kind: keyof FileLocations, change: Partial<FileLocation>) {
+  function setLocation(kind: 'notes' | 'attachments', change: Partial<FileLocation>) {
     onFileLocationsChange({ ...fileLocations, [kind]: { ...fileLocations[kind], ...change } });
   }
 
@@ -89,7 +89,7 @@
   </div>
 {/snippet}
 
-{#snippet fileLocation(kind: keyof FileLocations)}
+{#snippet fileLocation(kind: 'notes' | 'attachments')}
   {@const location = fileLocations[kind]}
   <div class="row destination">
     <div><label for={`settings-location-${kind}`}><strong>Default location for new {kind}</strong></label>
@@ -156,6 +156,16 @@
             <p>These preferences are saved for this vault. Existing files are not moved.</p>
             {@render fileLocation('notes')}
             {@render fileLocation('attachments')}
+            <h3>Trash</h3>
+            <div class="row destination">
+              <div><label for="settings-trash-destination"><strong>Deleted files</strong></label>
+                <small>Choose where to move files and folders when you trash them.</small></div>
+              <select class="control" id="settings-trash-destination" value={fileLocations.trash}
+                onchange={event => onFileLocationsChange({ ...fileLocations, trash: event.currentTarget.value === 'vault' ? 'vault' : 'system' })}>
+                <option value="system">Move to system trash</option>
+                <option value="vault">Move to vault trash (.trash folder)</option>
+              </select>
+            </div>
             {#if fileLocations.notes.mode === 'specified' || fileLocations.attachments.mode === 'specified'}
               <datalist id="settings-vault-folders">{#each vaultFolders as folder (folder)}<option value={folder}></option>{/each}</datalist>
             {/if}

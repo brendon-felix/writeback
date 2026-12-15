@@ -71,6 +71,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added per-vault **Files and links** defaults for new notes and attachments, with conditional path fields and vault folder suggestions. Explicit note destinations and existing attachments stay in place. Verified with the `settings.js`, `missing-links.js`, and `attachments.js` Firefox smoke scripts, `npm run check`, `npm test`, `npm run build`, and `cargo test --locked`.
 
+- Added per-vault **Deleted files** routing to system Trash or vault `.trash`, including batch operations. Legacy `.writeback-trash` entries remain on disk. Verified settings and Trash flows in Firefox with mock IPC, native vault trash and isolated Linux system Trash in Rust, and a Windows cross-target compile check.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.

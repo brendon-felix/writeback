@@ -45,7 +45,7 @@
   import { editorPaletteCommands } from './editor-palette-commands';
   import { tablePaletteCommands } from './table-editor';
   import { ancestors, baseName, batchMoveProblem, buildVaultTree, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
-  import { destinationFolder, readFileLocations, storeFileLocations, type FileLocations } from './file-locations';
+  import { destinationFolder, readFileLocations, storeFileLocations, type FileLocations, type TrashDestination } from './file-locations';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
@@ -1957,7 +1957,7 @@
     remapVaultEntries(mapping);
   }
 
-  async function applyVaultBatch(action: Extract<VaultTreeAction, { items: VaultTarget[] }>) {
+  async function applyVaultBatch(action: Extract<VaultTreeAction, { items: VaultTarget[] }>, trash: TrashDestination) {
     const moving = action.kind === 'move-many';
     const parent = vaultDestination;
     const { items } = action;
@@ -1978,7 +1978,7 @@
         const affected = affectedVaultPaths();
         const catalog = await desktop.changeVault(moving
           ? { kind: 'relocate', path, parent, name: baseName(path), folder: entry === 'folder' }
-          : { kind: 'remove', path, folder: entry === 'folder' });
+          : { kind: 'remove', path, folder: entry === 'folder', destination: trash });
         reconcileVaultChange(catalog, affected, item, moving ? joinPath(parent, baseName(path)) : undefined);
         completed++;
       }
@@ -1989,7 +1989,7 @@
       throw new Error(`${completed} of ${pending.length} items were ${moving ? 'moved' : 'sent to Trash'}. Stopped at “${pending[completed].path}”. ${reason}`);
     }
     message = moving ? `Moved ${completed} ${completed === 1 ? 'item' : 'items'} to ${parent || workspaceName}`
-      : `Moved ${completed} ${completed === 1 ? 'item' : 'items'} to .writeback-trash`;
+      : `Moved ${completed} ${completed === 1 ? 'item' : 'items'} to ${trash === 'vault' ? '.trash' : 'system trash'}`;
   }
 
   function validBatchDestination(items: readonly VaultTarget[], parent: string) {
@@ -1999,6 +1999,7 @@
   async function applyVaultAction() {
     const action = vaultAction;
     if (!action || vaultChanging || quitting || switchingWorkspace) return;
+    const trash = fileLocations.trash;
     const name = vaultInput.trim();
     if ((action.kind === 'rename' || action.kind === 'new-folder') && !name) { vaultProblem = 'Enter a name.'; return; }
     if (action.kind === 'move' && !canMove(action.path, action.entry, vaultDestination)) { vaultProblem = 'Choose a different destination folder.'; return; }
@@ -2022,7 +2023,7 @@
         vaultFolders = catalog.folders;
         setVaultExpanded(new Set([...vaultExpanded, ...ancestors(joinPath(action.parent, name))]));
       } else if ('items' in action) {
-        await applyVaultBatch(action);
+        await applyVaultBatch(action, trash);
       } else if ('path' in action) {
         const { path, entry } = action;
         const affected = affectedVaultPaths();
@@ -2042,7 +2043,7 @@
         await saveBeforeVaultChange(affected, [path], updateLinks);
         const destination = action.kind === 'remove' ? undefined : joinPath(parent, filename);
         const catalog = await desktop.changeVault(action.kind === 'remove'
-          ? { kind: 'remove', path, folder: entry === 'folder' }
+          ? { kind: 'remove', path, folder: entry === 'folder', destination: trash }
           : { kind: 'relocate', path, parent, name: filename, folder: entry === 'folder', ...(updateLinks ? { updateLinks } : {}) });
         reconcileVaultChange(catalog, affected, { path, entry }, destination);
         let stale = 0;
@@ -2060,7 +2061,8 @@
           editor?.dispatch({ effects: refreshEmbeddedNote.of(update.id) });
         }
         const missed = (catalog.linkWarnings ?? 0) + stale;
-        message = catalog.recovery ? `Moved to ${catalog.recovery}` : action.kind === 'rename' ? `Renamed to ${filename}` : `Moved to ${destination}`;
+        message = action.kind === 'remove' ? `Moved to ${trash === 'vault' ? catalog.recovery ?? '.trash' : 'system trash'}`
+          : action.kind === 'rename' ? `Renamed to ${filename}` : `Moved to ${destination}`;
         if (catalog.linkUpdates?.length) message += ` · Updated links in ${catalog.linkUpdates.length} note(s)`;
         if (missed) message += ` · ${missed} note(s) could not be updated or refreshed.`;
       }
@@ -3475,7 +3477,7 @@
           </select>
         </label>
       {:else}
-        <p>{kind === 'remove-many' ? 'The listed items, including the contents of selected folders,' : 'entry' in vaultAction && vaultAction.entry === 'folder' ? 'This folder and everything in it' : 'This note'} will be moved to <code>.writeback-trash</code> in this vault. You can recover {kind === 'remove-many' ? 'them' : 'it'} from there using your file manager.</p>
+        <p>{kind === 'remove-many' ? 'The listed items, including the contents of selected folders,' : 'entry' in vaultAction && vaultAction.entry === 'folder' ? 'This folder and everything in it' : 'This file'} will be moved to {#if fileLocations.trash === 'vault'}<code>.trash</code> in this vault{:else}the system trash{/if}. You can recover {kind === 'remove-many' ? 'them' : 'it'} from there using your file manager.</p>
       {/if}
       {#if vaultAction.kind === 'rename' && vaultAction.entry === 'note'}
         {#if isAttachmentPath(vaultAction.path)}

@@ -80,6 +80,8 @@ async (page) => page.evaluate(async () => {
     input('location-attachments', 'subfolder', 'change');
     await wait(() => setting('attachment-subfolder') && !setting('folder-attachments'), 'Subfolder mode did not reveal its separate field');
     input('attachment-subfolder', 'Media', 'input');
+    assert(setting('trash-destination').value === 'system', 'System trash was not the default');
+    input('trash-destination', 'vault', 'change');
     keypress('ArrowDown');
     await wait(() => selected('editor') && document.activeElement === tab('editor'), 'Keyboard did not switch and focus the Editor tab');
     for (const label of ['Live Preview', 'Vim editing', 'Line numbers', 'Spellcheck']) control(label).click();
@@ -110,7 +112,7 @@ async (page) => page.evaluate(async () => {
     await show('editor');
     assert(control('Line numbers').getAttribute('aria-checked') === 'false' && dialog().querySelector('select').value === 'visible', 'Preferences leaked across vaults');
     await show('files');
-    assert(setting('location-notes').value === 'root' && setting('location-attachments').value === 'root', 'File locations leaked across vaults');
+    assert(setting('location-notes').value === 'root' && setting('location-attachments').value === 'root' && setting('trash-destination').value === 'system', 'File locations leaked across vaults');
     await unmount(app);
     workspace = a;
     app = mount(Workspace, { target: document.getElementById('app') });
@@ -119,7 +121,7 @@ async (page) => page.evaluate(async () => {
     await show('editor');
     assert(control('Line numbers').getAttribute('aria-checked') === 'true' && dialog().querySelector('select').value === 'hidden', 'Settings did not survive remount');
     await show('files');
-    assert(setting('folder-notes').value === 'Inbox/Today' && setting('attachment-subfolder').value === 'Media', 'Location settings did not survive remount');
+    assert(setting('folder-notes').value === 'Inbox/Today' && setting('attachment-subfolder').value === 'Media' && setting('trash-destination').value === 'vault', 'Location settings did not survive remount');
     input('location-attachments', 'specified', 'change');
     await wait(() => setting('folder-attachments')?.value === 'Central', 'Switching modes forgot the attachment folder');
     action('Done').click();

@@ -38,13 +38,16 @@ async (page) => page.evaluate(async () => {
         recovery.push(action.path);
         folders = folders.filter(path => !matches(path));
         notes = notes.filter(note => !matches(note.summary.path));
-        return { ...catalog(), recovery: `.writeback-trash/${action.path}` };
+        return { ...catalog(), recovery: action.destination === 'vault' ? `.trash/${action.path}` : null };
       }
       return catalog();
     }
   }, { shouldMockEvents: true });
   const key = `writeback.layout.1.vault:${vault.root}`;
   const previous = localStorage.getItem(key);
+  const locationKey = `${key}.file-locations`;
+  const oldLocations = localStorage.getItem(locationKey);
+  localStorage.removeItem(locationKey);
   localStorage.setItem(key, JSON.stringify({ tabViews: [{ key: 'tab-1', view: { galleryPath: '' } }], activeTab: 'tab-1', rail: true }));
   const app = mount(Workspace, { target: document.getElementById('app') });
   const wait = async (test, message) => {
@@ -119,20 +122,30 @@ async (page) => page.evaluate(async () => {
     await wait(() => note('Notebook/Archive/New entry.md'), 'Back did not show the created note in its Gallery folder');
 
     const trashNote = await action(note('Notebook/Archive/New entry.md'), 'Move to Trash…');
-    assert(trashNote.textContent.includes('.writeback-trash') && recovery.length === 0, 'Removing a note should ask for confirmation first');
+    assert(trashNote.textContent.includes('system trash') && recovery.length === 0, 'Removing a note should confirm the default system trash first');
     submit(trashNote);
     await wait(() => !dialog() && !note('Notebook/Archive/New entry.md'), 'Trashed note card remained in the Gallery');
+    assert(mutation.destination === 'system', 'Default deletion did not request system trash');
     keyEvent(crumb(), 'Escape');
     await wait(() => folder('Notebook/Archive'), 'Could not leave Archive');
+    const accel = /Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
+    keyEvent(document.activeElement, ',', { [accel]: true });
+    (await wait(() => document.querySelector('.workspace-settings[open] #settings-tab-files'), 'Could not open Files and links')).click();
+    const select = await wait(() => document.querySelector('#settings-trash-destination'), 'Missing Deleted files setting');
+    select.value = 'vault';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    item(document.querySelector('.workspace-settings[open]'), 'Done').click();
+    await wait(() => !document.querySelector('.workspace-settings[open]'), 'Settings did not close');
     const trashFolder = await action(folder('Notebook/Archive'), 'Move to Trash…');
-    assert(trashFolder.textContent.includes('This folder and everything in it'), 'Folder removal did not use the folder confirmation');
+    assert(trashFolder.textContent.includes('This folder and everything in it') && trashFolder.textContent.includes('.trash'), 'Folder confirmation did not name the folder contents and configured vault trash');
     submit(trashFolder);
     await wait(() => !dialog() && !folder('Notebook/Archive'), 'Trashed folder card remained in the Gallery');
-    assert(recovery.join(',') === 'Notebook/Archive/New entry.md,Notebook/Archive' && mutation.folder, 'Gallery did not use recoverable note and folder removal');
+    assert(recovery.join(',') === 'Notebook/Archive/New entry.md,Notebook/Archive' && mutation.folder && mutation.destination === 'vault', 'Gallery did not use the chosen recoverable note and folder destinations');
     assert(crumb()?.textContent === 'Notebook', 'Managing Gallery items navigated away from their parent');
     return { cardMenu: true, keyboardFocus: true, create: true, rename: true, trash: true };
   } finally {
     await unmount(app);
     if (previous === null) localStorage.removeItem(key); else localStorage.setItem(key, previous);
+    if (oldLocations === null) localStorage.removeItem(locationKey); else localStorage.setItem(locationKey, oldLocations);
   }
 })

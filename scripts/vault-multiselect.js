@@ -38,7 +38,7 @@ async (page) => page.evaluate(async () => {
       } else if (action.kind === 'remove') {
         folders = folders.filter(path => !matches(path));
         notes = notes.filter(row => !matches(row.summary.path));
-        return { ...catalog(), recovery: '.writeback-trash/example' };
+        return { ...catalog(), recovery: null };
       } else throw new Error(`Unexpected operation ${action.kind}`);
       return catalog();
     }
@@ -182,7 +182,7 @@ async (page) => page.evaluate(async () => {
     await wait(dialog, 'Missing group Trash dialog');
     button('Move to Trash', dialog()).click();
     await wait(() => !dialog() && !row('Archive/Projects') && !row('Archive/B.md'), 'Group Trash did not finish');
-    assert(calls.slice(5).every(call => call.kind === 'remove') && calls.length === 7, 'Trash did not use recoverable removal for both items');
+    assert(calls.slice(5).every(call => call.kind === 'remove' && call.destination === 'system') && calls.length === 7, 'Trash did not use the system destination for both items');
     return { pointer: true, keyboard: true, visual: true, contextMenu: true, preflight: true, retry: true, drag: true, trash: true };
   } finally {
     await unmount(app);

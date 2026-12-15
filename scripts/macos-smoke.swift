@@ -77,8 +77,8 @@ func position(_ element: AXUIElement) -> CGPoint? {
     return AXValueGetValue(value as! AXValue, .cgPoint, &point) ? point : nil
 }
 
-func click(_ title: String, role: String = "AXButton", right: Bool = false) {
-    let e = waitFor("Could not find \(title) (\(role))") { lookup(title, role: role) }
+func click(_ title: String, role: String? = "AXButton", right: Bool = false) {
+    let e = waitFor("Could not find \(title) (\(role ?? "any role"))") { lookup(title, role: role) }
     guard inFront(smokeID), let point = position(e), let value = attribute(e, "AXSize"),
           CFGetTypeID(value) == AXValueGetTypeID() else { fail("Could not click \(title)") }
     var size = CGSize.zero
@@ -360,13 +360,21 @@ func exerciseVault() throws {
     waitFor("Renaming the note did not move it on disk") {
         !files.fileExists(atPath: draft.path) && files.fileExists(atPath: updated.path) ? true : nil
     }
+    key(43, [.maskCommand]) // Settings
+    click("Files and links", role: nil)
+    click("Move to system trash", role: "AXPopUpButton")
+    key(125) // Down: Move to vault trash
+    key(36) // Return
+    waitFor("Did not select the vault trash destination") {
+        lookup("Move to vault trash (.trash folder)", role: "AXPopUpButton")
+    }
+    click("Done")
     click("Ideas", right: true)
     click("Move to Trash…")
     click("Move to Trash")
-    let trash = folder.appendingPathComponent(".writeback-trash")
+    let trash = folder.appendingPathComponent(".trash")
     waitFor("Trashed folder did not leave the original location") { !files.fileExists(atPath: ideas.path) ? true : nil }
-    let slots = try files.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil)
-    require(slots.contains { files.fileExists(atPath: $0.appendingPathComponent("Ideas/Updated.md").path) }, "Trashed folder did not retain the renamed note")
+    require(files.fileExists(atPath: trash.appendingPathComponent("Ideas/Updated.md").path), "Trashed folder did not retain the renamed note")
 
     key(45, .maskCommand) // New Note
     waitFor("New note did not open in the selected folder") {

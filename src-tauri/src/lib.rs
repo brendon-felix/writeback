@@ -1070,6 +1070,14 @@ struct VaultCatalog {
     link_warnings: Option<usize>,
 }
 
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum TrashDestination {
+    #[default]
+    System,
+    Vault,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum VaultAction {
@@ -1088,6 +1096,8 @@ enum VaultAction {
     Remove {
         path: String,
         folder: bool,
+        #[serde(default)]
+        destination: TrashDestination,
     },
 }
 
@@ -1144,7 +1154,17 @@ async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Res
                 link_warnings = (skipped > 0).then_some(skipped);
                 None
             }
-            Some(VaultAction::Remove { path, folder }) => Some(vault::trash(&root, &path, folder)?),
+            Some(VaultAction::Remove {
+                path,
+                folder,
+                destination,
+            }) => match destination {
+                TrashDestination::Vault => Some(vault::trash(&root, &path, folder)?),
+                TrashDestination::System => {
+                    vault::trash_system(&root, &path, folder)?;
+                    None
+                }
+            },
             None => None,
         };
         let folders = workspace.refresh_vault();

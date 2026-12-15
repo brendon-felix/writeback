@@ -1,7 +1,8 @@
 import { joinPath, parentPath } from './vault-tree';
 
 export type FileLocation = { mode: 'root' | 'specified' | 'current' | 'subfolder'; path: string; subfolder?: string };
-export type FileLocations = { notes: FileLocation; attachments: FileLocation };
+export type TrashDestination = 'system' | 'vault';
+export type FileLocations = { notes: FileLocation; attachments: FileLocation; trash: TrashDestination };
 
 function readLocation(value: unknown, allowSubfolder: boolean): FileLocation {
   const { mode, path, subfolder } = (value ?? {}) as Partial<FileLocation>;
@@ -15,9 +16,9 @@ function readLocation(value: unknown, allowSubfolder: boolean): FileLocation {
 export function readFileLocations(storageKey: string): FileLocations {
   try {
     const saved = JSON.parse(localStorage.getItem(`${storageKey}.file-locations`) ?? '{}') as Partial<FileLocations> | null;
-    return { notes: readLocation(saved?.notes, false), attachments: readLocation(saved?.attachments, true) };
+    return { notes: readLocation(saved?.notes, false), attachments: readLocation(saved?.attachments, true), trash: saved?.trash === 'vault' ? 'vault' : 'system' };
   } catch {
-    return { notes: readLocation(null, false), attachments: readLocation(null, true) };
+    return { notes: readLocation(null, false), attachments: readLocation(null, true), trash: 'system' };
   }
 }
 
