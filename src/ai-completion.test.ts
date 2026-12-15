@@ -6,6 +6,7 @@ import { beforeAll, expect, it, vi } from 'vitest';
 import { completionContext, requestAiCompletion, safeAiInsertion, type AiMode } from './ai-completion';
 import { caretCompletionSource } from './caret-completions';
 import { newEditorState, previewMode, sourceDisplay } from './editor';
+import { wikiCatalog, wikiContext } from './wiki-links';
 
 // jsdom does not provide text layout. These tests are about transactions,
 // focus, and DOM content, not glyph or caret geometry.
@@ -78,6 +79,60 @@ it('debounces real typing but never sends a paste, deletion or accepted suggesti
     key(view, 'Tab');
     await delay(720);
     expect(request).toHaveBeenCalledTimes(1);
+  } finally { close(); }
+});
+
+it('keeps an automatic request and its suggestion through link catalog refreshes', async () => {
+  const answer = deferred();
+  const { view, request, ghost, close } = mount({ mode: 'automatic', request: vi.fn(() => answer.promise) });
+  const refresh = () => view.dispatch({ effects: wikiCatalog.reconfigure(wikiContext.of({ source: 'note', resolve: () => undefined })) });
+  try {
+    type(view, ' what matters');
+    refresh();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1), { timeout: 1400 });
+    refresh();
+    answer.resolve(' most');
+    await vi.waitFor(() => expect(ghost()?.textContent).toBe(' most'));
+    refresh();
+    view.dispatch({ selection: view.state.selection });
+    expect(ghost()?.textContent).toBe(' most');
+    view.dispatch({ selection: { anchor: 2 } });
+    expect(ghost()).toBeNull();
+  } finally { close(); }
+});
+
+it('keeps the untyped part of a suggestion and accepts only the remainder', async () => {
+  const { view, request, ghost, close } = mount({
+    mode: 'automatic', text: `${initial}¦\nKeep this`, request: vi.fn(async () => ' 🦀 and more'),
+  });
+  try {
+    expect(requestAiCompletion(view)).toBe(true);
+    await vi.waitFor(() => expect(ghost()?.textContent).toBe(' 🦀 and more'));
+    type(view, ' ');
+    expect(ghost()?.textContent).toBe('🦀 and more');
+    type(view, '🦀');
+    expect(ghost()?.textContent).toBe(' and more');
+    await delay(720);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(key(view, 'Tab')).toBe(true);
+    expect(view.state.sliceDoc()).toBe(`${initial} 🦀 and more\nKeep this`);
+    expect(ghost()).toBeNull();
+  } finally { close(); }
+});
+
+it.each([
+  [' full match', 'input.type'],
+  [' different', 'input.type'],
+  [' full', 'input.paste'],
+  [' full', 'input.type.compose'],
+  [' full', 'input.type.compose.end'],
+])('clears the suggestion after inserting %j via %s', async (insert, userEvent) => {
+  const { view, ghost, close } = mount({ request: vi.fn(async () => ' full match') });
+  try {
+    expect(requestAiCompletion(view)).toBe(true);
+    await vi.waitFor(() => expect(ghost()?.textContent).toBe(' full match'));
+    type(view, insert, userEvent);
+    expect(ghost()).toBeNull();
   } finally { close(); }
 });
 

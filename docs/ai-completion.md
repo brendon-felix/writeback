@@ -3,8 +3,8 @@
 Open **Settings → AI Completion** or run **Configure or Repair AI Completion** from the command palette. Completion is **Off** by default in each workspace. Choose **On request** or **As you type**, select a provider, and click **Apply AI settings**. The first time you enable a destination for note completion, approve that destination in the native confirmation dialog. Model and server settings for each provider are remembered separately in each workspace.
 
 - **Request**: `⌘⇧Enter` on macOS, `Ctrl+Shift+Enter` elsewhere, or **Request AI Completion** in the command palette.
-- **Accept**: `Tab` inserts the visible suggestion as plain Markdown. One Undo removes it. Without a suggestion, Tab keeps its existing editor behavior. Existing wikilink, tag, and highlight pickers have priority.
-- **Dismiss**: `Esc` discards a suggestion. In Vim Insert mode it also leaves Insert mode, as usual. Editing, moving the caret, or leaving the editor also clears old suggestions.
+- **Accept**: `Tab` inserts the visible suggestion as plain Markdown. If you type text that matches the suggestion, the untyped part stays visible and Tab inserts only that remainder. One Undo removes the text inserted by Tab. Without a suggestion, Tab keeps its existing editor behavior. Existing wikilink, tag, and highlight pickers have priority.
+- **Dismiss**: `Esc` discards a suggestion. In Vim Insert mode it also leaves Insert mode, as usual. Non-matching edits, moving the caret, or leaving the editor also clear the suggestion.
 - **Turn off immediately**: run **Turn Off AI Completion for This Workspace** from the command palette. This revokes the approval for sending note text.
 
 ## Connect and repair
@@ -39,7 +39,7 @@ OpenAI uses Chat Completions, Anthropic uses Messages, and Gemini uses `generate
 
 Writeback sends a bounded prefix and suffix around the caret from the **current note**, not a vault search, attachments, your file path, or frontmatter. Nearby body text can still contain private information. Choose a workspace and a provider you trust; GitHub receives a synthetic document, so repo- or path-based provider rules should not be your only safeguard. HTTP servers must use HTTPS except on loopback. Writeback does not forward credentials through redirects.
 
-Automatic suggestions wait for a 650 ms pause after typing prose at the end of a line. They stay out of selections, IME composition, Vim Normal/Visual mode, search or Markdown completion popups, frontmatter, and structured contexts such as fenced code, links, comments, and tables. Pasting, undoing, or accepting a suggestion does not trigger a new one. On connection errors, automatic requests pause until you repair the connection, request manually, or dismiss the error. A request that reached a provider may finish after you dismiss it, but a stale result will not appear or be inserted.
+Automatic suggestions wait for a 450 ms pause after typing prose at the end of a line. They stay out of selections, IME composition, Vim Normal/Visual mode, search or Markdown completion popups, frontmatter, and structured contexts such as fenced code, links, comments, and tables. Pasting, undoing, or accepting a suggestion does not trigger a new one. On connection errors, automatic requests pause until you repair the connection, request manually, or dismiss the error. A request that reached a provider may finish after you dismiss it, but a stale result will not appear or be inserted.
 
 Live Preview styles common inline Markdown (emphasis, code, highlights, and link labels) in dimmed, inert ghost text. It does not execute HTML or fetch resources from a suggestion. Source shows the literal Markdown. Some block syntax remains literal until accepted. This version suggests insertions only; it does not replace existing text or support partial acceptance.
 

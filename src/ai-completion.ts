@@ -21,7 +21,7 @@ export type AiEditorOptions = {
   report: (message: string) => void;
 };
 
-const debounceMs = 650;
+const debounceMs = 450;
 const literal = /^(?:InlineCode|FencedCode|CodeBlock|HTMLBlock|HTMLTag|InlineHtmlSpan|Comment|CommentBlock|ObsidianComment|ObsidianCommentBlock|WikiLink|WikiEmbed|IncompleteWikiLink|Link|Image|Autolink|URL|MathInline|MathDisplay|Table)$/;
 
 export function completionContext(state: EditorState, explicit: boolean): AiContext | undefined {
@@ -114,14 +114,14 @@ class CompletionController {
     controllers.delete(this.view);
   }
 
-  private eligible(allowPendingPopup = false) {
+  private eligible() {
     const { view } = this;
     const cm = getCM(view);
     const vim = cm?.state.vim;
     const { selection } = view.state;
     return !this.dead && this.focusedWindow && view.dom.ownerDocument.hasFocus() && view.hasFocus &&
       !view.composing && !view.state.readOnly && !caretParked(view.state) && selection.ranges.length === 1 && selection.main.empty &&
-      (!vim || (vim.insertMode && !cm?.state.overwrite)) && (allowPendingPopup ? completionStatus(view.state) !== 'active' : !completionStatus(view.state)) &&
+      (!vim || (vim.insertMode && !cm?.state.overwrite)) && completionStatus(view.state) !== 'active' &&
       !searchPanelOpen(view.state) && this.options.allowed();
   }
 
@@ -145,7 +145,7 @@ class CompletionController {
 
   request(explicit: boolean) {
     const mode = this.options.mode();
-    if (!this.eligible(!explicit) || mode === 'off' || (!explicit && mode !== 'automatic')) return false;
+    if (!this.eligible() || mode === 'off' || (!explicit && mode !== 'automatic')) return false;
     if (explicit && !completionContext(this.view.state, true)) return false;
     const { doc, selection } = this.view.state;
     const next = { doc, pos: selection.main.head, generation: this.options.generation?.() ?? 0, explicit };
@@ -193,24 +193,47 @@ class CompletionController {
     return true;
   }
 
+  private afterMatchingInput(update: ViewUpdate, item: Prediction): Prediction | undefined {
+    if (item.doc !== update.startState.doc) return;
+    let typed = '';
+    let changes = 0;
+    update.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
+      changes++;
+      if (from === item.pos && to === from) typed = inserted.toString();
+    });
+    if (changes !== 1 || !typed || !item.text.startsWith(typed)) return;
+    const remainder = { ...item, doc: update.state.doc, pos: item.pos + typed.length, text: item.text.slice(typed.length) };
+    if (this.valid(remainder)) return remainder;
+  }
+
+  private show(item?: Prediction) {
+    this.shown = item;
+    this.decorations = item ? Decoration.set([
+      Decoration.widget({ widget: new AiGhostWidget(item.text, item.live, item.pos === item.doc.lineAt(item.pos).from), side: 1 }).range(item.pos),
+    ]) : Decoration.none;
+  }
+
   update(update: ViewUpdate) {
     this.observeVim();
-    if (update.docChanged || update.selectionSet || update.transactions.some(tr => tr.reconfigured) || !this.eligible(!this.shown) || (this.shown && !this.valid(this.shown))) {
+    // Autosave can refresh the wiki catalog (an editor reconfiguration)
+    // without changing the text, caret, or preview mode. Keep predictions
+    // and pending requests valid through those background updates.
+    const selectionChanged = !update.startState.selection.eq(update.state.selection);
+    const previewChanged = this.options.isLive(update.startState) !== this.options.isLive(update.state);
+    const edits = update.transactions.filter(tr => tr.docChanged);
+    const isTyping = (tr: (typeof edits)[number]) => tr.isUserEvent('input.type') && !tr.isUserEvent('input.type.compose');
+    const remainder = this.shown && edits.length && edits.every(isTyping) && !previewChanged
+      ? this.afterMatchingInput(update, this.shown) : undefined;
+    if (update.docChanged || selectionChanged || previewChanged || !this.eligible() || (this.shown && !this.valid(this.shown))) {
       this.invalidate();
-      this.shown = undefined;
-      this.decorations = Decoration.none;
+      this.show(remainder?.text ? remainder : undefined);
     }
     for (const tr of update.transactions) for (const effect of tr.effects) {
-      if (effect.is(paint)) {
-        this.shown = effect.value;
-        this.decorations = this.shown ? Decoration.set([
-          Decoration.widget({ widget: new AiGhostWidget(this.shown.text, this.shown.live, this.shown.pos === update.state.doc.lineAt(this.shown.pos).from), side: 1 }).range(this.shown.pos),
-        ]) : Decoration.none;
-      }
+      if (effect.is(paint)) this.show(effect.value);
     }
-    // Typing, not navigation, paste, undo, deletion, automated edits, or
-    // suggestion acceptance, may start a request.
-    if (update.docChanged && update.transactions.some(tr => tr.docChanged && tr.isUserEvent('input.type') && !tr.isUserEvent('input.type.compose'))) this.request(false);
+    // Matching input consumes the existing prediction, even when it uses up
+    // all the ghost text. Only other typing can request a new prediction.
+    if (!remainder && edits.some(isTyping)) this.request(false);
   }
 }
 
