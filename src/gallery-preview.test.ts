@@ -116,6 +116,21 @@ test('preserves nested inline styles and highlight colors without exposing delim
   ]);
 });
 
+test('recognizes all Obsidian highlight colors and leaves unrelated emoji as text', () => {
+  expect(galleryExcerpt('==plain== ==🔴red== ==🟧orange== ==🟡yellow== ==🟩green== ==🔵blue== ==🟪purple== ==🍎apple==')[0]).toMatchObject({
+    inline: [
+      { kind: 'highlight', text: 'plain' }, { kind: 'text', text: ' ' },
+      { kind: 'highlight', color: 'red', text: 'red' }, { kind: 'text', text: ' ' },
+      { kind: 'highlight', color: 'orange', text: 'orange' }, { kind: 'text', text: ' ' },
+      { kind: 'highlight', color: 'yellow', text: 'yellow' }, { kind: 'text', text: ' ' },
+      { kind: 'highlight', color: 'green', text: 'green' }, { kind: 'text', text: ' ' },
+      { kind: 'highlight', color: 'blue', text: 'blue' }, { kind: 'text', text: ' ' },
+      { kind: 'highlight', color: 'purple', text: 'purple' }, { kind: 'text', text: ' ' },
+      { kind: 'highlight', text: '🍎apple' },
+    ],
+  });
+});
+
 test('keeps task status separate from its formatted label, including nested and ordered tasks', () => {
   expect(galleryExcerpt('- [ ] First\n  - [X] **Nested**\n\n> 1. [/] In progress\n\n- [z] Not a task')).toEqual([
     { kind: 'text', text: 'First', task: ' ', list: expect.any(Number) },

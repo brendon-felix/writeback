@@ -323,6 +323,10 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-caret-completions .cm-completionIcon-document::after { content: '▤'; }
 .wb-caret-completions .cm-completionIcon-file::after { content: '◇'; }
 .wb-caret-completions .cm-completionIcon-tag::after { content: '#'; }
+.wb-caret-completions .cm-completionIcon[class*='cm-completionIcon-highlight-']::after {
+  content: ''; display: inline-block; width: .72em; height: .72em; border-radius: 50%;
+  background: var(--wb-highlight-color, #e6b442);
+}
 .editor-host .cm-panels { color: var(--ink); }
 .editor-host .cm-panels:not(:has(> .cm-search)) { background: var(--inset); border-color: var(--line); }
 .editor-host .cm-panels-top:has(> .cm-search) { position: absolute; inset: 62px 14px auto auto; max-width: calc(100% - 28px); border-radius: 9px; }
@@ -427,12 +431,12 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-tag[data-tag] { cursor: pointer; color: var(--teal); text-decoration: underline; text-decoration-color: var(--ring); text-underline-offset: .19em; }
 .wb-tag[data-tag]:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
 .wb-highlight, .wb-rendered mark { --wb-highlight-color: #e6b442; color: inherit; background: color-mix(in srgb, var(--wb-highlight-color) 29%, transparent); border-radius: 2px; }
-.wb-highlight-red { --wb-highlight-color: #f66c6c !important; }
-.wb-highlight-orange { --wb-highlight-color: #f6934b !important; }
-.wb-highlight-yellow { --wb-highlight-color: #e6b442 !important; }
-.wb-highlight-green { --wb-highlight-color: #70bd82 !important; }
-.wb-highlight-blue { --wb-highlight-color: #6ea8f6 !important; }
-.wb-highlight-purple { --wb-highlight-color: #b28ee8 !important; }
+.wb-highlight-red, .cm-completionIcon-highlight-red { --wb-highlight-color: #f66c6c !important; }
+.wb-highlight-orange, .cm-completionIcon-highlight-orange { --wb-highlight-color: #f6934b !important; }
+.wb-highlight-yellow, .cm-completionIcon-highlight-yellow { --wb-highlight-color: #e6b442 !important; }
+.wb-highlight-green, .cm-completionIcon-highlight-green { --wb-highlight-color: #70bd82 !important; }
+.wb-highlight-blue, .cm-completionIcon-highlight-blue { --wb-highlight-color: #6ea8f6 !important; }
+.wb-highlight-purple, .cm-completionIcon-highlight-purple { --wb-highlight-color: #b28ee8 !important; }
 .wb-comment-source { color: var(--faint); }
 .wb-rendered { position: relative; }
 .wb-rendered-edit { position: absolute; z-index: 1; inset: 3px 4px auto auto; padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); color: var(--muted); font: 10px/1.5 var(--font); opacity: 0; cursor: pointer; }

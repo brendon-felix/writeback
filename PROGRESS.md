@@ -57,6 +57,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Bound Command/Ctrl+1–6 to set headings and Command/Ctrl+0 to clear them. The absolute commands share the palette implementation and include both endpoint lines, like Heading Shifter, while preserving Writeback’s Markdown safeguards. Verify with `npm test` and `scripts/heading-shortcuts.js`.
 
+- Added the Obsidian highlight color picker after typing `==`. The editor inserts the chosen emoji inside the existing delimiter pair and preserves plain highlights when the picker is skipped. Verify with `scripts/highlight-colors.js` and `npm test`.
+
 ## Next
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.

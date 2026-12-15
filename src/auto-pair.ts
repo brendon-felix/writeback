@@ -26,6 +26,11 @@ function mapPair(pair: Pair, changes: ChangeDesc, doc?: Text): Pair | undefined 
   return open && close ? { ...pair, open, close } : undefined;
 }
 const addPair = StateEffect.define<Pair>({ map: mapPair });
+
+// Positions refer to the document after the completion's edit, like typed pairs.
+export function trackAutoPair(open: Delimiter, close: Delimiter) {
+  return addPair.of({ open, close });
+}
 const pairs = StateField.define<readonly Pair[]>({
   create: () => [],
   update(value, tr) {

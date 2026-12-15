@@ -9,7 +9,7 @@ import type { Command, EditorView } from '@codemirror/view';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import type { AppCommand } from './command-palette';
 import { frontmatterEnd } from './frontmatter';
-import { highlightColor, isTagName } from './markdown-extras';
+import { highlightColor, highlightPalette, isTagName } from './markdown-extras';
 
 type Span = { from: number; to: number };
 type Edit = Span & { insert: string };
@@ -517,14 +517,13 @@ export function editorPaletteCommands(view: EditorView, clipboard?: { write: (te
     view => !view.state.readOnly && !view.composing && run(view), keywords);
   const style = (id: string, label: string, marker: string, node: string, keywords?: string) =>
     edit(id, label, view => toggleStyle(view, { marker, node }), keywords);
-  const colors = [['red', '🔴'], ['orange', '🟠'], ['yellow', '🟡'], ['green', '🟢'], ['blue', '🔵'], ['purple', '🟣']] as const;
   return [
     ...(!view.state.readOnly ? [
       style('toggle-bold', 'Toggle Bold', '**', 'StrongEmphasis'),
       style('toggle-italics', 'Toggle Italic', '*', 'Emphasis', 'italics emphasis'),
       style('toggle-strikethrough', 'Toggle Strikethrough', '~~', 'Strikethrough'),
       style('toggle-highlight', 'Toggle Highlight', '==', 'ObsidianHighlight'),
-      ...colors.map(([color, emoji]) => edit(`toggle-highlight-${color}`, `Toggle ${color[0].toUpperCase() + color.slice(1)} Highlight`,
+      ...highlightPalette.map(({ color, label, emoji }) => edit(`toggle-highlight-${color}`, `Toggle ${label} Highlight`,
         view => toggleStyle(view, { marker: '==', node: 'ObsidianHighlight', emoji, color }), 'color')),
       style('toggle-comments', 'Toggle Comment', '%%', 'ObsidianComment'),
       style('toggle-inline-math', 'Toggle Inline Math', '$', 'MathInline', 'latex equation'),

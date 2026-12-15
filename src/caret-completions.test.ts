@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { CompletionContext, completionStatus, currentCompletions } from '@codemirror/autocomplete';
+import { CompletionContext, completionStatus, currentCompletions, startCompletion } from '@codemirror/autocomplete';
 import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { getCM, Vim } from '@replit/codemirror-vim';
@@ -160,6 +160,77 @@ it('starts an embed popup after the paired opener and accepts on Enter', async (
     await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
     expect(press(view, 'Enter')).toBe(true);
     expect(view.state.sliceDoc()).toBe('![[/Image.png]]');
+  } finally { destroy(); }
+});
+
+it.each([[false, false], [true, true]])('offers the Obsidian highlight palette after == (live=%s, Vim=%s)', async (live, modal) => {
+  const { view, destroy } = mount(live, modal);
+  try {
+    type(view, '==');
+    expect(view.state.sliceDoc()).toBe('====');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    expect(currentCompletions(view.state).map(option => option.label)).toEqual([
+      'Default', 'Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple',
+    ]);
+    expect(press(view, 'ArrowDown')).toBe(true);
+    expect(press(view, 'Enter')).toBe(true);
+    expect(view.state.sliceDoc()).toBe('==🔴==');
+    expect(view.state.selection.main.head).toBe(4);
+    type(view, 'text==');
+    expect(view.state.sliceDoc()).toBe('==🔴text==');
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    if (modal) expect(getCM(view)?.state.vim?.insertMode).toBe(true);
+    if (live) {
+      type(view, ' '); // Move beyond the delimiter so Live Preview hides the syntax.
+      expect(view.dom.querySelector('.wb-highlight-red')?.textContent).toBe('text');
+    }
+  } finally { destroy(); }
+});
+
+it('can keep a default highlight without inserting an emoji, by choosing Default or typing through', async () => {
+  const { view, destroy } = mount(false, false);
+  try {
+    type(view, '==');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    expect(press(view, 'Enter')).toBe(true);
+    expect(view.state.sliceDoc()).toBe('====');
+    expect(view.state.selection.main.head).toBe(2);
+    expect(completionStatus(view.state)).toBeNull();
+    type(view, 'first== ');
+    type(view, '==');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    type(view, 'next');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBeNull());
+    expect(view.state.sliceDoc()).toBe('==first== ==next==');
+  } finally { destroy(); }
+});
+
+it('adds and tracks a missing closer when accepting a highlight color next to text', async () => {
+  const { view, destroy } = mount(false, false);
+  try {
+    type(view, 'word');
+    type(view, '==');
+    expect(view.state.sliceDoc()).toBe('word==');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    expect(press(view, 'ArrowDown')).toBe(true);
+    expect(press(view, 'Tab')).toBe(true);
+    expect(view.state.sliceDoc()).toBe('word==🔴==');
+    type(view, 'x==');
+    expect(view.state.sliceDoc()).toBe('word==🔴x==');
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+  } finally { destroy(); }
+});
+
+it('does not suggest highlight colors at a closer or in literal Markdown', async () => {
+  const { view, destroy } = mount(false, false);
+  try {
+    for (const source of ['==text==¦', '`==¦`', '```js\n==¦\n```', '%% ==¦ %%', '[[Link|==¦]]', '\\==¦', '===¦', '---\ntitle: ==¦\n---\n']) {
+      const pos = source.indexOf('¦');
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source.replace('¦', '') }, selection: { anchor: pos } });
+      expect(startCompletion(view), source).toBe(true);
+      await vi.waitFor(() => expect(completionStatus(view.state), source).toBeNull());
+      expect(currentCompletions(view.state), source).toEqual([]);
+    }
   } finally { destroy(); }
 });
 

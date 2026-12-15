@@ -7,9 +7,10 @@ import { type EditorState, Prec, Transaction } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { getCM } from '@replit/codemirror-vim';
 import { attachmentMarkup } from './attachment-input';
+import { trackAutoPair } from './auto-pair';
 import { aliasChoices, linkWithAlias, type AliasMap } from './aliases';
 import { frontmatterEnd } from './frontmatter';
-import { isTagName } from './markdown-extras';
+import { highlightPalette, isTagName } from './markdown-extras';
 import type { NoteSummary, TagCount } from './native';
 
 export type CaretTrigger = { kind: 'link' | 'embed' | 'tag'; from: number; to: number; query: string };
@@ -87,14 +88,59 @@ export function caretCompletionSource(getChoices: (trigger: CaretTrigger, state:
   };
 }
 
-export function caretCompletions(source: CompletionSource) {
+function highlightTrigger(state: EditorState, pos: number) {
+  if (state.readOnly || state.selection.ranges.length !== 1 || !state.selection.main.empty) return;
+  const line = state.doc.lineAt(pos);
+  const from = pos - 2;
+  if (from < line.from || state.sliceDoc(from, pos) !== '==' || from < frontmatterEnd(state.doc)) return;
+  const before = state.sliceDoc(line.from, from);
+  if (before.endsWith('=') || (before.match(/\\+$/)?.[0].length ?? 0) % 2) return;
+  const after = state.sliceDoc(pos, Math.min(pos + 3, line.to));
+  const paired = after.startsWith('==');
+  if (after.startsWith('===') || (after.startsWith('=') && !paired)) return;
+  for (let node = syntaxTree(state).resolveInner(from, 1); node; node = node.parent!) {
+    if (literal.test(node.name) || inWiki.test(node.name) || node.name === 'ObsidianHighlight') return;
+  }
+  return { from, paired };
+}
+
+const highlightChoices = [{ color: 'default', label: 'Default', emoji: '' }, ...highlightPalette];
+const highlightCompletion: CompletionSource = ({ state, pos, view }) => {
+  const vim = view && getCM(view)?.state.vim;
+  if (view?.composing || (vim && !vim.insertMode) || !highlightTrigger(state, pos)) return null;
+  return {
+    from: pos, to: pos, filter: false,
+    options: highlightChoices.map(({ label, emoji, color }) => ({
+      label, type: `highlight-${color}`,
+      apply(view, completion) {
+        const head = view.state.selection.main.head;
+        const trigger = highlightTrigger(view.state, head);
+        if (!trigger) return;
+        const close = head + emoji.length;
+        view.dispatch({
+          // Inserting between the marks leaves an existing auto-pair intact.
+          changes: { from: head, insert: emoji + (trigger.paired ? '' : '==') },
+          effects: trigger.paired ? undefined : trackAutoPair({ at: trigger.from, text: '==' }, { at: close, text: '==' }),
+          selection: { anchor: close },
+          annotations: [pickedCompletion.of(completion), Transaction.userEvent.of('input.complete')],
+          scrollIntoView: true,
+        });
+      },
+    })),
+  };
+};
+
+export function caretCompletions(source?: CompletionSource) {
   return [
-    autocompletion({ override: [source], defaultKeymap: false, activateOnTypingDelay: 40,
+    autocompletion({ override: source ? [highlightCompletion, source] : [highlightCompletion], defaultKeymap: false, activateOnTypingDelay: 40,
       interactionDelay: 0, maxRenderedOptions: 8, tooltipClass: () => 'wb-caret-completions' }),
     Prec.highest(EditorView.domEventHandlers({
       keydown(event, view) {
         if (event.isComposing || view.composing || event.altKey || event.metaKey || event.shiftKey) return false;
-        if (event.ctrlKey) return event.code === 'Space' && !!caretTrigger(view.state, view.state.selection.main.head) && startCompletion(view);
+        if (event.ctrlKey) {
+          const head = view.state.selection.main.head;
+          return event.code === 'Space' && !!(highlightTrigger(view.state, head) || source && caretTrigger(view.state, head)) && startCompletion(view);
+        }
         if (event.key === 'ArrowDown') return moveCompletionSelection(true)(view);
         if (event.key === 'ArrowUp') return moveCompletionSelection(false)(view);
         if (event.key === 'Enter' || event.key === 'Tab') return acceptCompletion(view);
@@ -110,7 +156,7 @@ export function caretCompletions(source: CompletionSource) {
           if (completionStatus(update.startState) === null || completionStatus(update.state) !== null ||
             !update.transactions.some(tr => tr.docChanged && tr.isUserEvent('delete.backward'))) return;
           const { state } = update;
-          if (!caretTrigger(state, state.selection.main.head)) return;
+          if (!source || !caretTrigger(state, state.selection.main.head)) return;
           queueMicrotask(() => { if (!destroyed && view.state === state && view.hasFocus) startCompletion(view); });
         },
         destroy() { destroyed = true; },

@@ -272,7 +272,7 @@ export function newEditorState(doc: string, start: { anchor: number; head: numbe
     ...(crlf ? [EditorState.lineSeparator.of('\r\n')] : []),
     ...(hooks.loadImage ? [loadVaultImage.of(hooks.loadImage)] : []),
     ...(hooks.query ? [runEmbeddedQuery.of(hooks.query)] : []),
-    ...(hooks.linkCompletion && !hooks.readOnly ? [caretCompletions(hooks.linkCompletion)] : []),
+    ...(!hooks.readOnly ? [caretCompletions(hooks.linkCompletion)] : []),
     ...(hooks.readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
     ...(hooks.onParkedEscape ? [parkedEscape.of(hooks.onParkedEscape)] : []),
     ...(hooks.embeds ? [renderNoteEmbed.of(embedRenderer(hooks, hooks.embeds)), embedRevisions] : []),

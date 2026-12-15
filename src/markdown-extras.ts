@@ -238,13 +238,18 @@ export const markdownExtras: MarkdownConfig = {
   ],
 };
 
-export const highlightColors: Record<string, string> = {
-  '🔴': 'red', '🟥': 'red', '🟠': 'orange', '🟧': 'orange', '🟡': 'yellow', '🟨': 'yellow',
-  '🟢': 'green', '🟩': 'green', '🔵': 'blue', '🟦': 'blue', '🟣': 'purple', '🟪': 'purple',
-};
+export const highlightPalette = [
+  { color: 'red', label: 'Red', emoji: '🔴', square: '🟥' },
+  { color: 'orange', label: 'Orange', emoji: '🟠', square: '🟧' },
+  { color: 'yellow', label: 'Yellow', emoji: '🟡', square: '🟨' },
+  { color: 'green', label: 'Green', emoji: '🟢', square: '🟩' },
+  { color: 'blue', label: 'Blue', emoji: '🔵', square: '🟦' },
+  { color: 'purple', label: 'Purple', emoji: '🟣', square: '🟪' },
+] as const;
+const highlightColors = new Map(highlightPalette.flatMap(({ color, emoji, square }): [string, string][] => [[emoji, color], [square, color]]));
 
 export function highlightColor(body: string) {
   const emoji = Array.from(body.slice(0, 2))[0];
-  const color = highlightColors[emoji];
+  const color = highlightColors.get(emoji);
   return { color, length: color ? emoji.length : 0 };
 }
