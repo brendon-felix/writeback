@@ -74,10 +74,13 @@ async (page) => page.evaluate(async () => {
     if (card('Recording.mp3')?.querySelector('[data-attachment-kind="audio"]')?.textContent.trim() !== 'Audio' ||
         card('Clip.mp4')?.querySelector('[data-attachment-kind="video"]')?.textContent.trim() !== 'Video') throw Error('Missing media fallback');
     if (imageCard.querySelector('.card-label')?.textContent.trim() !== 'Diagram.png' || getComputedStyle(imageCard).padding !== '0px') throw Error('Attachment should have an edge-to-edge preview and a filename');
+    const thumbnail = imageCard.querySelector('img');
     imageCard.click();
     await wait(() => find('.attachment-pane[aria-label="Diagram.png preview"] img')?.naturalWidth, 'Gallery did not open the attachment viewer');
+    if (!gallery.inert || !thumbnail.isConnected || getComputedStyle(thumbnail).visibility !== 'hidden') throw Error('A retained thumbnail painted over the attachment viewer');
     find('[aria-label="View history"] button[aria-label="Back"]').click();
     await wait(() => find('#vault-gallery:not([inert])'), 'Back did not restore Gallery from an attachment');
+    if (find('.attachment-pane') || thumbnail !== imageCard.querySelector('img') || getComputedStyle(thumbnail).visibility !== 'visible') throw Error('Returning to Gallery should hide the viewer and reuse the thumbnail');
     (await wait(() => find('.rail-dock [aria-label="Show files"]'), 'Missing Files switch')).click();
     (await wait(() => button('Index.md'), 'Missing note')).click();
     const embed = await wait(() => find('#note-editor [aria-label="Open Diagram.png in a tab"]'), 'Missing image link');

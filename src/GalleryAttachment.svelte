@@ -83,8 +83,9 @@
   .attachment-preview { position: relative; display: grid; place-items: center; aspect-ratio: 2 / 1; min-height: 104px; max-height: 190px; overflow: hidden; background: var(--inset); color: var(--muted); }
   .attachment-placeholder { display: grid; justify-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
   img, .canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  img { visibility: hidden; object-fit: cover; }
-  img.ready { visibility: visible; }
+  /* Don't override the retained Gallery frame's inherited visibility. */
+  img { opacity: 0; object-fit: cover; }
+  img.ready { opacity: 1; }
   img.document { object-fit: contain; padding: 8px; }
   .canvas { display: grid; place-items: center; padding: 10px; text-align: center; }
   .canvas :global(div) { width: 100%; height: 100%; align-content: center; }
