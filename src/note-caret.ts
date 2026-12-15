@@ -1,4 +1,4 @@
-import { completionStatus } from '@codemirror/autocomplete';
+import { closeCompletion, completionStatus } from '@codemirror/autocomplete';
 import { searchPanelOpen } from '@codemirror/search';
 import { EditorState, Facet, Prec, StateEffect, StateField } from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
@@ -66,10 +66,16 @@ export const noteCaret = [
     keydown(event, view) {
       if (event.target !== view.contentDOM || event.isComposing || view.composing) return false;
       if (event.key === 'Escape') {
-        if (completionStatus(view.state) || searchPanelOpen(view.state)) return false;
+        if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
         const vim = getCM(view)?.state.vim;
-        // Insert's Escape belongs to Vim. Park only on a fresh press in Normal mode.
-        if (vim?.insertMode) return false;
+        if (vim?.insertMode) {
+          // Cancel the visible or pending popup, but let this same keystroke
+          // exit Insert through Vim. It must not also park the caret.
+          closeCompletion(view);
+          return false;
+        }
+        if (closeCompletion(view)) return true;
+        if (searchPanelOpen(view.state)) return false;
         if (vim?.visualMode) {
           // Let the adapter finish exiting Visual and settle the head.
           queueMicrotask(() => { if (view.dom.isConnected) parkCaret(view); });

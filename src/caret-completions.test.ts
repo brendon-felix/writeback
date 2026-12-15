@@ -5,6 +5,7 @@ import { EditorView } from '@codemirror/view';
 import { getCM, Vim } from '@replit/codemirror-vim';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { caretCompletionSource, caretNoteChoices, caretTagChoices, caretTrigger } from './caret-completions';
+import { caretParked } from './note-caret';
 import { newEditorState } from './editor';
 import type { NoteSummary } from './native';
 import { wikiResolver } from './wiki-links';
@@ -171,7 +172,7 @@ it('lets Escape exit Vim Insert mode immediately after typing plain text', () =>
   } finally { destroy(); }
 });
 
-it('gives Escape to an open popup before Vim and ignores a canceled asynchronous result', async () => {
+it('cancels a pending popup and exits Vim Insert on the same Escape', async () => {
   let finish: (() => void) | undefined;
   const source = caretCompletionSource(() => new Promise(resolve => {
     finish = () => resolve([{ label: 'Alpha', text: '[[Alpha]]', type: 'document' }]);
@@ -185,6 +186,68 @@ it('gives Escape to an open popup before Vim and ignores a canceled asynchronous
     await Promise.resolve();
     expect(completionStatus(view.state)).toBeNull();
     expect(currentCompletions(view.state)).toEqual([]);
+    expect(getCM(view)?.state.vim?.insertMode).toBe(false);
+    expect(caretParked(view.state)).toBe(false);
+    press(view, 'Escape');
+    expect(caretParked(view.state)).toBe(true);
+  } finally { destroy(); }
+});
+
+it.each([['[[', '[[Alpha]]'], ['#', '#work/project']])('one Escape exits Vim Insert without parking after accepting %s with Enter', async (opener, completed) => {
+  const { view, destroy } = mount(true, true);
+  try {
+    type(view, opener);
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    expect(press(view, 'Enter')).toBe(true);
+    expect(view.state.sliceDoc()).toBe(completed);
     expect(getCM(view)?.state.vim?.insertMode).toBe(true);
+    press(view, 'Escape');
+    expect(getCM(view)?.state.vim?.insertMode).toBe(false);
+    expect(caretParked(view.state)).toBe(false);
+    press(view, 'Escape');
+    expect(caretParked(view.state)).toBe(true);
+  } finally { destroy(); }
+});
+
+it.each([['[', '[]'], ['(', '()'], ['`'.repeat(3), '```\n```']])('one Escape exits Vim Insert without parking after pairing %s', (opener, paired) => {
+  const { view, destroy } = mount(true, true);
+  try {
+    type(view, opener);
+    expect(view.state.sliceDoc()).toBe(paired);
+    expect(getCM(view)?.state.vim?.insertMode).toBe(true);
+    press(view, 'Escape');
+    expect(getCM(view)?.state.vim?.insertMode).toBe(false);
+    expect(caretParked(view.state)).toBe(false);
+    press(view, 'Escape');
+    expect(caretParked(view.state)).toBe(true);
+  } finally { destroy(); }
+});
+
+it.each(['[[', '#'])('one Escape dismisses the active %s popup and exits Vim Insert without parking', async opener => {
+  const { view, destroy } = mount(true, true);
+  try {
+    type(view, opener);
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    const source = view.state.sliceDoc();
+    expect(press(view, 'Escape')).toBe(true);
+    expect(completionStatus(view.state)).toBeNull();
+    expect(view.state.sliceDoc()).toBe(source);
+    expect(getCM(view)?.state.vim?.insertMode).toBe(false);
+    expect(caretParked(view.state)).toBe(false);
+    press(view, 'Escape');
+    expect(caretParked(view.state)).toBe(true);
+  } finally { destroy(); }
+});
+
+it('only dismisses the first popup Escape when Vim is off', async () => {
+  const { view, destroy } = mount(true, false);
+  try {
+    type(view, '[[');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    expect(press(view, 'Escape')).toBe(true);
+    expect(completionStatus(view.state)).toBeNull();
+    expect(caretParked(view.state)).toBe(false);
+    press(view, 'Escape');
+    expect(caretParked(view.state)).toBe(true);
   } finally { destroy(); }
 });

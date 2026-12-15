@@ -1,5 +1,5 @@
 import {
-  acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection,
+  acceptCompletion, autocompletion, completionStatus, moveCompletionSelection,
   pickedCompletion, startCompletion, type CompletionSource,
 } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
@@ -95,9 +95,6 @@ export function caretCompletions(source: CompletionSource) {
       keydown(event, view) {
         if (event.isComposing || view.composing || event.altKey || event.metaKey || event.shiftKey) return false;
         if (event.ctrlKey) return event.code === 'Space' && !!caretTrigger(view.state, view.state.selection.main.head) && startCompletion(view);
-        // Autocomplete briefly has a pending query after any keystroke.
-        // Plain text should never steal the Escape that exits Vim Insert.
-        if (event.key === 'Escape') return !!caretTrigger(view.state, view.state.selection.main.head) && closeCompletion(view);
         if (event.key === 'ArrowDown') return moveCompletionSelection(true)(view);
         if (event.key === 'ArrowUp') return moveCompletionSelection(false)(view);
         if (event.key === 'Enter' || event.key === 'Tab') return acceptCompletion(view);
