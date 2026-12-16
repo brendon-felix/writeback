@@ -20,6 +20,35 @@ test('pulls readable lines from the note rather than metadata or active embeds',
   ]);
 });
 
+test('omits inline and block comments before choosing preview content', () => {
+  const markdown = [
+    '%%', '# Hidden heading', '![[private.png]]', '%%', '',
+    '<!--', 'Hidden HTML block', '-->', '',
+    '# Trip notes %% draft %%', '',
+    'Pack %% hidden %% **water** and <!-- hidden --> snacks.', '',
+    '![[Map.png]]',
+  ].join('\n');
+  expect(galleryExcerpt(markdown, 'Trip notes')).toEqual([
+    { kind: 'text', text: 'Pack water and snacks.', inline: [
+      { kind: 'text', text: 'Pack ' }, { kind: 'strong', text: 'water' }, { kind: 'text', text: ' and snacks.' },
+    ] },
+    { kind: 'image', text: 'Map.png', gapBefore: true, image: expect.objectContaining({ path: 'Map.png' }) },
+  ]);
+  expect(galleryExcerpt('%% hidden %%\n\n<!-- also hidden -->')).toEqual([]);
+});
+
+test('keeps literal comment markers in code and omits comments in table cells', () => {
+  const markdown = [
+    '`%% inline code %%`', '', '```html', '<!-- code -->', '```', '',
+    '| Header |', '| --- |', '| Shown %% hidden %% |',
+  ].join('\n');
+  expect(galleryExcerpt(markdown)).toMatchObject([
+    { kind: 'text', inline: [{ kind: 'code', text: '%% inline code %%' }] },
+    { kind: 'code', text: '<!-- code -->' },
+    { kind: 'table', rows: [[{ text: 'Header' }], [{ text: 'Shown' }]] },
+  ]);
+});
+
 test.each(['# Trip notes ###', 'Trip notes\r\n==='])('skips frontmatter, a duplicate title (%s), and leading tag-only lines', title => {
   const markdown = ['---', 'tags: [secret]', '---', '#travel #planning/soon', '', title,
     '#weekend', '', 'Pack water #gear', '', '#later', '', '# Trip notes'].join('\r\n');

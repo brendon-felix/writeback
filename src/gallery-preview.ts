@@ -182,10 +182,27 @@ function skipLeadingTags(body: string, keepGap = false) {
   return '';
 }
 
+function withoutComments(body: string) {
+  if (!body.includes('%%') && !body.includes('<!--')) return body;
+  // Use Markdown's comment nodes so code and escaped markers remain literal.
+  let visible = '', end = 0;
+  galleryParser.parse(body).iterate({ enter(node) {
+    if (!/^(?:Obsidian)?Comment(?:Block)?$/.test(node.name)) return;
+    visible += body.slice(end, node.from);
+    end = node.to;
+    // Avoid doubling the space when a comment sits between words.
+    if (!visible || /\s$/.test(visible)) {
+      while (body[end] === ' ' || body[end] === '\t') end++;
+    }
+    return false;
+  } });
+  return visible + body.slice(end);
+}
+
 // Cards are bounded, inert excerpts; only local images can load attachments.
 export function galleryExcerpt(markdown: string, fileStem?: string): GalleryLine[] {
   const start = propertyBlock(markdown)?.end ?? 0;
-  let body = skipLeadingTags(markdown.slice(start, start + sourceLimit));
+  let body = skipLeadingTags(withoutComments(markdown.slice(start, start + sourceLimit)));
   const sourceIncomplete = !!markdown.slice(start + sourceLimit).trim();
   let tree = galleryParser.parse(body);
   const firstBlock = tree.topNode.firstChild;
