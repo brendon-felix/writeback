@@ -479,13 +479,41 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-image { display: inline-block; max-width: 100%; vertical-align: middle; }
 .wb-image img { display: block; height: auto; max-width: 100%; max-height: 65vh; object-fit: contain; border-radius: 6px; }
 .wb-image-missing { font-style: italic; }
+.wb-image-appearance > img { filter: var(--wb-image-filter, none); mix-blend-mode: var(--wb-image-blend, normal); }
+.wb-image-invert > img {
+  --wb-image-inversion: invert(1) hue-rotate(180deg);
+  --wb-image-filter: var(--wb-image-inversion);
+  --wb-image-effective-levels: var(--wb-image-inverted-levels);
+}
+
+/* Match the image's tone after inversion, and provide a local backdrop even inside masked previews. */
 @media (prefers-color-scheme: dark) {
-  /* Give screen blending a local backdrop, even inside masked previews. */
-  .wb-image-invert:has(> img) {
+  :root:not([data-image-background-blending="off"]) .wb-image-appearance:is(
+    :not(.wb-image-invert):has(> img[data-image-background="dark"]),
+    .wb-image-invert:has(> img[data-image-background="light"])
+  ) {
     isolation: isolate;
     background-color: var(--wb-image-surface, var(--paper));
+    --wb-image-blend: screen;
   }
-  .wb-image-invert > img { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
+  :root:not([data-image-background-blending="off"]) :is(
+    .wb-image-appearance:not(.wb-image-invert) > img[data-image-background="dark"],
+    .wb-image-invert > img[data-image-background="light"]
+  ) { --wb-image-filter: var(--wb-image-inversion,) var(--wb-image-effective-levels, var(--wb-image-levels)); }
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-image-background-blending="off"]) .wb-image-appearance:is(
+    :not(.wb-image-invert):has(> img[data-image-background="light"]),
+    .wb-image-invert:has(> img[data-image-background="dark"])
+  ) {
+    isolation: isolate;
+    background-color: var(--wb-image-surface, var(--paper));
+    --wb-image-blend: multiply;
+  }
+  :root:not([data-image-background-blending="off"]) :is(
+    .wb-image-appearance:not(.wb-image-invert) > img[data-image-background="light"],
+    .wb-image-invert > img[data-image-background="dark"]
+  ) { --wb-image-filter: var(--wb-image-inversion,) var(--wb-image-effective-levels, var(--wb-image-levels)); }
 }
 .wb-attachment, .wb-fenced-embed { max-width: 100%; margin-block: .45em; }
 /* These widgets occupy a text line so the caret can reach their Markdown. */

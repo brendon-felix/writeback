@@ -3,6 +3,7 @@ import { WidgetType } from '@codemirror/view';
 import type { EditorView } from '@codemirror/view';
 import { setWebLink, webLink } from './html-preview';
 import { sanitizedSvg } from './svg-preview';
+import { trackImageBackground } from './image-appearance';
 import { attachmentLink, ignoreAttachmentWidgetEvent } from './attachment-link';
 
 export type VaultImageLoader = (path: string, wiki: boolean) => Promise<ArrayBuffer>;
@@ -39,7 +40,7 @@ export function imageSpec(rawPath: string, rawLabel: string, wiki = false) {
 }
 
 export type LocalImage = { label: string; path: string; mime: string; wiki: boolean; invert: boolean; width?: number; height?: number };
-const linkedImages = new WeakMap<HTMLElement, { url?: string; cancelled: boolean }>();
+const linkedImages = new WeakMap<HTMLElement, { url?: string; cancelled: boolean; appearance: ReturnType<typeof trackImageBackground> }>();
 
 export class VaultImageWidget extends WidgetType {
   constructor(readonly spec: LocalImage, readonly from: number) { super(); }
@@ -51,7 +52,8 @@ export class VaultImageWidget extends WidgetType {
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument;
     const span = doc.createElement('span');
-    span.className = this.spec.invert ? 'wb-image wb-wiki-source wb-image-invert' : 'wb-image wb-wiki-source';
+    span.className = 'wb-image wb-wiki-source wb-image-appearance';
+    span.classList.toggle('wb-image-invert', this.spec.invert);
     const preview = doc.createElement('img');
     preview.alt = this.spec.label;
     preview.decoding = 'async';
@@ -65,7 +67,9 @@ export class VaultImageWidget extends WidgetType {
       view.dispatch({ selection: { anchor: this.from } });
       view.focus();
     });
-    const pending: { url?: string; cancelled: boolean } = { cancelled: false };
+    const pending: { url?: string; cancelled: boolean; appearance: ReturnType<typeof trackImageBackground> } = {
+      cancelled: false, appearance: trackImageBackground(preview),
+    };
     linkedImages.set(span, pending);
     const error = (reason: unknown) => {
       if (pending.cancelled) return;
@@ -93,6 +97,7 @@ export class VaultImageWidget extends WidgetType {
     const pending = linkedImages.get(dom);
     if (pending) {
       pending.cancelled = true;
+      pending.appearance.destroy();
       if (pending.url) URL.revokeObjectURL(pending.url);
     }
   }

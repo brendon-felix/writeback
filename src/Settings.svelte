@@ -26,6 +26,7 @@
     fileLocations: FileLocations; vaultFolders: string[]; onFileLocationsChange: (locations: FileLocations) => void;
     live: boolean; modal: boolean; lineNumbers: boolean; spellcheck: boolean; propertiesMode: PropertyDisplay;
     editorFontSize: number; defaultFontSize: number; readableWidth: boolean; canResetWidth: boolean; focusMode: boolean;
+    imageBackgroundBlending: boolean; onImageBackgroundBlending: () => void;
     gallerySize: GallerySize; onGallerySize: (size: GallerySize) => void;
     snippetDraft: string; snippetMessage: string; canInsertAttachment: boolean;
     onClose: () => void; onLive: (value: boolean) => void; onVim: () => void; onLineNumbers: () => void;
@@ -38,6 +39,7 @@
     dialog = $bindable(), section = $bindable(), mod, workspace, fileLocations, vaultFolders, onFileLocationsChange,
     live, modal, lineNumbers, spellcheck, propertiesMode,
     editorFontSize, defaultFontSize, readableWidth, canResetWidth, focusMode, snippetDraft = $bindable(), snippetMessage,
+    imageBackgroundBlending, onImageBackgroundBlending,
     gallerySize, onGallerySize, canInsertAttachment, onClose, onLive, onVim, onLineNumbers, onSpellcheck, onPropertiesMode, onFontSize,
     onReadableWidth, onResetWidth, onFocusMode, onOpenVault, onOpenPreview, onPalette, onTags, onInsertAttachment, onApplySnippet, aiPanel,
   }: Props = $props();
@@ -196,6 +198,7 @@
               onchange={(event) => { const input = event.currentTarget; if (Number.isFinite(input.valueAsNumber)) onFontSize(input.valueAsNumber); void tick().then(() => input.value = String(editorFontSize)); }} /> <span aria-hidden="true">px</span></div>
           </div>
           {@render toggle('Readable line width', 'Limit line length instead of filling the pane.', readableWidth, onReadableWidth)}
+          {@render toggle('Image background blending', 'Blend solid image backgrounds that match the current color scheme. Applies to all workspaces.', imageBackgroundBlending, onImageBackgroundBlending)}
           {#if workspace.kind === 'folder'}
             <div class="row"><div><label for="settings-gallery-size"><strong>Gallery card size</strong></label><small>Size of note and folder cards in this vault.</small></div>
               <select class="control" id="settings-gallery-size" value={gallerySize} onchange={(event) => onGallerySize(gallerySizePreset(event.currentTarget.value).id)}>

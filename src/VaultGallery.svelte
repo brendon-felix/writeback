@@ -14,6 +14,7 @@
   import { fitGalleryPreview } from './gallery-cutoff';
   import { mathElement } from './preview-widgets';
   import { sanitizedSvg } from './svg-preview';
+  import { trackImageBackground } from './image-appearance';
   import { taskAppearance } from './tasks';
   import { fileFormat, isSourceFile, formatLabel, type SourceFormat } from './source-formats';
 
@@ -291,8 +292,8 @@
                     {#if note.attachment && note.path}
                       <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} generic={note.generic} read={readAttachment} compact />
                     {:else if image?.kind === 'image' && excerpt?.imageUrl}
-                      <span class="mini-image" class:wb-image-invert={image.image.invert}>
-                        <img src={excerpt.imageUrl} alt="" decoding="async" draggable="false"
+                      <span class="mini-image wb-image-appearance" class:wb-image-invert={image.image.invert}>
+                        <img src={excerpt.imageUrl} alt="" decoding="async" draggable="false" use:trackImageBackground
                           onerror={() => { if (snippets.get(key) === excerpt) snippets.set(key, { lines: excerpt.lines }); }} />
                       </span>
                     {:else if excerpt?.table}
@@ -352,8 +353,10 @@
                   {@const list = line.list}
                   {@const incomplete = line.listIncomplete ? '' : undefined}
                   {#if line.kind === 'image' && excerpt.imageUrl}
-                    <span class:wb-image-invert={line.image.invert} class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}><img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async" draggable="false"
-                      onerror={() => { if (snippets.get(note.id) === excerpt) snippets.set(note.id, { lines: excerpt.lines }); }} /></span>
+                    <span class="wb-image-appearance" class:wb-image-invert={line.image.invert} class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}>
+                      <img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async" draggable="false" use:trackImageBackground
+                        onerror={() => { if (snippets.get(note.id) === excerpt) snippets.set(note.id, { lines: excerpt.lines }); }} />
+                    </span>
                   {:else if line.kind === 'table'}
                     <span class="gallery-table" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}>
                       {#each line.rows as row, i}
@@ -433,7 +436,7 @@
   .folder-entry-body { display: block; flex: 1; min-height: 0; overflow: hidden; padding: 4px 6px; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
   .folder-entry-body.media { padding: 0; }
   .mini-image, .mini-image img { display: block; width: 100%; height: 100%; }
-  .mini-image { --wb-image-surface: var(--raised); }
+  .wb-image-appearance { --wb-image-surface: var(--raised); }
   .mini-image img { object-fit: cover; object-position: left top; }
   .mini-source { display: block; white-space: pre; }
   .mini-line { display: block; margin-bottom: 2px; }
@@ -457,7 +460,6 @@
   }
   .note-preview-content > span + span { margin-block-start: var(--gallery-block-gap, 4px); }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
-  .note-preview-content > .wb-image-invert { --wb-image-surface: var(--raised); }
   .gallery-image { display: block; width: 100%; height: auto; max-height: 160px; object-fit: contain; object-position: left center; border-radius: 4px; }
   .note-preview-content > .gallery-table { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
   .gallery-row { display: table-row; }

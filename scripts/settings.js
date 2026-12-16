@@ -9,7 +9,8 @@ async (page) => page.evaluate(async () => {
   const key = vault => `writeback.layout.1.vault:${vault.root}`;
   const layout = vault => JSON.parse(localStorage.getItem(key(vault)));
   const initial = { active: note.id, tabs: [note.id], live: true, modal: false, lineNumbers: false, spellcheck: false, rail: true };
-  const keys = [key(a), key(b), `${key(a)}.properties-mode`, `${key(b)}.properties-mode`, `${key(a)}.file-locations`, `${key(b)}.file-locations`];
+  const blendingKey = 'writeback.image-background-blending';
+  const keys = [key(a), key(b), `${key(a)}.properties-mode`, `${key(b)}.properties-mode`, `${key(a)}.file-locations`, `${key(b)}.file-locations`, blendingKey];
   const backup = new Map(keys.map(key => [key, localStorage.getItem(key)]));
   for (const storageKey of keys) localStorage.removeItem(storageKey);
   for (const vault of [a, b]) localStorage.setItem(key(vault), JSON.stringify(initial));
@@ -45,6 +46,8 @@ async (page) => page.evaluate(async () => {
   const tab = id => dialog()?.querySelector(`#settings-tab-${id}`);
   const selected = id => tab(id)?.getAttribute('aria-selected') === 'true';
   const control = label => dialog().querySelector(`[role="switch"][aria-label="${label}"]`);
+  const blending = () => control('Image background blending');
+  const rootBlending = () => document.documentElement.getAttribute('data-image-background-blending');
   const action = label => [...dialog().querySelectorAll('button')].find(button => button.textContent.trim() === label);
   const fontSize = () => document.querySelector('.note-pane').style.getPropertyValue('--wb-editor-font-size');
   const editor = () => document.querySelector('#note-editor > .cm-editor');
@@ -91,6 +94,9 @@ async (page) => page.evaluate(async () => {
     properties.value = 'hidden';
     properties.dispatchEvent(new Event('change', { bubbles: true }));
     await show('appearance');
+    assert(blending().getAttribute('aria-checked') === 'true' && rootBlending() === null, 'Image background blending was not on by default');
+    blending().click();
+    await wait(() => blending().getAttribute('aria-checked') === 'false' && rootBlending() === 'off', 'Disabling blending did not update the document root');
     const size = dialog().querySelector('input[type=number]');
     size.value = '99';
     size.dispatchEvent(new Event('change', { bubbles: true }));
@@ -113,11 +119,20 @@ async (page) => page.evaluate(async () => {
     assert(control('Line numbers').getAttribute('aria-checked') === 'false' && dialog().querySelector('select').value === 'visible', 'Preferences leaked across vaults');
     await show('files');
     assert(setting('location-notes').value === 'root' && setting('location-attachments').value === 'root' && setting('trash-destination').value === 'system', 'File locations leaked across vaults');
+    await show('appearance');
+    assert(blending().getAttribute('aria-checked') === 'false' && rootBlending() === 'off', 'Switching vaults changed the app-wide blending preference');
     await unmount(app);
+    assert(rootBlending() === null, 'Unmount did not release the document root attribute');
     workspace = a;
     app = mount(Workspace, { target: document.getElementById('app') });
     await wait(editor, 'Remounted editor did not load');
+    assert(rootBlending() === 'off', 'Remount did not restore disabled blending before opening Settings');
     await open();
+    await show('appearance');
+    assert(blending().getAttribute('aria-checked') === 'false', 'Switch did not show the persisted blending preference');
+    blending().click();
+    await wait(() => blending().getAttribute('aria-checked') === 'true' && rootBlending() === null, 'Re-enabling blending did not remove the root attribute');
+    assert(localStorage.getItem(blendingKey) === 'true', 'Re-enabling blending did not save the preference');
     await show('editor');
     assert(control('Line numbers').getAttribute('aria-checked') === 'true' && dialog().querySelector('select').value === 'hidden', 'Settings did not survive remount');
     await show('files');
@@ -128,7 +143,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => !dialog(), 'Settings did not close');
     keypress('n', { [accel]: true });
     await wait(() => creations[0]?.defaultFolder === 'Inbox/Today', 'New Note did not use the saved location');
-    return { sidebar: true, keyboardSections: true, dismissalFocus: true, liveUpdates: true, vaultIsolation: true, persisted: true, fileLocations: true };
+    return { sidebar: true, keyboardSections: true, dismissalFocus: true, liveUpdates: true, vaultIsolation: true, persisted: true, fileLocations: true, imageBackgroundBlending: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);

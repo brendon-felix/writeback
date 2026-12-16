@@ -227,6 +227,24 @@
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
   let settingsSection = $state<SettingsSection>('general');
+  const imageBackgroundBlendingKey = 'writeback.image-background-blending';
+  function readImageBackgroundBlending() {
+    try { return localStorage.getItem(imageBackgroundBlendingKey) !== 'false'; }
+    catch { return true; }
+  }
+  let imageBackgroundBlending = $state(readImageBackgroundBlending());
+  $effect.pre(() => {
+    const root = document.documentElement;
+    const attribute = 'data-image-background-blending';
+    if (imageBackgroundBlending) root.removeAttribute(attribute);
+    else root.setAttribute(attribute, 'off');
+    return () => root.removeAttribute(attribute);
+  });
+  function toggleImageBackgroundBlending() {
+    imageBackgroundBlending = !imageBackgroundBlending;
+    try { localStorage.setItem(imageBackgroundBlendingKey, String(imageBackgroundBlending)); }
+    catch { /* Optional; the preference still applies for this session. */ }
+  }
   let aiSettings = $state.raw<AiSettings>({ ...defaultAiSettings });
   let aiSessionKey = $state('');
   let aiSavedKey = $state(false);
@@ -3566,6 +3584,7 @@
   <Settings bind:dialog={settings} bind:section={settingsSection} {mod} workspace={workspaceInfo}
     {fileLocations} {vaultFolders} onFileLocationsChange={setFileLocations}
     {live} {modal} {lineNumbers} {spellcheck} {propertiesMode} {editorFontSize} {defaultFontSize} {readableWidth} {focusMode}
+    {imageBackgroundBlending} onImageBackgroundBlending={toggleImageBackgroundBlending}
     {gallerySize} onGallerySize={(size) => { gallerySize = size; persistLayout(); }}
     canResetWidth={editorWidth !== defaultEditorWidth} bind:snippetDraft {snippetMessage}
     canInsertAttachment={workspaceInfo.kind === 'folder' && !galleryVisible && !activeSource && !activeNote?.attachment && active.startsWith('vault-')}

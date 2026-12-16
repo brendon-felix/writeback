@@ -1,14 +1,17 @@
-// With Vite running: swift scripts/webkit-smoke.swift scripts/vault-gallery.js
+// With Vite running, run once per system appearance: swift scripts/webkit-smoke.swift scripts/vault-gallery.js
 async (page) => page.evaluate(async () => {
   const { mockIPC, mockWindows } = await import('/node_modules/@tauri-apps/api/mocks.js');
   const { EditorView, getCM, mount, unmount } = await import('/scripts/editor-smoke.ts');
   await import('/src/styles.css');
   const { default: Workspace } = await import('/src/Workspace.svelte');
   const vault = { kind: 'folder', root: '/Synthetic/Gallery', name: 'Arrowhead' };
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const trailTone = dark ? 'dark' : 'light';
+  const matchedBlend = dark ? 'screen' : 'multiply';
   const opening = 'Start here. ' + 'This sentence describes what you can see in the map and why it matters. '.repeat(5) + 'End of paragraph.';
   const notes = [
     ['home', 'Home', 'Home.md', '---\ntags: [metadata-tag]\n---\n# Home\n\n#leading-tag\n\n![[Map.svg#invert|640x480]]\n\n' + opening],
-    ['field', 'Field notes', 'Trips/Field notes.md', '# Lunch\n\nPack **water** and a map.\n\n' + 'Extra detail for an unusually long paragraph. '.repeat(70)],
+    ['field', 'Field notes', 'Trips/Field notes.md', '# Lunch\n\nPack **water** and a map.\n\n![[Trail.svg]]\n\n' + 'Extra detail for an unusually long paragraph. '.repeat(70)],
     ['checklist', 'Checklist', 'Trips/Plans/Checklist.md', [
       'Reward: $x^2$.', '', '| Item | Qty |', '| --- | ---: |', '| Compass | 1 |', '', '$$', 'a=b', '$$', '', '```js', 'const tools = 1;', '```',
     ].join('\n')],
@@ -25,8 +28,15 @@ async (page) => page.evaluate(async () => {
       note.summary = { ...note.summary, modifiedMs: Number(note.revision) };
       return note;
     }
-    if (command === 'read_vault_image' && args.noteId === 'home' && args.path === 'Map.svg' && args.wiki) {
-      return new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="480"><rect width="320" height="480" fill="teal"/></svg>').buffer;
+    if (command === 'read_vault_image' && args.wiki) {
+      const map = args.noteId === 'home' && args.path === 'Map.svg';
+      const trail = args.noteId === 'field' && args.path === 'Trail.svg';
+      if (map || trail) {
+        const height = map ? 480 : 32;
+        // Match Trail's background to the theme so the mini-image must blend in either appearance.
+        const fill = trail && dark ? '#222' : '#eee';
+        return new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="${height}"><rect width="320" height="${height}" fill="${fill}"/><circle cx="160" cy="${height / 2}" r="10" fill="teal"/></svg>`).buffer;
+      }
     }
     if (command === 'pending_local_files') return { notes: [], errors: [] };
   }, { shouldMockEvents: true });
@@ -67,6 +77,24 @@ async (page) => page.evaluate(async () => {
     const style = getComputedStyle(element);
     assert(style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && style.boxShadow === 'none',
       'Gallery preview has its own card surface');
+  };
+  const checkImageBlend = (image, backdrop, expected, inverted, label) => {
+    const wrapper = image.parentElement;
+    const holder = getComputedStyle(wrapper);
+    const style = getComputedStyle(image);
+    assert(wrapper.classList.contains('wb-image-appearance') && wrapper.classList.contains('wb-image-invert') === inverted,
+      `${label}: missing image appearance wrapper or incorrect inversion`);
+    assert(style.mixBlendMode === expected, `${label}: expected ${expected} blending, got ${style.mixBlendMode}`);
+    if (expected !== 'normal') {
+      assert(holder.isolation === 'isolate' && holder.backgroundColor === getComputedStyle(backdrop).backgroundColor,
+        `${label}: the isolated image backdrop should match its card surface`);
+      assert(style.filter.includes('brightness('), `${label}: blended background was not normalized`);
+    } else {
+      assert(holder.isolation === 'auto' && holder.backgroundColor === 'rgba(0, 0, 0, 0)',
+        `${label}: an unblended image should not get an isolated backdrop`);
+      assert(inverted ? style.filter.startsWith('invert(') && !style.filter.includes('brightness(') : style.filter === 'none',
+        `${label}: an unblended image should preserve only explicit inversion`);
+    }
   };
   const checkNoMotion = () => {
     assert(!pane().querySelector('.gallery-motion'), 'Gallery created a transition overlay');
@@ -138,14 +166,9 @@ async (page) => page.evaluate(async () => {
     }, 'Home card did not render its excerpt');
     const img = await wait(() => {
       const image = homePreview.querySelector('img');
-      return image?.naturalWidth && image;
-    }, 'The gallery did not load the vault image');
-    if (matchMedia('(prefers-color-scheme: dark)').matches) {
-      const holder = getComputedStyle(img.parentElement);
-      assert(holder.isolation === 'isolate' && holder.backgroundColor === getComputedStyle(homeCard()).backgroundColor,
-        'The inverted image needs the card color inside the masked preview');
-      assert(getComputedStyle(img).mixBlendMode === 'screen', 'The gallery image lost its inverted blend');
-    }
+      return image?.dataset.imageBackground === 'light' && image;
+    }, 'The gallery did not detect the light background of the vault image');
+    checkImageBlend(img, homeCard(), dark ? matchedBlend : 'normal', true, 'Inverted note card image');
     const imageBox = img.getBoundingClientRect();
     const imageStyle = getComputedStyle(img);
     assert(Math.abs(imageBox.width - homePreview.clientWidth) <= 1 && Math.abs(imageBox.height - 160) <= 1 &&
@@ -157,6 +180,11 @@ async (page) => page.evaluate(async () => {
     assert(paragraph.getBoundingClientRect().bottom <= homePreview.getBoundingClientRect().bottom + 1 && getComputedStyle(homePreview).maskImage === 'none',
       'The opening paragraph should fit completely beneath the image with no fade');
     const entries = folder('Trips').querySelector('.folder-preview');
+    const miniImage = await wait(() => {
+      const image = entries.querySelector('.mini-image img');
+      return image?.dataset.imageBackground === trailTone && image;
+    }, `The folder mini-image did not detect its ${trailTone} background`);
+    checkImageBlend(miniImage, miniImage.closest('.folder-entry'), matchedBlend, false, 'Folder mini-image');
     assert(getComputedStyle(entries).maskImage === 'none', 'The note preview fade also affected folders');
     assert(folder('Trips').querySelector('.folder-meta').textContent === '1 note · 1 subfolder' &&
       entries.querySelector('.folder-note-title')?.textContent === 'Field notes', 'Folder did not summarize its immediate contents');
@@ -193,6 +221,11 @@ async (page) => page.evaluate(async () => {
     }, 'Note card did not render its Markdown excerpt');
     assert(note.textContent.includes('Lunch') && !note.textContent.includes('# Lunch'), 'Note card rendered Markdown source instead of an excerpt');
     const notePreview = note.querySelector('.note-preview');
+    const trailImage = await wait(() => {
+      const image = notePreview.querySelector('.gallery-image');
+      return image?.dataset.imageBackground === trailTone && image;
+    }, `The note card did not detect the ${trailTone} trail image background`);
+    checkImageBlend(trailImage, note, matchedBlend, false, 'Plain note card image');
     checkFlat(notePreview);
     await wait(() => notePreview.hasAttribute('data-preview-fade'), 'An unusually long paragraph did not get a fallback fade');
     const clip = notePreview.getBoundingClientRect().bottom;
