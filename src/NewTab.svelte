@@ -58,6 +58,8 @@
   p { color: var(--muted); margin: -7px 0 17px; }
   .open-vault { width: fit-content; min-height: 42px; background: var(--teal-wash); border: 1px solid var(--ring); color: var(--teal); }
   .open-vault:hover { background: color-mix(in srgb, var(--teal) 20%, var(--inset)); }
+  :global(.mac) .open-vault { min-height: 36px; border-color: transparent; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  :global(.mac) .open-vault:hover { background: color-mix(in srgb, var(--accent) 90%, var(--accent-ink)); }
   .secondary { display: flex; flex-wrap: wrap; gap: 2px 6px; margin: 9px -8px 0; }
   .secondary button { width: auto; color: var(--muted); }
   .actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }

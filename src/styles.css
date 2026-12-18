@@ -98,7 +98,6 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .workspace.resizing, .workspace.resizing * { cursor: col-resize !important; user-select: none; }
 .window-bar { position: absolute; z-index: 6; inset: 0 0 auto; display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 13px 0 17px; user-select: none; -webkit-user-select: none; transition: padding-left .22s var(--ease-out); }
 .rail-collapsed .window-bar { padding-left: 53px; }
-.mac .rail-collapsed .window-bar { padding-left: 128px; }
 .windows .window-bar { padding-right: 149px; }
 .breadcrumbs, .section-heading { display: flex; align-items: center; }
 .icon-button { display: grid; place-items: center; height: 30px; min-width: 30px; border-radius: 999px; color: var(--muted); }
@@ -119,7 +118,6 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail-titlebar { height: 36px; flex: none; }
 .sidebar-toggle { position: absolute; z-index: 13; top: 12px; left: calc(var(--rail-width) - 40px); width: 30px; transition: left .22s var(--ease-out), background-color .12s; }
 .rail-collapsed .sidebar-toggle { left: 12px; }
-.mac .rail-collapsed .sidebar-toggle { left: 86px; }
 .rail-grip { position: absolute; z-index: 9; inset: 10px auto 10px calc(var(--rail-width) - 4px); width: 9px; display: grid; place-items: center; cursor: col-resize; touch-action: none; }
 .rail-grip span { width: 3px; height: 42px; border-radius: 2px; }
 .rail-grip:hover span, .rail-grip:focus-visible span, .resizing .rail-grip span { background: var(--faint); }
@@ -204,6 +202,90 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   :root { --surface-blur: none; --glass-tint: var(--raised); --legible-tint: var(--raised); --frosted-tint: var(--raised); --rail-drawer-tint: var(--rail-drawer-fill); --rail-dock-fill: var(--rail-dock-solid); }
   .top-edge::before { display: none; }
 }
+/* Golden Gate: AppKit clips the window; the WebView draws a continuous sidebar
+   and a flat scroll-edge material. Linux and Windows keep their existing chrome. */
+.mac .workspace {
+  --mac-titlebar-height: 52px;
+  --mac-toolbar-control: 36px;
+  --mac-sidebar: #232326;
+  --mac-titlebar-solid: #242426;
+  --mac-titlebar-tint: rgb(36 36 38 / .88);
+  --mac-chrome-line: rgb(255 255 255 / .10);
+  --mac-control-fill: rgb(255 255 255 / .055);
+  --mac-control-hover: rgb(255 255 255 / .105);
+  --mac-control-pressed: rgb(255 255 255 / .15);
+}
+@media (prefers-color-scheme: light) {
+  .mac .workspace {
+    --mac-sidebar: #f0efed;
+    --mac-titlebar-solid: #f6f5f4;
+    --mac-titlebar-tint: rgb(246 245 244 / .91);
+    --mac-chrome-line: rgb(28 25 25 / .12);
+    --mac-control-fill: rgb(28 25 25 / .045);
+    --mac-control-hover: rgb(28 25 25 / .09);
+    --mac-control-pressed: rgb(28 25 25 / .14);
+  }
+}
+.mac .note-pane { --workspace-top-edge: var(--mac-titlebar-height); }
+.mac .window-bar { height: var(--mac-titlebar-height); gap: 8px; padding-inline: 12px; }
+.mac .rail-collapsed .window-bar { padding-left: 136px; }
+.mac .top-edge { border-block-end: 1px solid transparent; }
+.mac .top-edge::before, .mac .top-edge::after { content: none; }
+/* Keep the titlebar clear until content underlaps it or the user reaches its controls. */
+.mac :is(
+  .note-pane[data-titlebar-underlap],
+  .note-pane:has(> .window-bar:hover, > .window-bar :focus-visible),
+  .rail-collapsed:has(> .sidebar-toggle:is(:hover, :focus-visible))
+) .top-edge {
+  background: var(--mac-titlebar-material, var(--mac-titlebar-solid));
+  border-block-end-color: var(--mac-chrome-line);
+  -webkit-backdrop-filter: var(--mac-titlebar-blur, none);
+  backdrop-filter: var(--mac-titlebar-blur, none);
+}
+@supports (backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px)) {
+  .mac .workspace { --mac-titlebar-material: var(--mac-titlebar-tint); --mac-titlebar-blur: blur(20px) saturate(115%); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .mac .workspace { --mac-titlebar-material: var(--mac-titlebar-solid); --mac-titlebar-blur: none; }
+}
+.mac :is(.dock-panel, .rail.drawer) {
+  width: var(--rail-width);
+  background: var(--mac-sidebar);
+  border: 0;
+  border-inline-end: 1px solid var(--mac-chrome-line);
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.mac .dock-panel { inset-block: 0; }
+/* Hover still reveals the same sidebar, but below the titlebar controls. */
+.mac .rail.drawer { inset: var(--mac-titlebar-height) auto 0 0; padding-block-start: 8px; }
+.mac .rail-titlebar { height: var(--mac-titlebar-height); }
+.mac .drawer .rail-titlebar { display: none; }
+.mac .rail-grip { inset-block: var(--mac-titlebar-height) 0; }
+.mac .rail-view-switch { gap: 2px; padding: 2px; margin-inline: 12px; border-color: var(--mac-chrome-line); background: var(--mac-control-fill); }
+.mac .rail-view-switch > button { min-height: 29px; }
+.mac .rail-view-switch > button:hover { background: var(--mac-control-hover); }
+.mac .rail-view-switch > button[aria-pressed='true'] { background: var(--mac-control-pressed); }
+.mac :is(.sidebar-toggle, .window-bar > .icon-button, .display-toggle, .source-mode-label) {
+  color: var(--muted);
+  background: var(--mac-control-fill);
+  border: 1px solid var(--mac-chrome-line);
+  border-radius: 9px;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* The source control floats over content; give it an opaque resting surface. */
+.mac :is(.display-toggle, .source-mode-label) { background: var(--mac-titlebar-solid); }
+.mac :is(.sidebar-toggle, .window-bar > .icon-button, .display-toggle):hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--mac-titlebar-solid) 91%, var(--ink));
+}
+.mac :is(.sidebar-toggle, .window-bar > .icon-button) { min-width: var(--mac-toolbar-control); height: var(--mac-toolbar-control); }
+.mac .sidebar-toggle { top: calc((var(--mac-titlebar-height) - var(--mac-toolbar-control)) / 2); left: calc(var(--rail-width) - 48px); }
+.mac .rail-collapsed .sidebar-toggle { left: 88px; }
 @media (prefers-reduced-motion: reduce) { .rail.drawer, .rail-dock, .window-bar, .sidebar-toggle { transition: none; } }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .status-banner { position: relative; top: 57px; z-index: 3; display: flex; justify-content: space-between; gap: 9px; align-items: center; margin: 0 15px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--inset); }

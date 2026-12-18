@@ -5,18 +5,19 @@ async (page) => page.evaluate(async () => {
   const { openSearchPanel } = await import('/node_modules/.vite/deps/@codemirror_search.js');
   const { newEditorState } = await import('/src/editor.ts');
   const workspace = document.createElement('div');
-  workspace.className = 'workspace rail-collapsed';
+  workspace.className = 'workspace';
   workspace.style.setProperty('--rail-width', '242px');
-  workspace.innerHTML = '<div class="rail dock-panel"><div class="tab-row active">Selected note</div></div><aside class="rail drawer frosted visible"></aside><main class="note-pane"><div class="top-edge"></div><div class="editor-host"></div><button class="display-toggle glass"></button></main><dialog class="picker legible">Test picker</dialog>';
+  workspace.innerHTML = '<aside class="rail-dock"><div class="rail dock-panel"><div class="rail-titlebar"></div><div class="tab-row active">Selected note</div></div></aside><aside class="rail drawer frosted visible"><div class="rail-titlebar"></div></aside><button class="icon-button sidebar-toggle glass"></button><main class="note-pane"><div class="top-edge"></div><header class="window-bar"></header><div class="editor-host"></div><button class="display-toggle glass"></button></main><dialog class="picker legible">Test picker</dialog>';
   document.body.append(workspace);
   const view = new EditorView({ parent: workspace.querySelector('.editor-host'), state: newEditorState('Test note', { anchor: 0, head: 0 }, false, false, { onUpdate() {}, follow() {} }) });
   const dialog = workspace.querySelector('dialog');
   const root = document.documentElement;
   const wasWindows = root.classList.contains('windows');
+  const wasMac = root.classList.contains('mac');
   const blur = style => style.backdropFilter || style.webkitBackdropFilter;
   const alpha = style => Number(style.backgroundColor.match(/rgba\([^)]*,\s*([\d.]+)\)$/)?.[1] ?? 1);
   try {
-    root.classList.remove('windows');
+    root.classList.remove('windows', 'mac');
     openSearchPanel(view);
     dialog.showModal();
     const drawer = workspace.querySelector('.drawer');
@@ -53,8 +54,32 @@ async (page) => page.evaluate(async () => {
       const style = getComputedStyle(workspace.querySelector(selector));
       if (blur(style) !== 'none' || alpha(style) !== 1) throw new Error(`${selector} did not fall back to a solid surface`);
     }
+    root.classList.remove('windows');
+    root.classList.add('mac');
+    const titlebar = workspace.querySelector('.window-bar');
+    const edge = workspace.querySelector('.top-edge');
+    const toggle = workspace.querySelector('.sidebar-toggle');
+    const panel = workspace.querySelector('.dock-panel');
+    const frame = workspace.getBoundingClientRect();
+    const rail = panel.getBoundingClientRect();
+    const shell = getComputedStyle(panel);
+    if (rail.left !== frame.left || rail.top !== frame.top || rail.bottom !== frame.bottom || rail.width !== 242 || shell.borderRadius !== '0px' || shell.boxShadow !== 'none' || shell.borderRightWidth !== '1px') {
+      throw new Error('macOS sidebar should be flush with the frame and separated by a divider');
+    }
+    if (rgb(shell) !== (light ? '240,239,237' : '35,35,38')) throw new Error('Wrong macOS sidebar tint');
+    if (getComputedStyle(drawer).top !== '52px' || getComputedStyle(drawer).left !== '0px' || getComputedStyle(drawer).borderRadius !== '0px') throw new Error('The macOS drawer should attach to the edge below the titlebar');
+    if (titlebar.offsetHeight !== 52 || edge.offsetHeight !== 52 || toggle.offsetWidth !== 36 || toggle.offsetHeight !== 36 || toggle.offsetTop !== 8) throw new Error('macOS titlebar and controls are not aligned');
+    if (getComputedStyle(edge, '::after').content !== 'none' || getComputedStyle(edge, '::before').content !== 'none') throw new Error('macOS titlebar should not draw a masked scroll-edge fade');
+    const idleEdge = getComputedStyle(edge);
+    if (!titlebar.matches(':hover') && (alpha(idleEdge) !== 0 || blur(idleEdge) !== 'none')) throw new Error('macOS titlebar should be clear at rest');
+    edge.parentElement.setAttribute('data-titlebar-underlap', '');
+    const edgeStyle = getComputedStyle(edge);
+    const frosted = !reduced && (CSS.supports('backdrop-filter', 'blur(20px)') || CSS.supports('-webkit-backdrop-filter', 'blur(20px)'));
+    if (Math.abs(alpha(edgeStyle) - (frosted ? (light ? .91 : .88) : 1)) > .01 || !blur(edgeStyle)?.startsWith(frosted ? 'blur(20px)' : 'none')) throw new Error('Wrong macOS titlebar frosting or reduced-transparency fallback');
+    samples.mac = { sidebar: shell.backgroundColor, titlebar: edgeStyle.backgroundColor, blur: blur(edgeStyle) };
     return samples;
   } finally {
+    root.classList.toggle('mac', wasMac);
     root.classList.toggle('windows', wasWindows);
     view.destroy();
     workspace.remove();

@@ -1243,7 +1243,7 @@ pub fn run() {
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             if let Some(main) = app.get_webview_window("main") {
-                chrome::apply(&main, 29.0)?;
+                chrome::apply(&main)?;
             }
             let data = app.path().app_local_data_dir()?;
             let workspace = Workspace::load(&data).map_err(std::io::Error::other)?;

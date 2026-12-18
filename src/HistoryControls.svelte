@@ -41,6 +41,22 @@
   button:enabled:active { background: var(--history-press); transform: scale(.94); }
   button:disabled { opacity: .35; }
   button:focus-visible { outline: 2px solid #88abac; outline-offset: 1px; }
+  :global(.mac) .history-pill {
+    --history-hover: var(--mac-control-hover);
+    --history-press: var(--mac-control-pressed);
+    height: var(--mac-toolbar-control);
+    padding: 2px;
+    gap: 1px;
+    border: 1px solid var(--mac-chrome-line);
+    border-radius: 9px;
+    background: var(--mac-control-fill);
+    color: var(--muted);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  :global(.mac) button { border-radius: 6px; }
+  :global(.mac) button:focus-visible { outline-color: var(--ring); }
   @media (prefers-reduced-motion: reduce) {
     button { transition: none; }
     button:enabled:active { transform: none; }

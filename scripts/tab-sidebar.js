@@ -63,7 +63,19 @@ async (page) => page.evaluate(async () => {
     await wait(() => floating.querySelector('.rail-tabs-view').hidden && !floating.querySelector('.rail-files-view').hidden, 'Hover drawer showed both panels or failed to switch');
     document.querySelector('.sidebar-toggle').click();
     await wait(() => !dock.inert && !dock.querySelector('.rail-files-view').hidden && dock.querySelector('.rail-tabs-view').hidden, 'Dock did not inherit the Files view from the drawer');
-    return { drag: true, keyboard: true, persisted: true, addAndRemove: true, noMotion: true, drawerViews: true };
+    const workspace = dock.closest('.workspace');
+    const editor = document.querySelector('.cm-editor');
+    const focusShortcut = () => window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'f', code: 'KeyF', altKey: true, [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true,
+      bubbles: true, cancelable: true,
+    }));
+    focusShortcut();
+    await wait(() => workspace.classList.contains('focus-mode') && dock.inert, 'Focus Mode did not collapse the sidebar');
+    assert(getComputedStyle(document.querySelector('.display-toggle')).display === 'none', 'Focus Mode left the display toggle visible');
+    assert(document.querySelector('.cm-editor') === editor, 'Focus Mode remounted the editor');
+    focusShortcut();
+    await wait(() => !workspace.classList.contains('focus-mode') && !dock.inert, 'Leaving Focus Mode did not restore the sidebar');
+    return { drag: true, keyboard: true, persisted: true, addAndRemove: true, noMotion: true, drawerViews: true, focusMode: true };
   } finally {
     if (saved === null) localStorage.removeItem('writeback.layout.1');
     else localStorage.setItem('writeback.layout.1', saved);

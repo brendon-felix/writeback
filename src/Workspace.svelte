@@ -63,6 +63,7 @@
   import type { AppCommand, VimPalettePrompt } from './command-palette';
   import CommandPalette from './CommandPalette.svelte';
   import HistoryControls from './HistoryControls.svelte';
+  import { watchTitlebarUnderlap } from './titlebar-underlap';
   import { emptyViewHistory, historyTarget, remapViewHistory, visitView, type NoteLocation, type ViewHistory, type ViewLocation, type ViewPosition as Position } from './view-history';
   import { insertMarkdownLink } from './markdown-link';
   import { scrollEditorHeader } from './smooth-scroll';
@@ -3385,7 +3386,8 @@
   {/if}
 
   <span class="sr-only" role="status">{tabAnnouncement}</span>
-  <main class="note-pane" aria-label="Note workspace" style:--wb-editor-width={`${readableWidth ? editorWidth : editorAvailable || editorWidth}px`} style:--wb-editor-font-size={`${editorFontSize}px`}>
+  <main class="note-pane" aria-label="Note workspace" style:--wb-editor-width={`${readableWidth ? editorWidth : editorAvailable || editorWidth}px`} style:--wb-editor-font-size={`${editorFontSize}px`}
+    use:watchTitlebarUnderlap={{ active, activeTab, galleryVisible, showTable, activeWorkbookPath, attachment: activeNote?.attachment, loaded }}>
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>

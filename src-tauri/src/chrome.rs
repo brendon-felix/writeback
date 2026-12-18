@@ -1,54 +1,28 @@
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSApplication, NSColor, NSEvent, NSEventMask, NSEventModifierFlags, NSWindow, NSWindowButton,
-    NSWindowStyleMask, NSWindowTitleVisibility,
+    NSApplication, NSEvent, NSEventMask, NSEventModifierFlags, NSWindow, NSWindowButton,
+    NSWindowStyleMask,
 };
-use objc2_quartz_core::kCACornerCurveContinuous;
 use std::ptr::NonNull;
 use tauri::WebviewWindow;
 
-// Match the inset and corner radius of .dock-panel and .rail.drawer in styles.css.
-const SIDEBAR_CORNER_CENTER: f64 = 8.0 + 19.0;
-const TRAFFIC_LIGHT_SPACING: f64 = 20.0;
+// Coordinates are button centers in window points, not button frame origins.
+// Keep the vertical center in sync with the 52pt macOS titlebar in styles.css.
+const TRAFFIC_LIGHT_FIRST_CENTER_X: f64 = 26.0;
+const TRAFFIC_LIGHT_CENTER_Y: f64 = 26.0;
+const TRAFFIC_LIGHT_SPACING: f64 = 23.0;
 
-// Same shell geometry as Subthread: a clear native frame, continuous 29pt
-// content corners, and real AppKit traffic lights (not drawn in CSS).
-pub fn apply(window: &WebviewWindow, radius: f64) -> tauri::Result<()> {
+// Tauri's decorated Overlay window leaves the frame, corners and shadow to AppKit.
+pub fn apply(window: &WebviewWindow) -> tauri::Result<()> {
     let window = window.clone();
     window.clone().run_on_main_thread(move || {
         let Ok(pointer) = window.ns_window() else {
             return;
         };
-        // SAFETY: Tauri owns this NSWindow while the WebviewWindow handle is
-        // live. AppKit and its layer hierarchy are accessed on the UI thread.
-        let native = unsafe { &*pointer.cast::<NSWindow>() };
-        let desired = native.styleMask()
-            | NSWindowStyleMask::FullSizeContentView
-            | NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable;
-        if desired != native.styleMask() {
-            native.setStyleMask(desired);
-        }
-        native.setTitlebarAppearsTransparent(true);
-        native.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-        native.setOpaque(false);
-        native.setBackgroundColor(Some(&NSColor::clearColor()));
-        native.setHasShadow(true);
-        if let Some(content) = native.contentView() {
-            content.setWantsLayer(true);
-            if let Some(layer) = content.layer() {
-                layer.setCornerRadius(radius);
-                // SAFETY: This is the public, immutable QuartzCore constant.
-                layer.setCornerCurve(unsafe { kCACornerCurveContinuous });
-                layer.setMasksToBounds(true);
-            }
-        }
-        align_traffic_lights(native);
+        // SAFETY: Tauri owns the NSWindow; this runs on the UI thread.
+        align_traffic_lights(unsafe { &*pointer.cast::<NSWindow>() });
         route_window_shortcuts();
-        native.invalidateShadow();
         if !window.is_visible().unwrap_or(true) {
             let _ = window.show();
             let _ = window.set_focus();
@@ -109,11 +83,11 @@ fn align_traffic_lights(window: &NSWindow) {
     };
     let bounds = content.bounds();
     let mut center = bounds.origin;
-    center.x += SIDEBAR_CORNER_CENTER;
+    center.x += TRAFFIC_LIGHT_FIRST_CENTER_X;
     center.y += if content.isFlipped() {
-        SIDEBAR_CORNER_CENTER
+        TRAFFIC_LIGHT_CENTER_Y
     } else {
-        bounds.size.height - SIDEBAR_CORNER_CENTER
+        bounds.size.height - TRAFFIC_LIGHT_CENTER_Y
     };
     for button in [
         NSWindowButton::CloseButton,
