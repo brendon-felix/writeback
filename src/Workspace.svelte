@@ -8,6 +8,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { isTauri } from '@tauri-apps/api/core';
   import WindowControls from './WindowControls.svelte';
+  import SyncStatus from './SyncStatus.svelte';
   import { EditorView } from '@codemirror/view';
   import { isolateHistory } from '@codemirror/commands';
   import { attachmentFilename, attachmentInsertion, attachmentMarkup, containsFiles, fileBlockInsertion, mapAttachmentRange, type InsertRange } from './attachment-input';
@@ -170,6 +171,7 @@
   let vaultTrigger: HTMLElement | undefined;
   let catalogOrdinal = 0;
   let vaultRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let syncRefreshKey = $state(0);
   let vaultRefreshInFlight = false;
   let watchingVault = false;
   let tabs = $state<string[]>([]);
@@ -1756,8 +1758,19 @@
         return;
       }
       vaultRefreshInFlight = true;
+      syncRefreshKey++;
       void refreshCatalog(true).finally(() => { vaultRefreshInFlight = false; });
     }, 75);
+  }
+
+  function protectedSyncPaths() {
+    return summaries.flatMap(file => {
+      const path = vaultPath(file);
+      if (!path) return [];
+      const note = sessions.get(file.id);
+      const book = workbooks.get(file.id);
+      return note && (note.pending || note.text !== note.saved) || book?.dirty || book?.saving ? [path] : [];
+    });
   }
 
   function reconcileExternalChanges(previous: NoteSummary[]) {
@@ -3495,6 +3508,9 @@
         </button>
       {/if}
       <div class="sr-only" role="status">{status}</div><span class="sr-only">Ln {cursorLine}</span>
+    {/if}
+    {#if loaded && !switchingWorkspace && workspaceInfo.kind === 'folder'}
+      <SyncStatus root={workspaceInfo.root} activePath={activePath ?? undefined} refreshKey={syncRefreshKey} protectedPaths={protectedSyncPaths} />
     {/if}
   </main>
 

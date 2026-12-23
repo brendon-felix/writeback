@@ -9,6 +9,7 @@ mod desktop_files;
 mod local_files;
 mod rename_links;
 mod search;
+mod sync_preview;
 mod tags;
 mod vault;
 mod vault_watch;
@@ -1214,7 +1215,8 @@ pub fn run() {
     // Launch Services can deliver documents before Tauri's setup callback.
     let builder = tauri::Builder::default()
         .manage(PendingFiles(Mutex::new(startup_files)))
-        .manage(ai_copilot::CopilotState::default());
+        .manage(ai_copilot::CopilotState::default())
+        .manage(sync_preview::SyncGate::default());
     #[cfg(target_os = "macos")]
     let builder = builder.menu(workspace_menu);
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -1301,6 +1303,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            sync_preview::sync_control,
             ai_consent::ai_configure,
             ai_consent::ai_allow_test,
             ai_http::ai_http_complete,

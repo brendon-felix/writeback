@@ -75,11 +75,14 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added built-in **Quick Archive**, modeled on the Obsidian plugin. It moves any visible regular vault file into a configurable folder, updates supported links, and advances within the original folder using File Tree ordering. Verified with `scripts/quick-archive.js` in Firefox and the Rust `quick_archive` test using a temporary vault.
 
+- Added the opt-in localhost sync preview for marked synthetic vaults (`docs/sync.md`): separate Rust/SQLite journal, two-way replication, Markdown three-way merge and conflict copies, live status controls, activity, deleted-file restore, checkpoints, usage, and excluded folders. The Rust integration test runs two independent replicas against the HTTP service.
+
 ## Next
+- Before using sync with real vaults, add authenticated enrollment, end-to-end encryption, durable per-file application/recovery, incremental transfer, and real multi-device acceptance tests.
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.
 - Build on folder vaults with Today, templates, a Resume surface, link updates for folder renames/moves and backlink flows, and the Arrowhead-inspired Vim preset.
 - Build richer Markdown workflows beyond the extension syntax, including richer properties/tags. Add stable suite deep links and finish file conflict/recovery checks.
 
 ## Decisions
-- Arrowhead is read-only reference; no personal notes in fixtures. No native glass bridge, migrations, plugins, sync or mobile client.
+- Arrowhead is read-only reference; no personal notes in fixtures. No native glass bridge, migrations, plugins, production sync or mobile client.
 - Companion-inspired UI rather than OS-specific visual identity. Tauri uses the system WebView; CI builds do not stand in for real runtime checks.
