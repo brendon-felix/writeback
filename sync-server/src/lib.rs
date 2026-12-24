@@ -1,5 +1,6 @@
 mod attachments;
 mod auth;
+mod opaque;
 mod store;
 mod v2;
 mod v2_store;

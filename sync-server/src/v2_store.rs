@@ -178,7 +178,7 @@ pub(crate) fn connect(
             tx.execute("INSERT INTO v2_config (issuer) VALUES (?1)", [issuer])?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         }
-        (APPLICATION_ID, 1..=4) => {
+        (APPLICATION_ID, 1..=5) => {
             let stored: String =
                 tx.query_row("SELECT issuer FROM v2_config", [], |row| row.get(0))?;
             if stored != issuer {
@@ -196,6 +196,10 @@ pub(crate) fn connect(
     if user_version < 4 {
         migrate_path_reservations(&tx)?;
         tx.pragma_update(None, "user_version", 4)?;
+    }
+    if user_version < 5 {
+        tx.execute_batch(crate::opaque::SCHEMA)?;
+        tx.pragma_update(None, "user_version", 5)?;
     }
     tx.commit()?;
     Ok(conn)
@@ -255,6 +259,10 @@ pub(crate) struct AccountIdentity {
 }
 
 impl Account<'_> {
+    pub(crate) fn opaque(&self) -> crate::opaque::Journal<'_> {
+        crate::opaque::Journal::new(self.conn, &self.identity.sub)
+    }
+
     pub(crate) fn me(&self) -> Result<AccountIdentity> {
         let issuer = self
             .conn

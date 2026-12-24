@@ -232,7 +232,7 @@ async fn migration_preserves_all_legacy_conflicts_and_old_receipts() {
     drop(server);
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute_batch(
-        "DROP TABLE v2_live_directories; DROP TABLE v2_head_paths; PRAGMA user_version=3;",
+        "DROP TRIGGER plain_vault_id_not_opaque; DROP TABLE opaque_revisions; DROP TABLE opaque_vaults; DROP TABLE v2_live_directories; DROP TABLE v2_head_paths; PRAGMA user_version=3;",
     )
     .unwrap();
     conn.execute(
