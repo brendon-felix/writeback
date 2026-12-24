@@ -22,7 +22,7 @@ esac
 # or development signature. Team pin comes from release policy, not the artifact.
 requirement='anchor apple generic and identifier "dev.felixb.writeback" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "'"$team"'"'
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$app"
-/usr/bin/codesign --verify --strict -R "$requirement" "$app"
+/usr/bin/codesign --verify --strict -R "=$requirement" "$app"
 signature=$(/usr/bin/codesign --display --verbose=4 "$app" 2>&1)
 if ! printf '%s\n' "$signature" | /usr/bin/grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\(([^)]*,)?runtime([,)]|$)'; then
     printf '%s\n' 'The bundle is missing the hardened runtime flag.' >&2
