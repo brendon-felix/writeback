@@ -1,5 +1,12 @@
 # Writeback: first capture-to-resume slice
 
+## Private Writeback Sync milestone
+
+- `feeaa9c` and `bdfe3f3` are the currently installed styling/localhost-preview baseline, not a production build.
+- On fermi: v2 authenticated catalog and bounded revision journal, standalone crash-safe apply primitive, discoverable **Settings → Sync**, WorkOS AuthKit browser sign-in, and staged **one-time** vault downloads. No deployment, live provider test, sync enrollment, or real vault migration yet. Google is the first upstream sign-in option, with the private service planned for fermi. See `docs/sync-private-pilot.md`.
+- Next: integrate the v2 replica workstream with a verified run-scoped authenticated identity, writer coordination and explicit enrollment. Improve attachment handling, conflicts and recovery, then validate the configured pilot with two devices and disposable data. Keep Obsidian Sync on the personal vault until the replacement is verified.
+- Verification: `npm run check`, 499 frontend tests and `npm run build`; standalone sync server and core suites passed on Linux. Re-run locked desktop tests after AuthKit and identity changes. Native macOS sign-in/keyring tests remain outstanding.
+
 ## Goal
 One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture an untitled thought, save it durably, reopen and link it from a hub, then resume the hub at its last context. Include single-buffer Source/Live Preview and initial Vim input.
 

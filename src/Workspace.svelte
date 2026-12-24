@@ -70,6 +70,9 @@
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet } from './html-style';
   import Settings, { type SettingsSection } from './Settings.svelte';
+  import SyncOnboarding from './SyncOnboarding.svelte';
+  import { syncNative, type SyncAccountStatus } from './sync-native';
+  import { SyncOnboardingError } from './sync-onboarding';
   import AiSettingsPanel from './AiSettings.svelte';
   import { aiKeys, aiProviders, completeAi, configureAi, copilot, defaultAiSettings, readAiProfile, readAiSettings, storeAiSettings, testAi, type AiSettings } from './ai-settings';
   import { requestAiCompletion, type AiContext } from './ai-completion';
@@ -230,6 +233,19 @@
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
   let settingsSection = $state<SettingsSection>('general');
+  let syncAccountStatus = $state.raw<SyncAccountStatus>();
+  let syncStartupError = $state('');
+  $effect(() => {
+    if (!settingsOpen || settingsSection !== 'sync') return;
+    let current = true;
+    syncStartupError = '';
+    void syncNative.status().then(status => {
+      if (current) syncAccountStatus = status;
+    }, () => {
+      if (current) syncStartupError = 'Could not load Writeback Sync settings. Close Settings and try again.';
+    });
+    return () => { current = false; };
+  });
   const imageBackgroundBlendingKey = 'writeback.image-background-blending';
   function readImageBackgroundBlending() {
     try { return localStorage.getItem(imageBackgroundBlendingKey) !== 'false'; }
@@ -1412,6 +1428,7 @@
         ...(!activeSource ? [{ id: 'insert-attachment', label: 'Insert Attachment', icon: Paperclip, run: showAttachments }] : []),
       ] : []),
       { id: 'settings', label: 'Settings', shortcut: `${mod} ,`, keywords: 'preferences options', run: () => { void showSettings(); } },
+      { id: 'sync-settings', label: 'Writeback Sync Settings', keywords: 'remote vault account download upload', run: () => { void showSettings('sync'); } },
       { id: 'ai-settings', label: 'Configure or Repair AI Completion', keywords: 'copilot ollama openai anthropic google llama auth settings', run: () => { void showSettings('ai'); } },
       ...(aiSettings.mode !== 'off' ? [{ id: 'ai-off', label: 'Turn Off AI Completion for This Workspace', run: () => { void applyAiSettings({ ...aiSettings, mode: 'off' }, '', 'session').catch(reason => message = String(reason)); } }] : []),
       ...(view && !activeSource && aiSettings.mode !== 'off' ? [{ id: 'ai-complete', label: 'Request AI Completion', shortcut: `${mod} Shift Enter`, run: withView(view => {
@@ -3491,7 +3508,7 @@
       {/key}
     {:else if !galleryVisible && !active && loaded}
       <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
-        <NewTab notes={recentNotes} {mod} needsVault={workspaceInfo.kind === 'none'} onOpenVault={() => openWorkspace()} onPreview={() => openWorkspace(true)}
+        <NewTab notes={recentNotes} {mod} needsVault={workspaceInfo.kind === 'none'} onOpenVault={() => openWorkspace()} onSync={() => showSettings('sync')} onPreview={() => openWorkspace(true)}
           onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={() => createNote()} />
       </div>
     {/if}
@@ -3611,6 +3628,28 @@
     onResetWidth={() => { editorWidth = defaultEditorWidth; persistLayout(); }} onApplySnippet={applySnippet}
     onOpenVault={() => openWorkspace()} onOpenPreview={() => openWorkspace(true)}
     onPalette={() => fromSettings(showCommandPalette)} onTags={() => fromSettings(showTags)} onInsertAttachment={() => fromSettings(showAttachments)}>
+    {#snippet syncPanel()}
+      {#if syncStartupError}
+        <p role="alert">{syncStartupError}</p>
+      {:else if !syncAccountStatus}
+        <p role="status">Checking Writeback Sync availability…</p>
+      {:else if !syncAccountStatus.configured}
+        <p>Writeback Sync keeps vaults in ordinary folders on each device.</p>
+        <p role="status">Account sync is not configured in this build. Your vault stays local.</p>
+      {:else}
+        {#if syncAccountStatus.error}<p role="status">{syncAccountStatus.error}</p>{/if}
+        <SyncOnboarding account={syncAccountStatus.signedIn ? { label: 'Writeback account' } : null}
+          allowExistingFolder={false} copyOnly
+          onSignIn={async signal => {
+            syncAccountStatus = await syncNative.signIn(signal);
+            if (!syncAccountStatus.signedIn) throw new SyncOnboardingError('Writeback could not complete sign-in. Try again.');
+          }} onSignOut={async () => {
+            try { syncAccountStatus = await syncNative.signOut(); }
+            catch (error) { syncAccountStatus = await syncNative.status(); throw error; }
+          }} onListVaults={syncNative.list} onChooseFolder={syncNative.chooseParent}
+          onDownload={async (request, signal) => { await syncNative.downloadCopy(request, signal); }} />
+      {/if}
+    {/snippet}
     {#snippet aiPanel()}
       <AiSettingsPanel current={aiSettings} keySet={!!aiSessionKey || aiSavedKey} savedOnDevice={aiSavedKey} {mod} issue={aiIssue}
         profileFor={provider => readAiProfile(layoutKey, provider)} onApply={applyAiSettings} onTest={testAiSettings} onCopilotStatus={setAiCopilotStatus} />

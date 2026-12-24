@@ -1,4 +1,10 @@
+mod auth;
 mod store;
+mod v2;
+mod v2_store;
+
+pub use auth::OidcConfig;
+pub use v2::open_v2;
 
 use std::{
     path::Path as FsPath,
@@ -66,6 +72,9 @@ impl Db {
 enum ApiError {
     Invalid(&'static str),
     TooLarge,
+    Unauthorized,
+    Forbidden(&'static str),
+    AuthUnavailable,
     NotFound(&'static str),
     Stale(Option<i64>),
     InvalidState(&'static str),
@@ -89,6 +98,23 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, error, message) = match self {
             Self::Invalid(message) => (StatusCode::BAD_REQUEST, "invalid_request", message),
+            Self::Unauthorized => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    [(axum::http::header::WWW_AUTHENTICATE, "Bearer")],
+                    Json(Problem {
+                        error: "unauthorized",
+                        message: "valid sync access token required",
+                    }),
+                )
+                    .into_response();
+            }
+            Self::Forbidden(message) => (StatusCode::FORBIDDEN, "forbidden", message),
+            Self::AuthUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "auth_unavailable",
+                "signing keys unavailable",
+            ),
             Self::TooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "content_too_large",
@@ -222,6 +248,16 @@ struct RestoreRequest {
     source_revision: i64,
 }
 
+fn decode_content(content: &str) -> Result<Vec<u8>> {
+    let bytes = STANDARD
+        .decode(content)
+        .map_err(|_| ApiError::Invalid("content_base64 must be standard padded base64"))?;
+    if bytes.len() > MAX_BYTES {
+        return Err(ApiError::TooLarge);
+    }
+    Ok(bytes)
+}
+
 async fn put(
     State(db): State<Db>,
     Path(id): Path<String>,
@@ -234,12 +270,7 @@ async fn put(
     if let Some(path) = &body.path {
         validate_path(path)?;
     }
-    let bytes = STANDARD
-        .decode(body.content_base64)
-        .map_err(|_| ApiError::Invalid("content_base64 must be standard padded base64"))?;
-    if bytes.len() > MAX_BYTES {
-        return Err(ApiError::TooLarge);
-    }
+    let bytes = decode_content(&body.content_base64)?;
     mutate(
         db,
         id,

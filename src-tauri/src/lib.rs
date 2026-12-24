@@ -9,7 +9,11 @@ mod desktop_files;
 mod local_files;
 mod rename_links;
 mod search;
+mod sync_account;
+mod sync_download;
 mod sync_preview;
+mod sync_remote;
+mod sync_snapshot;
 mod tags;
 mod vault;
 mod vault_watch;
@@ -1216,6 +1220,8 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .manage(PendingFiles(Mutex::new(startup_files)))
         .manage(ai_copilot::CopilotState::default())
+        .manage(sync_account::SyncAccount::default())
+        .manage(sync_remote::DownloadGate::default())
         .manage(sync_preview::SyncGate::default());
     #[cfg(target_os = "macos")]
     let builder = builder.menu(workspace_menu);
@@ -1304,6 +1310,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             sync_preview::sync_control,
+            sync_account::sync_account_status,
+            sync_account::sync_account_sign_in,
+            sync_account::sync_account_cancel,
+            sync_account::sync_account_sign_out,
+            sync_remote::sync_list_vaults,
+            sync_remote::sync_pick_download_parent,
+            sync_remote::sync_download_copy,
+            sync_remote::sync_cancel_download,
             ai_consent::ai_configure,
             ai_consent::ai_allow_test,
             ai_http::ai_http_complete,

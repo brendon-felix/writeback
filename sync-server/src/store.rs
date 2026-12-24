@@ -68,6 +68,10 @@ pub(crate) fn connect(path: &Path) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
     conn.pragma_update(None, "foreign_keys", true)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let app_id: i32 = tx.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    if app_id != 0 {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     tx.execute_batch(SCHEMA)?;
     // Older databases did not record path or time. Leave historical values
     // unknown rather than inventing metadata for those revisions.
@@ -88,7 +92,7 @@ pub(crate) fn connect(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-fn change_row(row: &Row<'_>) -> rusqlite::Result<Change> {
+pub(crate) fn change_row(row: &Row<'_>) -> rusqlite::Result<Change> {
     Ok(Change {
         document_id: row.get(0)?,
         revision: row.get(1)?,
@@ -99,7 +103,7 @@ fn change_row(row: &Row<'_>) -> rusqlite::Result<Change> {
     })
 }
 
-fn version_row(row: &Row<'_>) -> rusqlite::Result<Version> {
+pub(crate) fn version_row(row: &Row<'_>) -> rusqlite::Result<Version> {
     Ok(Version {
         change: change_row(row)?,
         content: row.get(6)?,

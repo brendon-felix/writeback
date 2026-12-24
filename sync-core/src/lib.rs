@@ -1,5 +1,7 @@
-//! Per-file reconciliation and selective sync policy for Writeback.
+//! Per-file reconciliation, selective sync policy, and durable local application.
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod apply;
 mod selective_sync;
 
 pub use selective_sync::{validate_path, Exclusions};

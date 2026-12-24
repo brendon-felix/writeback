@@ -1,10 +1,10 @@
 <script module lang="ts">
-  export type SettingsSection = 'general' | 'files' | 'editor' | 'appearance' | 'shortcuts' | 'advanced' | 'ai';
+  export type SettingsSection = 'general' | 'files' | 'sync' | 'editor' | 'appearance' | 'shortcuts' | 'advanced' | 'ai';
 </script>
 
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
-  import { Files, FolderOpen, Keyboard, PencilLine, Settings2, SlidersHorizontal, Sparkles, X } from 'lucide-svelte';
+  import { Cloud, Files, FolderOpen, Keyboard, PencilLine, Settings2, SlidersHorizontal, Sparkles, X } from 'lucide-svelte';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { snippetLimit } from './html-style';
   import { gallerySizes, gallerySizePreset, type GallerySize } from './gallery-size';
@@ -15,6 +15,7 @@
   const sections = [
     { id: 'general', label: 'General', icon: Settings2 },
     { id: 'files', label: 'Files and links', icon: Files },
+    { id: 'sync', label: 'Sync', icon: Cloud },
     { id: 'editor', label: 'Editor', icon: PencilLine },
     { id: 'appearance', label: 'Appearance', icon: Sparkles },
     { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
@@ -33,7 +34,7 @@
     onSpellcheck: () => void; onPropertiesMode: (value: PropertyDisplay) => void; onFontSize: (value: number) => void;
     onReadableWidth: () => void; onResetWidth: () => void; onFocusMode: () => void;
     onOpenVault: () => void; onOpenPreview: () => void; onPalette: () => void; onTags: () => void;
-    onInsertAttachment: () => void; onApplySnippet: () => void; aiPanel: Snippet;
+    onInsertAttachment: () => void; onApplySnippet: () => void; aiPanel: Snippet; syncPanel: Snippet;
   };
   let {
     dialog = $bindable(), section = $bindable(), mod, workspace, fileLocations, vaultFolders, onFileLocationsChange,
@@ -41,7 +42,7 @@
     editorFontSize, defaultFontSize, readableWidth, canResetWidth, focusMode, snippetDraft = $bindable(), snippetMessage,
     imageBackgroundBlending, onImageBackgroundBlending,
     gallerySize, onGallerySize, canInsertAttachment, onClose, onLive, onVim, onLineNumbers, onSpellcheck, onPropertiesMode, onFontSize,
-    onReadableWidth, onResetWidth, onFocusMode, onOpenVault, onOpenPreview, onPalette, onTags, onInsertAttachment, onApplySnippet, aiPanel,
+    onReadableWidth, onResetWidth, onFocusMode, onOpenVault, onOpenPreview, onPalette, onTags, onInsertAttachment, onApplySnippet, aiPanel, syncPanel,
   }: Props = $props();
   let body: HTMLDivElement;
   const heading = $derived(sections.find(item => item.id === section)?.label ?? 'General');
@@ -212,6 +213,8 @@
         {:else if section === 'shortcuts'}
           <p>Common Writeback shortcuts on this device.</p>
           <dl>{#each shortcuts as [label, ...keys] (label)}<div><dt>{label}</dt><dd>{#each keys as key (key)}<kbd>{key}</kbd>{/each}</dd></div>{/each}</dl>
+        {:else if section === 'sync'}
+          {@render syncPanel()}
         {:else if section === 'ai'}
           {@render aiPanel()}
         {:else}

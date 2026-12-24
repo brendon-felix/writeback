@@ -663,14 +663,14 @@ pub fn trash_system(root: &Path, relative: &str, folder: bool) -> Result<(), Str
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn rename_new(source: &Path, destination: &Path) -> Result<(), String> {
+pub(crate) fn rename_new(source: &Path, destination: &Path) -> Result<(), String> {
     use rustix::fs::{renameat_with, RenameFlags, CWD};
     renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE)
         .map_err(|error| error.to_string())
 }
 
 #[cfg(target_os = "windows")]
-fn rename_new(source: &Path, destination: &Path) -> Result<(), String> {
+pub(crate) fn rename_new(source: &Path, destination: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     extern "system" {

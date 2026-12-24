@@ -2,6 +2,8 @@
 
 Run `cargo run` from this directory. The server listens only on `127.0.0.1`; `SYNC_PORT` defaults to `3091` and `SYNC_DB` defaults to `sync-dev.sqlite3`. This is a local development service for synthetic vaults, with no account isolation, authentication, or transport security. Do not expose it or connect real vaults.
 
+For the separate authenticated router and its configuration, see [the v2 contract](V2.md). Never proxy the default preview mode.
+
 ## v1 HTTP API
 
 Document IDs and checkpoint names are opaque 1–128 character `[A-Za-z0-9_-]` tokens. Revisions are positive integers, globally increasing, and also serve as change-feed sequence numbers. All document mutations require an exact `expected_head` (compare-and-swap); a stale write returns HTTP 409 with `{"error":"stale_head","current_head":<revision or null>}`. Mutations return HTTP 201 and a change record:

@@ -2,9 +2,9 @@
   import { ChevronDown, Clock3, FileText, FolderOpen, Search, SquarePen } from 'lucide-svelte';
   import type { NoteSummary } from './native';
 
-  let { notes, mod, needsVault, onOpenVault, onPreview, onOpenNote, onQuickOpen, onOpenFile, onSearch, onNewNote }: {
+  let { notes, mod, needsVault, onOpenVault, onSync, onPreview, onOpenNote, onQuickOpen, onOpenFile, onSearch, onNewNote }: {
     notes: NoteSummary[]; mod: string; needsVault: boolean;
-    onOpenVault: () => void; onPreview: () => void; onOpenNote: (id: string) => void;
+    onOpenVault: () => void; onSync?: () => void; onPreview: () => void; onOpenNote: (id: string) => void;
     onQuickOpen: () => void; onOpenFile: () => void; onSearch: () => void; onNewNote: () => void;
   } = $props();
   const actions = $derived([
@@ -22,6 +22,7 @@
       <p>Choose an existing folder for your notes. Writeback opens its Markdown files in place and saves new notes there.</p>
       <button class="open-vault" onclick={onOpenVault}><FolderOpen size={17} /> Open Folder as Vault…</button>
       <div class="secondary" role="group" aria-label="Other ways to open notes">
+        {#if onSync}<button onclick={onSync}>Set up Writeback Sync…</button>{/if}
         <button onclick={onOpenFile}>Open a single file…</button>
         <button onclick={onPreview}>Use Preview Workspace</button>
       </div>
