@@ -47,15 +47,15 @@
     height: var(--mac-toolbar-control);
     padding: 2px;
     gap: 1px;
-    border: 1px solid var(--mac-chrome-line);
-    border-radius: 9px;
-    background: var(--mac-control-fill);
+    border: .5px solid var(--mac-glass-rim);
+    border-radius: 999px;
+    background: var(--mac-glass-fill);
     color: var(--muted);
-    box-shadow: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
+    box-shadow: 0 1px 3px rgb(0 0 0 / .12);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
   }
-  :global(.mac) button { border-radius: 6px; }
+  :global(.mac) button { border-radius: 999px; }
   :global(.mac) button:focus-visible { outline-color: var(--ring); }
   @media (prefers-reduced-motion: reduce) {
     button { transition: none; }

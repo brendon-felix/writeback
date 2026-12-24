@@ -10,6 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [{ "label": "main", "title": "Writeback", "width": 1180, "height": 820, "minWidth": 840, "minHeight": 510 }],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; frame-src https:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost https://publish.x.com/oembed; object-src 'none'; base-uri 'none'",

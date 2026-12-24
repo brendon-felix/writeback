@@ -202,14 +202,23 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   :root { --surface-blur: none; --glass-tint: var(--raised); --legible-tint: var(--raised); --frosted-tint: var(--raised); --rail-drawer-tint: var(--rail-drawer-fill); --rail-dock-fill: var(--rail-dock-solid); }
   .top-edge::before { display: none; }
 }
-/* Golden Gate: AppKit clips the window; the WebView draws a continuous sidebar
-   and a flat scroll-edge material. Linux and Windows keep their existing chrome. */
+/* Golden Gate: the window is transparent and AppKit draws the sidebar material
+   (NSVisualEffectView) behind the WebView. Only the content pane is opaque, and
+   the whole shell is clipped to the window's 20pt continuous corners.
+   Linux and Windows keep their existing chrome. */
+.mac, .mac body, .mac #app { background: transparent; }
 .mac .workspace {
+  background: transparent;
+  border-radius: 20px;
+  overflow: hidden;
   --mac-titlebar-height: 52px;
   --mac-toolbar-control: 36px;
-  --mac-sidebar: #232326;
+  --mac-sidebar: rgb(30 30 32 / .18);
+  --mac-sidebar-solid: #232326;
   --mac-titlebar-solid: #242426;
-  --mac-titlebar-tint: rgb(36 36 38 / .88);
+  --mac-titlebar-tint: rgb(36 36 38 / .5);
+  --mac-glass-fill: rgb(58 58 62 / .55);
+  --mac-glass-rim: rgb(255 255 255 / .13);
   --mac-chrome-line: rgb(255 255 255 / .10);
   --mac-control-fill: rgb(255 255 255 / .055);
   --mac-control-hover: rgb(255 255 255 / .105);
@@ -217,16 +226,19 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 }
 @media (prefers-color-scheme: light) {
   .mac .workspace {
-    --mac-sidebar: #f0efed;
+    --mac-sidebar: rgb(246 245 243 / .22);
+    --mac-sidebar-solid: #f0efed;
     --mac-titlebar-solid: #f6f5f4;
-    --mac-titlebar-tint: rgb(246 245 244 / .91);
+    --mac-titlebar-tint: rgb(250 249 248 / .55);
+    --mac-glass-fill: rgb(255 255 255 / .62);
+    --mac-glass-rim: rgb(0 0 0 / .08);
     --mac-chrome-line: rgb(28 25 25 / .12);
     --mac-control-fill: rgb(28 25 25 / .045);
     --mac-control-hover: rgb(28 25 25 / .09);
     --mac-control-pressed: rgb(28 25 25 / .14);
   }
 }
-.mac .note-pane { --workspace-top-edge: var(--mac-titlebar-height); }
+.mac .note-pane { --workspace-top-edge: var(--mac-titlebar-height); background: var(--paper); }
 .mac .window-bar { height: var(--mac-titlebar-height); gap: 8px; padding-inline: 12px; }
 .mac .rail-collapsed .window-bar { padding-left: 136px; }
 .mac .top-edge { border-block-end: 1px solid transparent; }
@@ -243,10 +255,10 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   backdrop-filter: var(--mac-titlebar-blur, none);
 }
 @supports (backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px)) {
-  .mac .workspace { --mac-titlebar-material: var(--mac-titlebar-tint); --mac-titlebar-blur: blur(20px) saturate(115%); }
+  .mac .workspace { --mac-titlebar-material: var(--mac-titlebar-tint); --mac-titlebar-blur: blur(10px) saturate(140%); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .mac .workspace { --mac-titlebar-material: var(--mac-titlebar-solid); --mac-titlebar-blur: none; }
+  .mac .workspace { --mac-titlebar-material: var(--mac-titlebar-solid); --mac-titlebar-blur: none; --mac-sidebar: var(--mac-sidebar-solid); }
 }
 .mac :is(.dock-panel, .rail.drawer) {
   width: var(--rail-width);
@@ -259,6 +271,9 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   backdrop-filter: none;
 }
 .mac .dock-panel { inset-block: 0; }
+/* The hover drawer floats over the note, so it blurs the note in the WebView. */
+.mac .rail.drawer { background: var(--mac-titlebar-tint); -webkit-backdrop-filter: blur(30px) saturate(150%); backdrop-filter: blur(30px) saturate(150%); }
+@media (prefers-reduced-transparency: reduce) { .mac .rail.drawer { background: var(--mac-sidebar-solid); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 /* Hover still reveals the same sidebar, but below the titlebar controls. */
 .mac .rail.drawer { inset: var(--mac-titlebar-height) auto 0 0; padding-block-start: 8px; }
 .mac .rail-titlebar { height: var(--mac-titlebar-height); }
@@ -270,18 +285,19 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .mac .rail-view-switch > button[aria-pressed='true'] { background: var(--mac-control-pressed); }
 .mac :is(.sidebar-toggle, .window-bar > .icon-button, .display-toggle, .source-mode-label) {
   color: var(--muted);
-  background: var(--mac-control-fill);
-  border: 1px solid var(--mac-chrome-line);
-  border-radius: 9px;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  background: var(--mac-glass-fill);
+  border: .5px solid var(--mac-glass-rim);
+  border-radius: 999px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / .12);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
 }
-/* The source control floats over content; give it an opaque resting surface. */
-.mac :is(.display-toggle, .source-mode-label) { background: var(--mac-titlebar-solid); }
 .mac :is(.sidebar-toggle, .window-bar > .icon-button, .display-toggle):hover {
   color: var(--ink);
-  background: color-mix(in srgb, var(--mac-titlebar-solid) 91%, var(--ink));
+  background: color-mix(in srgb, var(--mac-glass-fill) 85%, var(--ink));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .mac :is(.sidebar-toggle, .window-bar > .icon-button, .display-toggle, .source-mode-label) { background: var(--mac-titlebar-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 .mac :is(.sidebar-toggle, .window-bar > .icon-button) { min-width: var(--mac-toolbar-control); height: var(--mac-toolbar-control); }
 .mac .sidebar-toggle { top: calc((var(--mac-titlebar-height) - var(--mac-toolbar-control)) / 2); left: calc(var(--rail-width) - 48px); }
