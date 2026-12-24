@@ -12,6 +12,7 @@ mod search;
 mod sync_account;
 mod sync_desktop;
 mod sync_download;
+mod sync_encrypted_history;
 #[allow(dead_code)] // Not wired into enrollment or sync yet.
 mod sync_encrypted_transport;
 mod sync_key_store;
