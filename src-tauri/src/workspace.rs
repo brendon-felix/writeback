@@ -122,6 +122,7 @@ impl Workspace {
         } else if let Some(root) = selection.root() {
             // Never create a missing vault or silently follow a replacement symlink.
             if root.is_dir() && root.canonicalize().ok().as_deref() == Some(root) {
+                let _ = crate::known_vaults::remember(data, root);
                 ws.selection = selection;
             }
         }
@@ -138,6 +139,10 @@ impl Workspace {
                     .map_err(io)?;
                 let text = serde_json::to_string(&selection).map_err(io)?;
                 write_file(settings, &text, settings.exists())?;
+                if let (Some(data), Some(root)) = (settings.parent(), selection.root()) {
+                    // Only the switcher needs this; opening must still succeed.
+                    let _ = crate::known_vaults::remember(data, root);
+                }
             }
             self.selection = selection;
             self.vault_files.clear();

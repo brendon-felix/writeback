@@ -159,6 +159,10 @@ impl EnrollmentRecord {
         }
     }
 
+    pub(crate) fn vault_id(&self) -> &str {
+        &self.vault
+    }
+
     pub(crate) fn account_matches(&self, account: &EnrollmentAccount) -> bool {
         &self.account == account
     }

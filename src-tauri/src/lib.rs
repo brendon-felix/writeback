@@ -6,6 +6,7 @@ mod aliases;
 #[cfg(target_os = "macos")]
 mod chrome;
 mod desktop_files;
+mod known_vaults;
 mod local_files;
 mod rename_links;
 mod search;
@@ -205,6 +206,39 @@ async fn open_enrolled_workspace(
         let _ = (desktop, root);
         Err("Account replication is not available on this platform.".into())
     }
+}
+
+#[tauri::command]
+async fn known_vaults(window: tauri::WebviewWindow) -> Result<Vec<known_vaults::KnownVault>> {
+    main_window(&window)?;
+    let data = window
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || known_vaults::describe(&data))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Open a folder this device has opened before. Other paths need the picker.
+#[tauri::command]
+async fn open_known_workspace(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+    root: PathBuf,
+) -> Result<vault::Info> {
+    main_window(&window)?;
+    let data = window
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| error.to_string())?;
+    if !known_vaults::list(&data).contains(&root) {
+        return Err("Choose this vault’s folder with Open Folder as Vault.".into());
+    }
+    if !known_vaults::available(&root) {
+        return Err("This vault’s folder was moved or isn’t connected.".into());
+    }
+    select_workspace(&window, &desktop, vault::Selection::folder(&root)?)
 }
 
 #[tauri::command]
@@ -1393,6 +1427,7 @@ pub fn run() {
             sync_encrypted_desktop::encrypted_sync_expected,
             sync_encrypted_desktop::encrypted_sync_supported,
             sync_encrypted_desktop::encrypted_sync_status,
+            sync_encrypted_desktop::encrypted_sync_vaults,
             sync_encrypted_desktop::encrypted_sync_create_or_resume,
             sync_encrypted_desktop::encrypted_sync_recover,
             sync_encrypted_desktop::encrypted_sync_reveal_recovery_code,
@@ -1421,6 +1456,8 @@ pub fn run() {
             get_workspace,
             choose_workspace,
             open_enrolled_workspace,
+            known_vaults,
+            open_known_workspace,
             use_preview_workspace,
             search_notes,
             list_tags,

@@ -29,6 +29,16 @@ pub(crate) enum Recovery {
     },
 }
 
+/// A vault on the account, with every folder that syncs it on this device.
+#[derive(serde::Serialize)]
+pub(crate) struct AccountVault {
+    id: String,
+    name: Option<String>,
+    created: Option<i64>,
+    empty: bool,
+    roots: Vec<PathBuf>,
+}
+
 const DISABLED: &str = "Encrypted sync is not enabled in this build.";
 
 pub(crate) fn expected() -> bool {
@@ -79,6 +89,21 @@ pub(crate) async fn encrypted_sync_status(
 }
 
 #[tauri::command]
+pub(crate) async fn encrypted_sync_vaults(
+    window: WebviewWindow,
+    account: State<'_, SyncAccount>,
+) -> Result<Vec<AccountVault>> {
+    require(&window)?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    return native::vaults(&window, &account).await;
+    #[allow(unreachable_code)]
+    {
+        let _ = account;
+        Err(DISABLED.into())
+    }
+}
+
+#[tauri::command]
 pub(crate) async fn encrypted_sync_create_or_resume(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
@@ -101,13 +126,14 @@ pub(crate) async fn encrypted_sync_recover(
     desktop: State<'_, Desktop>,
     account: State<'_, SyncAccount>,
     root: Option<PathBuf>,
+    vault: Option<String>,
 ) -> Result<Recovery> {
     require(&window)?;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    return native::recover(window, &desktop, &account, root).await;
+    return native::recover(window, &desktop, &account, root, vault).await;
     #[allow(unreachable_code)]
     {
-        let _ = (desktop, account, root);
+        let _ = (desktop, account, root, vault);
         Err(DISABLED.into())
     }
 }
@@ -162,7 +188,7 @@ mod native {
         },
         sync_encrypted_enrollment_disk::{self as disk, DiskEnrollment},
         sync_encrypted_replica as replica,
-        sync_encrypted_transport::EncryptedTransport,
+        sync_encrypted_transport::{list_vaults, EncryptedTransport},
         sync_key_store::EnrollmentOsKeys,
         sync_remote::{principal, Principal},
     };
@@ -223,6 +249,57 @@ mod native {
     pub(super) async fn status(desktop: &Desktop, root: PathBuf) -> Result<Status> {
         active_root(desktop, &root)?;
         off_thread(move || is_ready(&root)).await
+    }
+
+    const UNREACHABLE: &str = "Could not load your vaults. Check your connection and sign-in.";
+
+    pub(super) async fn vaults(
+        window: &WebviewWindow,
+        account: &SyncAccount,
+    ) -> Result<Vec<AccountVault>> {
+        let data = safe(window.path().app_local_data_dir())?;
+        let (run, _, identity) = verified(account).await?;
+        let listed = list_vaults(&run).await.map_err(|_| UNREACHABLE)?;
+        let local = off_thread(move || {
+            let roots = crate::known_vaults::list(&data).into_iter();
+            Ok(roots
+                .filter_map(|root| Some((synced_vault(&root, &identity)?, root)))
+                .collect::<Vec<_>>())
+        })
+        .await?;
+        let mut vaults = Vec::with_capacity(listed.len());
+        for item in listed {
+            let matching = local.iter().filter(|(id, _)| *id == item.vault_id);
+            let roots: Vec<_> = matching.map(|(_, root)| root.clone()).collect();
+            let mut name = item.name;
+            // Vaults from before names, or whose naming was interrupted.
+            if let (None, Some(root)) = (&name, roots.first()) {
+                name = publish_name(&run, &item.vault_id, root).await;
+            }
+            vaults.push(AccountVault {
+                id: item.vault_id,
+                name,
+                created: item.created,
+                empty: item.revisions == 0,
+                roots,
+            });
+        }
+        Ok(vaults)
+    }
+
+    /// The vault this folder syncs, if it is set up for this account.
+    fn synced_vault(root: &Path, identity: &EnrollmentAccount) -> Option<String> {
+        let record = disk::existing(root).ok()??;
+        let ready = record.local_status().ok()? == LocalStatus::Initialized;
+        (ready && record.account_matches(identity)).then(|| record.vault_id().to_owned())
+    }
+
+    /// A missing name is only cosmetic, so failure is retried by `vaults`.
+    async fn publish_name(run: &AuthenticatedRun, id: &str, root: &Path) -> Option<String> {
+        let name = crate::known_vaults::name(root);
+        let remote = EncryptedTransport::new(run, id.parse().ok()?);
+        remote.put_name(&name).await.ok()?;
+        Some(name)
     }
 
     fn is_absent(path: &Path) -> bool {
@@ -298,7 +375,11 @@ mod native {
                 safe(runtime.block_on(enrollment.create()))?;
             }
             drop(slot);
-            genesis(&root, identity, &keys)
+            genesis(&root, identity.clone(), &keys)?;
+            if let Some(id) = synced_vault(&root, &identity) {
+                runtime.block_on(publish_name(&run, &id, &root));
+            }
+            Ok(())
         })
         .await?;
         Ok(Setup::Completed)
@@ -362,16 +443,23 @@ mod native {
         desktop: &Desktop,
         account: &SyncAccount,
         root: Option<PathBuf>,
+        vault: Option<String>,
     ) -> Result<Recovery> {
         let _setup = SETUP.try_lock().map_err(|_| BUSY)?;
         recovery_scope(desktop, root.as_deref())?;
         let (run, original, _) = verified(account).await?;
+        let listed = list_vaults(&run).await.map_err(|_| UNREACHABLE)?;
         drop(run);
+        if let Some(vault) = &vault {
+            if !listed.iter().any(|item| item.vault_id == *vault) {
+                return Err("This vault is no longer on your account.".into());
+            }
+        }
         let picker = window
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Choose where to put the recovered vault");
+            .set_title("Choose where to put the vault folder");
         let Some(parent) = off_thread(move || Ok(picker.blocking_pick_folder())).await? else {
             return Ok(Recovery::Cancelled(Setup::Cancelled));
         };
@@ -384,6 +472,13 @@ mod native {
             return Ok(Recovery::Cancelled(Setup::Cancelled));
         };
         let id = vault_from_code(code.as_str())?;
+        if vault.is_some_and(|vault| vault != id.to_string()) {
+            return Err("That recovery code is for a different vault.".into());
+        }
+        let named = listed
+            .into_iter()
+            .find(|item| item.vault_id == id.to_string())
+            .and_then(|item| item.name);
         let _writer = desktop
             .vault_writes
             .try_write()
@@ -395,8 +490,15 @@ mod native {
         }
         let runtime = tokio::runtime::Handle::current();
         off_thread(move || {
-            let name = format!("Writeback Recovered {}", uuid::Uuid::new_v4());
-            let staged = StagedVault::new(&parent, &name)?;
+            // The name is unauthenticated: StagedVault rejects unsafe ones and
+            // existing folders, and only this fresh name is used instead.
+            let staged = match named.map(|name| StagedVault::new(&parent, &name)) {
+                Some(Ok(staged)) => staged,
+                _ => {
+                    let name = format!("Writeback Recovered {}", uuid::Uuid::new_v4());
+                    StagedVault::new(&parent, &name)?
+                }
+            };
             let folder = safe(staged.staging_path().canonicalize())?;
             let keys = safe(EnrollmentOsKeys::new(identity.clone()))?;
             let mut slot = safe(DiskEnrollment::open(&folder, identity.clone()))?;
