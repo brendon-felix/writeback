@@ -32,6 +32,8 @@ use zeroize::{Zeroize, Zeroizing};
 const WORKOS_AUTHORIZE: &str = "https://api.workos.com/user_management/authorize";
 const WORKOS_AUTHENTICATE: &str = "https://api.workos.com/user_management/authenticate";
 const CALLBACK_PATH: &str = "/oauth/callback";
+// WorkOS AuthKit staging requires the registered exact loopback URI.
+const CALLBACK_PORT: u16 = 53187;
 // AuthKit does not document expires_in on its session response. This is a
 // conservative local reuse limit, not a claim about the JWT's actual expiry.
 const ACCESS_CACHE_LIMIT: Duration = Duration::from_secs(60);
@@ -219,9 +221,9 @@ impl Deployment {
     }
 
     async fn authorize(&self) -> Result<TokenSet> {
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, CALLBACK_PORT))
             .await
-            .map_err(|_| "Could not listen for the Writeback Sync browser callback.")?;
+            .map_err(|_| "Could not start browser sign-in. Close other Writeback windows and try again.")?;
         let authority = listener
             .local_addr()
             .map_err(|_| "Could not get the Writeback Sync callback address.")?
