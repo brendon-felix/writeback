@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { WorkspaceInfo } from './native';
 import { SyncOnboardingError, type DownloadVaultRequest, type RemoteVault } from './sync-onboarding';
 
 export type SyncAccountStatus = {
@@ -24,6 +25,7 @@ export const syncNative = {
   status: () => call<SyncAccountStatus>('sync_account_status'),
   supported: () => call<boolean>('account_replication_supported'),
   enrolled: (root: string) => call<boolean>('account_sync_enrolled', { root }),
+  openEnrolled: (root: string) => call<WorkspaceInfo>('open_enrolled_workspace', { root }),
   tick: (root: string) => call<{ more: boolean; excludedHiddenEntries: number }>('account_sync_tick', { root }),
   enrollUpload: (root: string, name: string) => call<void>('account_sync_enroll_upload', { root, name }),
   signIn: async (signal: AbortSignal) => {

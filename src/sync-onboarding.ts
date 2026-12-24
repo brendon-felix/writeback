@@ -25,7 +25,9 @@ export type SyncOnboardingProps = {
   /** Return null/undefined if the native folder picker is dismissed. */
   onChooseFolder?: (signal: AbortSignal) => Promise<string | null | undefined>;
   /** Revalidate the destination at write time: it must be empty or a nonexistent child; never merge. */
-  onDownload?: (request: DownloadVaultRequest, signal: AbortSignal) => Promise<void>;
+  onDownload?: (request: DownloadVaultRequest, signal: AbortSignal) => Promise<string | void>;
+  /** Open a successfully published, enrolled folder; do not download it again on failure. */
+  onOpenDownloaded?: (root: string) => Promise<void>;
   /** Verify the source is still eligible. Resolve only after the requested upload/setup completes. */
   onCreate?: (request: CreateVaultRequest, signal: AbortSignal) => Promise<void>;
 };

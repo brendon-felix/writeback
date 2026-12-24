@@ -4,7 +4,7 @@
   import { downloadDestination, downloadFolderKind, newVaultFolderName, onboardingError } from './sync-onboarding';
   import type { CreateVaultRequest, DownloadDestination, RemoteVault, SyncOnboardingProps } from './sync-onboarding';
 
-  let { account, activeVault, allowExistingFolder = true, copyOnly = false, onSignIn, onSignOut, onListVaults, onChooseFolder, onDownload, onCreate }: SyncOnboardingProps = $props();
+  let { account, activeVault, allowExistingFolder = true, copyOnly = false, onSignIn, onSignOut, onListVaults, onChooseFolder, onDownload, onOpenDownloaded, onCreate }: SyncOnboardingProps = $props();
   const id = $props.id();
   const labels = {
     signIn: 'Waiting for browser sign-in…', signOut: 'Signing out…', folder: 'Waiting for the folder picker…',
@@ -12,7 +12,7 @@
   } as const;
   type Action = keyof typeof labels;
   type Step = { kind: 'home' } | { kind: 'download'; vault: RemoteVault } | { kind: 'create' }
-    | { kind: 'confirm'; request: CreateVaultRequest } | { kind: 'success'; action: 'download' | 'create'; message: string };
+    | { kind: 'confirm'; request: CreateVaultRequest } | { kind: 'success'; action: 'download' | 'create'; message: string; root?: string };
 
   let step = $state.raw<Step>({ kind: 'home' });
   let preferredFolderKind = $state<DownloadDestination['kind']>('existing');
@@ -26,6 +26,8 @@
   let cancellationRequested = $state(false);
   let failure = $state.raw<{ action: Action; message: string }>();
   let announcement = $state('');
+  let opening = $state(false);
+  let openError = $state('');
   let heading = $state<HTMLHeadingElement>();
   let actionHeading = $state<HTMLHeadingElement>();
   let stopButton = $state<HTMLButtonElement>();
@@ -166,9 +168,20 @@
     if (step.kind !== 'download' || !destination || !onDownload) return;
     const request = { vault: step.vault, destination };
     const callback = onDownload;
-    void run('download', signal => callback(request, signal), 'Could not download the vault. Check the connection and destination, then try again.', () => {
-      void show({ kind: 'success', action: 'download', message: `A copy of “${request.vault.name}” was downloaded to the selected location.` });
+    void run('download', signal => callback(request, signal), 'Could not download the vault. Check the connection and destination, then try again.', root => {
+      openError = '';
+      void show({ kind: 'success', action: 'download', root: root || undefined,
+        message: !copyOnly && root ? `“${request.vault.name}” is downloaded. Open it to start syncing on this device.` : `A copy of “${request.vault.name}” was downloaded to the selected location.` });
     });
+  }
+
+  async function openDownloaded(root: string) {
+    if (opening || !onOpenDownloaded) return;
+    openError = '';
+    opening = true;
+    try { await onOpenDownloaded(root); }
+    catch (error) { openError = onboardingError(error, 'Could not open the vault. The download is still on disk.'); }
+    finally { opening = false; }
   }
 
   function startCreate() {
@@ -308,7 +321,12 @@
       <div class="card">
         <h4 tabindex="-1" bind:this={actionHeading}>{step.action === 'download' ? 'Download complete' : 'Remote vault created'}</h4>
         <p>{step.message}</p>
-        <button class="primary" type="button" disabled={!!operation} onclick={() => show({ kind: 'home' })}>Done</button>
+        {#if !copyOnly && step.root && onOpenDownloaded}
+          {@const root = step.root}
+          <button class="primary" type="button" disabled={opening} onclick={() => void openDownloaded(root)}>{opening ? 'Opening…' : 'Open synced vault'}</button>
+          {#if openError}<p class="error" role="alert">{openError}</p>{/if}
+        {/if}
+        <button type="button" disabled={!!operation || opening} onclick={() => show({ kind: 'home' })}>Done</button>
       </div>
     {/if}
   {/if}

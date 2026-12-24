@@ -1796,14 +1796,17 @@
     }
   }
 
-  async function openWorkspace(preview = false) {
-    if (!loaded || switchingWorkspace || browsing || quitting || creatingNote || vaultAction || vaultChanging || closingTabs.size) return;
+  async function openWorkspace(preview = false, downloadedRoot?: string) {
+    if (!loaded || switchingWorkspace || browsing || quitting || creatingNote || vaultAction || vaultChanging || closingTabs.size) {
+      if (downloadedRoot) throw new SyncOnboardingError('The workspace is busy. Try opening the downloaded vault again.');
+      return;
+    }
     const trigger = document.activeElement;
     switchingWorkspace = true;
     if (picker) dismissPicker();
     if (filesVisible) closeFiles();
     if (noteMenu) dismissNoteMenu();
-    if (settingsOpen) dismissSettings();
+    if (settingsOpen && !downloadedRoot) dismissSettings();
     searchInitial = undefined;
     tagsOpen = false;
     noteNavigator = undefined;
@@ -1815,15 +1818,18 @@
       rememberPosition();
       persistLayout();
       if ((await Promise.all(bufferIds().map(flush))).includes(false)) {
+        if (downloadedRoot) throw new SyncOnboardingError('Save pending edits before opening another vault.');
         error = 'Save pending edits before opening another vault.';
         return;
       }
-      const selected = await (preview ? desktop.previewWorkspace() : desktop.chooseWorkspace());
+      const selected = await (downloadedRoot ? syncNative.openEnrolled(downloadedRoot) : preview ? desktop.previewWorkspace() : desktop.chooseWorkspace());
+      if (downloadedRoot && settingsOpen) dismissSettings();
       if (!selected || (selected.kind === workspaceInfo.kind && (selected.kind !== 'folder' || (workspaceInfo.kind === 'folder' && selected.root === workspaceInfo.root)))) return;
       await loadWorkspace(selected);
       persistLayout();
       await recoverLegacyDraft();
     } catch (e) {
+      if (downloadedRoot && settingsOpen) throw e;
       error = `Could not open the vault: ${e}`;
     } finally {
       switchingWorkspace = false;
@@ -3719,7 +3725,7 @@
         <p>Writeback Sync keeps vaults in ordinary folders on each device.</p>
         <p role="status">Account sync is not configured in this build. Your vault stays local.</p>
       {:else}
-        {#if accountReplication}<p><strong>Pilot:</strong> Use disposable vaults only. Open the downloaded folder as a vault to start ongoing sync. Hidden folders and files larger than 256 KiB are not supported.</p>{/if}
+        {#if accountReplication}<p><strong>Pilot:</strong> Use disposable vaults only. Hidden folders and files larger than 256 KiB are not supported.</p>{/if}
         {#if syncAccountStatus.error}<p role="status">{syncAccountStatus.error}</p>{/if}
         <SyncOnboarding account={syncAccountStatus.signedIn ? { label: 'Writeback account' } : null}
           allowExistingFolder={false} copyOnly={!accountReplication}
@@ -3738,7 +3744,8 @@
             try { syncAccountStatus = await syncNative.signOut(); }
             catch (error) { syncAccountStatus = await syncNative.status(); throw error; }
           }} onListVaults={syncNative.list} onChooseFolder={syncNative.chooseParent}
-          onDownload={async (request, signal) => { await syncNative.downloadCopy(request, signal, accountReplication); }} />
+          onDownload={(request, signal) => syncNative.downloadCopy(request, signal, accountReplication)}
+          onOpenDownloaded={accountReplication ? root => openWorkspace(false, root) : undefined} />
       {/if}
     {/snippet}
     {#snippet aiPanel()}

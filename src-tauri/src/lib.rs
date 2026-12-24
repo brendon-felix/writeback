@@ -160,6 +160,31 @@ async fn choose_workspace(
 }
 
 #[tauri::command]
+async fn open_enrolled_workspace(
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+    root: std::path::PathBuf,
+) -> Result<vault::Info> {
+    main_window(&window)?;
+    if !sync_desktop::pilot_enabled() {
+        return Err("Account replication is not enabled in this build.".into());
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let selection = vault::Selection::folder(&root)?;
+        if sync_replica::existing_binding(&root)?.is_none() {
+            return Err("The downloaded folder is no longer enrolled. Check its location.".into());
+        }
+        select_workspace(&window, &desktop, selection)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (desktop, root);
+        Err("Account replication is not available on this platform.".into())
+    }
+}
+
+#[tauri::command]
 async fn use_preview_workspace(
     window: tauri::WebviewWindow,
     desktop: State<'_, Desktop>,
@@ -1365,6 +1390,7 @@ pub fn run() {
             change_vault_tree,
             get_workspace,
             choose_workspace,
+            open_enrolled_workspace,
             use_preview_workspace,
             search_notes,
             list_tags,
