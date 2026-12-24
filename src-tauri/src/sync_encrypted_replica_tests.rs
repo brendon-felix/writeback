@@ -408,6 +408,60 @@ async fn missing_genesis_foreign_apply_conflicts_and_renames_do_not_mutate() {
 }
 
 #[tokio::test]
+async fn divergent_edits_can_be_preserved_and_reconciled_without_resetting_state() {
+    let left = initialize_fixture();
+    let mut right = Fixture::new();
+    right.id = left.id;
+    right.keys.root.replace(left.keys.root.borrow().clone());
+    right.check = VaultCheck::from_wire(left.check.as_wire().to_vec()).unwrap();
+    initialize_unlocked(&right.unlock()).unwrap();
+    let remote = left.remote();
+    let first = left.root.join("Note.md");
+    let second = right.root.join("Note.md");
+    diskfs::write(&first, b"common base").unwrap();
+    tick_unlocked(left.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    tick_unlocked(right.unlock(), &remote, ModeOfTick::Pull(None))
+        .await
+        .unwrap();
+
+    diskfs::write(&first, b"left edit").unwrap();
+    diskfs::write(&second, b"right edit").unwrap();
+    tick_unlocked(left.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    assert!(matches!(
+        tick_unlocked(right.unlock(), &remote, ModeOfTick::Replicate).await,
+        Err(Error::Conflict)
+    ));
+    assert_eq!(diskfs::read(&first).unwrap(), b"left edit");
+    assert_eq!(diskfs::read(&second).unwrap(), b"right edit");
+    assert_eq!(
+        right.unlock().load().unwrap().unwrap().checkpoint.cursor(),
+        1
+    );
+    assert_eq!(remote.entries.borrow().len(), 2);
+
+    // Model an explicit user decision in a disposable vault: save the local
+    // version as a new note, then restore the common base at the blocked path.
+    let copy = "Note (right edit).md";
+    diskfs::copy(&second, right.root.join(copy)).unwrap();
+    diskfs::write(&second, b"common base").unwrap();
+    remote.root.set(&right.root);
+    tick_unlocked(right.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    tick_unlocked(left.unlock(), &remote, ModeOfTick::Pull(None))
+        .await
+        .unwrap();
+    for root in [&left.root, &right.root] {
+        assert_eq!(diskfs::read(root.join("Note.md")).unwrap(), b"left edit");
+        assert_eq!(diskfs::read(root.join(copy)).unwrap(), b"right edit");
+    }
+}
+
+#[tokio::test]
 async fn two_replicas_send_and_receive_the_same_object_move() {
     let left = initialize_fixture();
     let mut right = Fixture::new();
