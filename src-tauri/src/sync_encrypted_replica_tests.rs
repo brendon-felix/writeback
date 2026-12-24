@@ -8,7 +8,7 @@ use tempfile::TempDir;
 use writeback_sync_core::apply::ApplyPoint;
 
 struct Fake<'a> {
-    root: &'a Path,
+    root: Cell<&'a Path>,
     pin: VaultCheck,
     entries: RefCell<Vec<(RevisionEntry, Vec<u8>)>>,
     attempts: RefCell<Vec<Vec<u8>>>,
@@ -66,7 +66,7 @@ impl Remote for Fake<'_> {
         parent: Option<CommitId>,
         cursor: i64,
     ) -> Result<RevisionEntry> {
-        let durable = diskfs::read(self.root.join(JOURNAL_DIR).join(STATE)).unwrap();
+        let durable = diskfs::read(self.root.get().join(JOURNAL_DIR).join(STATE)).unwrap();
         let state: State = serde_json::from_slice(&durable).unwrap();
         assert_eq!(state.checkpoint.cursor(), cursor);
         assert!(state.outbox.is_some());
@@ -95,7 +95,7 @@ impl Remote for Fake<'_> {
         drop(entries);
         let entry = self.add(sealed);
         if let Some(newer) = self.replacement.take() {
-            diskfs::write(self.root.join("Note.md"), newer).unwrap();
+            diskfs::write(self.root.get().join("Note.md"), newer).unwrap();
         }
         if self.lose_response.replace(false) {
             return Err(TransportError::RequestFailed.into());
@@ -189,7 +189,7 @@ impl Fixture {
 
     fn remote(&self) -> Fake<'_> {
         Fake {
-            root: &self.root,
+            root: Cell::new(&self.root),
             pin: VaultCheck::from_wire(self.check.as_wire().to_vec()).unwrap(),
             entries: RefCell::default(),
             attempts: RefCell::default(),
@@ -382,7 +382,8 @@ async fn missing_genesis_foreign_apply_conflicts_and_renames_do_not_mutate() {
         .await
         .unwrap();
     let moved = fixture.root.join("Moved.md");
-    diskfs::rename(&note, &moved).unwrap();
+    diskfs::copy(&note, &moved).unwrap();
+    diskfs::remove_file(&note).unwrap();
     assert!(matches!(
         tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate).await,
         Err(Error::RenameBlocked)
@@ -396,7 +397,7 @@ async fn missing_genesis_foreign_apply_conflicts_and_renames_do_not_mutate() {
         object,
         Some(first.commit_id),
         "Moved.md",
-        b"remote",
+        b"edited rename",
     );
     assert!(matches!(
         tick_unlocked(ready, &remote, ModeOfTick::Replicate).await,
@@ -407,6 +408,151 @@ async fn missing_genesis_foreign_apply_conflicts_and_renames_do_not_mutate() {
 }
 
 #[tokio::test]
+async fn two_replicas_send_and_receive_the_same_object_move() {
+    let left = initialize_fixture();
+    let mut right = Fixture::new();
+    right.id = left.id;
+    right.keys.root.replace(left.keys.root.borrow().clone());
+    right.check = VaultCheck::from_wire(left.check.as_wire().to_vec()).unwrap();
+    initialize_unlocked(&right.unlock()).unwrap();
+    let remote = left.remote();
+    diskfs::write(left.root.join("Note.md"), b"same bytes").unwrap();
+    let first = tick_unlocked(left.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    assert!(first.uploaded);
+    tick_unlocked(right.unlock(), &remote, ModeOfTick::Pull(None))
+        .await
+        .unwrap();
+    diskfs::create_dir(left.root.join("Archive")).unwrap();
+    diskfs::rename(
+        left.root.join("Note.md"),
+        left.root.join("Archive/Moved.md"),
+    )
+    .unwrap();
+    remote.lose_response.set(true);
+    assert!(matches!(
+        tick_unlocked(left.unlock(), &remote, ModeOfTick::Replicate).await,
+        Err(Error::Transport(TransportError::RequestFailed))
+    ));
+    assert!(left
+        .unlock()
+        .load()
+        .unwrap()
+        .unwrap()
+        .outgoing_move
+        .is_some());
+    let retry = tick_unlocked(left.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    assert!(retry.uploaded);
+    assert_eq!(remote.attempts.borrow()[1], remote.attempts.borrow()[2]);
+    tick_unlocked(right.unlock(), &remote, ModeOfTick::Pull(None))
+        .await
+        .unwrap();
+    assert_eq!(
+        diskfs::read(right.root.join("Archive/Moved.md")).unwrap(),
+        b"same bytes"
+    );
+    assert!(!right.root.join("Note.md").exists());
+    diskfs::rename(
+        right.root.join("Archive/Moved.md"),
+        right.root.join("Back.md"),
+    )
+    .unwrap();
+    remote.root.set(&right.root);
+    assert!(
+        tick_unlocked(right.unlock(), &remote, ModeOfTick::Replicate)
+            .await
+            .unwrap()
+            .uploaded
+    );
+    tick_unlocked(left.unlock(), &remote, ModeOfTick::Pull(None))
+        .await
+        .unwrap();
+    assert_eq!(
+        diskfs::read(left.root.join("Back.md")).unwrap(),
+        b"same bytes"
+    );
+    assert!(!left.root.join("Archive/Moved.md").exists());
+    let entries = remote.entries.borrow();
+    assert_eq!(entries.len(), 3);
+    assert!(entries
+        .iter()
+        .all(|(entry, _)| entry.object_id == entries[0].0.object_id));
+}
+
+#[tokio::test]
+async fn incoming_move_does_not_replace_destination_and_resumes_after_syscall() {
+    for collision in [false, true] {
+        let fixture = initialize_fixture();
+        let remote = fixture.remote();
+        let ready = fixture.unlock();
+        let object = ObjectId::generate().unwrap();
+        let first = put(&ready, &remote, object, None, "Note.md", b"base");
+        let second = put(
+            &ready,
+            &remote,
+            object,
+            Some(first.commit_id),
+            "Moved.md",
+            b"base",
+        );
+        let mut state = ready.load().unwrap().unwrap();
+        drop(ready);
+        let mut ready = fixture.unlock();
+        receive(
+            &mut ready,
+            &mut state,
+            first,
+            &remote.read(first).await.unwrap(),
+        )
+        .unwrap();
+        let packet = remote.read(second).await.unwrap();
+        let verified = state
+            .checkpoint
+            .verify(&ready.key, second, &packet)
+            .unwrap();
+        prepare_move(&ready, &mut state, second, &packet, &verified).unwrap();
+        let source = fixture.root.join("Note.md");
+        let destination = fixture.root.join("Moved.md");
+        if collision {
+            // Equality does not authorize consuming a different inode.
+            diskfs::write(&destination, b"base").unwrap();
+            assert_eq!(
+                finish_move(&ready, &mut state, second, &packet, || panic!(
+                    "must not move"
+                )),
+                Err(Error::Conflict)
+            );
+            assert!(source.exists());
+            assert_eq!(diskfs::read(&destination).unwrap(), b"base");
+            diskfs::remove_file(&destination).unwrap();
+        }
+        assert_eq!(
+            finish_move(&ready, &mut state, second, &packet, || Err(
+                Error::Filesystem
+            )),
+            Err(Error::Filesystem)
+        );
+        assert!(!source.exists());
+        assert_eq!(diskfs::read(&destination).unwrap(), b"base");
+        drop(ready);
+        let tick = tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None))
+            .await
+            .unwrap();
+        assert_eq!(tick.cursor, 2);
+        assert!(fixture
+            .unlock()
+            .load()
+            .unwrap()
+            .unwrap()
+            .incoming_move
+            .is_none());
+    }
+}
+
+#[tokio::test]
 async fn stale_cursor_preserves_exact_pending_intent_and_blocks_pull() {
     let fixture = initialize_fixture();
     let remote = fixture.remote();
@@ -414,7 +560,7 @@ async fn stale_cursor_preserves_exact_pending_intent_and_blocks_pull() {
     let mut state = ready.load().unwrap().unwrap();
     let local = fixture.root.join("Note.md");
     diskfs::write(&local, b"my queued save").unwrap();
-    state.outbox = outgoing(&ready, &state.checkpoint).unwrap();
+    state.outbox = outgoing(&ready, &mut state).unwrap();
     ready.disk.save(&state).unwrap();
     put(
         &ready,

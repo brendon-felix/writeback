@@ -8,6 +8,7 @@ use std::{
     fs::File,
     io::{Read, Write},
     path::Path,
+    time::SystemTime,
 };
 
 use rustix::{
@@ -105,6 +106,66 @@ struct State {
     pin: Hash,
     checkpoint: Checkpoint,
     outbox: Option<Outbox>,
+    // Omit empty fields to keep v1 apply-marker hashes valid on upgrade.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    observed: BTreeMap<String, Observed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    incoming_move: Option<IncomingMove>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outgoing_move: Option<OutgoingMove>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Inode {
+    device: u64,
+    inode: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Observed {
+    file: Inode,
+    created: SystemTime,
+    parent: Inode,
+}
+
+impl Observed {
+    fn same_file(self, other: Self) -> bool {
+        self.file == other.file && self.created == other.created
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OutgoingMove {
+    from: String,
+    to: String,
+    destination: Observed,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IncomingMove {
+    revision: i64,
+    object: String,
+    commit: String,
+    envelope: Hash,
+    after_state: Hash,
+    from: String,
+    to: String,
+    source: Observed,
+    destination_parent: Inode,
+}
+
+impl IncomingMove {
+    fn entry(&self) -> Result<RevisionEntry> {
+        Ok(RevisionEntry {
+            revision: self.revision,
+            object_id: self.object.parse().map_err(|_| Error::InvalidState)?,
+            commit_id: self.commit.parse().map_err(|_| Error::InvalidState)?,
+        })
+    }
 }
 
 /// Small enough for ApplyJournal. Binds an independently authenticated
@@ -356,6 +417,9 @@ fn initialize_unlocked(ready: &Unlocked) -> Result<()> {
         pin: hash(ready.check.as_wire()),
         checkpoint: Checkpoint::default(),
         outbox: None,
+        observed: BTreeMap::new(),
+        incoming_move: None,
+        outgoing_move: None,
     })
 }
 
@@ -416,6 +480,11 @@ async fn tick_unlocked(
         ModeOfTick::Replicate => None,
         ModeOfTick::Pull(through) => through,
     };
+    if state.incoming_move.is_some() && (pending.is_some() || state.outbox.is_some())
+        || state.outgoing_move.is_some() && state.outbox.is_none()
+    {
+        return Err(Error::InvalidState);
+    }
     if state.outbox.is_some() && (pending.is_some() || matches!(mode, ModeOfTick::Pull(_))) {
         return Err(Error::OutboxPending);
     }
@@ -427,6 +496,14 @@ async fn tick_unlocked(
     }
     if let Some(pending) = pending {
         recover(&mut ready, remote, &mut state, pending, through).await?;
+    }
+    if let Some(intent) = &state.incoming_move {
+        let entry = intent.entry()?;
+        if through.is_some_and(|end| entry.revision > end) {
+            return Err(Error::InvalidState);
+        }
+        let packet = remote.read(entry).await?;
+        finish_move(&ready, &mut state, entry, &packet, || Ok(()))?;
     }
     // Retry an exact durable request before advancing the checkpoint it binds.
     if state.outbox.is_some() {
@@ -468,7 +545,7 @@ async fn tick_unlocked(
     if page.has_more || matches!(mode, ModeOfTick::Pull(_)) {
         return Ok(result);
     }
-    if let Some(outbox) = outgoing(&ready, &state.checkpoint)? {
+    if let Some(outbox) = outgoing(&ready, &mut state)? {
         state.outbox = Some(outbox);
         ready.disk.save(&state)?;
         publish(&ready, remote, &mut state).await?;
@@ -490,8 +567,23 @@ async fn publish(ready: &Unlocked, remote: &impl Remote, state: &mut State) -> R
     let candidate = state
         .checkpoint
         .verify(&ready.key, expected, sealed.as_received())?;
-    if state.checkpoint.is_move(&candidate) {
-        return Err(Error::RenameBlocked);
+    match (
+        &state.outgoing_move,
+        move_base(&state.checkpoint, &candidate, expected.object_id)?,
+    ) {
+        (None, None) => (),
+        (Some(intent), Some((from, to, digest)))
+            if intent.from == from
+                && intent.to == to
+                && mutation_parts(candidate.mutation()).1.map(hash) == Some(digest)
+                && state
+                    .observed
+                    .get(from)
+                    .is_some_and(|old| old.same_file(intent.destination)) =>
+        {
+            ()
+        }
+        _ => return Err(Error::RenameBlocked),
     }
     let receipt = remote.append(&sealed, parent, cursor).await?;
     if receipt != expected {
@@ -507,13 +599,23 @@ async fn publish(ready: &Unlocked, remote: &impl Remote, state: &mut State) -> R
     let verified = state.checkpoint.verify(&ready.key, expected, &immutable)?;
     // An exact own acknowledgement advances its base but never rewrites local
     // bytes: the editor may have already created a newer save or recreation.
-    let next = next_state(state, &verified)?;
+    let is_move = state.outgoing_move.is_some();
+    let mut next = next_state(state, &verified)?;
+    if let Some(intent) = &state.outgoing_move {
+        next.observed.remove(&intent.from);
+        next.observed.insert(intent.to.clone(), intent.destination);
+    }
     ready.disk.save(&next)?;
     *state = next;
+    if !is_move {
+        remember_matching(ready, state, verified.mutation())?;
+    }
     Ok(())
 }
 
 fn next_state(state: &State, verified: &Verified) -> Result<State> {
+    let mut observed = state.observed.clone();
+    observed.remove(mutation_parts(verified.mutation()).0);
     Ok(State {
         version: VERSION,
         account: state.account.clone(),
@@ -521,7 +623,179 @@ fn next_state(state: &State, verified: &Verified) -> Result<State> {
         pin: state.pin,
         checkpoint: state.checkpoint.next(verified)?,
         outbox: None,
+        observed,
+        incoming_move: None,
+        outgoing_move: None,
     })
+}
+
+fn move_base<'a>(
+    checkpoint: &'a Checkpoint,
+    verified: &'a Verified,
+    object: ObjectId,
+) -> Result<Option<(&'a str, &'a str, Hash)>> {
+    if !checkpoint.is_move(verified) {
+        return Ok(None);
+    }
+    let (to, bytes) = mutation_parts(verified.mutation());
+    for head in checkpoint.live_paths() {
+        let (from, id, digest) = head?;
+        if id == object {
+            if bytes.map(hash) != Some(digest)
+                || !matches!(
+                    checkpoint.plan(verified, None, Some(digest)),
+                    Ok(Apply::Move { .. })
+                )
+            {
+                return Err(Error::RenameBlocked);
+            }
+            return Ok(Some((from, to, digest)));
+        }
+    }
+    Err(Error::InvalidState)
+}
+
+fn remember_matching(ready: &Unlocked, state: &mut State, mutation: Mutation<'_>) -> Result<()> {
+    let (path, Some(bytes)) = mutation_parts(mutation) else {
+        return Ok(());
+    };
+    let Some(dir) = parent(&ready.disk.root, path, false)? else {
+        return Ok(());
+    };
+    if let Some((live, Some(identity))) = observe_at(&dir, leaf(path))? {
+        if live == bytes && state.observed.get(path) != Some(&identity) {
+            state.observed.insert(path.into(), identity);
+            ready.disk.save(state)?;
+        }
+    }
+    Ok(())
+}
+
+fn prepare_move(
+    ready: &Unlocked,
+    state: &mut State,
+    entry: RevisionEntry,
+    packet: &ReceivedRevision,
+    verified: &Verified,
+) -> Result<()> {
+    let (from, to, digest) =
+        move_base(&state.checkpoint, verified, entry.object_id)?.ok_or(Error::InvalidState)?;
+    let from_dir = parent(&ready.disk.root, from, false)?.ok_or(Error::Conflict)?;
+    let (bytes, Some(source)) = observe_at(&from_dir, leaf(from))?.ok_or(Error::Conflict)? else {
+        return Err(Error::RenameBlocked);
+    };
+    if hash(&bytes) != digest {
+        return Err(Error::Conflict);
+    }
+    let to_dir = parent(&ready.disk.root, to, true)?.ok_or(Error::Conflict)?;
+    if exact_stat(&to_dir, leaf(to))?.is_some() {
+        return Err(Error::Conflict);
+    }
+    let destination_parent = inode(&to_dir)?;
+    if source.file.device != destination_parent.device {
+        return Err(Error::RenameBlocked);
+    }
+    let next = move_state(state, verified, from, to, source, destination_parent)?;
+    state.incoming_move = Some(IncomingMove {
+        after_state: state_hash(&next)?,
+        revision: entry.revision,
+        object: entry.object_id.to_string(),
+        commit: entry.commit_id.to_string(),
+        envelope: hash(packet.as_wire()),
+        from: from.into(),
+        to: to.into(),
+        source,
+        destination_parent,
+    });
+    ready.disk.save(state)
+}
+
+fn move_state(
+    state: &State,
+    verified: &Verified,
+    from: &str,
+    to: &str,
+    mut identity: Observed,
+    parent: Inode,
+) -> Result<State> {
+    let mut next = next_state(state, verified)?;
+    next.observed.remove(from);
+    identity.parent = parent;
+    next.observed.insert(to.into(), identity);
+    Ok(next)
+}
+
+fn finish_move(
+    ready: &Unlocked,
+    state: &mut State,
+    entry: RevisionEntry,
+    packet: &ReceivedRevision,
+    after_move: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let intent = state.incoming_move.as_ref().ok_or(Error::InvalidState)?;
+    if intent.entry()? != entry || intent.envelope != hash(packet.as_wire()) {
+        return Err(Error::ReceiptMismatch);
+    }
+    let verified = state.checkpoint.verify(&ready.key, entry, packet)?;
+    let (from, to, digest) =
+        move_base(&state.checkpoint, &verified, entry.object_id)?.ok_or(Error::InvalidState)?;
+    if from != intent.from || to != intent.to {
+        return Err(Error::InvalidState);
+    }
+    let next = move_state(
+        state,
+        &verified,
+        from,
+        to,
+        intent.source,
+        intent.destination_parent,
+    )?;
+    if state_hash(&next)? != intent.after_state {
+        return Err(Error::InvalidState);
+    }
+    let from_dir = parent(&ready.disk.root, from, false)?.ok_or(Error::Conflict)?;
+    let to_dir = parent(&ready.disk.root, to, false)?.ok_or(Error::Conflict)?;
+    if inode(&from_dir)? != intent.source.parent || inode(&to_dir)? != intent.destination_parent {
+        return Err(Error::Conflict);
+    }
+    if let Some((bytes, identity)) = observe_at(&from_dir, leaf(from))? {
+        if identity != Some(intent.source)
+            || hash(&bytes) != digest
+            || exact_stat(&to_dir, leaf(to))?.is_some()
+        {
+            return Err(Error::Conflict);
+        }
+        // Never replace a concurrent destination. In the last syscall race an
+        // external writer can change the source, so check the inode AND bytes
+        // afterward. On mismatch leave all entries and the intent intact.
+        match fs::renameat_with(
+            &from_dir,
+            leaf(from),
+            &to_dir,
+            leaf(to),
+            fs::RenameFlags::NOREPLACE,
+        ) {
+            Ok(()) => after_move()?,
+            Err(Errno::EXIST | Errno::NOENT) => return Err(Error::Conflict),
+            Err(_) => return Err(Error::Filesystem),
+        }
+    }
+    let confirmed_from = parent(&ready.disk.root, from, false)?.ok_or(Error::Conflict)?;
+    let confirmed_to = parent(&ready.disk.root, to, false)?.ok_or(Error::Conflict)?;
+    if inode(&confirmed_from)? != intent.source.parent
+        || inode(&confirmed_to)? != intent.destination_parent
+        || exact_stat(&confirmed_from, leaf(from))?.is_some()
+    {
+        return Err(Error::Conflict);
+    }
+    let (bytes, identity) = observe_at(&confirmed_to, leaf(to))?.ok_or(Error::Conflict)?;
+    if !identity.is_some_and(|id| id.same_file(intent.source)) || hash(&bytes) != digest {
+        return Err(Error::Conflict);
+    }
+    fs_err(confirmed_from.sync_all())?;
+    ready.disk.save(&next)?;
+    *state = next;
+    Ok(())
 }
 
 fn mutation_parts(mutation: Mutation<'_>) -> (&str, Option<&[u8]>) {
@@ -539,7 +813,8 @@ fn receive(
 ) -> Result<()> {
     let verified = state.checkpoint.verify(&ready.key, entry, packet)?;
     if state.checkpoint.is_move(&verified) {
-        return Err(Error::RenameBlocked);
+        prepare_move(ready, state, entry, packet, &verified)?;
+        return finish_move(ready, state, entry, packet, || Ok(()));
     }
     let (path, remote) = mutation_parts(verified.mutation());
     if remote.is_some_and(|bytes| bytes.len() > MAX_FILE) {
@@ -581,7 +856,8 @@ fn receive(
             .apply
             .prepare(path, local.as_deref(), remote, &marker),
     )?;
-    finish_apply(&mut ready.disk, state, next, path, &marker)
+    finish_apply(&mut ready.disk, state, next, path, &marker)?;
+    remember_matching(ready, state, verified.mutation())
 }
 
 fn finish_apply(
@@ -647,7 +923,8 @@ async fn recover(
     if state_hash(&next)? != marker.after_state {
         return Err(Error::InvalidState);
     }
-    finish_apply(&mut ready.disk, state, next, path, &pending.checkpoint)
+    finish_apply(&mut ready.disk, state, next, path, &pending.checkpoint)?;
+    remember_matching(ready, state, verified.mutation())
 }
 
 fn supported(path: &str) -> Result<()> {
@@ -708,20 +985,36 @@ fn parent(root: &File, path: &str, create: bool) -> Result<Option<File>> {
     Ok(Some(dir))
 }
 
+fn inode(file: &File) -> Result<Inode> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = fs_err(file.metadata())?;
+    Ok(Inode {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    })
+}
+
+fn leaf(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 fn observe(root: &File, path: &str) -> Result<Option<Vec<u8>>> {
     let Some(dir) = parent(root, path, false)? else {
         return Ok(None);
     };
-    let leaf = path.rsplit('/').next().ok_or(Error::Conflict)?;
-    let Some(before) = exact_stat(&dir, leaf)? else {
+    Ok(observe_at(&dir, leaf(path))?.map(|(bytes, _)| bytes))
+}
+
+fn observe_at(dir: &File, leaf: &str) -> Result<Option<(Vec<u8>, Option<Observed>)>> {
+    let Some(before) = exact_stat(dir, leaf)? else {
         fs_err(dir.sync_all())?;
         return Ok(None);
     };
-    let file = open_regular(&dir, leaf, &before)?;
+    let file = open_regular(dir, leaf, &before)?;
     let bytes = bounded_read(&file, MAX_FILE)?;
     fs_err(file.sync_all())?;
     fs_err(dir.sync_all())?;
-    let after = exact_stat(&dir, leaf)?.ok_or(Error::Conflict)?;
+    let after = exact_stat(dir, leaf)?.ok_or(Error::Conflict)?;
     if !regular(&after)
         || !same_inode(&before, &after)
         || before.st_size != after.st_size
@@ -731,7 +1024,15 @@ fn observe(root: &File, path: &str) -> Result<Option<Vec<u8>>> {
     {
         return Err(Error::Conflict);
     }
-    Ok(Some(bytes))
+    let identity = match fs_err(file.metadata())?.created() {
+        Ok(created) => Some(Observed {
+            file: inode(&file)?,
+            created,
+            parent: inode(dir)?,
+        }),
+        Err(_) => None, // This filesystem cannot prove rename identity.
+    };
+    Ok(Some((bytes, identity)))
 }
 
 #[derive(Default)]
@@ -811,55 +1112,120 @@ impl Scan {
     }
 }
 
-fn outgoing(ready: &Unlocked, checkpoint: &Checkpoint) -> Result<Option<Outbox>> {
+fn outgoing(ready: &Unlocked, state: &mut State) -> Result<Option<Outbox>> {
+    let checkpoint = &state.checkpoint;
     let present = checkpoint
         .live_paths()
         .map(|item| item.map(|(path, object, digest)| (path, (object, digest))))
         .collect::<std::result::Result<BTreeMap<_, _>, _>>()?;
     let mut scan = Scan::default();
     scan.walk(&ready.disk.root, "")?;
-    let missing = present
+    let mut missing = present
         .iter()
-        .find(|(path, _)| !scan.paths.contains(**path));
-    if missing.is_some() && scan.unknown_hidden {
+        .filter(|(path, _)| !scan.paths.contains(**path));
+    let first_missing = missing.next();
+    let multiple_missing = missing.next().is_some();
+    if first_missing.is_some() && scan.unknown_hidden {
         return Err(Error::RenameBlocked);
     }
     let mut total = 0;
     let mut put = None;
+    let mut rename = None;
+    let mut observed = state.observed.clone();
     for path in &scan.paths {
-        let bytes = observe(&ready.disk.root, path)?.ok_or(Error::Conflict)?;
+        let dir = parent(&ready.disk.root, path, false)?.ok_or(Error::Conflict)?;
+        let (bytes, identity) = observe_at(&dir, leaf(path))?.ok_or(Error::Conflict)?;
         total += bytes.len();
         if total > MAX_SCAN_BYTES {
             return Err(Error::Limit);
         }
+        let digest = hash(&bytes);
         let base = present.get(path.as_str());
-        if base.is_some_and(|(_, digest)| *digest == hash(&bytes)) {
+        if base.is_some_and(|(_, base_digest)| *base_digest == digest) {
+            // A tracked destination with identical bytes might still be the
+            // result of a rename-overwrite. Do not ignore a changed identity
+            // while also processing a disappearance.
+            if first_missing.is_some()
+                && identity.is_none_or(|live| state.observed.get(path) != Some(&live))
+            {
+                return Err(Error::RenameBlocked);
+            }
+            if let Some(identity) = identity {
+                observed.insert(path.clone(), identity);
+            }
             continue;
         }
-        // Simultaneous disappearance plus a new/changed path could be an
-        // edited or overwrite rename. Do not upload either half.
-        if missing.is_some() {
-            return Err(Error::RenameBlocked);
-        }
-        if put.is_none() {
+        if let Some((from, (object, old_digest))) = first_missing {
+            let identity = identity.ok_or(Error::RenameBlocked)?;
+            if multiple_missing
+                || rename.is_some()
+                || base.is_some()
+                || digest != *old_digest
+                || !state
+                    .observed
+                    .get(*from)
+                    .is_some_and(|old| old.same_file(identity))
+            {
+                return Err(Error::RenameBlocked);
+            }
+            rename = Some((*from, *object, path, bytes, identity));
+        } else if put.is_none() {
             put = Some((path, bytes, base.map(|(object, _)| *object)));
         }
+    }
+    if let Some((from, object, to, bytes, identity)) = rename {
+        // Require the original parent, durable source absence, and the same
+        // destination inode and bytes immediately before staging the intent.
+        let old_parent = parent(&ready.disk.root, from, false)?.ok_or(Error::RenameBlocked)?;
+        let new_parent = parent(&ready.disk.root, to, false)?.ok_or(Error::RenameBlocked)?;
+        let old = state.observed.get(from).ok_or(Error::RenameBlocked)?;
+        if inode(&old_parent)? != old.parent
+            || exact_stat(&old_parent, leaf(from))?.is_some()
+            || observe_at(&new_parent, leaf(to))? != Some((bytes.clone(), Some(identity)))
+        {
+            return Err(Error::RenameBlocked);
+        }
+        fs_err(old_parent.sync_all())?;
+        let outbox = checkpoint.stage(
+            &ready.key,
+            object,
+            Mutation::Put {
+                path: to,
+                bytes: &bytes,
+            },
+        )?;
+        let (sealed, _, cursor) = checkpoint.resume(&ready.key, &outbox)?;
+        let entry = RevisionEntry {
+            revision: cursor.checked_add(1).ok_or(Error::Limit)?,
+            object_id: object,
+            commit_id: sealed.commit(),
+        };
+        let verified = checkpoint.verify(&ready.key, entry, sealed.as_received())?;
+        move_base(checkpoint, &verified, object)?.ok_or(Error::RenameBlocked)?;
+        state.outgoing_move = Some(OutgoingMove {
+            from: from.into(),
+            to: to.clone(),
+            destination: identity,
+        });
+        return Ok(Some(outbox));
     }
     if let Some((path, bytes, object)) = put {
         let object = match object {
             Some(object) => object,
             None => ObjectId::generate().map_err(|_| Error::InvalidState)?,
         };
-        return Ok(Some(checkpoint.stage(
+        let outbox = checkpoint.stage(
             &ready.key,
             object,
             Mutation::Put {
                 path,
                 bytes: &bytes,
             },
-        )?));
+        )?;
+        state.observed = observed;
+        return Ok(Some(outbox));
     }
-    if let Some((path, (object, _))) = missing {
+    if let Some((path, (object, _))) = first_missing {
         if observe(&ready.disk.root, path)?.is_some() {
             return Err(Error::Conflict);
         }
@@ -868,6 +1234,10 @@ fn outgoing(ready: &Unlocked, checkpoint: &Checkpoint) -> Result<Option<Outbox>>
             *object,
             Mutation::Delete { path },
         )?));
+    }
+    if observed != state.observed {
+        state.observed = observed;
+        ready.disk.save(state)?;
     }
     Ok(None)
 }
