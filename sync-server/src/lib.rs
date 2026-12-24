@@ -2,6 +2,8 @@ mod attachments;
 mod auth;
 mod opaque;
 mod store;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 mod v2;
 mod v2_store;
 

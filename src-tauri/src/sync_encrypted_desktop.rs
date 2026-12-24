@@ -1,4 +1,4 @@
-//! Native orchestration for the disposable encrypted pilot. No code or key is sent to IPC.
+//! Native orchestration for encrypted sync. No code or key is sent to IPC.
 use std::path::PathBuf;
 use tauri::{State, WebviewWindow};
 
@@ -230,12 +230,10 @@ mod native {
     }
 
     fn create_preflight(root: &Path) -> Result<()> {
-        if !fs::symlink_metadata(root.join(".writeback-sync-encrypted-pilot"))
-            .is_ok_and(|m| m.is_file() && m.len() == 0)
-            || !is_absent(&root.join(".writeback-sync-preview"))
+        if !is_absent(&root.join(".writeback-sync-preview"))
             || !is_absent(&root.join(".writeback-sync-pilot"))
         {
-            return Err("Use a disposable folder marked .writeback-sync-encrypted-pilot, not an existing sync or preview vault.".into());
+            return Err("This folder already uses another Writeback sync mode.".into());
         }
         safe(replica::preflight(root))
     }
@@ -257,9 +255,9 @@ mod native {
         active_root(desktop, &root)?;
         let (run, original, _) = verified(account).await?;
         drop(run);
-        let dialog = window.dialog().message("Start or resume encrypted sync for this disposable test folder? Supported files will be uploaded as encrypted revisions. Do not use this pilot for personal or irreplaceable files.")
-            .title("Encrypted sync pilot").parent(&window)
-            .buttons(MessageDialogButtons::OkCancelCustom("Continue".into(), "Cancel".into()));
+        let dialog = window.dialog().message("Turn on encrypted sync for this vault? Its files will be encrypted on this device and uploaded. Hidden files and folders, such as .obsidian, stay on this device.\n\nKeep a separate backup, and turn off any other sync service for this folder first.")
+            .title("Encrypted sync").parent(&window)
+            .buttons(MessageDialogButtons::OkCancelCustom("Turn On Sync".into(), "Cancel".into()));
         if !off_thread(move || Ok(dialog.blocking_show())).await? {
             return Ok(Setup::Cancelled);
         }
@@ -373,7 +371,7 @@ mod native {
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Choose a parent folder for a new recovered test vault");
+            .set_title("Choose where to put the recovered vault");
         let Some(parent) = off_thread(move || Ok(picker.blocking_pick_folder())).await? else {
             return Ok(Recovery::Cancelled(Setup::Cancelled));
         };

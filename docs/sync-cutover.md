@@ -1,6 +1,6 @@
 # Obsidian Sync cutover checklist
 
-**Not approved for personal vaults.** The current encrypted build is a synthetic pilot. Signing alone does not clear the sync gates below. Rehearse with disposable data and leave your existing Obsidian Sync connection intact.
+**Not approved for personal vaults.** Setup now accepts ordinary vaults, but two-device acceptance has not passed. Signing alone does not clear the sync gates below. Rehearse with a copy of the vault and leave your existing Obsidian Sync connection intact.
 
 ## Release acceptance — test fresh installs on each supported platform
 

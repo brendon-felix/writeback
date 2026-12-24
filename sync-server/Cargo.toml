@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+# Fixed synthetic signing keys for client tests. Never enable in a release.
+test-support = []
+
 [dependencies]
 axum = "0.8"
 base64 = "0.22"

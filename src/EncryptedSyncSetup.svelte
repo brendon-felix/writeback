@@ -122,10 +122,10 @@
 {#if active}
   <section class="encrypted-setup" aria-labelledby={headingId}>
     <h3 id={headingId}>Encrypted Writeback Sync</h3>
-    <p><strong>Pilot:</strong> use disposable test data, never your main vault or personal files.</p>
+    <p>Files are encrypted on this device before they’re uploaded. Hidden files and folders, such as <code>.obsidian</code>, aren’t synced.</p>
 
     {#if !active.root}
-      <p>Open a disposable vault to sync it, or recover an existing one.</p>
+      <p>Open a vault to sync it, or recover an existing one.</p>
       <div class="actions"><button type="button" disabled={!!pending} onclick={() => perform('recover')}>Recover to a new folder…</button></div>
     {:else if active.statusFailed}
       <p role="alert">Could not check encrypted sync status for this folder.</p>
@@ -144,7 +144,7 @@
           {#if active.status === 'pending'}
             <p>Setup is incomplete.</p>
           {/if}
-          <label><input type="checkbox" bind:checked={confirmed} disabled={!!pending} /> This folder contains only disposable test data.</label>
+          <label><input type="checkbox" bind:checked={confirmed} disabled={!!pending} /> I have a separate backup, and no other sync service uses this folder.</label>
           <div class="actions">
             <button type="button" class="primary" disabled={!!pending || !confirmed} onclick={() => perform('create')}>
               {active.status === 'pending' ? 'Resume encrypted setup' : 'Set up encrypted sync'}
@@ -170,7 +170,6 @@
   h3 { font-size: 15px; }
   h4 { font-size: 13px; }
   p, [role='status'] { color: var(--muted); line-height: 1.5; }
-  strong { color: var(--ink); }
   .setup-card { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .path { font-family: var(--mono); }

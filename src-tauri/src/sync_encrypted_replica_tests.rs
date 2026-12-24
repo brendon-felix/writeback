@@ -1528,3 +1528,134 @@ fn scans_reuse_unchanged_files_but_notice_edits_that_keep_size_and_time() {
         .unwrap();
     assert_eq!(digest(scan_contents(&root).unwrap()), hash(b"two"));
 }
+
+struct Server {
+    origin: String,
+    token: String,
+    client: reqwest::Client,
+    task: tokio::task::JoinHandle<()>,
+    _dir: TempDir,
+}
+
+impl Server {
+    async fn start() -> Self {
+        let dir = TempDir::new().unwrap();
+        let (router, token) =
+            writeback_sync_server::test_support::open(&dir.path().join("journal.sqlite3"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        Self {
+            origin,
+            token,
+            client,
+            task,
+            _dir: dir,
+        }
+    }
+
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        self.client
+            .request(method, format!("{}{path}", self.origin))
+            .bearer_auth(&self.token)
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Tick with the production budget until nothing is left; return the ticks.
+async fn drain(fixture: &Fixture, remote: &EncryptedTransport<'_>) -> usize {
+    for ticks in 1..5000 {
+        let mut ready = fixture.unlock();
+        ready.budget = BUDGET;
+        let tick = tick_unlocked(ready, remote, ModeOfTick::Replicate)
+            .await
+            .unwrap();
+        if !tick.uploaded && tick.cursor == tick.through {
+            return ticks;
+        }
+    }
+    panic!("did not converge");
+}
+
+fn contents(root: &Path) -> BTreeMap<String, Hash> {
+    let mut scan = Scan {
+        files: Some(BTreeMap::new()),
+        ..Scan::default()
+    };
+    scan.walk(&File::open(root).unwrap(), "").unwrap();
+    let files = scan.files.unwrap().into_iter();
+    files.map(|(path, seen)| (path, seen.digest)).collect()
+}
+
+#[tokio::test]
+async fn replicas_converge_through_the_real_server_over_http() {
+    let (left, right) = paired();
+    let server = Server::start().await;
+    let request = |method, path: &str| server.request(method, path);
+    let remote = EncryptedTransport::loopback(&request, left.id);
+    remote.put_vault(&left.check).await.unwrap();
+
+    let big: Vec<u8> = (0..MAX_INLINE * 3).map(|n| (n % 251) as u8).collect();
+    diskfs::create_dir(left.root.join("Old")).unwrap();
+    diskfs::write(left.root.join("Old/A.md"), b"one").unwrap();
+    diskfs::write(left.root.join("Old/B.md"), b"two").unwrap();
+    diskfs::write(left.root.join("Edge.bin"), &big[..MAX_INLINE]).unwrap();
+    diskfs::write(left.root.join("Big.pdf"), &big).unwrap();
+    diskfs::write(left.root.join("Caf\u{e9}.md"), b"unicode").unwrap();
+    drain(&left, &remote).await;
+    drain(&right, &remote).await;
+    assert_eq!(contents(&left.root).len(), 5);
+    assert_eq!(contents(&left.root), contents(&right.root));
+
+    // Changes from both devices, including an edited large file and a move.
+    diskfs::rename(right.root.join("Old"), right.root.join("New")).unwrap();
+    diskfs::write(right.root.join("Big.pdf"), &big[9..]).unwrap();
+    diskfs::remove_file(left.root.join("Edge.bin")).unwrap();
+    diskfs::write(left.root.join("Fresh.md"), b"fresh").unwrap();
+    drain(&right, &remote).await;
+    drain(&left, &remote).await;
+    drain(&right, &remote).await;
+    let files = contents(&left.root);
+    assert_eq!(files, contents(&right.root));
+    assert_eq!(files["Big.pdf"], hash(&big[9..]));
+    assert_eq!(
+        files.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "Big.pdf",
+            "Caf\u{e9}.md",
+            "Fresh.md",
+            "New/A.md",
+            "New/B.md"
+        ]
+    );
+}
+
+/// Timings for a vault shaped like a real one. Run with `--ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn large_vault_timing_over_http() {
+    let (left, right) = paired();
+    let server = Server::start().await;
+    let request = |method, path: &str| server.request(method, path);
+    let remote = EncryptedTransport::loopback(&request, left.id);
+    remote.put_vault(&left.check).await.unwrap();
+    for n in 0..1856_usize {
+        let folder = left.root.join(format!("Folder {}", n % 22));
+        diskfs::create_dir_all(&folder).unwrap();
+        let size = if n % 25 == 0 { 1_000_000 } else { 9_000 };
+        let bytes: Vec<u8> = (0..size).map(|i| (i * 31 + n) as u8).collect();
+        diskfs::write(folder.join(format!("Note {n}.md")), bytes).unwrap();
+    }
+    for (name, fixture) in [("upload", &left), ("download", &right), ("idle", &left)] {
+        let started = Instant::now();
+        let ticks = drain(fixture, &remote).await;
+        println!("{name}: {ticks} ticks in {:?}", started.elapsed());
+    }
+    assert_eq!(contents(&left.root), contents(&right.root));
+}

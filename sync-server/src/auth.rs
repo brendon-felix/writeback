@@ -82,7 +82,7 @@ enum Keys {
         client: Client,
         cache: Mutex<Cache>,
     },
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Fixed(KeySet),
 }
 
@@ -198,7 +198,7 @@ impl Oidc {
         }))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn for_test(config: &OidcConfig, jwks: &[u8]) -> Self {
         Self::with_keys(config, Keys::Fixed(parse_keys(jwks).unwrap()))
     }
@@ -301,7 +301,7 @@ impl Keys {
                 }
                 cache.keys.get(kid).cloned().ok_or(ApiError::Unauthorized)
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::Fixed(keys) => keys.get(kid).cloned().ok_or(ApiError::Unauthorized),
         }
     }

@@ -81,6 +81,17 @@ impl<'a> EncryptedTransport<'a> {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn loopback(
+        request: &'a (dyn Fn(Method, &str) -> RequestBuilder + Sync),
+        vault: VaultId,
+    ) -> Self {
+        Self {
+            requests: Requests::Loopback(request),
+            vault,
+        }
+    }
+
     fn request(&self, method: Method, suffix: &str) -> Result<RequestBuilder> {
         let path = format!("/v2/encrypted-vaults/{}{suffix}", self.vault);
         let builder = match self.requests {
