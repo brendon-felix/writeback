@@ -13,6 +13,8 @@ mod sync_account;
 mod sync_download;
 mod sync_preview;
 mod sync_remote;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod sync_replica;
 mod sync_snapshot;
 mod tags;
 mod vault;
