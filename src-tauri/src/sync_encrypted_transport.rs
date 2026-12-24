@@ -31,6 +31,8 @@ pub(crate) enum TransportError {
     RequestFailed,
     UnexpectedStatus(StatusCode),
     StaleHead,
+    StaleCursor,
+    CursorAhead,
     CommitReused,
     TooLarge,
     InvalidResponse,
@@ -126,12 +128,21 @@ impl<'a> EncryptedTransport<'a> {
     }
 
     /// `expected_parent` must be the same parent used to seal/resume this
-    /// revision; persist it with the original sealed bytes for exact retries.
+    /// revision. `expected_cursor` comes from the authenticated local journal
+    /// history used to check the destination path, not an unchecked high-water
+    /// response. Persist both with the original sealed bytes for exact retries.
+    /// A definitive `StaleCursor` does not authorize replacing an attempt until
+    /// missing history has been verified and the mutation reconciled.
     pub(crate) async fn append(
         &self,
         sealed: &SealedRevision,
         expected_parent: Option<CommitId>,
+        expected_cursor: i64,
     ) -> Result<RevisionEntry> {
+        let revision = expected_cursor
+            .checked_add(1)
+            .filter(|rev| *rev > 0)
+            .ok_or(TransportError::InvalidRequest)?;
         if sealed.vault() != self.vault || expected_parent == Some(sealed.commit()) {
             return Err(TransportError::InvalidRequest);
         }
@@ -139,6 +150,7 @@ impl<'a> EncryptedTransport<'a> {
             object_id: sealed.object().to_string(),
             commit_id: sealed.commit().to_string(),
             expected_parent: expected_parent.map(|id| id.to_string()),
+            expected_cursor,
             envelope: URL_SAFE_NO_PAD.encode(sealed.as_wire()),
         }))
         .await?;
@@ -146,6 +158,8 @@ impl<'a> EncryptedTransport<'a> {
             let conflict: Problem = read_json(response, MAX_SMALL_JSON).await?;
             return Err(match conflict.error.as_str() {
                 "stale_head" => TransportError::StaleHead,
+                "stale_cursor" => TransportError::StaleCursor,
+                "cursor_ahead" => TransportError::CursorAhead,
                 "commit_reused" => TransportError::CommitReused,
                 _ => TransportError::UnexpectedStatus(StatusCode::CONFLICT),
             });
@@ -154,7 +168,10 @@ impl<'a> EncryptedTransport<'a> {
         let entry = read_json::<EntryWire>(response, MAX_SMALL_JSON)
             .await?
             .try_into_typed()?;
-        if entry.object_id != sealed.object() || entry.commit_id != sealed.commit() {
+        if entry.revision != revision
+            || entry.object_id != sealed.object()
+            || entry.commit_id != sealed.commit()
+        {
             return Err(TransportError::InvalidResponse);
         }
         Ok(entry)
@@ -227,6 +244,7 @@ struct Append {
     object_id: String,
     commit_id: String,
     expected_parent: Option<String>, // Serialized as explicit null for genesis.
+    expected_cursor: i64,
     envelope: String,
 }
 
@@ -528,9 +546,9 @@ mod tests {
         json!({"revision": revision, "object_id": sealed.object().to_string(), "commit_id": sealed.commit().to_string()})
     }
 
-    fn append(sealed: &SealedRevision, parent: Option<CommitId>) -> Value {
+    fn append(sealed: &SealedRevision, parent: Option<CommitId>, cursor: i64) -> Value {
         json!({"object_id": sealed.object().to_string(), "commit_id": sealed.commit().to_string(),
-               "expected_parent": parent.map(|id| id.to_string()), "envelope": URL_SAFE_NO_PAD.encode(sealed.as_wire())})
+               "expected_parent": parent.map(|id| id.to_string()), "expected_cursor": cursor, "envelope": URL_SAFE_NO_PAD.encode(sealed.as_wire())})
     }
 
     #[tokio::test]
@@ -559,9 +577,9 @@ mod tests {
             Exchange::new(Method::PUT, "", json!({"check": encoded_check}), StatusCode::CREATED, check_wire.clone()),
             Exchange::new(Method::PUT, "", json!({"check": encoded_check}), StatusCode::OK, check_wire.clone()),
             Exchange::get("", check_wire),
-            Exchange::new(Method::POST, "/revisions", append(&genesis, None), StatusCode::OK, entry(1, &genesis)),
-            Exchange::new(Method::POST, "/revisions", append(&deletion, parent), StatusCode::OK, entry(2, &deletion)),
-            Exchange::new(Method::POST, "/revisions", append(&genesis, None), StatusCode::OK, entry(1, &genesis)),
+            Exchange::new(Method::POST, "/revisions", append(&genesis, None, 0), StatusCode::OK, entry(1, &genesis)),
+            Exchange::new(Method::POST, "/revisions", append(&deletion, parent, 1), StatusCode::OK, entry(2, &deletion)),
+            Exchange::new(Method::POST, "/revisions", append(&genesis, None, 0), StatusCode::OK, entry(1, &genesis)),
             Exchange::get("/changes?after=0&limit=1", json!({"changes": [entry(1, &genesis)], "next_after": 1, "through": 2, "has_more": true})),
             Exchange::get("/changes?after=1&through=2&limit=1", json!({"changes": [entry(2, &deletion)], "next_after": 2, "through": 2, "has_more": false})),
             Exchange::get("/revisions/2", fetched),
@@ -572,9 +590,9 @@ mod tests {
         assert_eq!(api.put_vault(&check).await, Ok(VaultPut::Created));
         assert_eq!(api.put_vault(&check).await, Ok(VaultPut::Replayed));
         assert_eq!(api.get_vault().await.unwrap().as_wire(), check.as_wire());
-        let first = api.append(&genesis, None).await.unwrap();
-        let second = api.append(&deletion, parent).await.unwrap();
-        assert_eq!(api.append(&genesis, None).await.unwrap(), first);
+        let first = api.append(&genesis, None, 0).await.unwrap();
+        let second = api.append(&deletion, parent, 1).await.unwrap();
+        assert_eq!(api.append(&genesis, None, 0).await.unwrap(), first);
         let page = api.changes(0, None, 1).await.unwrap();
         assert_eq!(page.changes, [first]);
         assert!(page.has_more);
@@ -607,7 +625,7 @@ mod tests {
         let wrong_vault = other
             .seal(sealed.object(), None, Mutation::Delete { path: "one.md" })
             .unwrap();
-        let outbox = append(&sealed, None);
+        let outbox = append(&sealed, None, 0);
         let mut wrong_receipt = entry(1, &sealed);
         wrong_receipt["object_id"] = json!(ObjectId::generate().unwrap().to_string());
         let mut wrong_fetch = wrong_receipt.clone();
@@ -648,6 +666,27 @@ mod tests {
             Exchange::new(
                 Method::POST,
                 "/revisions",
+                outbox.clone(),
+                StatusCode::CONFLICT,
+                json!({"error": "stale_cursor", "message": "ignored"}),
+            ),
+            Exchange::new(
+                Method::POST,
+                "/revisions",
+                outbox.clone(),
+                StatusCode::CONFLICT,
+                json!({"error": "cursor_ahead", "message": "ignored"}),
+            ),
+            Exchange::new(
+                Method::POST,
+                "/revisions",
+                outbox.clone(),
+                StatusCode::OK,
+                entry(2, &sealed),
+            ),
+            Exchange::new(
+                Method::POST,
+                "/revisions",
                 outbox,
                 StatusCode::OK,
                 wrong_receipt,
@@ -658,13 +697,19 @@ mod tests {
         let request = |method, path: &str| server.request(method, path);
         let api = transport(&request);
         assert_eq!(
-            api.append(&wrong_vault, None).await,
+            api.append(&wrong_vault, None, 0).await,
             Err(TransportError::InvalidRequest)
         );
         assert_eq!(
-            api.append(&sealed, Some(sealed.commit())).await,
+            api.append(&sealed, Some(sealed.commit()), 0).await,
             Err(TransportError::InvalidRequest)
         );
+        for cursor in [-1, i64::MAX] {
+            assert_eq!(
+                api.append(&sealed, None, cursor).await,
+                Err(TransportError::InvalidRequest)
+            );
+        }
         assert!(matches!(
             api.changes(-1, None, 1).await,
             Err(TransportError::InvalidRequest)
@@ -686,17 +731,21 @@ mod tests {
             Err(TransportError::UnexpectedStatus(StatusCode::UNAUTHORIZED))
         ));
         assert_eq!(
-            api.append(&sealed, None).await,
+            api.append(&sealed, None, 0).await,
             Err(TransportError::StaleHead)
         );
         assert_eq!(
-            api.append(&sealed, None).await,
+            api.append(&sealed, None, 0).await,
             Err(TransportError::CommitReused)
         );
-        assert_eq!(
-            api.append(&sealed, None).await,
-            Err(TransportError::InvalidResponse)
-        );
+        for error in [
+            TransportError::StaleCursor,
+            TransportError::CursorAhead,
+            TransportError::InvalidResponse,
+            TransportError::InvalidResponse,
+        ] {
+            assert_eq!(api.append(&sealed, None, 0).await, Err(error));
+        }
         let expected = RevisionEntry {
             revision: 1,
             object_id: sealed.object(),

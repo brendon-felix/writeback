@@ -45,6 +45,13 @@ pub(crate) const SCHEMA: &str = "
     CREATE INDEX opaque_object_head ON opaque_revisions (vault_id, object_id, revision DESC);
 ";
 
+// v6: legacy rows had no cursor in their request, so NULL is deliberately
+// never an exact match for a new client's mandatory cursor.
+pub(crate) const CURSOR_SCHEMA: &str = "
+    ALTER TABLE opaque_revisions ADD COLUMN expected_cursor INTEGER
+        CHECK (expected_cursor IS NULL OR (expected_cursor >= 0 AND expected_cursor = revision - 1));
+";
+
 const MAX_PAGE: u32 = 100;
 const MAX_ENCODED_BYTES: usize = (MAX_BYTES * 4).div_ceil(3);
 
@@ -84,6 +91,7 @@ struct AppendRequest {
     commit_id: String,
     #[serde(deserialize_with = "parent")]
     expected_parent: Option<String>,
+    expected_cursor: i64,
     envelope: String,
 }
 
@@ -91,6 +99,7 @@ struct Write {
     object_id: String,
     commit_id: String,
     expected_parent: Option<String>,
+    expected_cursor: i64,
     envelope: Vec<u8>,
 }
 
@@ -103,10 +112,16 @@ impl TryFrom<AppendRequest> for Write {
         if let Some(parent) = &body.expected_parent {
             validate_id(parent)?;
         }
+        if !(0..i64::MAX).contains(&body.expected_cursor) {
+            return Err(ApiError::Invalid(
+                "expected cursor must allow a positive next revision",
+            ));
+        }
         Ok(Self {
             object_id: body.object_id,
             commit_id: body.commit_id,
             expected_parent: body.expected_parent,
+            expected_cursor: body.expected_cursor,
             envelope: decode_packet(&body.envelope)?,
         })
     }
@@ -123,6 +138,8 @@ struct Entry {
 enum Append {
     Accepted(Entry),
     CommitReused,
+    StaleCursor,
+    CursorAhead,
     StaleHead,
 }
 
@@ -259,6 +276,14 @@ async fn append(
             "commit_reused",
             "commit ID already used for a different append",
         ),
+        Append::StaleCursor => (
+            "stale_cursor",
+            "expected cursor is behind the vault journal",
+        ),
+        Append::CursorAhead => (
+            "cursor_ahead",
+            "expected cursor is ahead of the vault journal",
+        ),
         Append::StaleHead => (
             "stale_head",
             "expected parent does not match the object head",
@@ -370,18 +395,20 @@ impl<'a> Journal<'a> {
     fn append(&self, vault: &str, write: Write) -> Result<Append> {
         self.require_vault(vault)?;
         // The committed row is the durable receipt. Compare the full request,
-        // not a digest, before checking the head; heads can advance after a retry.
+        // not a digest, before either CAS; the cursor and head can both advance.
         if let Some((revision, exact)) = self
             .conn
             .query_row(
                 "SELECT revision, object_id = ?3 AND expected_parent IS ?4 AND envelope = ?5
+                                  AND expected_cursor IS ?6
              FROM opaque_revisions WHERE vault_id = ?1 AND commit_id = ?2",
                 params![
                     vault,
                     write.commit_id,
                     write.object_id,
                     write.expected_parent,
-                    write.envelope
+                    write.envelope,
+                    write.expected_cursor
                 ],
                 |row| Ok((row.get(0)?, row.get::<_, bool>(1)?)),
             )
@@ -397,6 +424,12 @@ impl<'a> Journal<'a> {
                 Append::CommitReused
             });
         }
+        let cursor = self.high_water(vault)?;
+        match write.expected_cursor.cmp(&cursor) {
+            std::cmp::Ordering::Less => return Ok(Append::StaleCursor),
+            std::cmp::Ordering::Greater => return Ok(Append::CursorAhead),
+            std::cmp::Ordering::Equal => {}
+        }
         let head: Option<String> = self
             .conn
             .query_row(
@@ -409,14 +442,11 @@ impl<'a> Journal<'a> {
         if head != write.expected_parent {
             return Ok(Append::StaleHead);
         }
-        let revision = self
-            .high_water(vault)?
-            .checked_add(1)
-            .ok_or(ApiError::Internal)?;
+        let revision = cursor.checked_add(1).ok_or(ApiError::Internal)?;
         self.conn.execute(
-            "INSERT INTO opaque_revisions (vault_id, revision, object_id, commit_id, expected_parent, envelope)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![vault, revision, write.object_id, write.commit_id, write.expected_parent, write.envelope],
+            "INSERT INTO opaque_revisions (vault_id, revision, object_id, commit_id, expected_parent, envelope, expected_cursor)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![vault, revision, write.object_id, write.commit_id, write.expected_parent, write.envelope, cursor],
         )?;
         Ok(Append::Accepted(Entry {
             revision,
@@ -613,8 +643,9 @@ mod tests {
             );
         }
 
-        let body = |commit, parent: Option<u8>, packet: &[u8]| json!({"object_id":id(1),"commit_id":id(commit),"expected_parent":parent.map(id),"envelope":URL_SAFE_NO_PAD.encode(packet)});
-        let first = body(2, None, &[0xf8, 0xff]);
+        let body = |object, commit, parent: Option<u8>, cursor, packet: &[u8]| json!({"object_id":id(object),"commit_id":id(commit),"expected_parent":parent.map(id),"expected_cursor":cursor,"envelope":URL_SAFE_NO_PAD.encode(packet)});
+        let first = body(1, 2, None, 0, &[0xf8, 0xff]);
+        let second = body(2, 3, None, 0, &[0xfe, 0xff]);
         assert_eq!(
             call(
                 &router,
@@ -638,7 +669,7 @@ mod tests {
             );
         }
         for size in [MAX_BYTES + 1, MAX_JSON] {
-            let oversized = body(9, None, &vec![0; size]);
+            let oversized = body(1, 9, None, 0, &vec![0; size]);
             assert_eq!(
                 call(&router, "POST", &revisions, Some(&owner), Some(oversized))
                     .await
@@ -646,7 +677,8 @@ mod tests {
                 StatusCode::PAYLOAD_TOO_LARGE
             );
         }
-        // Both independently connected writers propose genesis for the same object.
+        // Independent clients both observed cursor zero and chose distinct
+        // object IDs; the server cannot see whether the enclosed paths collide.
         let (one, two) = tokio::join!(
             call(
                 &router,
@@ -660,23 +692,23 @@ mod tests {
                 "POST",
                 &revisions,
                 Some(&owner),
-                Some(body(3, None, &[0xfe, 0xff]))
+                Some(second.clone())
             ),
         );
-        let (winner, won, lost, exact) = if one.0 == StatusCode::OK {
-            (2, one, two, first)
+        let (object, winner, won, lost, exact) = if one.0 == StatusCode::OK {
+            (1, 2, one, two, first)
         } else {
-            (3, two, one, body(3, None, &[0xfe, 0xff]))
+            (2, 3, two, one, second)
         };
         assert_eq!(
             won,
             (
                 StatusCode::OK,
-                json!({"revision":1,"object_id":id(1),"commit_id":id(winner)})
+                json!({"revision":1,"object_id":id(object),"commit_id":id(winner)})
             )
         );
         assert_eq!(lost.0, StatusCode::CONFLICT);
-        assert_eq!(lost.1["error"], "stale_head");
+        assert_eq!(lost.1["error"], "stale_cursor");
         // Bytes fixture for an edit, rename, tombstone and restore: the server
         // must never distinguish these forms or require a legacy field.
         let mut parent = winner;
@@ -686,7 +718,7 @@ mod tests {
         {
             let commit = 10 + index as u8;
             let revision = 2 + index;
-            let sealed = body(commit, Some(parent), packet);
+            let sealed = body(object, commit, Some(parent), revision - 1, packet);
             assert_eq!(
                 call(
                     &router,
@@ -698,7 +730,7 @@ mod tests {
                 .await,
                 (
                     StatusCode::OK,
-                    json!({"revision":revision,"object_id":id(1),"commit_id":id(commit)})
+                    json!({"revision":revision,"object_id":id(object),"commit_id":id(commit)})
                 )
             );
             assert_eq!(
@@ -712,7 +744,7 @@ mod tests {
                 .await,
                 (
                     StatusCode::OK,
-                    json!({"revision":revision,"object_id":id(1),"commit_id":id(commit),"envelope":sealed["envelope"]})
+                    json!({"revision":revision,"object_id":id(object),"commit_id":id(commit),"envelope":sealed["envelope"]})
                 )
             );
             parent = commit;
@@ -732,7 +764,7 @@ mod tests {
             .await,
             (
                 StatusCode::OK,
-                json!({"changes":[{"revision":5,"object_id":id(1),"commit_id":id(parent)}],"next_after":5,"through":5,"has_more":false})
+                json!({"changes":[{"revision":5,"object_id":id(object),"commit_id":id(parent)}],"next_after":5,"through":5,"has_more":false})
             )
         );
         assert_eq!(
@@ -757,7 +789,7 @@ mod tests {
                 "POST",
                 &revisions,
                 Some(&owner),
-                Some(body(99, Some(parent), &[0xfe]))
+                Some(body(object, 99, Some(parent), 5, &[0xfe]))
             )
             .await
             .0,
@@ -768,7 +800,7 @@ mod tests {
     const A: &str = "523eae9c-9f12-4630-a48c-ff311bf6012a";
     const B: &str = "523eae9c-9f12-4630-a48c-ff311bf6012b";
 
-    fn db() -> Connection {
+    fn v5_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "PRAGMA foreign_keys=ON; CREATE TABLE vaults (id TEXT PRIMARY KEY NOT NULL);",
@@ -778,15 +810,22 @@ mod tests {
         conn
     }
 
+    fn db() -> Connection {
+        let conn = v5_db();
+        conn.execute_batch(CURSOR_SCHEMA).unwrap();
+        conn
+    }
+
     fn id(value: u8) -> String {
         URL_SAFE_NO_PAD.encode([value; 16])
     }
 
-    fn write(object: u8, commit: u8, before: Option<u8>, packet: u8) -> Write {
+    fn write(object: u8, commit: u8, before: Option<u8>, cursor: i64, packet: u8) -> Write {
         Write {
             object_id: id(object),
             commit_id: id(commit),
             expected_parent: before.map(id),
+            expected_cursor: cursor,
             envelope: vec![packet, 0, 0xff],
         }
     }
@@ -820,7 +859,7 @@ mod tests {
             Err(ApiError::NotFound(_))
         ));
         assert!(matches!(
-            bob.append(A, write(1, 2, None, 3)),
+            bob.append(A, write(1, 2, None, 0, 3)),
             Err(ApiError::NotFound(_))
         ));
         assert!(matches!(bob.revision(A, 1), Err(ApiError::NotFound(_))));
@@ -852,11 +891,11 @@ mod tests {
         journal.put_vault(A, &[1]).unwrap();
         journal.put_vault(B, &[1]).unwrap();
         assert_eq!(
-            journal.append(A, write(1, 2, None, 3)).unwrap(),
+            journal.append(A, write(1, 2, None, 0, 3)).unwrap(),
             accepted(1, 1, 2)
         );
         assert_eq!(
-            journal.append(A, write(1, 3, Some(2), 4)).unwrap(),
+            journal.append(A, write(1, 3, Some(2), 1, 4)).unwrap(),
             accepted(2, 1, 3)
         );
         tx.commit().unwrap();
@@ -866,29 +905,36 @@ mod tests {
             .unwrap();
         let journal = Journal::new(&tx, "alice");
         assert_eq!(
-            journal.append(A, write(1, 2, None, 3)).unwrap(),
+            journal.append(A, write(1, 2, None, 0, 3)).unwrap(),
             accepted(1, 1, 2)
         );
         for changed in [
-            write(5, 2, None, 3),
-            write(1, 2, Some(3), 3),
-            write(1, 2, None, 4),
+            write(5, 2, None, 0, 3),
+            write(1, 2, Some(3), 0, 3),
+            write(1, 2, None, 0, 4),
+            write(1, 2, None, 1, 3),
         ] {
             assert_eq!(journal.append(A, changed).unwrap(), Append::CommitReused);
         }
         for stale in [
-            write(1, 4, Some(2), 4),
-            write(1, 4, None, 4),
-            write(5, 4, Some(3), 4),
+            write(1, 4, Some(2), 2, 4),
+            write(1, 4, None, 2, 4),
+            write(5, 4, Some(3), 2, 4),
         ] {
             assert_eq!(journal.append(A, stale).unwrap(), Append::StaleHead);
         }
+        for (cursor, error) in [(1, Append::StaleCursor), (3, Append::CursorAhead)] {
+            assert_eq!(
+                journal.append(A, write(5, 4, None, cursor, 4)).unwrap(),
+                error
+            );
+        }
         assert_eq!(
-            journal.append(A, write(5, 4, None, 4)).unwrap(),
+            journal.append(A, write(5, 4, None, 2, 4)).unwrap(),
             accepted(3, 5, 4)
         );
         assert_eq!(
-            journal.append(B, write(1, 2, None, 3)).unwrap(),
+            journal.append(B, write(1, 2, None, 0, 3)).unwrap(),
             accepted(1, 1, 2)
         );
         let (entry, envelope) = journal.revision(A, 1).unwrap();
@@ -900,6 +946,35 @@ mod tests {
         let journal = Journal::new(&conn, "alice");
         assert_eq!(journal.high_water(A).unwrap(), 2);
         assert_eq!(journal.high_water(B).unwrap(), 0);
+    }
+
+    #[test]
+    fn v6_migration_preserves_history_without_inventing_legacy_receipts() {
+        let mut conn = v5_db();
+        Journal::new(&conn, "alice").put_vault(A, &[1]).unwrap();
+        conn.execute(
+            "INSERT INTO opaque_revisions (vault_id, revision, object_id, commit_id, envelope)
+             VALUES (?1, 1, ?2, ?3, ?4)",
+            params![A, id(1), id(2), [3u8, 0, 0xff].as_slice()],
+        )
+        .unwrap();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute_batch(CURSOR_SCHEMA).unwrap();
+        let journal = Journal::new(&tx, "alice");
+        let (entry, envelope) = journal.revision(A, 1).unwrap();
+        assert_eq!(Append::Accepted(entry), accepted(1, 1, 2));
+        assert_eq!(envelope, [3, 0, 0xff]);
+        assert_eq!(
+            journal.append(A, write(1, 2, None, 0, 3)).unwrap(),
+            Append::CommitReused
+        );
+        assert_eq!(
+            journal.append(A, write(1, 3, Some(2), 1, 4)).unwrap(),
+            accepted(2, 1, 3)
+        );
+        tx.commit().unwrap();
     }
 
     #[test]
@@ -916,7 +991,12 @@ mod tests {
             (0, 0, false)
         );
         for c in 1..=2 {
-            journal.append(A, write(c, c, None, c)).unwrap();
+            assert_eq!(
+                journal
+                    .append(A, write(c, c, None, i64::from(c - 1), c))
+                    .unwrap(),
+                accepted(i64::from(c), c, c)
+            );
         }
         tx.commit().unwrap();
 
@@ -940,7 +1020,7 @@ mod tests {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();
         Journal::new(&tx, "alice")
-            .append(A, write(3, 3, None, 3))
+            .append(A, write(3, 3, None, 2, 3))
             .unwrap();
         tx.commit().unwrap();
         let journal = Journal::new(&conn, "alice");
@@ -997,8 +1077,7 @@ mod tests {
 
     #[test]
     fn transport_is_strict_and_bounded() {
-        let canonical =
-            json!({"object_id":id(1),"commit_id":id(2),"expected_parent":null,"envelope":"-P8"});
+        let canonical = json!({"object_id":id(1),"commit_id":id(2),"expected_parent":null,"expected_cursor":0,"envelope":"-P8"});
         let parse = |value| serde_json::from_value::<AppendRequest>(value);
         let decoded = Write::try_from(parse(canonical.clone()).unwrap()).unwrap();
         assert_eq!(decoded.envelope, [0xf8, 0xff]);
@@ -1015,9 +1094,24 @@ mod tests {
             input[field] = json!("must never be accepted");
             assert!(parse(input).is_err());
         }
-        let mut absent = canonical.clone();
-        absent.as_object_mut().unwrap().remove("expected_parent");
-        assert!(parse(absent).is_err());
+        for field in ["expected_parent", "expected_cursor"] {
+            let mut absent = canonical.clone();
+            absent.as_object_mut().unwrap().remove(field);
+            assert!(parse(absent).is_err());
+        }
+        for cursor in [json!(null), json!("0"), json!(0.5), json!(u64::MAX)] {
+            let mut bad = canonical.clone();
+            bad["expected_cursor"] = cursor;
+            assert!(parse(bad).is_err());
+        }
+        for cursor in [-1, i64::MAX] {
+            let mut bad = canonical.clone();
+            bad["expected_cursor"] = json!(cursor);
+            assert!(matches!(
+                Write::try_from(parse(bad).unwrap()),
+                Err(ApiError::Invalid(_))
+            ));
+        }
         let mut bad_id = id(1);
         bad_id.pop();
         bad_id.push('R'); // nonzero discarded bits

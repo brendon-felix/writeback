@@ -59,6 +59,7 @@ pub(crate) struct Outbox {
     object: String,
     commit: String,
     parent: Option<String>,
+    expected_cursor: i64,
     envelope: String,
 }
 
@@ -281,6 +282,7 @@ impl Checkpoint {
             object: object.to_string(),
             commit: sealed.commit().to_string(),
             parent: parent.map(|id| id.to_string()),
+            expected_cursor: self.cursor,
             envelope: URL_SAFE_NO_PAD.encode(sealed.as_wire()),
         })
     }
@@ -291,7 +293,7 @@ impl Checkpoint {
         &self,
         key: &Vault,
         outbox: &Outbox,
-    ) -> Result<(SealedRevision, Option<CommitId>)> {
+    ) -> Result<(SealedRevision, Option<CommitId>, i64)> {
         let object = outbox.object.parse().map_err(|_| Error::OutboxMismatch)?;
         let commit = outbox.commit.parse().map_err(|_| Error::OutboxMismatch)?;
         let parent = outbox
@@ -300,7 +302,8 @@ impl Checkpoint {
             .map(str::parse)
             .transpose()
             .map_err(|_| Error::OutboxMismatch)?;
-        if parent != self.predecessor(object)?
+        if outbox.expected_cursor != self.cursor
+            || parent != self.predecessor(object)?
             || self.accepted.contains_key(&outbox.commit)
             || outbox.envelope.len() > (MAX_ENVELOPE_BYTES * 4).div_ceil(3)
         {
@@ -314,7 +317,7 @@ impl Checkpoint {
         let revision = key
             .resume_outbox(packet, parent)
             .map_err(|_| Error::Authentication)?;
-        Ok((revision, parent))
+        Ok((revision, parent, outbox.expected_cursor))
     }
 }
 
@@ -387,10 +390,12 @@ mod tests {
         .enumerate()
         {
             let outbox = state.stage(&key, object, mutation).unwrap();
-            let (before, before_parent) = state.resume(&key, &outbox).unwrap();
+            let (before, before_parent, before_cursor) = state.resume(&key, &outbox).unwrap();
             let reloaded = serde_json::from_slice(&serde_json::to_vec(&outbox).unwrap()).unwrap();
-            let (after, after_parent) = state.resume(&key, &reloaded).unwrap();
+            let (after, after_parent, after_cursor) = state.resume(&key, &reloaded).unwrap();
             assert_eq!(before_parent, after_parent);
+            assert_eq!(before_cursor, pos as i64);
+            assert_eq!(before_cursor, after_cursor);
             assert_eq!(before.commit(), after.commit());
             assert_eq!(before.as_wire(), after.as_wire());
             let verified = state
