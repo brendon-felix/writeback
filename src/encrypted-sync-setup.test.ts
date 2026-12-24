@@ -62,7 +62,7 @@ it('shows which vaults are synced here, where, and which are only on the account
   expect(rows[1]).toContain('/backup/Work');
   expect(rows[2]).toContain('Unnamed vault');
   expect(rows[2]).toContain('Not on this device · ID cccccccc');
-  expect(document.querySelector('section')!.textContent).toMatch(/Arrowhead.*Synced/s);
+  expect(document.querySelector('section')!.textContent).toMatch(/Arrowhead.*Sync is on/s);
   document.querySelector<HTMLButtonElement>('li button')!.click();
   expect(onOpen).toHaveBeenCalledExactlyOnceWith('/notes/Work');
 });
@@ -72,7 +72,7 @@ it('keeps local controls when the account list fails, and retries without raw er
   render();
   await vi.waitFor(() => expect(button('Try again')).toBeTruthy());
   expect(text()).not.toContain('unexpected sensitive detail');
-  expect(button('Sync this vault…').disabled).toBe(false);
+  expect(button('Turn on sync…').disabled).toBe(false);
   replies.encrypted_sync_vaults = [vault('b', 'Work')];
   button('Try again').click();
   await vi.waitFor(() => expect(text()).toContain('Work'));
@@ -83,7 +83,7 @@ it('keeps status failure closed and offers a retry', async () => {
   render();
   await vi.waitFor(() => expect(text()).toContain('Could not check sync'));
   expect(text()).not.toContain('unexpected sensitive detail');
-  expect(text()).not.toContain('Sync this vault');
+  expect(text()).not.toContain('Turn on sync');
   replies.encrypted_sync_status = 'pending';
   button('Check again').click();
   await vi.waitFor(() => expect(button('Finish setup…').disabled).toBe(false));
@@ -93,12 +93,12 @@ it('requires saved edits, then handles durable pending status after failure', as
   const beforeCreate = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   replies.encrypted_sync_create_or_resume = () => { throw 'unexpected sensitive detail'; };
   render({ beforeCreate });
-  await vi.waitFor(() => button('Sync this vault…').click());
+  await vi.waitFor(() => button('Turn on sync…').click());
   await vi.waitFor(() => expect(text()).toContain('Save pending edits'));
   expect(calls('encrypted_sync_create_or_resume')).toHaveLength(0);
   replies.encrypted_sync_status = 'pending';
-  await vi.waitFor(() => expect(button('Sync this vault…').disabled).toBe(false));
-  button('Sync this vault…').click();
+  await vi.waitFor(() => expect(button('Turn on sync…').disabled).toBe(false));
+  button('Turn on sync…').click();
   await vi.waitFor(() => expect(button('Finish setup…').disabled).toBe(false));
   expect(beforeCreate.mock.calls).toEqual([[root], [root]]);
   expect(calls('encrypted_sync_create_or_resume')).toEqual([['encrypted_sync_create_or_resume', { root }]]);
@@ -126,10 +126,27 @@ it('blocks other actions during a download and does not open it after Settings c
   replies.encrypted_sync_recover = () => new Promise(resolve => { finish = resolve; });
   render({ onRecovered });
   await vi.waitFor(() => button('Download…').click());
-  await vi.waitFor(() => expect(button('Show recovery code…').disabled).toBe(true));
+  await vi.waitFor(() => expect(button('Show…').disabled).toBe(true));
   await unmount(app!);
   app = undefined;
   finish({ openedRoot: recovered });
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(onRecovered).not.toHaveBeenCalled();
+});
+
+it.each([
+  [{ phase: 'synced', lastSyncedAt: 1 }, 'Up to date', 'Pause sync'],
+  [{ phase: 'syncing', lastSyncedAt: 1 }, 'Up to date', 'Pause sync'],
+  [{ phase: 'syncing', lastSyncedAt: 1, working: true }, 'Syncing…', 'Pause sync'],
+  [{ phase: 'paused', paused: true }, 'Paused', 'Resume sync'],
+  [{ phase: 'attention', error: 'Both copies changed.' }, 'Both copies changed.', 'Resolve…'],
+] as const)('shows the live state of the open vault: %o', async (sync, label, action) => {
+  replies.encrypted_sync_status = 'enrolled';
+  const onPaused = vi.fn();
+  const onResolve = vi.fn(async () => {});
+  render({ sync, onPaused, onResolve });
+  await vi.waitFor(() => expect(document.querySelector('section')!.textContent).toContain(label));
+  button(action).click();
+  if (action === 'Resolve…') expect(onResolve).toHaveBeenCalledOnce();
+  else expect(onPaused).toHaveBeenCalledExactlyOnceWith(action === 'Pause sync');
 });

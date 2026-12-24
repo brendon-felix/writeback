@@ -10,6 +10,8 @@
   export type AccountSyncSnapshot = {
     phase: AccountSyncPhase;
     paused?: boolean;
+    /** More changes are waiting, unlike a routine check that finds nothing. */
+    working?: boolean;
     message?: string | null;
     error?: string | null;
     lastSyncedAt?: Timestamp | null;

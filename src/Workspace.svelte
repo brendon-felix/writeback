@@ -306,14 +306,14 @@
       accountBackoff = 1000;
       if (!accountSnapshot.paused) {
         const at = Date.now();
-        accountSnapshot = { ...accountSnapshot, phase: report.more ? 'syncing' : 'synced',
+        accountSnapshot = { ...accountSnapshot, phase: report.more ? 'syncing' : 'synced', working: report.more,
           ...(report.more ? {} : { lastSyncedAt: at }),
           message: report.excludedHiddenEntries ? 'Hidden files and folders are not synced.' : null };
         queueAccountTick(report.more ? 100 : 5000);
       }
     } catch (reason) {
       if (root !== accountEnrollment || accountSnapshot.paused) return;
-      accountSnapshot = { ...accountSnapshot, phase: navigator.onLine ? 'attention' : 'offline', error: reason instanceof Error ? reason.message : String(reason) };
+      accountSnapshot = { ...accountSnapshot, phase: navigator.onLine ? 'attention' : 'offline', working: true, error: reason instanceof Error ? reason.message : String(reason) };
       accountBackoff = Math.min(accountBackoff * 2, 60000);
       queueAccountTick(accountBackoff);
     } finally { accountSyncBusy = false; }
@@ -333,6 +333,17 @@
     accountSnapshot = { phase: paused ? 'paused' : 'idle', paused };
     accountBackoff = 1000;
     if (!paused) queueAccountTick(0);
+  }
+
+  async function resolveSyncIssue() {
+    const root = accountRoot;
+    if (!root || root !== accountEnrollment || accountSyncBusy || resolvingSyncConflict || switchingWorkspace || vaultChanging || protectedSyncPaths().length) {
+      throw new Error('Save pending edits and wait for vault operations to finish before resolving a conflict.');
+    }
+    resolvingSyncConflict = true;
+    try {
+      if (await encryptedSyncNative.resolveNoteConflict(root) && root === accountEnrollment) queueAccountTick(0);
+    } finally { resolvingSyncConflict = false; }
   }
 
   function setAccountPaused(paused: boolean) {
@@ -3652,16 +3663,7 @@
       {#if accountEnrollment === workspaceInfo.root}
         <AccountSyncStatus vaultKey={workspaceInfo.root} status={accountSnapshot} onPause={() => setAccountPaused(true)}
           onResume={() => setAccountPaused(false)} onSyncNow={runAccountTick}
-          onResolveConflict={encryptedMode ? async () => {
-            const root = accountRoot;
-            if (!root || root !== accountEnrollment || accountSyncBusy || resolvingSyncConflict || switchingWorkspace || vaultChanging || protectedSyncPaths().length) {
-              throw new Error('Save pending edits and wait for vault operations to finish before resolving a conflict.');
-            }
-            resolvingSyncConflict = true;
-            try {
-              if (await encryptedSyncNative.resolveNoteConflict(root) && root === accountEnrollment) queueAccountTick(0);
-            } finally { resolvingSyncConflict = false; }
-          } : undefined}
+          onResolveConflict={encryptedMode ? resolveSyncIssue : undefined}
           onOpenRecovery={encryptedMode ? undefined : () => { accountRecoveryRoot = workspaceInfo.kind === 'folder' ? workspaceInfo.root : ''; }} />
       {:else}
         <SyncStatus root={workspaceInfo.root} activePath={activePath ?? undefined} refreshKey={syncRefreshKey} protectedPaths={protectedSyncPaths} />
@@ -3789,11 +3791,16 @@
               beforeCreate={async root => !(await Promise.all(bufferIds().map(flush))).includes(false) && root === accountRoot}
               onEnrolled={root => { void refreshAccountEnrollment(root).catch(() => { error = 'Could not verify encrypted enrollment.'; }); }}
               onOpen={root => { void openWorkspace(false, undefined, root); }} onOpenFolder={() => { void openWorkspace(); }}
+              sync={accountEnrollment && accountEnrollment === accountRoot ? accountSnapshot : undefined}
+              onPaused={setAccountPaused} onResolve={resolveSyncIssue}
               onRecovered={root => openWorkspace(false, root)} />
           {/if}
-          <button type="button" class="settings-button" style:margin-top={syncAccountStatus.signedIn ? '18px' : undefined} disabled={syncAuthBusy || syncAccountStatus.signInPending} onclick={() => toggleSyncAuth(syncAccountStatus?.signedIn === true)}>
-            {syncAccountStatus.signedIn ? 'Sign out' : 'Sign in to Writeback Sync'}
-          </button>
+          <div class="sync-account" class:divided={syncAccountStatus.signedIn}>
+            <div><strong>Writeback account</strong><small role="status">{syncAuthBusy && !syncAccountStatus.signedIn || syncAccountStatus.signInPending ? 'Finish signing in in your browser' : syncAccountStatus.signedIn ? 'Signed in' : 'Sign in to sync your vaults'}</small></div>
+            <button type="button" class="settings-button" disabled={syncAuthBusy || syncAccountStatus.signInPending} onclick={() => toggleSyncAuth(syncAccountStatus?.signedIn === true)}>
+              {syncAccountStatus.signedIn ? 'Sign out' : 'Sign in…'}
+            </button>
+          </div>
         {/if}
       {:else}
         {#if accountReplication}<p><strong>Pilot:</strong> use disposable vaults only. Hidden folders and files over 256 KiB aren’t supported.</p>{/if}
