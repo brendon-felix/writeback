@@ -456,6 +456,22 @@ mod native {
         .await
     }
 
+    fn replica_message(error: replica::Error) -> &'static str {
+        use crate::sync_encrypted_transport::TransportError;
+        use replica::Error;
+        match error {
+            Error::Conflict | Error::Transport(TransportError::StaleHead | TransportError::StaleCursor) =>
+                "Encrypted sync is blocked by conflicting changes. Keep both devices’ files; don’t remove sync state or enroll this folder again.",
+            Error::RenameBlocked =>
+                "Encrypted sync could not safely identify a rename or deletion. Keep a backup of this folder before moving or restoring any files.",
+            Error::Limit | Error::Transport(TransportError::TooLarge) =>
+                "This vault exceeds an encrypted sync size limit. Your files remain local; keep a backup.",
+            Error::Transport(TransportError::RequestFailed | TransportError::RunUnavailable) =>
+                "Could not reach encrypted sync or the session expired. Check your connection and sign-in; Writeback will retry.",
+            _ => FAILED,
+        }
+    }
+
     pub(crate) async fn tick(
         window: &WebviewWindow,
         account: &SyncAccount,
@@ -466,13 +482,15 @@ mod native {
         let runtime = tokio::runtime::Handle::current();
         let result = off_thread(move || {
             let keys = safe(EnrollmentOsKeys::new(identity))?;
-            let tick = safe(runtime.block_on(replica::replicate(
-                &folder,
-                &run,
-                &who.issuer,
-                &who.subject,
-                &keys,
-            )))?;
+            let tick = runtime
+                .block_on(replica::replicate(
+                    &folder,
+                    &run,
+                    &who.issuer,
+                    &who.subject,
+                    &keys,
+                ))
+                .map_err(replica_message)?;
             Ok(tick.cursor < tick.through || tick.uploaded)
         })
         .await;
