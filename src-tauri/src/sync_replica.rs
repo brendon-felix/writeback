@@ -400,6 +400,7 @@ fn lock(root: &Path) -> Result<(File, File, ApplyJournal)> {
         return Err("Replica folder changed during open.".into());
     }
     let directory = File::from(sys(openat(&pinned, JOURNAL_DIR, DIR, Mode::empty()))?);
+    crate::sync_encrypted_enrollment_disk::refuse_encrypted_enrollment(&pinned)?;
     Ok((pinned, directory, journal))
 }
 
@@ -1442,6 +1443,7 @@ async fn disk<T: Send + 'static>(task: impl FnOnce() -> Result<T> + Send + 'stat
 /// Read an existing binding without creating a journal in ordinary vaults.
 pub(crate) fn existing_binding(root: &Path) -> Result<Option<ReplicaBinding>> {
     let root = File::from(sys(open(root, DIR, Mode::empty()))?);
+    crate::sync_encrypted_enrollment_disk::refuse_encrypted_enrollment(&root)?;
     let directory = match openat(&root, JOURNAL_DIR, DIR, Mode::empty()) {
         Err(rustix::io::Errno::NOENT) => return Ok(None),
         other => File::from(sys(other)?),

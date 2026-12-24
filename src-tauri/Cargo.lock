@@ -6620,6 +6620,7 @@ dependencies = [
  "regex",
  "reqwest 0.13.5",
  "rustix",
+ "secret-service",
  "security-framework 3.7.0",
  "serde",
  "serde_json",

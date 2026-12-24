@@ -137,10 +137,176 @@ mod macos {
     }
 }
 
-// Secret Service's non-replacing writes can make duplicate items, and keyring
-// on Windows writes roaming credentials. Leave both disabled until the native
-// persistence and create-only contracts can be met and verified.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use rustix::{
+        fd::OwnedFd,
+        fs::{self, FileType, FlockOperation, Mode, OFlags},
+        io::Errno,
+        process::geteuid,
+    };
+    use secret_service::{
+        blocking::{Collection, Item, SecretService},
+        EncryptionType,
+    };
+    use std::{
+        collections::HashMap,
+        path::{Component, Path},
+    };
+
+    const SERVICE: &str = "dev.felixb.writeback.sync-vault-root.v1";
+    const LOCK_FILE: &str = "dev.felixb.writeback.sync-vault-root.v1.lock";
+
+    fn attributes(entry: &str) -> HashMap<&str, &str> {
+        HashMap::from([("application", SERVICE), ("writeback-vault-root-id", entry)])
+    }
+
+    fn lock() -> Result<OwnedFd> {
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or(UNAVAILABLE)?;
+        let uid = geteuid().as_raw();
+        let mut path = Path::new(&runtime).components();
+        if path.next() != Some(Component::RootDir) {
+            return Err(UNAVAILABLE);
+        }
+        let dir_flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let mut dir = fs::open("/", dir_flags, Mode::empty()).map_err(|_| UNAVAILABLE)?;
+        for component in path {
+            let Component::Normal(name) = component else {
+                return Err(UNAVAILABLE);
+            };
+            dir = fs::openat(&dir, name, dir_flags, Mode::empty()).map_err(|_| UNAVAILABLE)?;
+            let stat = fs::fstat(&dir).map_err(|_| UNAVAILABLE)?;
+            // No symlink traversal or ancestors replaceable by other users.
+            // A root-owned sticky directory (e.g. /tmp) is safe for children
+            // owned by root or this UID, as checked on the next iteration.
+            if (stat.st_uid != 0 && stat.st_uid != uid)
+                || (stat.st_mode & 0o022 != 0 && (stat.st_uid != 0 || stat.st_mode & 0o1000 == 0))
+            {
+                return Err(UNAVAILABLE);
+            }
+        }
+        let stat = fs::fstat(&dir).map_err(|_| UNAVAILABLE)?;
+        if stat.st_uid != uid || stat.st_mode & 0o7777 != 0o700 {
+            return Err(UNAVAILABLE);
+        }
+
+        // All app instances in the user's XDG runtime share this inode. Never
+        // unlink it: that would let two processes lock different inodes. No
+        // credential data is written to it. CLOEXEC prevents inherited locks.
+        let fd = fs::openat(
+            &dir,
+            LOCK_FILE,
+            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .map_err(|_| UNAVAILABLE)?;
+        let stat = fs::fstat(&fd).map_err(|_| UNAVAILABLE)?;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
+            || stat.st_uid != uid
+            || stat.st_mode & 0o7777 != 0o600
+            || stat.st_nlink != 1
+        {
+            return Err(UNAVAILABLE);
+        }
+        loop {
+            match fs::flock(&fd, FlockOperation::LockExclusive) {
+                Ok(()) => return Ok(fd),
+                Err(Errno::INTR) => continue,
+                Err(_) => return Err(UNAVAILABLE),
+            }
+        }
+    }
+
+    fn session() -> Result<SecretService<'static>> {
+        // Explicitly require the encrypted protocol; never retry with Plain.
+        SecretService::connect(EncryptionType::Dh).map_err(|_| UNAVAILABLE)
+    }
+
+    fn collection<'a>(service: &'a SecretService<'_>) -> Result<Collection<'a>> {
+        // Use the OS-selected persistent keyring, with a Writeback-only item
+        // scope. No fallback to session or arbitrary collections. At-rest
+        // protection is a property of the configured OS provider, not an
+        // attestation Secret Service exposes. Locked keyrings must be unlocked
+        // via the desktop before retrying; don't prompt while holding the lock.
+        let default = service.get_default_collection().map_err(|_| UNAVAILABLE)?;
+        let session = service
+            .get_collection_by_alias("session")
+            .map_err(|_| UNAVAILABLE)?;
+        if default.collection_path == session.collection_path {
+            return Err(UNAVAILABLE);
+        }
+        default.ensure_unlocked().map_err(|_| UNAVAILABLE)?;
+        Ok(default)
+    }
+
+    fn find<'a>(
+        service: &'a SecretService<'_>,
+        collection: &Collection<'_>,
+        entry: &str,
+    ) -> Result<Option<Item<'a>>> {
+        // Include locked records and other collections so a changed default
+        // or a moved item cannot silently lead to generating a second root.
+        let mut items = service
+            .search_items(attributes(entry))
+            .map_err(|_| UNAVAILABLE)?;
+        if !items.locked.is_empty() || items.unlocked.len() > 1 {
+            return Err(UNAVAILABLE);
+        }
+        let item = items.unlocked.pop();
+        if let Some(item) = &item {
+            // Confirm membership via the collection API rather than assuming
+            // the service uses a particular object path convention.
+            let scoped = collection
+                .search_items(attributes(entry))
+                .map_err(|_| UNAVAILABLE)?;
+            if !matches!(scoped.as_slice(), [only] if only.item_path == item.item_path) {
+                return Err(UNAVAILABLE);
+            }
+        }
+        Ok(item)
+    }
+
+    impl CredentialStore for OsCredentials {
+        fn create(&self, entry: &str, root: &[u8; 32]) -> Result<()> {
+            let _lock = lock()?;
+            let service = session()?;
+            let collection = collection(&service)?;
+            if find(&service, &collection, entry)?.is_some() {
+                return Err(UNAVAILABLE);
+            }
+            // Secret Service's replace=false is not insert-if-absent. Keep
+            // the cooperating process lock across lookup, write, and check.
+            let created = collection
+                .create_item(
+                    "Writeback encrypted vault root",
+                    attributes(entry),
+                    root,
+                    false,
+                    "application/octet-stream",
+                )
+                .map_err(|_| UNAVAILABLE)?;
+            let item = find(&service, &collection, entry)?.ok_or(UNAVAILABLE)?;
+            (item.item_path == created.item_path)
+                .then_some(())
+                .ok_or(UNAVAILABLE)
+        }
+
+        fn read(&self, entry: &str) -> Result<Zeroizing<Vec<u8>>> {
+            let _lock = lock()?;
+            let service = session()?;
+            let collection = collection(&service)?;
+            let item = find(&service, &collection, entry)?.ok_or(UNAVAILABLE)?;
+            item.get_secret()
+                .map(Zeroizing::new)
+                .map_err(|_| UNAVAILABLE)
+        }
+    }
+}
+
+// Windows keyring writes roaming credentials. Leave it disabled until the
+// native persistence and create-only contracts can be met and verified.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 impl CredentialStore for OsCredentials {
     fn create(&self, _: &str, _: &[u8; 32]) -> Result<()> {
         Err(UNAVAILABLE)
@@ -288,7 +454,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     #[test]
     fn unsupported_platform_has_no_storage_fallback() {
         let store =

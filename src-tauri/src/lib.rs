@@ -12,12 +12,17 @@ mod search;
 mod sync_account;
 mod sync_desktop;
 mod sync_download;
+mod sync_encrypted_enrollment;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod sync_encrypted_enrollment_disk;
 mod sync_encrypted_history;
 #[allow(dead_code)] // Not wired into enrollment or sync yet.
 mod sync_encrypted_transport;
 mod sync_key_store;
 mod sync_preview;
 mod sync_recovery;
+#[cfg(target_os = "macos")]
+mod sync_recovery_dialog;
 mod sync_remote;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sync_replica;

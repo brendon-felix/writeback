@@ -61,6 +61,8 @@ windows-core = "0.62"
 gtk = "0.19"
 # Secret Service with encrypted D-Bus transport and no libdbus/OpenSSL build dependency.
 keyring = { version = "3.6.3", default-features = false, features = ["async-secret-service", "async-io", "crypto-rust"] }
+secret-service = { version = "4.0.0", default-features = false, features = ["rt-async-io-crypto-rust"] }
+rustix = { version = "1", features = ["process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
@@ -70,4 +72,4 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSGeometry", "NSObject", "NSString", "NSURL", "NSURLRequest"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSButton", "NSEvent", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "block2", "NSApplication", "NSButton", "NSEvent", "NSMenu", "NSPasteboard", "NSPasteboardItem", "NSAlert", "NSCell", "NSControl", "NSResponder", "NSTextField", "NSView", "NSWindow"] }
