@@ -2,6 +2,8 @@
 
 **Status: synthetic pilot only.** Keep Obsidian Sync running on your personal vault. With `WRITEBACK_SYNC_PILOT=1` on macOS/Linux, Settings → Sync supports explicit upload from a folder marked `.writeback-sync-pilot` and download into a new folder. Choose **Open downloaded vault** to start ongoing sync. Use the enrolled vault’s status control to pause or open remote deleted-item recovery. Without the pilot flag, a configured build can list remote vaults and download a one-time copy only. Do not send personal data to the pilot. The v2 service is not end-to-end encrypted and its database and backups contain plaintext file history.
 
+For migration acceptance and rollback rehearsal, see the [Obsidian Sync cutover checklist](sync-cutover.md). It is not approval to move a personal vault.
+
 ## Identity: Google through WorkOS AuthKit
 
 Use a dedicated WorkOS environment for Writeback. Google is the upstream sign-in method; the sync backend accepts only WorkOS AuthKit session **access tokens**, not Google tokens, ID tokens, or WorkOS Connect tokens. A dedicated environment matters because the JWT template can apply across the environment.
