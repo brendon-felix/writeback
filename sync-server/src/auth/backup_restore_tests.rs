@@ -134,6 +134,37 @@ async fn sqlite_backup_restore_preserves_v2_state() {
     assert_eq!(trash["items"], json!([tombstone]));
     assert!(fs::metadata(source.join("source.db-wal")).unwrap().len() > 32);
 
+    // Opaque packets are synthetic byte fixtures, not a client encryption test.
+    let opaque = "/v2/encrypted-vaults/01234567-89ab-4cde-8123-456789abcdef";
+    let opaque_revisions = format!("{opaque}/revisions");
+    let opaque_changes = format!("{opaque}/changes");
+    let opaque_first = format!("{opaque_revisions}/1");
+    let opaque_second = format!("{opaque_revisions}/2");
+    let enroll = || Some(("", json!({"check":"AP8"})));
+    let packet = |commit, parent, cursor, envelope| {
+        Some((
+            "",
+            json!({"object_id":"AAAAAAAAAAAAAAAAAAAAAQ", "commit_id":commit,
+            "expected_parent":parent, "expected_cursor":cursor, "envelope":envelope}),
+        ))
+    };
+    let a = "AAAAAAAAAAAAAAAAAAAAAg";
+    let b = "AAAAAAAAAAAAAAAAAAAAAw";
+    let c = "AAAAAAAAAAAAAAAAAAAABA";
+    let enrollment = request(&original, "PUT", opaque, &owner, enroll(), Code::CREATED).await;
+    let receipt = request(
+        &original,
+        "POST",
+        &opaque_revisions,
+        &owner,
+        packet(a, None, 0, "-P8"),
+        Code::OK,
+    )
+    .await;
+    let opaque_cut = request(&original, "GET", &opaque_changes, &owner, None, Code::OK).await;
+    assert_eq!(opaque_cut["through"], 1);
+    assert_eq!(opaque_cut["changes"], json!([receipt]));
+
     // Run the same online backup command as the runbook against the still-open DB.
     let format = "PRAGMA application_id; PRAGMA user_version;";
     let expected_format = sqlite(&source, "source.db", &[format]);
@@ -173,6 +204,20 @@ async fn sqlite_backup_restore_preserves_v2_state() {
     assert_eq!(
         request(&original, "GET", &changes, &owner, None, Code::OK).await["snapshot_revision"],
         missed["revision"],
+    );
+
+    request(
+        &original,
+        "POST",
+        &opaque_revisions,
+        &owner,
+        packet(b, Some(a), 1, "Aw"),
+        Code::OK,
+    )
+    .await;
+    assert_eq!(
+        request(&original, "GET", &opaque_second, &owner, None, Code::OK).await["commit_id"],
+        b
     );
 
     // Materialize the backup artifact into a fresh recovery location, never over the source.
@@ -299,8 +344,85 @@ async fn sqlite_backup_restore_preserves_v2_state() {
         request(&recovered, "GET", &deleted, &owner, None, Code::OK).await["items"],
         json!([])
     );
+    assert_eq!(
+        request(&recovered, "GET", opaque, &owner, None, Code::OK).await,
+        enrollment
+    );
+    assert_eq!(
+        request(&recovered, "PUT", opaque, &owner, enroll(), Code::OK).await,
+        enrollment
+    );
+    request(&recovered, "GET", opaque, &other, None, Code::NOT_FOUND).await;
+    request(&recovered, "GET", opaque, &late, None, Code::UNAUTHORIZED).await;
+    assert_eq!(
+        request(&recovered, "GET", &opaque_first, &owner, None, Code::OK).await["envelope"],
+        "-P8"
+    );
+    request(
+        &recovered,
+        "GET",
+        &opaque_second,
+        &owner,
+        None,
+        Code::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(
+        request(
+            &recovered,
+            "POST",
+            &opaque_revisions,
+            &owner,
+            packet(a, None, 0, "-P8"),
+            Code::OK
+        )
+        .await,
+        receipt
+    );
+    assert_eq!(
+        request(
+            &recovered,
+            "POST",
+            &opaque_revisions,
+            &owner,
+            packet(a, None, 0, "AQ"),
+            Code::CONFLICT
+        )
+        .await["error"],
+        "commit_reused"
+    );
+    assert_eq!(
+        request(&recovered, "GET", &opaque_changes, &owner, None, Code::OK).await,
+        opaque_cut
+    );
+    assert_eq!(
+        request(
+            &recovered,
+            "POST",
+            &opaque_revisions,
+            &owner,
+            packet(c, Some(b), 2, "BA"),
+            Code::CONFLICT
+        )
+        .await["error"],
+        "cursor_ahead"
+    );
+    let replacement = request(
+        &recovered,
+        "POST",
+        &opaque_revisions,
+        &owner,
+        packet(c, Some(a), 1, "BA"),
+        Code::OK,
+    )
+    .await;
+    assert_eq!(replacement["revision"], 2);
     drop(recovered);
     let reopened = app(&recovered_db, &cfg);
+    assert_eq!(
+        request(&reopened, "GET", &opaque_second, &owner, None, Code::OK).await,
+        json!({"revision": 2, "object_id":"AAAAAAAAAAAAAAAAAAAAAQ", "commit_id":c, "envelope":"BA"})
+    );
     request(&reopened, "GET", me, &late, None, Code::UNAUTHORIZED).await;
     assert_eq!(
         request(
