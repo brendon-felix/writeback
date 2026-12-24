@@ -1,6 +1,6 @@
 # Writeback Sync v2: backup and restore runbook
 
-**Operator procedure for later approval; not executed on fermi.** Rehearse on an isolated synthetic instance first. The backup must contain the full issuer-bound SQLite DB: vault catalog, immutable revisions and bytes, tombstones, vault-creation and mutation receipts, and revoked sessions. A vault export does not preserve this state. SQLite, staging copies, and recovery copies are plaintext to the host; use encrypted volumes, mode `0700` directories, mode `0600` files, a separately encrypted/authenticated off-host backup repository, and separate credentials and key-recovery custody. Disk encryption alone does not protect data from a running host or root.
+**Live operator procedure for later approval; not executed on fermi.** Rehearse on an isolated synthetic instance first. Back up the entire issuer-bound SQLite DB, including the vault catalog, immutable revisions and bytes, tombstones, receipts, revocations and any attachment or namespace state present in the release. A vault export does not preserve this state. Treat SQLite and staging/recovery copies as sensitive plaintext unless the deployed format guarantees otherwise; use encrypted volumes, mode `0700` directories, mode `0600` files, a separately encrypted/authenticated off-host backup repository, and separate credentials and key-recovery custody. Disk encryption alone does not protect data from a running host or root.
 
 ## Back up
 
@@ -12,6 +12,8 @@
    set -eu
    umask 077
    db=/var/lib/writeback-sync/sync-v2.sqlite3
+   # Set this from the reviewed release that is running, not from the source DB.
+   : "${expected_schema:?set expected_schema for the running release}"
    test -s "$db"
    stage=$(mktemp -d /var/lib/writeback-sync/.backup.XXXXXXXX)
    snap="$stage/sync-v2.sqlite3"
@@ -19,18 +21,27 @@
    format=$(sqlite3 -bail -readonly "$snap" 'PRAGMA application_id; PRAGMA user_version;')
    integrity=$(sqlite3 -bail -readonly "$snap" 'PRAGMA integrity_check;')
    foreign_keys=$(sqlite3 -bail -readonly "$snap" 'PRAGMA foreign_key_check;')
-   test "$format" = "$(printf '1463964466\n2')"
+   test "$format" = "$(printf '1463964466\n%s' "$expected_schema")"
    test "$integrity" = ok
    test -z "$foreign_keys"
    restic backup --tag writeback-sync-v2 -- "$snap"
    ```
 
-   Record the successful snapshot ID, UTC time, release commit/digest, expected schema version, and secure reference to the matching OIDC configuration. Do not copy tokens or credentials into the snapshot or report. In the approved protected records, preserve exact issuer, JWKS URL, audience, desktop client ID, subject allowlist and route settings separately so the correct issuer/subject binding can be reconstructed. Confirm the snapshot is listed under its exact ID/tag; periodically run repository checks and restore a selected snapshot with integrity verification, not just a successful upload. Remove the staged plaintext file and directory (`rm -- "$snap"` and `rmdir -- "$stage"`) after a verified upload; if anything fails, investigate and dispose of the partial copy under the same controls. These removals are not secure-erasure guarantees; keep staging encrypted throughout.
+   Record the successful snapshot ID, UTC time, release commit/digest, expected schema version, and secure reference to the matching OIDC configuration. For example, release commit `5235b45` initializes schema `3`; do not assume that value for another release. Do not copy tokens or credentials into the snapshot or report. In the approved protected records, preserve exact issuer, JWKS URL, audience, desktop client ID, subject allowlist and route settings separately so the correct issuer/subject binding can be reconstructed. Confirm the snapshot is listed under its exact ID/tag; periodically run repository checks and restore a selected snapshot with integrity verification, not just a successful upload. Remove the staged plaintext file and directory (`rm -- "$snap"` and `rmdir -- "$stage"`) after a verified upload; if anything fails, investigate and dispose of the partial copy under the same controls. These removals are not secure-erasure guarantees; keep staging encrypted throughout.
 
 ## Rehearse a restore before any cutover
 
+Run this synthetic application-level regression from the repository root with `sqlite3` installed:
+
+```sh
+cargo test --locked --manifest-path sync-server/Cargo.toml --lib \
+  sqlite_backup_restore_preserves_v2_state -- --ignored
+```
+
+The regression calls the real Axum routes in process with signed fixture JWTs and a fixed test key set. It opens separate source and recovery DBs, takes an online `.backup` from the open WAL-mode source, and validates the recovered bytes and application state. It demonstrates that a write and revocation made after the snapshot are absent on recovery, that a new write can reuse a revision number from the discarded history, and that reapplying a missing revocation survives reopening the DB. It does **not** exercise remote JWKS/TLS, restic, service cutover, in-flight/concurrent writes, attachment transfers, or a real client; it is not an RTO measurement. Rehearse the full deployment path separately before cutover:
+
 1. In an isolated synthetic instance with its own ports, state directory, test issuer/subjects and independent backup repo, seed a vault-creation key, a document and its mutation key, an update, a tombstone, and a revoked session (use a second still-valid session to make assertions). Record expected IDs, revisions and content checks in protected test state. Take a backup, then append further work and revoke a second session **after** it to exercise recovery gaps.
-2. Choose a specific verified `writeback-sync-v2` snapshot ID, not an ambiguous `latest`. Restore it into a fresh root-only scratch directory on an approved encrypted volume, never directly over active state. For restic: `restic restore "$snapshot_id" --verify --target "$restore_stage"` (select the expected `sync-v2.sqlite3` under its original relative path). Assert exactly the expected nonempty regular DB file; no symlinks or sidecars. Repeat the three SQLite checks above against that file. Check the `v2_config` issuer matches the intended configuration exactly, without printing it to shared logs, and reject unexpected schema or issuer. A structurally valid DB is not proof of correct account or data.
+2. Choose a specific verified `writeback-sync-v2` snapshot ID, not an ambiguous `latest`. Restore it into a fresh root-only scratch directory on an approved encrypted volume, never directly over active state. For restic: `restic restore "$snapshot_id" --verify --target "$restore_stage"` (select the expected `sync-v2.sqlite3` under its original relative path). Assert exactly the expected nonempty regular DB file; no symlinks or sidecars. Repeat the three SQLite checks above against that file, setting `expected_schema` from the protected snapshot record and checking it against the release recorded there. Do this before starting a binary, which may migrate the DB. Check the `v2_config` issuer matches the intended configuration exactly, without printing it to shared logs, and reject unexpected schema or issuer. A structurally valid DB is not proof of correct account or data.
 3. Run only the matching reviewed v2 binary against the staged DB on the isolated loopback instance with the matching issuer and the non-wildcard allowlist. Check `/health`, `/v2/me`, vault ownership, journal order and boundary, immutable bytes, tombstone/restore, both kinds of receipt replay, and denial for the session revoked before the snapshot. Confirm the after-snapshot append and revocation are missing, then exercise the reconciliation and revocation steps below. Do not connect real pilot clients or configure a shared/prod origin to point at a rehearsal DB. Record time to validated restore, observed data/revocation loss, results, and what must be fixed; clean up only the rehearsal state.
 
 ## Recover the dedicated service (later, after explicit approval)
