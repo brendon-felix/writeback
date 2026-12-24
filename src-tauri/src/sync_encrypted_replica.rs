@@ -823,12 +823,19 @@ async fn tick_unlocked(
     }
     // Retry an exact durable request before advancing the checkpoint it binds.
     if state.outbox.is_some() {
-        publish(&ready, remote, &mut state).await?;
-        return Ok(Tick {
-            cursor: state.checkpoint.cursor(),
-            through: state.checkpoint.cursor(),
-            uploaded: true,
-        });
+        match publish(&ready, remote, &mut state).await {
+            Err(Error::Transport(TransportError::StaleCursor)) => {
+                supersede(&ready, remote, &mut state).await?;
+            }
+            result => {
+                result?;
+                return Ok(Tick {
+                    cursor: state.checkpoint.cursor(),
+                    through: state.checkpoint.cursor(),
+                    uploaded: true,
+                });
+            }
+        }
     }
     let after = state.checkpoint.cursor();
     let page = remote.page(after, through).await?;
@@ -848,7 +855,14 @@ async fn tick_unlocked(
     if let Some(outbox) = outgoing(&ready, &mut state)? {
         state.outbox = Some(outbox);
         ready.disk.save(&state)?;
-        publish(&ready, remote, &mut state).await?;
+        match publish(&ready, remote, &mut state).await {
+            Err(Error::Transport(TransportError::StaleCursor)) => {
+                // Another device won the race. Pull its change next tick.
+                result.through = supersede(&ready, remote, &mut state).await?;
+                return Ok(result);
+            }
+            published => published?,
+        }
         result.cursor = state.checkpoint.cursor();
         result.through = result.cursor;
         result.uploaded = true;
@@ -874,6 +888,32 @@ fn validate_page(page: &ChangesPage, after: i64, through: Option<i64>) -> Result
         }
     }
     Ok(())
+}
+
+/// Retire an attempt the service definitively rejected with `StaleCursor`. It
+/// checks for an accepted commit before the cursor, so this one never landed.
+/// The attempt only mirrors bytes still in the vault: a later scan stages them
+/// again, and pulling cannot replace a divergent local file. Returns the new
+/// journal end, which must be ahead of the cursor the attempt was bound to.
+async fn supersede(ready: &Unlocked, remote: &impl Remote, state: &mut State) -> Result<i64> {
+    let after = state.checkpoint.cursor();
+    let page = remote.page(after, None).await?;
+    validate_page(&page, after, None)?;
+    let outbox = state.outbox.as_ref().ok_or(Error::InvalidState)?;
+    let (sealed, _, _) = state.checkpoint.resume(&ready.key, outbox)?;
+    if page.through <= after
+        || page
+            .changes
+            .iter()
+            .any(|entry| entry.commit_id == sealed.commit())
+    {
+        // The history contradicts the rejection. Keep the exact attempt.
+        return Err(Error::ReceiptMismatch);
+    }
+    state.outbox = None;
+    state.outgoing_move = None;
+    ready.disk.save(state)?;
+    Ok(page.through)
 }
 
 async fn publish(ready: &Unlocked, remote: &impl Remote, state: &mut State) -> Result<()> {

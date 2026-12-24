@@ -1072,7 +1072,7 @@ async fn incoming_move_does_not_replace_destination_and_resumes_after_syscall() 
 }
 
 #[tokio::test]
-async fn stale_cursor_preserves_exact_pending_intent_and_blocks_pull() {
+async fn stale_cursor_retires_the_attempt_then_pulls_and_uploads_the_same_bytes() {
     let fixture = initialize_fixture();
     let remote = fixture.remote();
     let ready = fixture.unlock();
@@ -1090,22 +1090,57 @@ async fn stale_cursor_preserves_exact_pending_intent_and_blocks_pull() {
         b"won CAS",
     );
     drop(ready);
-    let path = fixture.root.join(JOURNAL_DIR).join(STATE);
-    let staged = diskfs::read(&path).unwrap();
-    for _ in 0..2 {
-        assert!(matches!(
-            tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate).await,
-            Err(Error::Transport(TransportError::StaleCursor))
-        ));
-        assert_eq!(diskfs::read(&path).unwrap(), staged);
-    }
     assert!(matches!(
         tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None)).await,
         Err(Error::OutboxPending)
     ));
-    assert_eq!(remote.attempts.borrow()[0], remote.attempts.borrow()[1]);
+    let tick = tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    assert!(tick.uploaded);
+    assert_eq!(tick.cursor, 2);
+    assert_eq!(remote.attempts.borrow().len(), 2);
+    assert_ne!(remote.attempts.borrow()[0], remote.attempts.borrow()[1]);
     assert_eq!(diskfs::read(local).unwrap(), b"my queued save");
-    assert!(!fixture.root.join("Other.md").exists());
+    assert_eq!(
+        diskfs::read(fixture.root.join("Other.md")).unwrap(),
+        b"won CAS"
+    );
+    assert!(fixture.unlock().load().unwrap().unwrap().outbox.is_none());
+}
+
+#[tokio::test]
+async fn stale_edit_of_the_same_note_becomes_a_resolvable_conflict() {
+    let (fixture, _, entries) = divergent_fixture().await;
+    let remote = fixture.remote();
+    let ready = fixture.unlock();
+    let mut state = ready.load().unwrap().unwrap();
+    state.outbox = outgoing(&ready, &mut state).unwrap();
+    assert!(state.outbox.is_some());
+    ready.disk.save(&state).unwrap();
+    drop(ready);
+    // A rejection without newer history must not discard the attempt.
+    remote.entries.replace(entries[..1].to_vec());
+    let ready = fixture.unlock();
+    assert_eq!(
+        supersede(&ready, &remote, &mut state).await,
+        Err(Error::ReceiptMismatch)
+    );
+    assert!(ready.load().unwrap().unwrap().outbox.is_some());
+    drop(ready);
+    remote.entries.replace(entries);
+    assert!(matches!(
+        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate).await,
+        Err(Error::Conflict)
+    ));
+    assert_eq!(
+        diskfs::read(fixture.root.join("notes/Note.md")).unwrap(),
+        b"local edit"
+    );
+    assert_eq!(
+        conflict_token(&fixture, &remote).await.path(),
+        "notes/Note.md"
+    );
 }
 
 #[test]
