@@ -103,7 +103,7 @@ struct Scope {
 impl Scope {
     fn checked(window: &WebviewWindow, workspace: &str) -> Result<Self> {
         crate::verify_ai_credential_scope(window, workspace)?;
-        let key = crate::with_workspace(window.state::<crate::Desktop>(), |current| {
+        let key = crate::with_workspace(&window.state::<crate::Desktop>(), |current| {
             if current.ai_credential_scope() != workspace {
                 return Err("The workspace changed. Try again in AI Completion settings.".into());
             }

@@ -1,4 +1,16 @@
-//! Opt-in v2 upload-first replica. App integration requirements are in `SYNC-REPLICA.md`.
+//! Opt-in v2 replica. App integration requirements are in `SYNC-REPLICA.md`.
+//!
+//! Download enrollment API: `DownloadBase::new(document_id: String,
+//! revision: u64, path: String, bytes: Option<&[u8]>) -> Result<DownloadBase>`
+//! captures a base from verified immutable revision bytes (`None` for a tombstone).
+//! On a blocking worker, call `enroll_download(staging: &Path,
+//! binding: &ReplicaBinding, cursor: u64, anchor: Option<Change>,
+//! bases: Vec<DownloadBase>) -> Result<()>` before publishing a private staged
+//! directory. Supply the fixed snapshot cursor, its exact last `Change` (only
+//! `None` for an empty history), and every document head, including tombstones.
+//! Create staging with mode 0700 on Unix (`tempfile::Builder::permissions`);
+//! the default tempfile directory mode is not private. Do not publish on
+//! error; leave ordinary downloads unenrolled.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
@@ -68,18 +80,18 @@ pub(crate) struct ReplicaReport {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-struct Change {
-    document_id: String,
-    revision: u64,
-    kind: Kind,
-    source_revision: Option<u64>,
-    path: Option<String>,
-    timestamp: i64,
+pub(crate) struct Change {
+    pub(crate) document_id: String,
+    pub(crate) revision: u64,
+    pub(crate) kind: Kind,
+    pub(crate) source_revision: Option<u64>,
+    pub(crate) path: Option<String>,
+    pub(crate) timestamp: i64,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(crate) enum Kind {
     Put,
     Delete,
     Restore,
@@ -105,6 +117,35 @@ struct Base {
     path: String,
     revision: u64,
     digest: Option<String>,
+}
+
+/// An immutable snapshot head, derived from the verified remote bytes, never
+/// from the destination after publication. `None` represents a tombstone.
+pub(crate) struct DownloadBase {
+    document_id: String,
+    base: Base,
+}
+
+impl DownloadBase {
+    pub(crate) fn new(
+        document_id: String,
+        revision: u64,
+        path: String,
+        bytes: Option<&[u8]>,
+    ) -> Result<Self> {
+        supported(&path)?;
+        if !token(&document_id) || revision == 0 || bytes.is_some_and(|b| b.len() > MAX_FILE) {
+            return Err("The remote snapshot contains an invalid document base.".into());
+        }
+        Ok(Self {
+            document_id,
+            base: Base {
+                path,
+                revision,
+                digest: bytes.map(digest),
+            },
+        })
+    }
 }
 
 /// The exact sent request, including bytes, survives a restart. A receipt is
@@ -805,6 +846,24 @@ async fn disk<T: Send + 'static>(task: impl FnOnce() -> Result<T> + Send + 'stat
         .map_err(|_| "Replica filesystem worker was interrupted.")?
 }
 
+/// Read an existing binding without creating a journal in ordinary vaults.
+pub(crate) fn existing_binding(root: &Path) -> Result<Option<ReplicaBinding>> {
+    let root = File::from(sys(open(root, DIR, Mode::empty()))?);
+    let directory = match openat(&root, JOURNAL_DIR, DIR, Mode::empty()) {
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        other => File::from(sys(other)?),
+    };
+    load(&directory).map(|state| state.map(|state| state.binding))
+}
+
+pub(crate) fn preflight_upload(root: &Path) -> Result<()> {
+    if existing_binding(root)?.is_some() {
+        return Err("This folder is already enrolled in Writeback Sync.".into());
+    }
+    let root = File::from(sys(open(root, DIR, Mode::empty()))?);
+    Scan::default().walk(&root, "")
+}
+
 /// Explicit enrollment for a freshly created remote, after confirmation. The
 /// authenticated request factory must guarantee the bound identity on each call.
 pub(crate) async fn enroll_upload<F, Fut>(
@@ -854,6 +913,128 @@ where
         )
     })
     .await
+}
+
+/// Write the replica checkpoint inside the caller-owned private staging folder.
+/// Do not use this on an existing workspace. The caller must exclusively own
+/// the stage, validate the fixed snapshot feed and immutable revision responses,
+/// and publish this same folder with a no-replacement rename only on success.
+/// On failure, discard the stage; do not retry enrollment in it.
+pub(crate) fn enroll_download(
+    staging: &Path,
+    binding: &ReplicaBinding,
+    cursor: u64,
+    anchor: Option<Change>,
+    bases: Vec<DownloadBase>,
+) -> Result<()> {
+    binding_ok(binding)?;
+    if bases.len() > MAX_ENTRIES || (cursor == 0) != bases.is_empty() {
+        return Err("The remote snapshot has an inconsistent number of document bases.".into());
+    }
+    let mut revisions = BTreeSet::new();
+    // Reserve spellings for every file and ancestor, including tombstones.
+    let mut names = BTreeMap::new();
+    let mut expected = BTreeSet::new();
+    let mut tracked = BTreeMap::new();
+    for DownloadBase { document_id, base } in bases {
+        if base.revision > cursor || !revisions.insert(base.revision) {
+            return Err("The remote snapshot has inconsistent document revisions.".into());
+        }
+        let components = base.path.split('/').scan(0, |end, part| {
+            *end += part.len();
+            let prefix = &base.path[..*end];
+            *end += 1;
+            Some(prefix)
+        });
+        for prefix in components {
+            use std::collections::btree_map::Entry;
+            let is_file = prefix == base.path;
+            match names.entry(prefix.to_ascii_lowercase()) {
+                Entry::Vacant(slot) => {
+                    slot.insert((prefix.to_owned(), is_file));
+                }
+                Entry::Occupied(slot) if !is_file && !slot.get().1 && slot.get().0 == prefix => (),
+                Entry::Occupied(_) => {
+                    return Err(format!(
+                        "Sync paused: conflicting remote path {:?}.",
+                        base.path
+                    ));
+                }
+            }
+        }
+        if base.digest.is_some() {
+            expected.insert(base.path.clone());
+        }
+        if tracked.insert(document_id, base).is_some() {
+            return Err("The remote snapshot contains duplicate document bases.".into());
+        }
+    }
+    drop(names);
+    let generation = Uuid::new_v4().simple().to_string();
+    let anchor = match (cursor, anchor) {
+        (0, None) => None,
+        (_, Some(change)) if change.revision == cursor => {
+            let path = check_change(&change)?;
+            let base = tracked
+                .get(&change.document_id)
+                .filter(|base| {
+                    base.revision == cursor
+                        && base.path == path
+                        && base.digest.is_none() == (change.kind == Kind::Delete)
+                })
+                .ok_or("The remote snapshot anchor does not match its document base.")?
+                .clone();
+            Some(Checkpoint {
+                generation: generation.clone(),
+                change,
+                base,
+            })
+        }
+        _ => return Err("The remote snapshot anchor does not match its cursor.".into()),
+    };
+    if staging.canonicalize().ok().as_deref() != Some(staging) || staging.parent().is_none() {
+        return Err("Download enrollment requires a canonical private staging folder.".into());
+    }
+    let pinned = File::from(sys(open(staging, DIR, Mode::empty()))?);
+    let metadata = sys(fstat(&pinned))?;
+    if metadata.st_mode & 0o077 != 0
+        || metadata.st_uid != rustix::process::geteuid().as_raw()
+        || exact_stat(&pinned, JOURNAL_DIR)?.is_some()
+    {
+        return Err("Download enrollment requires a fresh private staging folder.".into());
+    }
+    let mut scan = Scan::default();
+    scan.walk(&pinned, "")?;
+    if scan.paths != expected || scan.hidden != 0 {
+        return Err("Staged vault files do not match the remote snapshot.".into());
+    }
+    for base in tracked.values() {
+        let actual = local(&pinned, &base.path)?;
+        if actual.as_deref().map(digest) != base.digest {
+            return Err(format!(
+                "Staged vault file {:?} does not match the remote snapshot.",
+                base.path
+            ));
+        }
+    }
+    let (root, directory, _journal) = lock(staging)?;
+    if !same_inode(&metadata, &sys(fstat(&root))?) {
+        return Err("Download staging folder changed during enrollment.".into());
+    }
+    save(
+        &directory,
+        &State {
+            version: 1,
+            binding: binding.clone(),
+            generation,
+            cursor,
+            through: None,
+            anchor,
+            bases: tracked,
+            pending: None,
+        },
+    )?;
+    fsync(&root)
 }
 
 /// One bounded tick. The authenticated request factory must pin and enforce the

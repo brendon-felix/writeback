@@ -47,6 +47,11 @@ impl StagedVault {
         })
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn staging_path(&self) -> &Path {
+        self.staging.path()
+    }
+
     pub(crate) fn write(&mut self, relative: &str, body: &[u8]) -> Result<(), String> {
         validate_path(relative)
             .map_err(|_| "The remote vault contains an unsupported file path.")?;

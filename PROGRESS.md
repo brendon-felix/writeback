@@ -3,10 +3,11 @@
 ## Private Writeback Sync milestone
 
 - `feeaa9c` and `bdfe3f3` are the currently installed styling/localhost-preview baseline, not a production build.
-- On fermi: v2 authenticated catalog and bounded revision journal, standalone crash-safe apply primitive, discoverable **Settings → Sync**, WorkOS AuthKit browser sign-in, and staged **one-time** vault downloads. No deployment, live provider test, sync enrollment, or real vault migration yet. Google is the first upstream sign-in option, with the private service planned for fermi. See `docs/sync-private-pilot.md`.
-- The experimental upload-first v2 replica is compiled only in Linux/macOS tests. It exercises bounded journal reads, crash-safe application and replay of an exact outgoing mutation after an interrupted request. See `src-tauri/SYNC-REPLICA.md` for limits.
-- Next: wire the v2 replica to a verified run-scoped identity, coordinate writers, and safely enroll both devices. Improve attachment handling, conflicts and recovery, then validate the configured pilot with two devices and disposable data. Keep Obsidian Sync on the personal vault until the replacement is verified.
-- Verification: `npm run check`, 499 frontend tests and `npm run build`; 97 desktop library tests plus standalone sync server and core suites passed on Linux. Focused foundation tests passed on macOS; live AuthKit sign-in, keyring restoration and two-device testing remain outstanding.
+- The v2 account catalog, bounded revision journal, and crash-safe apply primitive are separate from the unauthenticated localhost preview. Discover setup under **Settings → Sync**. See `docs/sync-private-pilot.md`.
+- Live AuthKit staging sign-in and the vault catalog passed from a native macOS build against the owner-allowlisted service on fermi over Tailscale HTTPS. The exact loopback callback fix is `241fe98`. Staging is synthetic only.
+- The macOS/Linux replica has native enrollment and a timer-driven status control when built with `WRITEBACK_SYNC_PILOT=1`. Second-device enrollment publishes the picture of the remote files and corresponding cursor/bases together. It does not merge into existing folders. See `src-tauri/SYNC-REPLICA.md` for limitations; ordinary builds remain gated.
+- Next: run native upload and second-device enrollment over live AuthKit. Verify offline edits, clean deletes and renames, conflict preservation, restores, and restart/recovery before cutover. Attachments above 256 KiB and E2EE remain open. Keep Obsidian Sync on the personal vault until the replacement is verified.
+- Verification: `npm run check` and 100 desktop library tests (including 10 replica tests) passed on Linux. Earlier frontend and standalone server/core suites passed. Live sign-in passed on macOS; keychain restoration and live two-device replication remain outstanding.
 
 ## Goal
 One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture an untitled thought, save it durably, reopen and link it from a hub, then resume the hub at its last context. Include single-buffer Source/Live Preview and initial Vim input.

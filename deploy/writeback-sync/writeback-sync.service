@@ -1,0 +1,35 @@
+[Unit]
+Description=Writeback Sync v2 loopback backend
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=writeback-sync
+Group=writeback-sync
+StateDirectory=writeback-sync
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/writeback-sync
+UMask=0077
+EnvironmentFile=/etc/writeback-sync/oidc.env
+# Pin the mode, database and port after reading the operator's OIDC settings.
+ExecStart=/usr/bin/env SYNC_MODE=v2 SYNC_DB=/var/lib/writeback-sync/sync-v2.sqlite3 SYNC_PORT=3091 /opt/writeback-sync/bin/writeback-sync-server
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+# Do not send detailed backend/SQLite errors to persistent logs.
+StandardOutput=null
+StandardError=null
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

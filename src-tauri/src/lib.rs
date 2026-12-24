@@ -10,10 +10,11 @@ mod local_files;
 mod rename_links;
 mod search;
 mod sync_account;
+mod sync_desktop;
 mod sync_download;
 mod sync_preview;
 mod sync_remote;
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sync_replica;
 mod sync_snapshot;
 mod tags;
@@ -33,6 +34,9 @@ use workspace::{Note, Summary, Workspace};
 
 struct Desktop {
     workspace: Mutex<Workspace>,
+    // Account replication takes the exclusive side; local writers take the
+    // shared side before obtaining the workspace mutex.
+    vault_writes: tokio::sync::RwLock<()>,
     vault_watcher: Mutex<Option<notify::RecommendedWatcher>>,
     workspace_ready: AtomicBool,
     attachment_drop: Mutex<Option<AttachmentDrop>>,
@@ -48,10 +52,7 @@ struct PendingFiles(Mutex<Vec<PathBuf>>);
 
 type Result<T> = std::result::Result<T, String>;
 
-fn with_workspace<T>(
-    desktop: State<'_, Desktop>,
-    f: impl FnOnce(&Workspace) -> Result<T>,
-) -> Result<T> {
+fn with_workspace<T>(desktop: &Desktop, f: impl FnOnce(&Workspace) -> Result<T>) -> Result<T> {
     let workspace = desktop
         .workspace
         .lock()
@@ -82,6 +83,10 @@ fn select_workspace(
     desktop: &Desktop,
     selection: vault::Selection,
 ) -> Result<vault::Info> {
+    let _writer = desktop
+        .vault_writes
+        .try_read()
+        .map_err(|_| "A sync operation is finishing. Try opening the vault again shortly.")?;
     let mut workspace = desktop
         .workspace
         .lock()
@@ -97,7 +102,7 @@ fn select_workspace(
 
 fn verify_ai_credential_scope(window: &tauri::WebviewWindow, expected: &str) -> Result<()> {
     main_window(window)?;
-    with_workspace(window.state::<Desktop>(), |workspace| {
+    with_workspace(&window.state::<Desktop>(), |workspace| {
         if workspace.ai_credential_scope() != expected {
             return Err("The workspace changed. Try again in AI Completion settings.".into());
         }
@@ -126,7 +131,7 @@ async fn get_workspace(
     desktop: State<'_, Desktop>,
 ) -> Result<vault::Info> {
     main_window(&window)?;
-    with_workspace(desktop, |workspace| Ok(workspace.info()))
+    with_workspace(&desktop, |workspace| Ok(workspace.info()))
 }
 
 #[tauri::command]
@@ -173,7 +178,7 @@ async fn search_notes(
     if query.trim().is_empty() || query.len() > 1024 {
         return Ok(search::Results::default());
     }
-    let workspace = with_workspace(desktop, |workspace| Ok(workspace.clone()))?;
+    let workspace = with_workspace(&desktop, |workspace| Ok(workspace.clone()))?;
     tauri::async_runtime::spawn_blocking(move || workspace.search(&query, &drafts))
         .await
         .map_err(|error| error.to_string())?
@@ -186,7 +191,7 @@ async fn list_tags(
     desktop: State<'_, Desktop>,
 ) -> Result<Vec<tags::Count>> {
     main_window(&window)?;
-    let workspace = with_workspace(desktop, |workspace| Ok(workspace.clone()))?;
+    let workspace = with_workspace(&desktop, |workspace| Ok(workspace.clone()))?;
     tauri::async_runtime::spawn_blocking(move || {
         Ok(tags::catalog(workspace.search_documents(&drafts)?))
     })
@@ -200,7 +205,7 @@ async fn list_aliases(
     desktop: State<'_, Desktop>,
 ) -> Result<Vec<aliases::Entry>> {
     main_window(&window)?;
-    let workspace = with_workspace(desktop, |workspace| Ok(workspace.clone()))?;
+    let workspace = with_workspace(&desktop, |workspace| Ok(workspace.clone()))?;
     tauri::async_runtime::spawn_blocking(move || workspace.alias_catalog())
         .await
         .map_err(|error| error.to_string())?
@@ -214,7 +219,7 @@ async fn alias_mentions(
     desktop: State<'_, Desktop>,
 ) -> Result<aliases::Mentions> {
     main_window(&window)?;
-    let workspace = with_workspace(desktop, |workspace| Ok(workspace.clone()))?;
+    let workspace = with_workspace(&desktop, |workspace| Ok(workspace.clone()))?;
     tauri::async_runtime::spawn_blocking(move || {
         let note = workspace.read(&id)?;
         let aliases = aliases::read(drafts.get(&id).unwrap_or(&note.text));
@@ -233,7 +238,7 @@ async fn alias_mentions(
 
 #[tauri::command]
 async fn read_note(id: String, desktop: State<'_, Desktop>) -> Result<Note> {
-    with_workspace(desktop, |ws| ws.read(&id))
+    with_workspace(&desktop, |ws| ws.read(&id))
 }
 
 #[tauri::command]
@@ -243,7 +248,8 @@ async fn save_note(
     revision: String,
     desktop: State<'_, Desktop>,
 ) -> Result<Note> {
-    with_workspace(desktop, |ws| ws.save(&id, &text, &revision))
+    let _writer = desktop.vault_writes.read().await;
+    with_workspace(&desktop, |ws| ws.save(&id, &text, &revision))
 }
 
 fn main_window(window: &tauri::WebviewWindow) -> Result<()> {
@@ -330,7 +336,7 @@ async fn read_vault_image(
     wiki: Option<bool>,
 ) -> Result<tauri::ipc::Response> {
     main_window(&window)?;
-    let (root, current, indexed_match) = with_workspace(desktop, |workspace| {
+    let (root, current, indexed_match) = with_workspace(&desktop, |workspace| {
         let root = workspace
             .folder()
             .ok_or("Open a vault to preview attachments.")?;
@@ -407,7 +413,7 @@ async fn desktop_file_action(
     main_window(&window)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let path = with_workspace(app.state::<Desktop>(), resolve)?;
+        let path = with_workspace(&app.state::<Desktop>(), resolve)?;
         action(&path)
     })
     .await
@@ -755,6 +761,7 @@ async fn create_note(
     desktop: State<'_, Desktop>,
 ) -> Result<Note> {
     main_window(&window)?;
+    let _writer = desktop.vault_writes.read().await;
     desktop
         .workspace
         .lock()
@@ -820,7 +827,7 @@ async fn read_workbook(
     main_window(&window)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let root = with_workspace(app.state::<Desktop>(), |workspace| {
+        let root = with_workspace(&app.state::<Desktop>(), |workspace| {
             Ok(attachment_root(workspace, &root)?.to_owned())
         })?;
         let (bytes, revision) = vault::read_workbook(&root, &path)?;
@@ -842,7 +849,9 @@ async fn save_workbook(
     let (details, bytes) = unpack_file::<WorkbookPayload>(request, 8 * 1024 * 1024)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        with_workspace(app.state::<Desktop>(), |workspace| {
+        let desktop = app.state::<Desktop>();
+        let _writer = desktop.vault_writes.blocking_read();
+        with_workspace(&desktop, |workspace| {
             vault::save_workbook(
                 attachment_root(workspace, &details.root)?,
                 &details.path,
@@ -865,7 +874,8 @@ async fn import_attachment(
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let desktop = app.state::<Desktop>();
-        with_workspace(desktop, |workspace| {
+        let _writer = desktop.vault_writes.blocking_read();
+        with_workspace(&desktop, |workspace| {
             vault::import_attachment(
                 attachment_root(workspace, &details.root)?,
                 &details.name,
@@ -896,7 +906,9 @@ async fn import_attachment_paths(
     }
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        with_workspace(app.state::<Desktop>(), |workspace| {
+        let desktop = app.state::<Desktop>();
+        let _writer = desktop.vault_writes.blocking_read();
+        with_workspace(&desktop, |workspace| {
             let root = attachment_root(workspace, &root)?;
             let mut result = ImportedAttachments::default();
             if paths.len() > 16 {
@@ -1034,7 +1046,7 @@ async fn list_vault_attachments(
     desktop: State<'_, Desktop>,
 ) -> Result<Vec<String>> {
     main_window(&window)?;
-    let root = with_workspace(desktop, |workspace| {
+    let root = with_workspace(&desktop, |workspace| {
         Ok(attachment_root(workspace, &root)?.to_owned())
     })?;
     tauri::async_runtime::spawn_blocking(move || Ok(vault::index(&root, 0).attachments))
@@ -1050,7 +1062,7 @@ async fn read_vault_attachment(
     desktop: State<'_, Desktop>,
 ) -> Result<tauri::ipc::Response> {
     main_window(&window)?;
-    let root = with_workspace(desktop, |workspace| {
+    let root = with_workspace(&desktop, |workspace| {
         Ok(attachment_root(workspace, &root)?.to_owned())
     })?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -1133,6 +1145,9 @@ async fn change_vault_tree(
 async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Result<VaultCatalog> {
     tauri::async_runtime::spawn_blocking(move || {
         let desktop = app.state::<Desktop>();
+        let _writer = action
+            .is_some()
+            .then(|| desktop.vault_writes.blocking_read());
         let mut workspace = desktop
             .workspace
             .lock()
@@ -1259,6 +1274,7 @@ pub fn run() {
             let workspace = Workspace::load(&data).map_err(std::io::Error::other)?;
             let vault_watcher = start_vault_watch(app.handle(), workspace.folder());
             app.manage(Desktop {
+                vault_writes: tokio::sync::RwLock::new(()),
                 workspace: Mutex::new(workspace),
                 vault_watcher: Mutex::new(vault_watcher),
                 workspace_ready: AtomicBool::new(false),
@@ -1320,6 +1336,10 @@ pub fn run() {
             sync_remote::sync_pick_download_parent,
             sync_remote::sync_download_copy,
             sync_remote::sync_cancel_download,
+            sync_desktop::account_replication_supported,
+            sync_desktop::account_sync_enrolled,
+            sync_desktop::account_sync_tick,
+            sync_desktop::account_sync_enroll_upload,
             ai_consent::ai_configure,
             ai_consent::ai_allow_test,
             ai_http::ai_http_complete,

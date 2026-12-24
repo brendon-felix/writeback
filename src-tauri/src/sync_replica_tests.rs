@@ -10,6 +10,7 @@ use axum::{
 use serde_json::{json, Value};
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     sync::{Arc, Mutex},
 };
 use tempfile::tempdir;
@@ -54,6 +55,88 @@ fn setup(path: &Path) -> Replica {
         journal,
         state,
     }
+}
+
+fn private_stage(parent: &Path) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(".stage-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(parent)
+        .unwrap()
+}
+
+fn download_base(change: &Change, bytes: Option<&[u8]>) -> DownloadBase {
+    DownloadBase::new(
+        change.document_id.clone(),
+        change.revision,
+        change.path.clone().unwrap(),
+        bytes,
+    )
+    .unwrap()
+}
+
+#[test]
+fn refuses_inconsistent_download_without_writing_state() {
+    let parent = tempdir().unwrap();
+    let parent = parent.path().canonicalize().unwrap();
+    let stage = private_stage(&parent);
+    let path = stage.path();
+    fs::write(path.join("A.md"), b"altered staged bytes").unwrap();
+    let head = change("primary", "A.md", 3, Kind::Put);
+    let base = || download_base(&head, Some(b"verified bytes"));
+    for (cursor, anchor, bases, error) in [
+        (2, Some(head.clone()), vec![base()], "revisions"),
+        (4, Some(head.clone()), vec![base()], "cursor"),
+        (3, None, vec![base()], "cursor"),
+        (
+            3,
+            Some(change("other", "A.md", 3, Kind::Put)),
+            vec![base()],
+            "anchor",
+        ),
+        (
+            3,
+            Some(head.clone()),
+            vec![
+                base(),
+                download_base(&change("other", "a.md", 2, Kind::Delete), None),
+            ],
+            "conflicting remote path",
+        ),
+        (3, Some(head.clone()), vec![base()], "does not match"),
+    ] {
+        assert!(enroll_download(path, &binding(), cursor, anchor, bases)
+            .unwrap_err()
+            .contains(error));
+        assert!(!path.join(JOURNAL_DIR).exists());
+    }
+    fs::write(path.join("A.md"), b"verified bytes").unwrap();
+    fs::write(path.join(".unexpected"), b"not in the snapshot").unwrap();
+    assert!(enroll_download(path, &binding(), 3, Some(head.clone()), vec![base()]).is_err());
+    assert!(!path.join(JOURNAL_DIR).exists());
+    assert!(!parent.join("Vault").exists());
+}
+
+#[test]
+fn download_enrollment_requires_a_fresh_private_stage_and_supports_empty_vaults() {
+    let parent = tempdir().unwrap();
+    let parent = parent.path().canonicalize().unwrap();
+    let stage = private_stage(&parent);
+    let root = stage.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(enroll_download(root, &binding(), 0, None, vec![])
+        .unwrap_err()
+        .contains("private"));
+    assert!(!root.join(JOURNAL_DIR).exists());
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    enroll_download(root, &binding(), 0, None, vec![]).unwrap();
+    let state_path = root.join(JOURNAL_DIR).join(STATE);
+    let original = fs::read(&state_path).unwrap();
+    assert!(enroll_download(root, &binding(), 0, None, vec![]).is_err());
+    assert_eq!(fs::read(state_path).unwrap(), original);
+    let replica = Replica::open(root, &binding()).unwrap();
+    assert_eq!(replica.state.cursor, 0);
+    assert!(replica.state.anchor.is_none());
 }
 
 #[test]
@@ -317,7 +400,11 @@ async fn revision(
         return StatusCode::NOT_FOUND.into_response();
     };
     let mut version = serde_json::to_value(change).unwrap();
-    version["content_base64"] = json!(data);
+    version["content_base64"] = if change.kind == Kind::Delete {
+        Value::Null
+    } else {
+        json!(data)
+    };
     Json(version).into_response()
 }
 
@@ -385,6 +472,76 @@ async fn serve(server: TestServer) -> (String, tokio::task::JoinHandle<()>) {
         origin,
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
     )
+}
+
+#[tokio::test]
+async fn published_download_restarts_at_its_snapshot_without_reuploading_downloaded_files() {
+    let server = TestServer::default();
+    let deleted = change("deleted", "Gone.md", 1, Kind::Put);
+    let live = change("remote_existing_id", "Folder/Live.bin", 2, Kind::Put);
+    let anchor = change("deleted", "Gone.md", 3, Kind::Delete);
+    let bytes = [0xff, 0, 0x0d, 0x0a];
+    server.lock().unwrap().revisions.extend([
+        (deleted, STANDARD.encode(b"old bytes")),
+        (live.clone(), STANDARD.encode(bytes)),
+        (anchor.clone(), String::new()),
+    ]);
+    let (origin, task) = serve(server.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request =
+        |method, path| std::future::ready(Ok(client.request(method, format!("{origin}{path}"))));
+    let parent = tempdir().unwrap();
+    let parent = parent.path().canonicalize().unwrap();
+    let stage = private_stage(&parent);
+    fs::create_dir(stage.path().join("Folder")).unwrap();
+    fs::write(stage.path().join("Folder/Live.bin"), bytes).unwrap();
+    enroll_download(
+        stage.path(),
+        &binding(),
+        3,
+        Some(anchor.clone()),
+        vec![
+            download_base(&live, Some(&bytes)),
+            download_base(&anchor, None),
+        ],
+    )
+    .unwrap();
+    assert!(stage.path().join(JOURNAL_DIR).join(STATE).exists());
+    let published = parent.join("Vault");
+    assert!(!published.exists());
+    fs::rename(stage.path(), &published).unwrap();
+    let replica = Replica::open(&published, &binding()).unwrap();
+    assert_eq!(replica.state.cursor, 3);
+    assert_eq!(replica.state.anchor.as_ref().unwrap().change, anchor);
+    assert_eq!(replica.state.bases["deleted"].digest, None);
+    drop(replica);
+    let first = replicate(&published, &binding(), request).await.unwrap();
+    assert_eq!(first.cursor, 3);
+    assert!(!first.more);
+    assert!(server.lock().unwrap().calls.is_empty());
+
+    server.lock().unwrap().revisions[2].0.timestamp += 1;
+    assert!(replicate(&published, &binding(), request).await.is_err());
+    server.lock().unwrap().revisions[2].0 = anchor;
+    let mut restore = change("deleted", "Gone.md", 4, Kind::Restore);
+    restore.source_revision = Some(1);
+    server
+        .lock()
+        .unwrap()
+        .revisions
+        .push((restore, STANDARD.encode(b"old bytes")));
+    fs::write(published.join("Folder/Live.bin"), b"local edit").unwrap();
+    let next = replicate(&published, &binding(), request).await.unwrap();
+    assert_eq!(next.cursor, 4);
+    assert!(next.more);
+    assert_eq!(fs::read(published.join("Gone.md")).unwrap(), b"old bytes");
+    let replica = Replica::open(&published, &binding()).unwrap();
+    let intent = replica.state.pending.unwrap();
+    assert_eq!(intent.document_id, "remote_existing_id");
+    assert_eq!(intent.expected_head, Some(2));
+    assert_eq!(decode(&intent.content_base64).unwrap(), b"local edit");
+    assert!(server.lock().unwrap().calls.is_empty());
+    task.abort();
 }
 
 #[tokio::test]

@@ -56,7 +56,7 @@ pub(crate) fn sync_cancel_download(
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct VaultItem {
-    id: String,
+    pub(crate) id: String,
     name: String,
 }
 
@@ -84,7 +84,21 @@ struct Version {
     content_base64: Option<String>,
 }
 
-async fn read_json<T: DeserializeOwned>(
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) async fn verified_binding(
+    run: &AuthenticatedRun,
+    vault_id: &str,
+) -> Result<crate::sync_replica::ReplicaBinding, String> {
+    let principal = principal(run).await?;
+    Ok(crate::sync_replica::ReplicaBinding {
+        service: run.api_origin().into(),
+        issuer: principal.issuer,
+        subject: principal.subject,
+        vault_id: vault_id.into(),
+    })
+}
+
+pub(crate) async fn read_json<T: DeserializeOwned>(
     request: reqwest::RequestBuilder,
     limit: usize,
 ) -> Result<T, String> {
@@ -157,8 +171,8 @@ pub(crate) async fn sync_pick_download_parent(
         .transpose()
 }
 
-/// Download a snapshot as an ordinary local copy. Does not enroll this folder
-/// in background replication or switch the active workspace.
+/// Download into a new local folder, optionally preparing an enrolled replica.
+/// The workspace is not switched by this command.
 #[tauri::command]
 pub(crate) async fn sync_download_copy(
     window: WebviewWindow,
@@ -168,8 +182,13 @@ pub(crate) async fn sync_download_copy(
     vault_id: String,
     parent: String,
     folder_name: String,
+    enroll: Option<bool>,
 ) -> Result<String, String> {
     main_window(&window)?;
+    let enroll = enroll.unwrap_or(false);
+    if enroll && !crate::sync_desktop::pilot_enabled() {
+        return Err("Account replication is not available on this platform.".into());
+    }
     if !valid_id(&vault_id) || !valid_id(&operation_id) {
         return Err("Choose a vault from your account.".into());
     }
@@ -192,7 +211,7 @@ pub(crate) async fn sync_download_copy(
             let run = account.authenticated_run().await?;
             let expected = principal(&run).await?;
             drop(run);
-            let staged = prepare_copy(&account, &expected, vault_id, parent, folder_name).await?;
+            let staged = prepare_copy(&account, &expected, vault_id, parent, folder_name, enroll).await?;
             let run = account.authenticated_run().await?;
             check_principal(&run, &expected).await?;
             Ok::<_, String>((staged, run))
@@ -223,6 +242,7 @@ async fn prepare_copy(
     vault_id: String,
     parent: String,
     folder_name: String,
+    enroll: bool,
 ) -> Result<StagedVault, String> {
     let mut staged = tauri::async_runtime::spawn_blocking(move || {
         StagedVault::new(Path::new(&parent), &folder_name)
@@ -246,7 +266,17 @@ async fn prepare_copy(
             break;
         }
     }
-    let (_, files) = snapshot.finish()?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let heads = if enroll {
+        snapshot.replica_heads()?
+    } else {
+        Vec::new()
+    };
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let mut bases = Vec::new();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let _ = enroll;
+    let (_cursor, files) = snapshot.finish()?;
     let mut total = 0u64;
     for file in files {
         let path = format!(
@@ -268,6 +298,15 @@ async fn prepare_copy(
             .and_then(|payload| STANDARD.decode(payload).ok())
             .filter(|data| data.len() <= MAX_FILE)
             .ok_or("The sync service sent invalid file data.")?;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if enroll {
+            bases.push(crate::sync_replica::DownloadBase::new(
+                file.document_id.clone(),
+                file.revision as u64,
+                file.path.clone(),
+                Some(&body),
+            )?);
+        }
         total += body.len() as u64;
         if total > MAX_DOWNLOAD {
             return Err("The vault exceeds the download size limit.".into());
@@ -278,6 +317,34 @@ async fn prepare_copy(
         })
         .await
         .map_err(|_| "The staged download was interrupted.")??;
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if enroll {
+        use crate::sync_replica::{self, DownloadBase, Kind, ReplicaBinding};
+        let cursor = _cursor as u64;
+        let anchor = heads.iter().find(|head| head.revision == cursor).cloned();
+        for head in heads.into_iter().filter(|head| head.kind == Kind::Delete) {
+            bases.push(DownloadBase::new(
+                head.document_id,
+                head.revision,
+                head.path.ok_or("A deleted document has no path.")?,
+                None,
+            )?);
+        }
+        let run = account.authenticated_run().await?;
+        check_principal(&run, expected).await?;
+        let binding = ReplicaBinding {
+            service: run.api_origin().into(),
+            issuer: expected.issuer.clone(),
+            subject: expected.subject.clone(),
+            vault_id,
+        };
+        staged = tauri::async_runtime::spawn_blocking(move || {
+            sync_replica::enroll_download(staged.staging_path(), &binding, cursor, anchor, bases)?;
+            Ok::<_, String>(staged)
+        })
+        .await
+        .map_err(|_| "Could not prepare the downloaded vault for sync.")??;
     }
     Ok(staged)
 }

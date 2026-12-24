@@ -9,6 +9,7 @@
   import { isTauri } from '@tauri-apps/api/core';
   import WindowControls from './WindowControls.svelte';
   import SyncStatus from './SyncStatus.svelte';
+  import AccountSyncStatus, { type AccountSyncSnapshot } from './AccountSyncStatus.svelte';
   import { EditorView } from '@codemirror/view';
   import { isolateHistory } from '@codemirror/commands';
   import { attachmentFilename, attachmentInsertion, attachmentMarkup, containsFiles, fileBlockInsertion, mapAttachmentRange, type InsertRange } from './attachment-input';
@@ -235,12 +236,79 @@
   let settingsSection = $state<SettingsSection>('general');
   let syncAccountStatus = $state.raw<SyncAccountStatus>();
   let syncStartupError = $state('');
+  let accountReplication = $state(false);
+  let accountEnrollment = $state('');
+  let accountSnapshot = $state.raw<AccountSyncSnapshot>({ phase: 'idle' });
+  let accountSyncBusy = false;
+  let accountSyncInterval: ReturnType<typeof setTimeout> | undefined;
+  let accountBackoff = 1000;
+  const accountRoot = $derived(loaded && workspaceInfo.kind === 'folder' ? workspaceInfo.root : '');
+
+  function queueAccountTick(delay: number) {
+    clearTimeout(accountSyncInterval);
+    if (accountEnrollment) accountSyncInterval = setTimeout(() => { void runAccountTick(); }, delay);
+  }
+
+  async function runAccountTick() {
+    const root = accountEnrollment;
+    if (!root || root !== accountRoot || accountSnapshot.paused || quitting) return;
+    if (accountSyncBusy || switchingWorkspace || vaultChanging || protectedSyncPaths().length) { queueAccountTick(1200); return; }
+    accountSyncBusy = true;
+    accountSnapshot = { ...accountSnapshot, phase: 'syncing', error: null };
+    try {
+      const report = await syncNative.tick(root);
+      if (root !== accountEnrollment) return;
+      accountBackoff = 1000;
+      if (!accountSnapshot.paused) {
+        const at = Date.now();
+        accountSnapshot = { ...accountSnapshot, phase: report.more ? 'syncing' : 'synced',
+          ...(report.more ? {} : { lastSyncedAt: at }),
+          message: report.excludedHiddenEntries ? 'Hidden files and folders are not synced.' : null };
+        queueAccountTick(report.more ? 100 : 5000);
+      }
+    } catch (reason) {
+      if (root !== accountEnrollment || accountSnapshot.paused) return;
+      accountSnapshot = { ...accountSnapshot, phase: navigator.onLine ? 'attention' : 'offline', error: reason instanceof Error ? reason.message : String(reason) };
+      accountBackoff = Math.min(accountBackoff * 2, 60000);
+      queueAccountTick(accountBackoff);
+    } finally { accountSyncBusy = false; }
+  }
+
+  async function refreshAccountEnrollment(root: string) {
+    if (!root) return;
+    const enrolled = await syncNative.enrolled(root);
+    if (root !== accountRoot || !enrolled) return;
+    accountEnrollment = root;
+    let paused = false;
+    try { paused = localStorage.getItem(`writeback.sync.paused:${root}`) === '1'; } catch { /* Optional. */ }
+    accountSnapshot = { phase: paused ? 'paused' : 'idle', paused };
+    accountBackoff = 1000;
+    if (!paused) queueAccountTick(0);
+  }
+
+  function setAccountPaused(paused: boolean) {
+    if (!accountEnrollment) return;
+    try { localStorage.setItem(`writeback.sync.paused:${accountEnrollment}`, paused ? '1' : '0'); } catch { /* Optional. */ }
+    accountSnapshot = { ...accountSnapshot, paused, phase: paused ? 'paused' : 'idle' };
+    clearTimeout(accountSyncInterval);
+    if (!paused) queueAccountTick(0);
+  }
+
+  $effect(() => {
+    const root = accountRoot;
+    accountEnrollment = '';
+    clearTimeout(accountSyncInterval);
+    if (root) void refreshAccountEnrollment(root).catch(() => {
+      if (root === accountRoot && accountReplication) error = 'Could not inspect local account-sync state. Check Settings → Sync.';
+    });
+    return () => clearTimeout(accountSyncInterval);
+  });
   $effect(() => {
     if (!settingsOpen || settingsSection !== 'sync') return;
     let current = true;
     syncStartupError = '';
-    void syncNative.status().then(status => {
-      if (current) syncAccountStatus = status;
+    void Promise.all([syncNative.status(), syncNative.supported()]).then(([status, supported]) => {
+      if (current) { syncAccountStatus = status; accountReplication = supported; }
     }, () => {
       if (current) syncStartupError = 'Could not load Writeback Sync settings. Close Settings and try again.';
     });
@@ -3527,7 +3595,12 @@
       <div class="sr-only" role="status">{status}</div><span class="sr-only">Ln {cursorLine}</span>
     {/if}
     {#if loaded && !switchingWorkspace && workspaceInfo.kind === 'folder'}
-      <SyncStatus root={workspaceInfo.root} activePath={activePath ?? undefined} refreshKey={syncRefreshKey} protectedPaths={protectedSyncPaths} />
+      {#if accountEnrollment === workspaceInfo.root}
+        <AccountSyncStatus vaultKey={workspaceInfo.root} status={accountSnapshot} onPause={() => setAccountPaused(true)}
+          onResume={() => setAccountPaused(false)} onSyncNow={runAccountTick} />
+      {:else}
+        <SyncStatus root={workspaceInfo.root} activePath={activePath ?? undefined} refreshKey={syncRefreshKey} protectedPaths={protectedSyncPaths} />
+      {/if}
     {/if}
   </main>
 
@@ -3637,9 +3710,18 @@
         <p>Writeback Sync keeps vaults in ordinary folders on each device.</p>
         <p role="status">Account sync is not configured in this build. Your vault stays local.</p>
       {:else}
+        {#if accountReplication}<p><strong>Pilot:</strong> Use disposable vaults only. Open the downloaded folder as a vault to start ongoing sync. Hidden folders and files larger than 256 KiB are not supported.</p>{/if}
         {#if syncAccountStatus.error}<p role="status">{syncAccountStatus.error}</p>{/if}
         <SyncOnboarding account={syncAccountStatus.signedIn ? { label: 'Writeback account' } : null}
-          allowExistingFolder={false} copyOnly
+          allowExistingFolder={false} copyOnly={!accountReplication}
+          activeVault={accountReplication && workspaceInfo.kind === 'folder' && !accountEnrollment ? workspaceInfo : null}
+          onCreate={accountReplication ? async ({source, name}, signal) => {
+            if (signal.aborted) throw new DOMException('Action cancelled.', 'AbortError');
+            if ((await Promise.all(bufferIds().map(flush))).includes(false)) throw new SyncOnboardingError('Save pending edits before setting up sync.');
+            if (signal.aborted) throw new DOMException('Action cancelled.', 'AbortError');
+            await syncNative.enrollUpload(source.root, name);
+            await refreshAccountEnrollment(source.root);
+          } : undefined}
           onSignIn={async signal => {
             syncAccountStatus = await syncNative.signIn(signal);
             if (!syncAccountStatus.signedIn) throw new SyncOnboardingError('Writeback could not complete sign-in. Try again.');
@@ -3647,7 +3729,7 @@
             try { syncAccountStatus = await syncNative.signOut(); }
             catch (error) { syncAccountStatus = await syncNative.status(); throw error; }
           }} onListVaults={syncNative.list} onChooseFolder={syncNative.chooseParent}
-          onDownload={async (request, signal) => { await syncNative.downloadCopy(request, signal); }} />
+          onDownload={async (request, signal) => { await syncNative.downloadCopy(request, signal, accountReplication); }} />
       {/if}
     {/snippet}
     {#snippet aiPanel()}

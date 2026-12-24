@@ -1,0 +1,32 @@
+[Unit]
+Description=Writeback Sync dedicated loopback request limiter and reverse proxy
+Requires=writeback-sync.service
+After=writeback-sync.service
+
+[Service]
+DynamicUser=yes
+RuntimeDirectory=writeback-sync-proxy
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/nginx -e /dev/null -p /run/writeback-sync-proxy/ -c /etc/writeback-sync/nginx.conf
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGQUIT
+KillMode=mixed
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

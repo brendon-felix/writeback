@@ -22,6 +22,10 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 export const syncNative = {
   status: () => call<SyncAccountStatus>('sync_account_status'),
+  supported: () => call<boolean>('account_replication_supported'),
+  enrolled: (root: string) => call<boolean>('account_sync_enrolled', { root }),
+  tick: (root: string) => call<{ more: boolean; excludedHiddenEntries: number }>('account_sync_tick', { root }),
+  enrollUpload: (root: string, name: string) => call<void>('account_sync_enroll_upload', { root, name }),
   signIn: async (signal: AbortSignal) => {
     if (signal.aborted) throw cancelled();
     const cancel = () => { void call<void>('sync_account_cancel').catch(() => {}); };
@@ -38,14 +42,14 @@ export const syncNative = {
     if (signal.aborted) throw cancelled();
     return path;
   },
-  downloadCopy: async ({ vault, destination }: DownloadVaultRequest, signal: AbortSignal) => {
+  downloadCopy: async ({ vault, destination }: DownloadVaultRequest, signal: AbortSignal, enroll = false) => {
     if (signal.aborted) throw cancelled();
     if (destination.kind !== 'new') throw new SyncOnboardingError('Choose a new folder for the downloaded copy.');
     const operationId = crypto.randomUUID();
     const cancel = () => { void call<void>('sync_cancel_download', { operationId }).catch(() => {}); };
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      return await call<string>('sync_download_copy', { operationId, vaultId: vault.id, parent: destination.parent, folderName: destination.name });
+      return await call<string>('sync_download_copy', { operationId, vaultId: vault.id, parent: destination.parent, folderName: destination.name, enroll });
     } catch (error) {
       if (error instanceof SyncOnboardingError && error.message === 'Vault download cancelled.') throw cancelled();
       throw error;

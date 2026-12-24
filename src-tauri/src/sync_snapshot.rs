@@ -22,9 +22,13 @@ struct Change {
     revision: i64,
     kind: Kind,
     path: Option<String>,
+    #[serde(default)]
+    source_revision: Option<u64>,
+    #[serde(default)]
+    timestamp: Option<i64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
     Put,
@@ -43,7 +47,7 @@ pub(crate) struct Snapshot {
     pub(crate) through: Option<i64>,
     pub(crate) after: i64,
     complete: bool,
-    current: HashMap<String, (i64, Option<String>)>,
+    current: HashMap<String, Change>,
     events: usize,
 }
 
@@ -80,15 +84,15 @@ impl Snapshot {
                 return Err(INVALID.into());
             }
             last = item.revision;
-            let path = match item.kind {
-                Kind::Delete => None,
-                Kind::Put | Kind::Restore => Some(
-                    item.path
-                        .filter(|path| path.len() <= 4096 && validate_path(path).is_ok())
-                        .ok_or("The remote vault contains an unsupported file path.")?,
-                ),
-            };
-            self.current.insert(item.document_id, (item.revision, path));
+            if !matches!(item.kind, Kind::Delete)
+                && !item
+                    .path
+                    .as_ref()
+                    .is_some_and(|path| path.len() <= 4096 && validate_path(path).is_ok())
+            {
+                return Err("The remote vault contains an unsupported file path.".into());
+            }
+            self.current.insert(item.document_id.clone(), item);
             if self.current.len() > MAX_FILES {
                 return Err(
                     "The vault contains too many files for this version of Writeback.".into(),
@@ -106,13 +110,39 @@ impl Snapshot {
         Ok(page.has_more)
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn replica_heads(&self) -> Result<Vec<crate::sync_replica::Change>, String> {
+        use crate::sync_replica::{Change as ReplicaChange, Kind as ReplicaKind};
+        if !self.complete {
+            return Err(INVALID.into());
+        }
+        self.current
+            .values()
+            .map(|item| {
+                Ok(ReplicaChange {
+                    document_id: item.document_id.clone(),
+                    revision: u64::try_from(item.revision).map_err(|_| INVALID)?,
+                    kind: match item.kind {
+                        Kind::Put => ReplicaKind::Put,
+                        Kind::Restore => ReplicaKind::Restore,
+                        Kind::Delete => ReplicaKind::Delete,
+                    },
+                    path: item.path.clone(),
+                    source_revision: item.source_revision,
+                    timestamp: item.timestamp.ok_or(INVALID)?,
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn finish(self) -> Result<(i64, Vec<FileRevision>), String> {
         if !self.complete {
             return Err(INVALID.into());
         }
         let mut files = BTreeMap::new();
-        for (document_id, (revision, path)) in self.current {
-            if let Some(path) = path {
+        for (document_id, item) in self.current {
+            let revision = item.revision;
+            if let Some(path) = item.path.filter(|_| !matches!(item.kind, Kind::Delete)) {
                 let folded = path.to_lowercase();
                 if files
                     .insert(

@@ -188,7 +188,7 @@
     const request = step.request;
     const callback = onCreate;
     void run('create', signal => callback(request, signal), 'Could not create and upload the vault. Check the connection and try again.', () => {
-      void show({ kind: 'success', action: 'create', message: `“${request.name}” was created and the vault was uploaded.` });
+      void show({ kind: 'success', action: 'create', message: `“${request.name}” was created. Watch the sync status for upload progress.` });
       void refreshCatalog();
     });
   }
