@@ -466,21 +466,10 @@ mod platform {
             return Err("Choose a version from before the item was deleted.".into());
         }
         let head = tombstone(&run, &path, &id, expected_head).await?;
-        let version: Version = get(
-            &run,
-            &format!("{path}/revisions/{source_revision}"),
-            MAX_VERSION,
-        )
+        let (change, byte_length, text) = preview_revision(&path, &id, source_revision, |path| {
+            run.request(Method::GET, path).map_err(str::to_owned)
+        })
         .await?;
-        if !valid_change(&version.change)
-            || version.change.document_id != id
-            || version.change.revision != source_revision
-            || version.change.kind == Kind::Delete
-        {
-            return Err(INVALID.into());
-        }
-        let (byte_length, text) =
-            preview_contents(version.content_base64.as_deref().ok_or(INVALID)?)?;
         active(desktop, &root)?;
         let token = Uuid::new_v4().to_string();
         let pending = PendingRestore {
@@ -496,12 +485,61 @@ mod platform {
             .lock()
             .map_err(|_| "Account recovery is busy.")? = Some(pending);
         Ok(RecoveryPreview {
-            source: version.change.into(),
+            source: change.into(),
             tombstone: head.into(),
             byte_length,
             text,
             restore_token: token,
         })
+    }
+
+    async fn preview_revision(
+        path: &str,
+        id: &str,
+        source_revision: u64,
+        request: impl Fn(&str) -> std::result::Result<reqwest::RequestBuilder, String>,
+    ) -> Result<(Change, usize, Option<String>)> {
+        let revision_path = format!("{path}/revisions/{source_revision}");
+        let response = request(&revision_path)?
+            .send()
+            .await
+            .map_err(|_| "Could not reach the Writeback Sync service.")?;
+        let (change, inline) = if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            drop(response);
+            let page: Page<u64> = read_json(
+                request(&format!(
+                    "{path}/revisions?after={}&limit=1",
+                    source_revision - 1
+                ))?,
+                MAX_PAGE,
+            )
+            .await?;
+            if page.next_after != source_revision || page.items.len() != 1 {
+                return Err(INVALID.into());
+            }
+            (page.items.into_iter().next().ok_or(INVALID)?, None)
+        } else {
+            let version: Version =
+                crate::sync_remote::read_json_response(response, MAX_VERSION).await?;
+            (version.change, Some(version.content_base64.ok_or(INVALID)?))
+        };
+        if !valid_change(&change)
+            || change.document_id != id
+            || change.revision != source_revision
+            || change.kind == Kind::Delete
+        {
+            return Err(INVALID.into());
+        }
+        let (byte_length, text) = if let Some(inline) = inline {
+            preview_contents(&inline)?
+        } else {
+            let body = crate::sync_transfer::download(&revision_path, &mut |_, path| {
+                std::future::ready(request(&path))
+            })
+            .await?;
+            (body.len(), None)
+        };
+        Ok((change, byte_length, text))
     }
 
     fn restore_key(pending: &PendingRestore) -> Result<String> {
@@ -692,6 +730,78 @@ mod platform {
             assert!(preview_contents(&STANDARD.encode(vec![0; MAX_FILE + 1])).is_err());
             assert_eq!(revision("9223372036854775807").unwrap(), i64::MAX as u64);
             assert!(revision("9223372036854775808").is_err());
+        }
+
+        #[tokio::test]
+        async fn large_recovery_preview_validates_revision_and_complete_chunks() {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            use std::sync::Arc;
+
+            use axum::{extract::Path, routing::get, Json, Router};
+            use serde_json::json;
+
+            let calls = Arc::new(AtomicUsize::new(0));
+            let seen = calls.clone();
+            let app = Router::new()
+                .route(
+                    "/{doc}/revisions/3",
+                    get(|| async { StatusCode::PAYLOAD_TOO_LARGE }),
+                )
+                .route(
+                    "/{doc}/revisions",
+                    get(|Path(doc): Path<String>| async move {
+                        Json(json!({"next_after": 3, "has_more": true, "items": [{
+                            "document_id": if doc == "wrong" { "other" } else { doc.as_str() },
+                            "revision": 3, "kind": "put", "path": "Notes/large.txt", "timestamp": 0,
+                        }]}))
+                    }),
+                )
+                .route(
+                    "/{doc}/revisions/3/chunks/{offset}",
+                    get(move |Path((doc, offset)): Path<(String, usize)>| {
+                        let seen = seen.clone();
+                        async move {
+                            seen.fetch_add(1, Ordering::SeqCst);
+                            let len = match offset {
+                                0 => MAX_FILE,
+                                MAX_FILE if doc == "truncated" => 0,
+                                MAX_FILE => 1,
+                                _ => panic!("unexpected chunk offset"),
+                            };
+                            (
+                                [
+                                    ("content-type", "application/octet-stream".to_owned()),
+                                    ("writeback-content-length", (MAX_FILE + 1).to_string()),
+                                ],
+                                vec![b'x'; len],
+                            )
+                        }
+                    }),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(3))
+                .build()
+                .unwrap();
+            let request = |path: &str| Ok(client.get(format!("{origin}{path}")));
+            let (change, bytes, text) =
+                preview_revision("/note", "note", 3, request).await.unwrap();
+            assert_eq!(change.revision, 3);
+            assert_eq!(bytes, MAX_FILE + 1);
+            assert_eq!(text, None);
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+            assert!(preview_revision("/wrong", "wrong", 3, request)
+                .await
+                .is_err());
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+            assert!(preview_revision("/truncated", "truncated", 3, request)
+                .await
+                .is_err());
+            assert_eq!(calls.load(Ordering::SeqCst), 4);
+            server.abort();
         }
 
         fn pending() -> PendingRestore {
