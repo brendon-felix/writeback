@@ -2,6 +2,10 @@
 
 **Prepared only; not installed, enabled, or exposed. Synthetic data only.** See the [v2 server contract](../../sync-server/V2.md), [client pilot gates](../../docs/sync-private-pilot.md), and [backup/restore runbook](BACKUP-RESTORE.md). The service can read note contents, paths, and history; transport and backup encryption are not end-to-end encryption.
 
+## User service for the encrypted staging journal
+
+`user/` holds the systemd user units for the encrypted service on fermi (loopback `3198`, Tailscale Serve `9444`). They replace the transient `writeback-sync-encrypted-candidate.service`. The binary and `backup.sh` live in `~/.local/share/writeback-sync/bin`, OIDC settings in `~/.config/writeback-sync/oidc.env` (mode `0600`), and the journal and daily snapshots in `~/.local/state/writeback-sync`. Snapshots stay on the same disk, so they are not a substitute for the off-host backups in the runbook. This does not approve personal vaults. The system-service plan below remains separate and is not installed.
+
 ## Route preflight (fermi, 2026-12-23)
 
 Read-only checks on fermi found Tailscale running and online, with MagicDNS and a node DNS name, but **no certificate domain advertised**. HTTPS Serve is therefore **not confirmed available now**; do not activate the route until the tailnet owner explicitly approves and verifies HTTPS certificate support. No certificate request, account access, or route/permission change was made. Ports `3091`, `3092`, and `8444` had no observed TCP listeners; Serve/Funnel showed no entry for `8444`. Ports `443` and `8443` are occupied; leave them alone. These are point-in-time observations, not port reservations or proof of client reachability.

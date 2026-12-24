@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up the Writeback encrypted sync journal
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/bin/sh %h/.local/share/writeback-sync/bin/backup.sh

@@ -1,0 +1,16 @@
+[Unit]
+Description=Writeback encrypted sync (loopback backend)
+StartLimitIntervalSec=0
+
+[Service]
+UMask=0077
+EnvironmentFile=%h/.config/writeback-sync/oidc.env
+# Pin the mode, database and port after reading the operator's OIDC settings.
+ExecStart=/usr/bin/env SYNC_MODE=v2 SYNC_DB=%h/.local/state/writeback-sync/sync-v2.sqlite3 SYNC_PORT=3198 %h/.local/share/writeback-sync/bin/writeback-sync-server
+Restart=always
+RestartSec=5s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
