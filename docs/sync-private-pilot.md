@@ -1,6 +1,6 @@
 # Private Writeback Sync pilot on fermi
 
-**Status: development only.** Keep Obsidian Sync running on your personal vault. The account flow in this milestone lists remote vaults and downloads a one-time copy. It does not enroll the copy, upload a local vault, or run two-way replication. Do not send personal data to either preview. The v2 service is not end-to-end encrypted and its database and backups contain plaintext file history.
+**Status: synthetic pilot only.** Keep Obsidian Sync running on your personal vault. With `WRITEBACK_SYNC_PILOT=1` on macOS/Linux, Settings → Sync supports explicit upload from a folder marked `.writeback-sync-pilot` and download into a new folder. Open the downloaded folder as a vault to start ongoing sync. Use the enrolled vault’s status control to pause or open remote deleted-item recovery. Without the pilot flag, a configured build can list remote vaults and download a one-time copy only. Do not send personal data to the pilot. The v2 service is not end-to-end encrypted and its database and backups contain plaintext file history.
 
 ## Identity: Google through WorkOS AuthKit
 

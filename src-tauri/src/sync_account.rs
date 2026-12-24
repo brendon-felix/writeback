@@ -223,7 +223,9 @@ impl Deployment {
     async fn authorize(&self) -> Result<TokenSet> {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, CALLBACK_PORT))
             .await
-            .map_err(|_| "Could not start browser sign-in. Close other Writeback windows and try again.")?;
+            .map_err(|_| {
+                "Could not start browser sign-in. Close other Writeback windows and try again."
+            })?;
         let authority = listener
             .local_addr()
             .map_err(|_| "Could not get the Writeback Sync callback address.")?

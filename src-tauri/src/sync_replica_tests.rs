@@ -199,6 +199,8 @@ fn pulls_nested_binary_and_tombstones_but_refuses_divergence_and_renames() {
         .consume(change("doc", "Folder/media.bin", 2, Kind::Delete), None, 3)
         .unwrap_err()
         .contains("both changed"));
+    let destination = path.join("Moved.bin");
+    fs::write(&destination, b"unrelated destination bytes").unwrap();
     assert!(replica
         .consume(change("doc", "Moved.bin", 2, Kind::Put), Some(vec![]), 3)
         .unwrap_err()
@@ -212,6 +214,10 @@ fn pulls_nested_binary_and_tombstones_but_refuses_divergence_and_renames() {
         .unwrap_err()
         .contains("conflicting remote path"));
     assert_eq!(fs::read(&media).unwrap(), b"my edit");
+    assert_eq!(
+        fs::read(destination).unwrap(),
+        b"unrelated destination bytes"
+    );
     assert_eq!(replica.state.cursor, 1);
     fs::write(&media, [0, 0xff]).unwrap();
     replica
@@ -346,10 +352,57 @@ fn local_scan_reports_exclusions_and_never_treats_unsupported_or_moved_data_as_a
     scan.walk(&replica.root, "").unwrap();
     assert_eq!(scan.hidden, 1);
     assert!(replica
-        .stage_upload(&scan)
+        .stage_outgoing(&scan)
         .unwrap_err()
-        .contains("deletes and moves"));
+        .contains("may have been moved"));
+    assert_eq!(fs::read(path.join("Moved.md")).unwrap(), b"test");
     assert!(replica.state.pending.is_none());
+}
+
+#[test]
+fn a_move_over_a_tracked_destination_is_not_split_into_a_delete_and_upload() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let mut replica = setup(&root);
+    for (revision, id, path, bytes) in [
+        (1, "source", "Source.md", b"old source".as_slice()),
+        (2, "target", "Target.md", b"old target".as_slice()),
+    ] {
+        replica
+            .consume(
+                change(id, path, revision, Kind::Put),
+                Some(bytes.to_vec()),
+                2,
+            )
+            .unwrap();
+    }
+    fs::rename(root.join("Source.md"), root.join("Target.md")).unwrap();
+    let mut scan = Scan::default();
+    scan.walk(&replica.root, "").unwrap();
+    assert!(replica
+        .stage_outgoing(&scan)
+        .unwrap_err()
+        .contains("may have been moved"));
+    assert!(replica.state.pending.is_none());
+    assert_eq!(fs::read(root.join("Target.md")).unwrap(), b"old source");
+    assert_eq!(
+        replica.state.bases["target"].digest,
+        Some(digest(b"old target"))
+    );
+}
+
+#[test]
+fn legacy_intent_never_interprets_missing_content_as_a_delete() {
+    let mut legacy = json!({
+        "key": "legacy_key", "document_id": "doc", "expected_head": 1,
+        "content_base64": "", "path": "Note.md", "receipt": null,
+    });
+    let intent: Intent = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(intent.kind == IntentKind::Put);
+    assert_eq!(intent.bytes().unwrap(), Some(vec![]));
+    legacy.as_object_mut().unwrap().remove("content_base64");
+    let missing: Intent = serde_json::from_value(legacy).unwrap();
+    assert!(missing.bytes().is_err());
 }
 
 #[derive(Default)]
@@ -358,6 +411,8 @@ struct Server {
     calls: Vec<(String, String, Value)>,
     lose_response: bool,
     reject: bool,
+    fail_feed: bool,
+    receipts: BTreeMap<String, Change>,
     throughs: Vec<Option<u64>>,
 }
 
@@ -371,6 +426,9 @@ async fn changes(
     let after = query["after"];
     let through = query.get("through").copied();
     server.throughs.push(through);
+    if server.fail_feed {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let last = server.revisions.len() as u64;
     let boundary = through.unwrap_or(last);
     if !(after <= boundary && boundary <= last) {
@@ -414,37 +472,66 @@ async fn put(
     headers: HeaderMap,
     Json(request): Json<Value>,
 ) -> AxumResponse {
+    mutate(&server, id, headers, request, Kind::Put)
+}
+
+async fn delete(
+    AxumState(server): AxumState<TestServer>,
+    Parts(id): Parts<String>,
+    headers: HeaderMap,
+    Json(request): Json<Value>,
+) -> AxumResponse {
+    assert_eq!(
+        request,
+        json!({"expected_head": request["expected_head"].as_u64().unwrap()})
+    );
+    mutate(&server, id, headers, request, Kind::Delete)
+}
+
+fn mutate(
+    server: &TestServer,
+    id: String,
+    headers: HeaderMap,
+    request: Value,
+    kind: Kind,
+) -> AxumResponse {
     let mut server = server.lock().unwrap();
     let key = headers["idempotency-key"].to_str().unwrap().to_owned();
     let call = (id.clone(), key.clone(), request.clone());
-    let replay = server.calls.iter().any(|c| c.1 == key);
-    if replay {
+    if server.calls.iter().any(|c| c.1 == key) {
         assert!(server.calls.contains(&call));
     }
     server.calls.push(call);
-    if server.reject {
+    if let Some(receipt) = server.receipts.get(&key) {
+        return (StatusCode::CREATED, Json(receipt.clone())).into_response();
+    }
+    let head = server
+        .revisions
+        .iter()
+        .rev()
+        .find(|(change, _)| change.document_id == id)
+        .map(|(change, _)| change);
+    if server.reject || head.map(|change| change.revision) != request["expected_head"].as_u64() {
         return (
             StatusCode::CONFLICT,
             Json(json!({"error":"stale_head","current_head":1})),
         )
             .into_response();
     }
-    if replay {
-        let c = server
-            .revisions
-            .iter()
-            .find(|(change, _)| change.document_id == id)
-            .unwrap()
-            .0
-            .clone();
-        return (StatusCode::CREATED, Json(c)).into_response();
-    }
+    let (path, data) = if kind == Kind::Delete {
+        let head = head.unwrap();
+        assert_ne!(head.kind, Kind::Delete);
+        (head.path.as_deref().unwrap(), "")
+    } else {
+        (
+            request["path"].as_str().unwrap(),
+            request["content_base64"].as_str().unwrap(),
+        )
+    };
     let revision = server.revisions.len() as u64 + 1;
-    let c = change(&id, request["path"].as_str().unwrap(), revision, Kind::Put);
-    server.revisions.push((
-        c.clone(),
-        request["content_base64"].as_str().unwrap().to_owned(),
-    ));
+    let c = change(&id, path, revision, kind);
+    server.revisions.push((c.clone(), data.to_owned()));
+    server.receipts.insert(key, c.clone());
     if std::mem::take(&mut server.lose_response) {
         return AxumResponse::builder()
             .status(StatusCode::CREATED)
@@ -466,6 +553,10 @@ async fn serve(server: TestServer) -> (String, tokio::task::JoinHandle<()>) {
         .route(
             "/v2/vaults/synthetic_vault/documents/{id}",
             axum::routing::put(put),
+        )
+        .route(
+            "/v2/vaults/synthetic_vault/documents/{id}/delete",
+            axum::routing::post(delete),
         )
         .with_state(server);
     (
@@ -539,7 +630,7 @@ async fn published_download_restarts_at_its_snapshot_without_reuploading_downloa
     let intent = replica.state.pending.unwrap();
     assert_eq!(intent.document_id, "remote_existing_id");
     assert_eq!(intent.expected_head, Some(2));
-    assert_eq!(decode(&intent.content_base64).unwrap(), b"local edit");
+    assert_eq!(intent.bytes().unwrap().unwrap(), b"local edit");
     assert!(server.lock().unwrap().calls.is_empty());
     task.abort();
 }
@@ -581,6 +672,189 @@ async fn lost_receipt_reuses_identical_cas_and_does_not_overwrite_newer_local_by
     let pending = replica.state.pending.unwrap();
     assert_eq!(pending.expected_head, Some(1));
     assert_ne!(pending.key, server.calls[0].1);
+    task.abort();
+}
+
+#[tokio::test]
+async fn offline_delete_replays_after_lost_response_and_confirms_only_in_journal_order() {
+    let server = TestServer::default();
+    let (origin, task) = serve(server.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request =
+        |method, path| std::future::ready(Ok(client.request(method, format!("{origin}{path}"))));
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    enroll_upload(&root, &binding(), request).await.unwrap();
+    let original = change("known", "Folder/note.md", 1, Kind::Put);
+    server
+        .lock()
+        .unwrap()
+        .revisions
+        .push((original, STANDARD.encode(b"original")));
+    assert_eq!(
+        replicate(&root, &binding(), request).await.unwrap().cursor,
+        1
+    );
+    let note = root.join("Folder/note.md");
+    let trash = crate::vault::trash(&root, "Folder", true).unwrap();
+    let trashed_note = root.join(trash).join("note.md");
+    assert_eq!(fs::read(&trashed_note).unwrap(), b"original");
+    assert!(replicate(&root, &binding(), |_, _| std::future::ready(Err(
+        "synthetic offline".into()
+    )))
+    .await
+    .unwrap_err()
+    .contains("offline"));
+    let staged = replicate(&root, &binding(), request).await.unwrap();
+    assert_eq!(staged.cursor, 1);
+    assert!(staged.more);
+    let key = {
+        let replica = Replica::open(&root, &binding()).unwrap();
+        let intent = replica.state.pending.unwrap();
+        assert!(intent.kind == IntentKind::Delete);
+        assert_eq!(intent.expected_head, Some(1));
+        assert!(intent.receipt.is_none());
+        intent.key
+    };
+    assert!(server.lock().unwrap().calls.is_empty());
+    {
+        let mut server = server.lock().unwrap();
+        server.revisions.push((
+            change("other", "Other.md", 2, Kind::Put),
+            STANDARD.encode(b"independent remote edit"),
+        ));
+        server.lose_response = true;
+    }
+    assert!(replicate(&root, &binding(), request)
+        .await
+        .unwrap_err()
+        .contains("invalid JSON"));
+    assert!(!note.exists());
+    server.lock().unwrap().fail_feed = true;
+    assert!(replicate(&root, &binding(), request)
+        .await
+        .unwrap_err()
+        .contains("503"));
+    {
+        let replica = Replica::open(&root, &binding()).unwrap();
+        assert_eq!(replica.state.cursor, 1);
+        let intent = replica.state.pending.unwrap();
+        assert_eq!(intent.key, key);
+        assert_eq!(
+            intent.receipt,
+            Some(change("known", "Folder/note.md", 3, Kind::Delete))
+        );
+    }
+    // The own receipt must never remove a file recreated during a later tick.
+    fs::create_dir(root.join("Folder")).unwrap();
+    fs::write(&note, b"new local bytes").unwrap();
+    server.lock().unwrap().fail_feed = false;
+    assert!(replicate(&root, &binding(), request)
+        .await
+        .unwrap_err()
+        .contains("recreated locally"));
+    assert_eq!(fs::read(&note).unwrap(), b"new local bytes");
+    assert_eq!(fs::read(&trashed_note).unwrap(), b"original");
+    assert_eq!(
+        fs::read(root.join("Other.md")).unwrap(),
+        b"independent remote edit"
+    );
+    let replica = Replica::open(&root, &binding()).unwrap();
+    assert_eq!(replica.state.cursor, 3);
+    assert_eq!(replica.state.bases["known"].digest, None);
+    assert!(replica.state.pending.is_none());
+    let server = server.lock().unwrap();
+    assert_eq!(server.revisions.len(), 3);
+    let expected = ("known".to_owned(), key, json!({"expected_head": 1}));
+    assert_eq!(server.calls, [expected.clone(), expected]);
+    task.abort();
+}
+
+#[tokio::test]
+async fn delete_conflict_and_late_rename_preserve_local_bytes_and_the_original_request() {
+    let server = TestServer::default();
+    let (origin, task) = serve(server.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request =
+        |method, path| std::future::ready(Ok(client.request(method, format!("{origin}{path}"))));
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    enroll_upload(&root, &binding(), request).await.unwrap();
+    server.lock().unwrap().revisions.push((
+        change("doc", "Note.md", 1, Kind::Put),
+        STANDARD.encode(b"before"),
+    ));
+    replicate(&root, &binding(), request).await.unwrap();
+    let note = root.join("Note.md");
+    let moved = root.join("Moved.md");
+    fs::rename(&note, &moved).unwrap();
+    fs::write(&moved, b"edited while offline").unwrap();
+    assert!(replicate(&root, &binding(), request)
+        .await
+        .unwrap_err()
+        .contains("may have been moved"));
+    assert!(Replica::open(&root, &binding())
+        .unwrap()
+        .state
+        .pending
+        .is_none());
+    fs::remove_file(&moved).unwrap();
+    assert!(replicate(&root, &binding(), request).await.unwrap().more);
+    let key = Replica::open(&root, &binding())
+        .unwrap()
+        .state
+        .pending
+        .unwrap()
+        .key;
+    // A move interrupted between removing the source and publishing its
+    // destination must not let an already staged delete through either.
+    fs::write(&moved, b"edited while offline").unwrap();
+    assert!(replicate(&root, &binding(), request)
+        .await
+        .unwrap_err()
+        .contains("may have been moved"));
+    assert_eq!(fs::read(&moved).unwrap(), b"edited while offline");
+    assert!(server.lock().unwrap().calls.is_empty());
+    fs::rename(&moved, root.join(".preserved-outside-scope")).unwrap();
+    assert!(replicate(&root, &binding(), request)
+        .await
+        .unwrap_err()
+        .contains("may have been moved"));
+    assert!(server.lock().unwrap().calls.is_empty());
+    // Preserve the copy outside the managed root before resuming the delete.
+    let preserved = tempdir().unwrap();
+    fs::rename(
+        root.join(".preserved-outside-scope"),
+        preserved.path().join("Moved.md"),
+    )
+    .unwrap();
+    server.lock().unwrap().revisions.push((
+        change("doc", "Note.md", 2, Kind::Put),
+        STANDARD.encode(b"concurrent remote edit"),
+    ));
+    for _ in 0..2 {
+        assert!(replicate(&root, &binding(), request)
+            .await
+            .unwrap_err()
+            .contains("delete conflict"));
+    }
+    assert_eq!(
+        fs::read(preserved.path().join("Moved.md")).unwrap(),
+        b"edited while offline"
+    );
+    let replica = Replica::open(&root, &binding()).unwrap();
+    assert_eq!(replica.state.cursor, 1);
+    let pending = replica.state.pending.unwrap();
+    assert_eq!(pending.key, key);
+    assert!(pending.receipt.is_none());
+    let server = server.lock().unwrap();
+    let expected = ("doc".to_owned(), key, json!({"expected_head": 1}));
+    assert_eq!(server.calls, [expected.clone(), expected]);
+    assert_eq!(server.revisions.len(), 2);
+    assert_eq!(
+        server.revisions[1].1,
+        STANDARD.encode(b"concurrent remote edit")
+    );
     task.abort();
 }
 

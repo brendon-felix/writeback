@@ -73,7 +73,7 @@ pub(crate) struct ReplicaBinding {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReplicaReport {
     pub(crate) cursor: u64,
-    /// A page, new upload, or unconfirmed receipt requires another tick. This
+    /// A page, new mutation, or unconfirmed receipt requires another tick. This
     /// is not a guarantee that a concurrent remote writer has stopped.
     pub(crate) more: bool,
     pub(crate) excluded_hidden_entries: usize,
@@ -151,13 +151,51 @@ impl DownloadBase {
 /// The exact sent request, including bytes, survives a restart. A receipt is
 /// NOT a pull checkpoint: only ordered consumption of the journal advances it.
 #[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Intent {
     key: String,
     document_id: String,
     expected_head: Option<u64>,
-    content_base64: String,
+    // Existing v1 intents without a kind are puts, never deletes.
+    #[serde(default)]
+    kind: IntentKind,
+    content_base64: Option<String>,
     path: String,
     receipt: Option<Change>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum IntentKind {
+    #[default]
+    Put,
+    Delete,
+}
+
+impl IntentKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Put => "upload",
+            Self::Delete => "delete",
+        }
+    }
+
+    fn change(self) -> Kind {
+        match self {
+            Self::Put => Kind::Put,
+            Self::Delete => Kind::Delete,
+        }
+    }
+}
+
+impl Intent {
+    fn bytes(&self) -> Result<Option<Vec<u8>>> {
+        match (self.kind, self.content_base64.as_deref()) {
+            (IntentKind::Put, Some(payload)) => decode(payload).map(Some),
+            (IntentKind::Delete, None) => Ok(None),
+            _ => Err("Replica state has invalid bytes for its pending mutation.".into()),
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -339,17 +377,16 @@ fn load(directory: &File) -> Result<Option<State>> {
     }
     if let Some(p) = &state.pending {
         supported(&p.path)?;
+        let base = state.bases.get(&p.document_id);
         if !token(&p.key)
             || !token(&p.document_id)
-            || p.expected_head != state.bases.get(&p.document_id).map(|b| b.revision)
-            || state
-                .bases
-                .get(&p.document_id)
-                .is_some_and(|b| b.path != p.path)
+            || p.expected_head != base.map(|b| b.revision)
+            || base.is_some_and(|b| b.path != p.path || b.digest.is_none())
+            || (p.kind == IntentKind::Delete && base.is_none())
         {
-            return Err("Replica state has an invalid pending upload.".into());
+            return Err("Replica state has an invalid pending mutation.".into());
         }
-        decode(&p.content_base64)?;
+        p.bytes()?;
         if let Some(receipt) = &p.receipt {
             check_receipt(p, receipt, state.cursor)?;
         }
@@ -440,11 +477,11 @@ fn validate_page(page: &Page, after: u64, through: Option<u64>) -> Result<()> {
 
 fn check_receipt(intent: &Intent, receipt: &Change, cursor: u64) -> Result<()> {
     if receipt.revision <= cursor
-        || receipt.kind != Kind::Put
+        || receipt.kind != intent.kind.change()
         || receipt.document_id != intent.document_id
         || check_change(receipt)? != intent.path
     {
-        return Err("Upload receipt did not match its durable request; sync paused.".into());
+        return Err("Mutation receipt did not match its durable request; sync paused.".into());
     }
     Ok(())
 }
@@ -499,6 +536,29 @@ fn parent(root: &File, path: &str, create: bool) -> Result<Option<File>> {
     Ok(Some(dir))
 }
 
+fn confirm_absent(root: &File, path: &str) -> Result<()> {
+    let mut dir = root
+        .try_clone()
+        .map_err(context("Could not read replica folder"))?;
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let found = exact_stat(&dir, part)?;
+        // Flush the missing entry (including a removed ancestor) before a local
+        // deletion can authorize a durable remote tombstone.
+        fsync(&dir)?;
+        let Some(found) = found else {
+            return Ok(());
+        };
+        if parts.peek().is_none() {
+            return Err(format!(
+                "Sync paused: {path:?} exists but was not scanned as a file; delete not safe to send."
+            ));
+        }
+        dir = open_directory(&dir, part, &found)?;
+    }
+    Err("Invalid replica path.".into())
+}
+
 fn local(root: &File, path: &str) -> Result<Option<Vec<u8>>> {
     let Some(dir) = parent(root, path, false)? else {
         return Ok(None);
@@ -518,6 +578,7 @@ fn local(root: &File, path: &str) -> Result<Option<Vec<u8>>> {
 struct Scan {
     paths: BTreeSet<String>,
     hidden: usize,
+    hidden_may_hold_move: bool,
     visited: usize,
 }
 
@@ -538,6 +599,16 @@ impl Scan {
             }
             if bytes.starts_with(b".") {
                 self.hidden += 1;
+                // The exact vault trash locations in vault.rs are recovery
+                // folders: moving into them is a delete, not a synced rename.
+                let trash = match (prefix, bytes) {
+                    ("", b".trash") => stat(dir, ".trash")?,
+                    ("", b".writeback-trash") => stat(dir, ".writeback-trash")?,
+                    _ => None,
+                };
+                let vault_trash = trash
+                    .is_some_and(|s| FileType::from_raw_mode(s.st_mode) == FileType::Directory);
+                self.hidden_may_hold_move |= !vault_trash;
                 continue;
             }
             let name = std::str::from_utf8(bytes)
@@ -642,9 +713,10 @@ impl Replica {
     fn consume(&mut self, change: Change, remote: Option<Vec<u8>>, through: u64) -> Result<()> {
         let path = check_change(&change)?;
         let old = self.state.bases.get(&change.document_id);
-        if old.is_some_and(|b| b.path != path) {
+        if let Some(old) = old.filter(|b| b.path != path) {
             return Err(format!(
-                "Sync paused: remote rename to {path:?} is unsupported."
+                "Sync paused: remote rename from {:?} to {path:?} requires manual reconciliation; local files were not moved or overwritten.",
+                old.path
             ));
         }
         if self
@@ -667,14 +739,14 @@ impl Replica {
             .and_then(|p| p.receipt.as_ref().map(|r| (p, r)));
         if let Some((intent, receipt)) = own_receipt {
             if receipt.revision == change.revision {
-                if receipt != &change
-                    || remote.as_deref() != Some(decode(&intent.content_base64)?.as_slice())
-                {
+                if receipt != &change || remote != intent.bytes()? {
                     return Err(
-                        "Remote journal does not contain the accepted upload; sync paused.".into(),
+                        "Remote journal does not contain the accepted mutation; sync paused."
+                            .into(),
                     );
                 }
-                // Do not touch the live path: the editor may have saved a newer revision.
+                // Do not touch the live path: the editor may have saved a newer
+                // revision or recreated a locally removed file during the request.
                 return self.checkpoint(
                     Checkpoint {
                         generation: self.state.generation.clone(),
@@ -683,6 +755,9 @@ impl Replica {
                     },
                     through,
                 );
+            }
+            if intent.document_id == change.document_id {
+                return Err("The remote journal contradicts the accepted mutation's expected head; sync paused.".into());
             }
         }
         let live = local(&self.root, path)?;
@@ -718,13 +793,23 @@ impl Replica {
         self.recover()
     }
 
-    fn stage_upload(&mut self, scan: &Scan) -> Result<bool> {
-        // A missing live file might be an offline move. Never infer a delete or
-        // upload a possible move destination until there is an explicit policy.
-        for base in self.state.bases.values() {
-            if base.digest.is_some() && !scan.paths.contains(&base.path) {
-                return Err(format!("Sync paused: missing tracked file {:?}; local deletes and moves are not supported.", base.path));
-            }
+    fn outgoing(&self, scan: &Scan, retry_delete: Option<&Intent>) -> Result<Option<Intent>> {
+        let missing = self.state.bases.iter().find(|(id, b)| {
+            retry_delete.is_none_or(|intent| &intent.document_id == *id)
+                && b.digest.is_some()
+                && !scan.paths.contains(&b.path)
+        });
+        if let Some(intent) = retry_delete.filter(|_| missing.is_none()) {
+            return Err(format!("Sync paused: {:?} reappeared; the pending delete was retained and may already have reached the service.", intent.path));
+        }
+        // Without stable local file identities, even an edited move or a move
+        // over another tracked file can look like missing + added/changed. Do
+        // not upload either half. Excluded subtrees cannot rule out a move.
+        let ambiguous = |base: &Base| {
+            format!("Sync paused: missing tracked file {:?} may have been moved; reconcile the local rename or delete before syncing. Any pending request was retained.", base.path)
+        };
+        if let Some((_, base)) = missing.filter(|_| scan.hidden_may_hold_move) {
+            return Err(format!("Sync paused: missing tracked file {:?} may have been moved into an excluded hidden path. Any pending request was retained.", base.path));
         }
         let paths: BTreeMap<_, _> = self
             .state
@@ -735,6 +820,9 @@ impl Replica {
         let mut candidate = None;
         for path in &scan.paths {
             let tracked = paths.get(path.as_str()).copied();
+            if let Some((_, base)) = missing.filter(|_| tracked.is_none()) {
+                return Err(ambiguous(base));
+            }
             if tracked.is_none()
                 && self
                     .state
@@ -751,6 +839,9 @@ impl Replica {
             if tracked.is_some_and(|(_, b)| b.digest.as_deref() == Some(digest(&bytes).as_str())) {
                 continue;
             }
+            if let Some((_, base)) = missing {
+                return Err(ambiguous(base));
+            }
             if tracked.is_some_and(|(_, b)| b.digest.is_none()) {
                 return Err(format!("Sync paused: {path:?} was recreated locally after a remote delete; use an explicit remote restore first."));
             }
@@ -764,14 +855,33 @@ impl Replica {
                         |(id, _)| id.clone(),
                     ),
                     expected_head: tracked.map(|(_, b)| b.revision),
-                    content_base64: STANDARD.encode(bytes),
+                    kind: IntentKind::Put,
+                    content_base64: Some(STANDARD.encode(bytes)),
                     path: path.clone(),
                     receipt: None,
                 });
             }
         }
-        if let Some(intent) = candidate {
-            // No server write until the exact payload and key are durable.
+        if let Some((id, base)) = missing {
+            confirm_absent(&self.root, &base.path)?;
+            if retry_delete.is_none() {
+                candidate = Some(Intent {
+                    key: Uuid::new_v4().simple().to_string(),
+                    document_id: id.clone(),
+                    expected_head: Some(base.revision),
+                    kind: IntentKind::Delete,
+                    content_base64: None,
+                    path: base.path.clone(),
+                    receipt: None,
+                });
+            }
+        }
+        Ok(candidate)
+    }
+
+    fn stage_outgoing(&mut self, scan: &Scan) -> Result<bool> {
+        if let Some(intent) = self.outgoing(scan, None)? {
+            // No server write until the exact request and key are durable.
             self.state.pending = Some(intent);
             save(&self.directory, &self.state)?;
             return Ok(true);
@@ -785,6 +895,11 @@ struct PutRequest<'a> {
     expected_head: Option<u64>,
     content_base64: &'a str,
     path: &'a str,
+}
+
+#[derive(Serialize)]
+struct DeleteRequest {
+    expected_head: u64,
 }
 
 async fn read_json<T: DeserializeOwned>(mut response: Response) -> Result<T> {
@@ -1077,6 +1192,7 @@ where
         .pending
         .as_ref()
         .filter(|intent| intent.receipt.is_none())
+        .cloned()
     {
         // Validate that an in-progress snapshot still exists before replaying
         // a mutation. Confirmed rollback must stop even when the last revision
@@ -1092,37 +1208,53 @@ where
             .await?;
             validate_page(&page, replica.state.cursor, Some(through))?;
         }
-        let response = send(
-            request(
-                Method::PUT,
-                format!("{prefix}/documents/{}", intent.document_id),
-            )
-            .await?
-            .header("Idempotency-Key", &intent.key)
-            .json(&PutRequest {
+        let document = format!("{prefix}/documents/{}", intent.document_id);
+        let request = match intent.kind {
+            IntentKind::Put => request(Method::PUT, document).await?.json(&PutRequest {
                 expected_head: intent.expected_head,
                 path: &intent.path,
-                content_base64: &intent.content_base64,
+                content_base64: intent
+                    .content_base64
+                    .as_deref()
+                    .ok_or("Missing durable upload bytes.")?,
             }),
-        )
-        .await?;
+            IntentKind::Delete => {
+                let request = request(Method::POST, format!("{document}/delete")).await?;
+                let retry = intent.clone();
+                // A delete staged on an earlier tick may now look like part of
+                // a move. Pause rather than risk sending it for the first time.
+                // It may already have reached the service: retain its key.
+                replica = disk(move || {
+                    let mut scan = Scan::default();
+                    scan.walk(&replica.root, "")?;
+                    replica.outgoing(&scan, Some(&retry))?;
+                    Ok(replica)
+                })
+                .await?;
+                request.json(&DeleteRequest {
+                    expected_head: intent.expected_head.ok_or("Missing durable delete head.")?,
+                })
+            }
+        };
+        let response = send(request.header("Idempotency-Key", &intent.key)).await?;
+        let label = intent.kind.label();
         if response.status() == StatusCode::CONFLICT {
-            return Err(format!("Sync paused: upload conflict for {:?}; the original upload and idempotency key were retained.", intent.path));
+            return Err(format!("Sync paused: {label} conflict for {:?}; the original request and idempotency key were retained.", intent.path));
         }
         if response.status() != StatusCode::CREATED {
             return Err(format!(
-                "Sync upload was not confirmed (HTTP {}); the original upload was retained.",
+                "Sync {label} was not confirmed (HTTP {}); the original request was retained.",
                 response.status().as_u16()
             ));
         }
         let receipt = read_json(response).await?;
-        check_receipt(intent, &receipt, replica.state.cursor)?;
+        check_receipt(&intent, &receipt, replica.state.cursor)?;
         replica = disk(move || {
             replica
                 .state
                 .pending
                 .as_mut()
-                .ok_or("Missing durable upload intent.")?
+                .ok_or("Missing durable mutation intent.")?
                 .receipt = Some(receipt);
             save(&replica.directory, &replica.state)?;
             Ok(replica)
@@ -1163,7 +1295,7 @@ where
             && through.is_none()
         {
             return Err(
-                "The accepted upload is missing from the remote journal; sync paused.".into(),
+                "The accepted mutation is missing from the remote journal; sync paused.".into(),
             );
         }
         return Ok(ReplicaReport {
@@ -1175,7 +1307,7 @@ where
     disk(move || {
         let mut scan = Scan::default();
         scan.walk(&replica.root, "")?;
-        let more = replica.stage_upload(&scan)?;
+        let more = replica.stage_outgoing(&scan)?;
         Ok(ReplicaReport {
             cursor,
             more,

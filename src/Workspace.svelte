@@ -10,6 +10,7 @@
   import WindowControls from './WindowControls.svelte';
   import SyncStatus from './SyncStatus.svelte';
   import AccountSyncStatus, { type AccountSyncSnapshot } from './AccountSyncStatus.svelte';
+  import AccountSyncRecovery from './AccountSyncRecovery.svelte';
   import { EditorView } from '@codemirror/view';
   import { isolateHistory } from '@codemirror/commands';
   import { attachmentFilename, attachmentInsertion, attachmentMarkup, containsFiles, fileBlockInsertion, mapAttachmentRange, type InsertRange } from './attachment-input';
@@ -238,6 +239,7 @@
   let syncStartupError = $state('');
   let accountReplication = $state(false);
   let accountEnrollment = $state('');
+  let accountRecoveryRoot = $state('');
   let accountSnapshot = $state.raw<AccountSyncSnapshot>({ phase: 'idle' });
   let accountSyncBusy = false;
   let accountSyncInterval: ReturnType<typeof setTimeout> | undefined;
@@ -296,6 +298,7 @@
 
   $effect(() => {
     const root = accountRoot;
+    accountRecoveryRoot = '';
     accountEnrollment = '';
     clearTimeout(accountSyncInterval);
     if (root) void refreshAccountEnrollment(root).catch(() => {
@@ -3597,7 +3600,8 @@
     {#if loaded && !switchingWorkspace && workspaceInfo.kind === 'folder'}
       {#if accountEnrollment === workspaceInfo.root}
         <AccountSyncStatus vaultKey={workspaceInfo.root} status={accountSnapshot} onPause={() => setAccountPaused(true)}
-          onResume={() => setAccountPaused(false)} onSyncNow={runAccountTick} />
+          onResume={() => setAccountPaused(false)} onSyncNow={runAccountTick}
+          onOpenRecovery={() => { accountRecoveryRoot = workspaceInfo.kind === 'folder' ? workspaceInfo.root : ''; }} />
       {:else}
         <SyncStatus root={workspaceInfo.root} activePath={activePath ?? undefined} refreshKey={syncRefreshKey} protectedPaths={protectedSyncPaths} />
       {/if}
@@ -3686,6 +3690,11 @@
       </div>
     </form>
   </dialog>
+{/if}
+
+{#if accountRecoveryRoot && accountRecoveryRoot === accountEnrollment && accountRecoveryRoot === accountRoot}
+  <AccountSyncRecovery root={accountRecoveryRoot} onClose={() => { accountRecoveryRoot = ''; }}
+    onRestored={() => { if (!accountSnapshot.paused) queueAccountTick(0); }} />
 {/if}
 
 {#if settingsOpen}

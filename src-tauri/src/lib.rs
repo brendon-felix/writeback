@@ -13,6 +13,7 @@ mod sync_account;
 mod sync_desktop;
 mod sync_download;
 mod sync_preview;
+mod sync_recovery;
 mod sync_remote;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sync_replica;
@@ -1238,6 +1239,7 @@ pub fn run() {
         .manage(PendingFiles(Mutex::new(startup_files)))
         .manage(ai_copilot::CopilotState::default())
         .manage(sync_account::SyncAccount::default())
+        .manage(sync_recovery::RecoveryGate::default())
         .manage(sync_remote::DownloadGate::default())
         .manage(sync_preview::SyncGate::default());
     #[cfg(target_os = "macos")]
@@ -1340,6 +1342,10 @@ pub fn run() {
             sync_desktop::account_sync_enrolled,
             sync_desktop::account_sync_tick,
             sync_desktop::account_sync_enroll_upload,
+            sync_recovery::account_sync_recovery_deleted,
+            sync_recovery::account_sync_recovery_history,
+            sync_recovery::account_sync_recovery_preview,
+            sync_recovery::account_sync_recovery_restore,
             ai_consent::ai_configure,
             ai_consent::ai_allow_test,
             ai_http::ai_http_complete,
