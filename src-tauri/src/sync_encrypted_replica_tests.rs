@@ -408,6 +408,108 @@ async fn missing_genesis_foreign_apply_conflicts_and_renames_do_not_mutate() {
 }
 
 #[tokio::test]
+async fn disposable_cutover_and_rollback_preserve_content_and_local_settings() {
+    // These are independent folders: the legacy source and backup never get
+    // enrolled, the import and recovered replica never get legacy sync state.
+    let legacy = TempDir::new().unwrap();
+    let backup = TempDir::new().unwrap();
+    let rollback = TempDir::new().unwrap();
+    let contents: [(&str, &[u8]); 4] = [
+        ("Welcome.md", b"base note"),
+        ("Rename.md", b"unchanged rename contents"),
+        ("Remove.md", b"retired note"),
+        ("Attachment.bin", &[0, 1, 200, 255]),
+    ];
+    let settings = b"synthetic local settings";
+    for folder in [&legacy, &backup, &rollback] {
+        diskfs::create_dir(folder.path().join(".obsidian")).unwrap();
+        diskfs::write(folder.path().join(".obsidian/app.json"), settings).unwrap();
+        for (path, bytes) in contents {
+            diskfs::write(folder.path().join(path), bytes).unwrap();
+        }
+    }
+
+    let source = initialize_fixture();
+    let mut second = Fixture::new();
+    second.id = source.id;
+    second.keys.root.replace(source.keys.root.borrow().clone());
+    second.check = VaultCheck::from_wire(source.check.as_wire().to_vec()).unwrap();
+    initialize_unlocked(&second.unlock()).unwrap();
+    let remote = source.remote();
+    for (path, _) in contents {
+        diskfs::copy(backup.path().join(path), source.root.join(path)).unwrap();
+    }
+    for _ in contents {
+        assert!(
+            tick_unlocked(source.unlock(), &remote, ModeOfTick::Replicate)
+                .await
+                .unwrap()
+                .uploaded
+        );
+    }
+    let recovered = tick_unlocked(second.unlock(), &remote, ModeOfTick::Pull(None))
+        .await
+        .unwrap();
+    assert_eq!(recovered.cursor, recovered.through);
+    assert!(!recovered.uploaded);
+    for (path, bytes) in contents {
+        assert_eq!(diskfs::read(second.root.join(path)).unwrap(), bytes);
+    }
+    assert!(!second.root.join(".obsidian").exists());
+
+    remote.root.set(&second.root);
+    diskfs::write(second.root.join("Welcome.md"), b"new edit").unwrap();
+    tick_unlocked(second.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    diskfs::rename(
+        second.root.join("Rename.md"),
+        second.root.join("Renamed.md"),
+    )
+    .unwrap();
+    tick_unlocked(second.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    diskfs::remove_file(second.root.join("Remove.md")).unwrap();
+    tick_unlocked(second.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    tick_unlocked(source.unlock(), &remote, ModeOfTick::Pull(None))
+        .await
+        .unwrap();
+
+    // Reconcile into an independent rollback folder after writes have stopped.
+    // Apply just the reviewed content delta, not replica metadata or settings.
+    for (path, bytes) in [
+        ("Welcome.md", b"new edit".as_slice()),
+        ("Renamed.md", b"unchanged rename contents".as_slice()),
+        ("Attachment.bin", &[0, 1, 200, 255]),
+    ] {
+        assert_eq!(diskfs::read(source.root.join(path)).unwrap(), bytes);
+        assert_eq!(diskfs::read(second.root.join(path)).unwrap(), bytes);
+        diskfs::copy(second.root.join(path), rollback.path().join(path)).unwrap();
+        assert_eq!(diskfs::read(rollback.path().join(path)).unwrap(), bytes);
+    }
+    for path in ["Rename.md", "Remove.md"] {
+        assert!(!source.root.join(path).exists());
+        assert!(!second.root.join(path).exists());
+        diskfs::remove_file(rollback.path().join(path)).unwrap();
+    }
+    for folder in [&legacy, &backup] {
+        for (path, bytes) in contents {
+            assert_eq!(diskfs::read(folder.path().join(path)).unwrap(), bytes);
+        }
+    }
+    for folder in [&legacy, &backup, &rollback] {
+        assert_eq!(
+            diskfs::read(folder.path().join(".obsidian/app.json")).unwrap(),
+            settings
+        );
+        assert!(!folder.path().join(JOURNAL_DIR).exists());
+    }
+}
+
+#[tokio::test]
 async fn divergent_edits_can_be_preserved_and_reconciled_without_resetting_state() {
     let left = initialize_fixture();
     let mut right = Fixture::new();
