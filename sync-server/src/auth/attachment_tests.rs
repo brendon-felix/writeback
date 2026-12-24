@@ -420,6 +420,90 @@ async fn attachment_preserves_cas_legacy_limits_and_staging_quota() {
 }
 
 #[tokio::test]
+async fn attachment_completion_claims_path_without_reserving_during_staging() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = app(&dir.path().join("v2.db"), &config());
+    let owner = token("user_alice", "session_a");
+    let root = setup(&server, &owner).await;
+    let upload = format!("{root}/uploads/photo_key");
+    let complete = format!("{upload}/complete");
+    let blocker = format!("{root}/documents/blocker");
+    let photo = format!("{root}/documents/photo");
+    assert_eq!(call(&server, "PUT", &upload, Some(&owner), Some(("", json!({
+        "document_id":"photo","expected_head":null,"path":"Notes/Photo.bin","content_length":1
+    })))).await.0, Code::OK);
+    assert_eq!(
+        raw(
+            &server,
+            "PUT",
+            &format!("{upload}/chunks/0"),
+            &owner,
+            vec![b'x']
+        )
+        .await
+        .status(),
+        Code::OK
+    );
+    assert_eq!(
+        call(
+            &server,
+            "PUT",
+            &blocker,
+            Some(&owner),
+            Some((
+                "put",
+                json!({
+                    "expected_head":null,"path":"notes/README.md","content_base64":"eA=="
+                })
+            ))
+        )
+        .await
+        .0,
+        Code::CREATED
+    );
+    let blocked = call(&server, "POST", &complete, Some(&owner), None).await;
+    assert_eq!(blocked.0, Code::CONFLICT);
+    assert_eq!(blocked.1["error"], "path_conflict");
+    assert_eq!(
+        call(&server, "GET", &upload, Some(&owner), None).await.1["next_offset"],
+        1
+    );
+    assert_eq!(
+        call(&server, "GET", &photo, Some(&owner), None).await.0,
+        Code::NOT_FOUND
+    );
+    assert_eq!(
+        call(
+            &server,
+            "POST",
+            &format!("{blocker}/delete"),
+            Some(&owner),
+            Some((
+                "delete",
+                json!({
+                    "expected_head":1
+                })
+            ))
+        )
+        .await
+        .0,
+        Code::CREATED
+    );
+    let posted = call(&server, "POST", &complete, Some(&owner), None).await;
+    assert_eq!(posted.0, Code::CREATED);
+    assert_eq!(posted.1["revision"], 3);
+    assert_eq!(posted.1["path"], "Notes/Photo.bin");
+    assert_eq!(
+        call(&server, "GET", &photo, Some(&owner), None).await.1["content_base64"],
+        "eA=="
+    );
+    assert_eq!(
+        call(&server, "POST", &complete, Some(&owner), None).await,
+        posted
+    );
+}
+
+#[tokio::test]
 async fn attachment_slots_survive_until_response_bytes_drop() {
     let dir = tempfile::tempdir().unwrap();
     let server = app(&dir.path().join("v2.db"), &config());

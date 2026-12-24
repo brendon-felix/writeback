@@ -18,7 +18,7 @@ use crate::{
     auth::Identity,
     store::{self, Change},
     v2::vault,
-    v2_store::{CHANGE_COLUMNS, Vault},
+    v2_store::{CHANGE_COLUMNS, PutContent, Vault},
     validate_path, validate_revision, validate_token,
 };
 
@@ -445,25 +445,12 @@ impl Vault<'_> {
         if upload.next_offset != upload.begin.content_length {
             return Err(ApiError::InvalidState("upload is incomplete"));
         }
-        let id = upload.begin.document_id;
-        let current: Option<(i64, Option<String>)> = self.conn.query_row(
-            "SELECT revision, path FROM v2_revisions WHERE vault_id = ?1 AND document_id = ?2 ORDER BY revision DESC LIMIT 1",
-            params![self.id, id], |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional()?;
-        let head = current.as_ref().map(|(head, _)| *head);
-        if head != upload.begin.expected_head {
-            return Err(ApiError::Stale(head));
-        }
-        let path = upload
-            .begin
-            .path
-            .or_else(|| current.and_then(|(_, path)| path));
-        let change = self.conn.query_row(&format!(
-            "INSERT INTO v2_revisions (vault_id, revision, document_id, kind, content, path, timestamp)
-             VALUES (?1, (SELECT COALESCE(MAX(revision), 0) + 1 FROM v2_revisions WHERE vault_id = ?1), ?2, 'put',
-                (SELECT content FROM v2_uploads WHERE rowid = ?3), ?4, CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER))
-             RETURNING {CHANGE_COLUMNS}"
-        ), params![self.id, id, upload.rowid, path], store::change_row)?;
+        let change = self.put(
+            &upload.begin.document_id,
+            upload.begin.expected_head,
+            upload.begin.path,
+            PutContent::Upload(upload.rowid),
+        )?;
         self.conn.execute(
             "INSERT INTO v2_upload_receipts (vault_id, upload_key, revision) VALUES (?1, ?2, ?3)",
             params![self.id, key, change.revision],

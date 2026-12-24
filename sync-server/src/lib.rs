@@ -83,6 +83,7 @@ enum ApiError {
     AuthUnavailable,
     NotFound(&'static str),
     Stale(Option<i64>),
+    PathConflict,
     InvalidState(&'static str),
     Internal,
 }
@@ -162,6 +163,11 @@ impl IntoResponse for ApiError {
                 )
                     .into_response();
             }
+            Self::PathConflict => (
+                StatusCode::CONFLICT,
+                "path_conflict",
+                "path conflicts with another document in this vault",
+            ),
             Self::InvalidState(message) => (StatusCode::CONFLICT, "invalid_state", message),
             Self::Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,

@@ -40,6 +40,7 @@ pub(crate) fn open_with_oidc(
     let db = Db(Arc::new(Mutex::new(v2_store::connect(path, issuer)?)));
     let v2 = Router::new()
         .route("/me", get(me))
+        .route("/capabilities", get(capabilities))
         .route("/vaults", get(list_vaults).post(create_vault))
         .route("/sessions/{sid}/revoke", post(revoke_session))
         .route("/vaults/{vault}/documents/{id}", get(head).put(put))
@@ -88,6 +89,21 @@ async fn me(
     Ok(Json(
         account(db, identity, false, |account| account.me()).await?,
     ))
+}
+
+#[derive(Serialize)]
+struct Capabilities {
+    path_reservations: u32,
+}
+
+async fn capabilities(
+    State(db): State<Db>,
+    Extension(identity): Extension<Identity>,
+) -> Result<Json<Capabilities>> {
+    account(db, identity, false, |_| Ok(())).await?;
+    Ok(Json(Capabilities {
+        path_reservations: 1,
+    }))
 }
 
 #[derive(Serialize)]

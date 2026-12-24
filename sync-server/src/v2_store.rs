@@ -1,8 +1,10 @@
 use std::path::Path;
 
+use caseless::Caseless;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::{
@@ -64,6 +66,96 @@ const VAULT_CREATE_RECEIPTS: &str = "
     );
 ";
 
+// Do not make path_key unique: the migration must preserve every legacy owner,
+// including duplicate and overlapping paths, until clients repair them.
+const PATH_RESERVATIONS: &str = "
+    CREATE TABLE v2_head_paths (
+        vault_id TEXT NOT NULL REFERENCES vaults (id),
+        document_id TEXT NOT NULL,
+        path_key TEXT NOT NULL COLLATE BINARY,
+        live INTEGER NOT NULL CHECK (live IN (0, 1)),
+        PRIMARY KEY (vault_id, document_id)
+    );
+    CREATE INDEX v2_head_paths_by_key ON v2_head_paths (vault_id, live, path_key, document_id);
+    CREATE TABLE v2_live_directories (
+        vault_id TEXT NOT NULL,
+        document_id TEXT NOT NULL,
+        path_key TEXT NOT NULL COLLATE BINARY,
+        spelling TEXT NOT NULL COLLATE BINARY,
+        PRIMARY KEY (vault_id, document_id, path_key),
+        FOREIGN KEY (vault_id, document_id) REFERENCES v2_head_paths (vault_id, document_id)
+    );
+    CREATE INDEX v2_live_directories_by_key ON v2_live_directories (vault_id, path_key, spelling, document_id);
+";
+
+fn path_key(path: &str) -> String {
+    // Canonical Unicode caseless matching, component by component. Windows
+    // also aliases trailing dots/spaces; keep the original spelling in history.
+    let mut key = String::new();
+    for (i, part) in path.split('/').enumerate() {
+        if i != 0 {
+            key.push('/');
+        }
+        key.extend(
+            part.trim_end_matches(['.', ' '])
+                .nfd()
+                .default_case_fold()
+                .nfd(),
+        );
+    }
+    key
+}
+
+fn directories<'a>(path: &'a str, key: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    // Canonical case folding preserves slash separators, but not byte offsets.
+    path.match_indices('/')
+        .zip(key.match_indices('/'))
+        .map(|((p, _), (k, _))| (&path[..p], &key[..k]))
+}
+
+fn index_directories(
+    conn: &Connection,
+    vault: &str,
+    id: &str,
+    path: &str,
+    key: &str,
+) -> rusqlite::Result<()> {
+    let mut insert = conn.prepare_cached(
+        "INSERT INTO v2_live_directories (vault_id, document_id, path_key, spelling) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for (spelling, dir) in directories(path, key) {
+        insert.execute(params![vault, id, dir, spelling])?;
+    }
+    Ok(())
+}
+
+fn migrate_path_reservations(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(PATH_RESERVATIONS)?;
+    let mut latest = tx.prepare(
+        "SELECT r.vault_id, r.document_id, r.path, r.kind != 'delete'
+         FROM v2_revisions AS r WHERE r.path IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM v2_revisions AS newer WHERE newer.vault_id = r.vault_id
+            AND newer.document_id = r.document_id AND newer.revision > r.revision
+         )",
+    )?;
+    let mut rows = latest.query([])?;
+    let mut insert = tx.prepare(
+        "INSERT INTO v2_head_paths (vault_id, document_id, path_key, live) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    while let Some(row) = rows.next()? {
+        let vault: String = row.get(0)?;
+        let id: String = row.get(1)?;
+        let path: String = row.get(2)?;
+        let live: bool = row.get(3)?;
+        let key = path_key(&path);
+        insert.execute(params![vault, id, key, live])?;
+        if live {
+            index_directories(tx, &vault, &id, &path, &key)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn connect(
     path: &Path,
     issuer: &str,
@@ -86,7 +178,7 @@ pub(crate) fn connect(
             tx.execute("INSERT INTO v2_config (issuer) VALUES (?1)", [issuer])?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         }
-        (APPLICATION_ID, 1..=3) => {
+        (APPLICATION_ID, 1..=4) => {
             let stored: String =
                 tx.query_row("SELECT issuer FROM v2_config", [], |row| row.get(0))?;
             if stored != issuer {
@@ -100,7 +192,10 @@ pub(crate) fn connect(
     }
     if user_version < 3 {
         tx.execute_batch(crate::attachments::SCHEMA)?;
-        tx.pragma_update(None, "user_version", 3)?;
+    }
+    if user_version < 4 {
+        migrate_path_reservations(&tx)?;
+        tx.pragma_update(None, "user_version", 4)?;
     }
     tx.commit()?;
     Ok(conn)
@@ -264,6 +359,17 @@ pub(crate) struct Vault<'a> {
 pub(crate) const CHANGE_COLUMNS: &str =
     "document_id, revision, kind, source_revision, path, timestamp";
 
+pub(crate) enum PutContent {
+    Inline(Vec<u8>),
+    Upload(i64),
+}
+
+enum Revision {
+    Put(PutContent),
+    Delete,
+    Restore(i64),
+}
+
 impl Vault<'_> {
     pub(crate) fn head(&self, id: &str) -> Result<Version> {
         self.inline_version(id, None)
@@ -382,6 +488,42 @@ impl Vault<'_> {
                 params![self.id, revision], store::change_row,
             ).map_err(Into::into);
         }
+        let change = match mutation {
+            Mutation::Put { bytes, path } => {
+                self.put(id, expected, path, PutContent::Inline(bytes))
+            }
+            Mutation::Delete | Mutation::Restore(_) => {
+                let current = self.checked_head(id, expected)?;
+                let (revision, path) = match (mutation, current) {
+                    (Mutation::Delete, Some(head)) if head.kind != "delete" => {
+                        (Revision::Delete, head.path)
+                    }
+                    (Mutation::Delete, _) => {
+                        return Err(ApiError::InvalidState("delete requires a live head"));
+                    }
+                    (Mutation::Restore(source), Some(head)) if head.kind == "delete" => {
+                        self.check_restore_source(id, source)?;
+                        if let Some(path) = head.path.as_deref() {
+                            self.claim_path(id, path, &path_key(path))?;
+                        }
+                        (Revision::Restore(source), head.path)
+                    }
+                    _ => return Err(ApiError::InvalidState("restore requires a tombstone head")),
+                };
+                let live = matches!(revision, Revision::Restore(_));
+                let change = self.append(id, revision, path.as_deref())?;
+                if let Some(path) = path.as_deref() {
+                    self.index_head_path(id, path, live)?;
+                }
+                Ok(change)
+            }
+        }?;
+        self.conn.execute("INSERT INTO v2_mutation_receipts (vault_id, mutation_key, fingerprint, revision) VALUES (?1, ?2, ?3, ?4)",
+            params![self.id, key, fingerprint.as_slice(), change.revision])?;
+        Ok(change)
+    }
+
+    fn checked_head(&self, id: &str, expected: Option<i64>) -> Result<Option<Change>> {
         let current = self.conn.query_row(
             &format!("SELECT {CHANGE_COLUMNS} FROM v2_revisions WHERE vault_id = ?1 AND document_id = ?2 ORDER BY revision DESC LIMIT 1"),
             params![self.id, id], store::change_row,
@@ -390,41 +532,132 @@ impl Vault<'_> {
         if current_head != expected {
             return Err(ApiError::Stale(current_head));
         }
-        let tombstoned = current.as_ref().is_some_and(|head| head.kind == "delete");
-        let current_path = current.and_then(|head| head.path);
-        let (kind, content, source, path) = match mutation {
-            Mutation::Put { bytes, path } => ("put", Some(bytes), None, path.or(current_path)),
-            Mutation::Delete if !tombstoned && current_head.is_some() => {
-                ("delete", None, None, current_path)
+        Ok(current)
+    }
+
+    pub(crate) fn put(
+        &self,
+        id: &str,
+        expected: Option<i64>,
+        path: Option<String>,
+        content: PutContent,
+    ) -> Result<Change> {
+        let current = self.checked_head(id, expected)?;
+        let current_path = current.as_ref().and_then(|head| head.path.as_deref());
+        let path = path.as_deref().or(current_path);
+        let live = current.as_ref().is_some_and(|head| head.kind != "delete");
+        let unchanged_live = live && path == current_path;
+        let claim = path.filter(|_| !unchanged_live);
+        // Legacy conflicts are grandfathered only for exact unchanged live
+        // paths. A move, a new document or resurrection must claim anew.
+        if let Some(path) = claim {
+            let key = path_key(path);
+            self.claim_path(id, path, &key)?;
+            // A rename must not replace the identity of another document's
+            // deleted note. Creations and restores are not renames.
+            if live
+                && current_path.map(path_key).as_deref() != Some(&key)
+                && self.conn.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM v2_head_paths WHERE vault_id = ?1
+                         AND live = 0 AND path_key = ?2 AND document_id != ?3)",
+                    params![self.id, key, id],
+                    |row| row.get::<_, bool>(0),
+                )?
+            {
+                return Err(ApiError::PathConflict);
             }
-            Mutation::Delete => return Err(ApiError::InvalidState("delete requires a live head")),
-            Mutation::Restore(source) if tombstoned => {
-                let has_bytes: Option<bool> = self.conn.query_row(
+        }
+        let change = self.append(id, Revision::Put(content), path)?;
+        if let Some(path) = claim {
+            self.index_head_path(id, path, true)?;
+        }
+        Ok(change)
+    }
+
+    fn claim_path(&self, id: &str, path: &str, key: &str) -> Result<()> {
+        let mut exact = self.conn.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM v2_head_paths WHERE vault_id = ?1
+             AND live = 1 AND path_key = ?2 AND document_id != ?3)",
+        )?;
+        for candidate in std::iter::once(key).chain(key.match_indices('/').map(|(i, _)| &key[..i]))
+        {
+            if exact.query_row(params![self.id, candidate, id], |row| row.get::<_, bool>(0))? {
+                return Err(ApiError::PathConflict);
+            }
+        }
+        let mut alias = self.conn.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM v2_live_directories WHERE vault_id = ?1
+             AND path_key = ?2 AND spelling < ?3 AND document_id != ?4)
+             OR EXISTS (SELECT 1 FROM v2_live_directories WHERE vault_id = ?1
+             AND path_key = ?2 AND spelling > ?3 AND document_id != ?4)",
+        )?;
+        for (spelling, dir) in directories(path, key) {
+            if alias.query_row(params![self.id, dir, spelling, id], |row| {
+                row.get::<_, bool>(0)
+            })? {
+                return Err(ApiError::PathConflict);
+            }
+        }
+        // BINARY collation: all descendants start with `key/`, and byte
+        // `0` immediately follows byte `/` in the sort order.
+        if self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM v2_head_paths WHERE vault_id = ?1
+             AND live = 1 AND path_key >= ?2 AND path_key < ?3 AND document_id != ?4)",
+            params![self.id, format!("{key}/"), format!("{key}0"), id],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(ApiError::PathConflict);
+        }
+        Ok(())
+    }
+
+    fn check_restore_source(&self, id: &str, source: i64) -> Result<()> {
+        let has_bytes: Option<bool> = self.conn.query_row(
                     "SELECT content IS NOT NULL FROM v2_revisions WHERE vault_id = ?1 AND document_id = ?2 AND revision = ?3",
                     params![self.id, id, source], |row| row.get(0),
                 ).optional()?;
-                match has_bytes {
-                    None => return Err(ApiError::NotFound("revision not found")),
-                    Some(false) => {
-                        return Err(ApiError::InvalidState("restore source must contain bytes"));
-                    }
-                    Some(true) => ("restore", None, Some(source), current_path),
-                }
-            }
-            Mutation::Restore(_) => {
-                return Err(ApiError::InvalidState("restore requires a tombstone head"));
-            }
+        match has_bytes {
+            None => Err(ApiError::NotFound("revision not found")),
+            Some(false) => Err(ApiError::InvalidState("restore source must contain bytes")),
+            Some(true) => Ok(()),
+        }
+    }
+
+    // Called only within the immediate write transaction. The new journal row,
+    // current path index and mutation/upload receipt commit together.
+    fn append(&self, id: &str, revision: Revision, path: Option<&str>) -> Result<Change> {
+        let (kind, inline, upload, source) = match revision {
+            Revision::Put(PutContent::Inline(bytes)) => ("put", Some(bytes), None, None),
+            Revision::Put(PutContent::Upload(rowid)) => ("put", None, Some(rowid), None),
+            Revision::Delete => ("delete", None, None, None),
+            Revision::Restore(source) => ("restore", None, None, Some(source)),
         };
-        let change = self.conn.query_row(
+        Ok(self.conn.query_row(
             &format!("INSERT INTO v2_revisions (vault_id, revision, document_id, kind, content, source_revision, path, timestamp)
              VALUES (?1, (SELECT COALESCE(MAX(revision), 0) + 1 FROM v2_revisions WHERE vault_id = ?1), ?2, ?3,
-                CASE WHEN ?5 IS NULL THEN ?4 ELSE (SELECT content FROM v2_revisions WHERE vault_id = ?1 AND document_id = ?2 AND revision = ?5) END,
-                ?5, ?6, CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER)) RETURNING {CHANGE_COLUMNS}"),
-            params![self.id, id, kind, content, source, path], store::change_row,
+                CASE WHEN ?5 IS NOT NULL THEN (SELECT content FROM v2_uploads WHERE vault_id = ?1 AND rowid = ?5)
+                     WHEN ?6 IS NOT NULL THEN (SELECT content FROM v2_revisions WHERE vault_id = ?1 AND document_id = ?2 AND revision = ?6)
+                     ELSE ?4 END,
+                ?6, ?7, CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER)) RETURNING {CHANGE_COLUMNS}"),
+            params![self.id, id, kind, inline, upload, source, path], store::change_row,
+        )?)
+    }
+
+    fn index_head_path(&self, id: &str, path: &str, live: bool) -> Result<()> {
+        let key = path_key(path);
+        self.conn.execute(
+            "INSERT INTO v2_head_paths (vault_id, document_id, path_key, live) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (vault_id, document_id) DO UPDATE SET path_key = excluded.path_key, live = excluded.live",
+            params![self.id, id, key, live],
         )?;
-        self.conn.execute("INSERT INTO v2_mutation_receipts (vault_id, mutation_key, fingerprint, revision) VALUES (?1, ?2, ?3, ?4)",
-            params![self.id, key, fingerprint.as_slice(), change.revision])?;
-        Ok(change)
+        self.conn.execute(
+            "DELETE FROM v2_live_directories WHERE vault_id = ?1 AND document_id = ?2",
+            params![self.id, id],
+        )?;
+        if live {
+            index_directories(self.conn, self.id, id, path, &key)?;
+        }
+        Ok(())
     }
 }
 

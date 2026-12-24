@@ -272,7 +272,7 @@ async fn vault_creation_replays_per_subject_across_sessions_and_restarts() {
     drop(service);
     // Recreate the prior schema version, retaining the existing account data.
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch("DROP TABLE v2_upload_receipts; DROP TABLE v2_uploads; DROP TABLE v2_vault_create_receipts; PRAGMA user_version=1;")
+    conn.execute_batch("DROP TABLE v2_live_directories; DROP TABLE v2_head_paths; DROP TABLE v2_upload_receipts; DROP TABLE v2_uploads; DROP TABLE v2_vault_create_receipts; PRAGMA user_version=1;")
         .unwrap();
     drop(conn);
 
@@ -339,7 +339,7 @@ async fn vault_creation_replays_per_subject_across_sessions_and_restarts() {
     assert_ne!(create(&service, &alice, "Existing").await, legacy_id);
 }
 
-async fn create(app: &Router, bearer: &str, name: &str) -> String {
+pub(super) async fn create(app: &Router, bearer: &str, name: &str) -> String {
     let (status, body) = call(
         app,
         "POST",
