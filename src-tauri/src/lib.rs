@@ -12,6 +12,7 @@ mod search;
 mod sync_account;
 mod sync_desktop;
 mod sync_download;
+mod sync_key_store;
 mod sync_preview;
 mod sync_recovery;
 mod sync_remote;
