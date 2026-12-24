@@ -7,7 +7,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State, rejection::JsonRejection},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -68,6 +68,15 @@ pub(crate) const CHUNK_SCHEMA: &str = "
     CREATE INDEX opaque_unclaimed_chunks ON opaque_chunks (touched) WHERE claimed IS NULL;
 ";
 
+// v8: the one readable label, so an account can recognize its vaults on a new
+// device. Vaults from before this have neither value.
+pub(crate) const NAME_SCHEMA: &str = "
+    ALTER TABLE opaque_vaults ADD COLUMN name TEXT;
+    ALTER TABLE opaque_vaults ADD COLUMN created INTEGER;
+    CREATE INDEX opaque_vault_owner ON opaque_vaults (owner);
+";
+
+const MAX_NAME_BYTES: usize = 128;
 const CHUNK_EXPIRY: i64 = 24 * 60 * 60;
 const MAX_UNCLAIMED: i64 = 1024;
 const MAX_REVISION_CHUNKS: usize = 256;
@@ -76,7 +85,9 @@ const MAX_ENCODED_BYTES: usize = (MAX_BYTES * 4).div_ceil(3);
 
 pub(crate) fn routes() -> Router<Db> {
     Router::new()
+        .route("/encrypted-vaults", get(list_vaults))
         .route("/encrypted-vaults/{vault}", get(get_vault).put(put_vault))
+        .route("/encrypted-vaults/{vault}/name", put(put_name))
         .route("/encrypted-vaults/{vault}/revisions", post(append))
         .route(
             "/encrypted-vaults/{vault}/revisions/{revision}",
@@ -100,6 +111,25 @@ struct PutVault {
 struct VaultCheck {
     vault_id: String,
     check: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PutName {
+    name: String,
+}
+
+#[derive(Serialize)]
+struct ListedVault {
+    vault_id: String,
+    name: Option<String>,
+    created: Option<i64>,
+    revisions: i64,
+}
+
+#[derive(Serialize)]
+struct VaultList {
+    vaults: Vec<ListedVault>,
 }
 
 // Option alone would accept a missing field. Require either explicit null or an ID.
@@ -276,6 +306,37 @@ async fn put_vault(
     ))
 }
 
+async fn list_vaults(
+    State(db): State<Db>,
+    Extension(identity): Extension<Identity>,
+) -> Result<Json<VaultList>> {
+    account(db, identity, false, |account| {
+        let vaults = account.opaque().list()?;
+        Ok(Json(VaultList { vaults }))
+    })
+    .await
+}
+
+async fn put_name(
+    State(db): State<Db>,
+    Extension(identity): Extension<Identity>,
+    Path(vault): Path<String>,
+    body: std::result::Result<Json<PutName>, JsonRejection>,
+) -> Result<StatusCode> {
+    validate_vault(&vault)?;
+    let name = json(body)?.name.trim().to_owned();
+    if !(1..=MAX_NAME_BYTES).contains(&name.len()) || name.chars().any(char::is_control) {
+        return Err(ApiError::Invalid(
+            "name must contain 1–128 UTF-8 bytes without control characters",
+        ));
+    }
+    account(db, identity, true, move |account| {
+        account.opaque().rename(&vault, &name)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn get_vault(
     State(db): State<Db>,
     Extension(identity): Extension<Identity>,
@@ -437,10 +498,38 @@ impl<'a> Journal<'a> {
             return Err(ApiError::NotFound("encrypted vault not found"));
         }
         self.conn.execute(
-            "INSERT INTO opaque_vaults (id, owner, vault_check) VALUES (?1, ?2, ?3)",
+            "INSERT INTO opaque_vaults (id, owner, vault_check, created) VALUES (?1, ?2, ?3, unixepoch())",
             params![vault, self.owner, check],
         )?;
         Ok(true)
+    }
+
+    fn list(&self) -> Result<Vec<ListedVault>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, created,
+                    (SELECT coalesce(max(revision), 0) FROM opaque_revisions WHERE vault_id = id)
+             FROM opaque_vaults WHERE owner = ?1 ORDER BY name IS NULL, name, id",
+        )?;
+        let vaults = stmt
+            .query_map([self.owner], |row| {
+                Ok(ListedVault {
+                    vault_id: row.get(0)?,
+                    name: row.get(1)?,
+                    created: row.get(2)?,
+                    revisions: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(vaults)
+    }
+
+    fn rename(&self, vault: &str, name: &str) -> Result<()> {
+        self.require_vault(vault)?;
+        self.conn.execute(
+            "UPDATE opaque_vaults SET name = ?3 WHERE id = ?1 AND owner = ?2",
+            params![vault, self.owner, name],
+        )?;
+        Ok(())
     }
 
     fn check(&self, vault: &str) -> Result<Vec<u8>> {
@@ -780,6 +869,36 @@ mod tests {
             call(&router, "GET", "/v2/vaults", Some(&owner), None).await,
             (StatusCode::OK, json!({"items":[]}))
         );
+        // Names are listed for their owner only, and only the owner can set one.
+        let name = format!("{vault}/name");
+        let list = "/v2/encrypted-vaults";
+        assert_eq!(
+            call(&router, "GET", list, None, None).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        for (token, value, status) in [
+            (&other, "Stolen", StatusCode::NOT_FOUND),
+            (&owner, " \n ", StatusCode::BAD_REQUEST),
+            (&owner, "a\u{7}b", StatusCode::BAD_REQUEST),
+            (&owner, " Arrowhead ", StatusCode::NO_CONTENT),
+        ] {
+            let body = Some(json!({ "name": value }));
+            assert_eq!(
+                call(&router, "PUT", &name, Some(token), body).await.0,
+                status
+            );
+        }
+        let (status, listed) = call(&router, "GET", list, Some(&owner), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(listed["vaults"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["vaults"][0]["vault_id"], A);
+        assert_eq!(listed["vaults"][0]["name"], "Arrowhead");
+        assert_eq!(listed["vaults"][0]["revisions"], 0);
+        assert!(listed["vaults"][0]["created"].as_i64().unwrap() > 0);
+        assert_eq!(
+            call(&router, "GET", list, Some(&other), None).await,
+            (StatusCode::OK, json!({"vaults":[]}))
+        );
         for uri in [&vault, &changes, &format!("{revisions}/1")] {
             assert_eq!(
                 call(&router, "GET", uri, Some(&other), None).await.0,
@@ -958,6 +1077,7 @@ mod tests {
         let conn = v5_db();
         conn.execute_batch(CURSOR_SCHEMA).unwrap();
         conn.execute_batch(CHUNK_SCHEMA).unwrap();
+        conn.execute_batch(NAME_SCHEMA).unwrap();
         conn
     }
 
@@ -1135,7 +1255,11 @@ mod tests {
     #[test]
     fn v6_migration_preserves_history_without_inventing_legacy_receipts() {
         let mut conn = v5_db();
-        Journal::new(&conn, "alice").put_vault(A, &[1]).unwrap();
+        conn.execute(
+            "INSERT INTO opaque_vaults (id, owner, vault_check) VALUES (?1, 'alice', x'01')",
+            [A],
+        )
+        .unwrap();
         conn.execute(
             "INSERT INTO opaque_revisions (vault_id, revision, object_id, commit_id, envelope)
              VALUES (?1, 1, ?2, ?3, ?4)",
@@ -1145,8 +1269,15 @@ mod tests {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();
-        tx.execute_batch(CURSOR_SCHEMA).unwrap();
+        for schema in [CURSOR_SCHEMA, CHUNK_SCHEMA, NAME_SCHEMA] {
+            tx.execute_batch(schema).unwrap();
+        }
         let journal = Journal::new(&tx, "alice");
+        // A vault from before names is still listed, so it can be recognized.
+        let listed = journal.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!((&listed[0].name, listed[0].created), (&None, None));
+        assert_eq!(listed[0].revisions, 1);
         let (entry, envelope) = journal.revision(A, 1).unwrap();
         assert_eq!(Append::Accepted(entry), accepted(1, 1, 2));
         assert_eq!(envelope, [3, 0, 0xff]);

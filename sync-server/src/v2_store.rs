@@ -178,7 +178,7 @@ pub(crate) fn connect(
             tx.execute("INSERT INTO v2_config (issuer) VALUES (?1)", [issuer])?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         }
-        (APPLICATION_ID, 1..=7) => {
+        (APPLICATION_ID, 1..=8) => {
             let stored: String =
                 tx.query_row("SELECT issuer FROM v2_config", [], |row| row.get(0))?;
             if stored != issuer {
@@ -208,6 +208,10 @@ pub(crate) fn connect(
     if user_version < 7 {
         tx.execute_batch(crate::opaque::CHUNK_SCHEMA)?;
         tx.pragma_update(None, "user_version", 7)?;
+    }
+    if user_version < 8 {
+        tx.execute_batch(crate::opaque::NAME_SCHEMA)?;
+        tx.pragma_update(None, "user_version", 8)?;
     }
     tx.commit()?;
     Ok(conn)
