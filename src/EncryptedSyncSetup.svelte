@@ -58,8 +58,10 @@
 
   async function perform(action: Action) {
     const startingView = active;
-    const scope = startingView?.root;
-    if (!scope || !startingView.status || pending) return;
+    if (!startingView || pending) return;
+    const scope = startingView.root;
+    if (action !== 'recover' && (!scope || !startingView.status)) return;
+    if (action === 'recover' && scope && !startingView.status) return;
     if (action === 'create' && (!confirmed || startingView.status === 'enrolled')) return;
     if (action === 'reveal' && startingView.status !== 'enrolled') return;
 
@@ -69,7 +71,7 @@
     notice = error = '';
     let attemptedCreate = false;
     try {
-      if (action === 'create') {
+      if (action === 'create' && scope) {
         const saved = await beforeCreate?.(scope);
         if (!current()) return;
         if (saved === false) {
@@ -95,7 +97,7 @@
             }
           } else notice += ' Open the new folder as a vault from Settings.';
         }
-      } else {
+      } else if (action === 'reveal' && scope) {
         await encryptedSyncNative.revealRecoveryCode(scope);
       }
     } catch {
@@ -103,7 +105,7 @@
     } finally {
       // A failure can still leave a durable pending enrollment. Recheck before
       // letting the user try again; never assume the operation left no state.
-      if (attemptedCreate && current()) {
+      if (attemptedCreate && scope && current()) {
         try {
           const status = await encryptedSyncNative.status(scope);
           if (current()) view = { root: scope, status };
@@ -123,7 +125,8 @@
     <p><strong>Synthetic pilot only.</strong> Use disposable vaults with test data, never your main vault or personal files.</p>
 
     {#if !active.root}
-      <p>Open a disposable vault folder to use encrypted sync setup or recovery.</p>
+      <p>Open a disposable vault folder to start syncing it, or recover an existing encrypted vault directly into a new folder.</p>
+      <div class="actions"><button type="button" disabled={!!pending} onclick={() => perform('recover')}>Recover to a new folder…</button></div>
     {:else if active.statusFailed}
       <p role="alert">Could not check encrypted sync status for this folder.</p>
       <div class="actions"><button type="button" disabled={!!pending} onclick={() => refresh++}>Check status again</button></div>

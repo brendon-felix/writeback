@@ -67,6 +67,18 @@ it('requires confirmation and saved edits, then handles durable pending status a
   expect(text()).not.toContain('unexpected sensitive detail');
 });
 
+it('recovers directly from a fresh workspace without a placeholder folder', async () => {
+  const onRecovered = vi.fn();
+  native.mockResolvedValueOnce(true).mockResolvedValueOnce({ openedRoot: recovered });
+  render({ root: null, onRecovered });
+  await vi.waitFor(() => expect(button('Recover to a new folder…').disabled).toBe(false));
+  button('Recover to a new folder…').click();
+  await vi.waitFor(() => expect(onRecovered).toHaveBeenCalledWith(recovered));
+  expect(native.mock.calls).toEqual([
+    ['encrypted_sync_supported'], ['encrypted_sync_recover', { root: null }],
+  ]);
+});
+
 it('opens only a finalized recovered folder and blocks other actions during recovery', async () => {
   const onRecovered = vi.fn();
   let finish!: (result: unknown) => void;

@@ -5,7 +5,7 @@ export type EncryptedSyncSetupResult = 'completed' | 'cancelled';
 export type EncryptedSyncRecoveryResult = 'cancelled' | { openedRoot: string };
 
 // Keep rejected IPC details out of the webview UI and logs.
-async function call<T>(command: string, root: string): Promise<T> {
+async function call<T>(command: string, root: string | null): Promise<T> {
   try { return await invoke<T>(command, { root }); }
   catch { throw new Error('Encrypted sync request failed.'); }
 }
@@ -32,7 +32,7 @@ export const encryptedSyncNative = {
     if (result === 'completed' || result === 'cancelled') return result;
     throw new Error('Invalid encrypted sync setup result.');
   },
-  async recover(root: string): Promise<EncryptedSyncRecoveryResult> {
+  async recover(root: string | null): Promise<EncryptedSyncRecoveryResult> {
     const result = await call<unknown>('encrypted_sync_recover', root);
     if (result === 'cancelled') return result;
     if (result && typeof result === 'object' && 'openedRoot' in result &&

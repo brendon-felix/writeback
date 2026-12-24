@@ -100,7 +100,7 @@ pub(crate) async fn encrypted_sync_recover(
     window: WebviewWindow,
     desktop: State<'_, Desktop>,
     account: State<'_, SyncAccount>,
-    root: PathBuf,
+    root: Option<PathBuf>,
 ) -> Result<Recovery> {
     require(&window)?;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -333,14 +333,23 @@ mod native {
         }
     }
 
+    fn recovery_scope(desktop: &Desktop, root: Option<&Path>) -> Result<()> {
+        crate::with_workspace(desktop, |workspace| {
+            if workspace.folder() != root {
+                return Err("The active workspace changed. Try recovery again.".into());
+            }
+            Ok(())
+        })
+    }
+
     pub(super) async fn recover(
         window: WebviewWindow,
         desktop: &Desktop,
         account: &SyncAccount,
-        root: PathBuf,
+        root: Option<PathBuf>,
     ) -> Result<Recovery> {
         let _setup = SETUP.try_lock().map_err(|_| BUSY)?;
-        active_root(desktop, &root)?;
+        recovery_scope(desktop, root.as_deref())?;
         let (run, original, _) = verified(account).await?;
         drop(run);
         let picker = window
@@ -352,10 +361,10 @@ mod native {
             return Ok(Recovery::Cancelled(Setup::Cancelled));
         };
         let parent = safe(safe(parent.into_path())?.canonicalize())?;
-        if parent.starts_with(&root) {
+        if root.as_ref().is_some_and(|root| parent.starts_with(root)) {
             return Err("Choose a location outside the active vault.".into());
         }
-        active_root(desktop, &root)?;
+        recovery_scope(desktop, root.as_deref())?;
         let Some(code) = on_main(&window, prompt_code).await? else {
             return Ok(Recovery::Cancelled(Setup::Cancelled));
         };
@@ -364,7 +373,7 @@ mod native {
             .vault_writes
             .try_write()
             .map_err(|_| "The vault is busy.")?;
-        active_root(desktop, &root)?;
+        recovery_scope(desktop, root.as_deref())?;
         let (run, who, identity) = verified(account).await?;
         if who != original {
             return Err("The sign-in session changed. Try again.".into());
