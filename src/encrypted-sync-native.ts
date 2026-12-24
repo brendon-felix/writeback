@@ -11,6 +11,14 @@ const helpful = new Set([
   'Enter a complete Writeback recovery code.',
   'This vault is no longer on your account.',
   'Choose a location outside the active vault.',
+  'That recovery code did not unlock this vault. Copy it again from a device that has the vault.',
+  'Could not save the vault key in this device’s secure storage. Unlock it, then try again.',
+  'Could not reach the sync server. Check your connection, then try again.',
+  'Could not save the vault in that folder. Check its permissions and free space.',
+  'Encrypted sync could not complete. Check the signed-in account, secure storage, and local vault before retrying.',
+  'The vault is busy.',
+  'The sign-in session changed. Try again.',
+  'Could not reach the Writeback Sync service.',
   'Could not load your vaults. Check your connection and sign-in.',
 ]);
 

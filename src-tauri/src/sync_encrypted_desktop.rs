@@ -188,7 +188,7 @@ mod native {
         },
         sync_encrypted_enrollment_disk::{self as disk, DiskEnrollment},
         sync_encrypted_replica as replica,
-        sync_encrypted_transport::{list_vaults, EncryptedTransport},
+        sync_encrypted_transport::{list_vaults, EncryptedTransport, TransportError},
         sync_key_store::EnrollmentOsKeys,
         sync_remote::{principal, Principal},
     };
@@ -399,17 +399,18 @@ mod native {
     }
 
     fn prompt_code() -> Result<Option<Zeroizing<String>>> {
+        // These errors are fixed text and never include what was entered.
         #[cfg(target_os = "macos")]
         {
             let mtm = objc2::MainThreadMarker::new().ok_or(FAILED)?;
-            safe(crate::sync_recovery_dialog::prompt_for_recovery_code(
-                mtm, None,
-            ))
-            .map(|code| code.map(|code| code.into_secret()))
+            crate::sync_recovery_dialog::prompt_for_recovery_code(mtm, None)
+                .map(|code| code.map(|code| code.into_secret()))
+                .map_err(|error| error.to_string())
         }
         #[cfg(target_os = "linux")]
         {
-            safe(crate::sync_recovery_dialog_linux::prompt_for_recovery_code())
+            crate::sync_recovery_dialog_linux::prompt_for_recovery_code()
+                .map_err(|error| error.to_string())
         }
     }
 
@@ -426,6 +427,41 @@ mod native {
         {
             safe(crate::sync_recovery_dialog_linux::prompt_to_reveal_recovery_code(vault))
                 .map(|_| ())
+        }
+    }
+
+    /// Bounds a download that never gets anywhere to about two hours.
+    const MAX_RENEWALS: usize = 120;
+
+    // Fixed text only, also listed in encrypted-sync-native.ts: say which part
+    // of a download failed without exposing the code, paths, or responses.
+    const WRONG_CODE: &str = "That recovery code did not unlock this vault. Copy it again from a device that has the vault.";
+    const NO_KEY_STORE: &str =
+        "Could not save the vault key in this device’s secure storage. Unlock it, then try again.";
+    const DOWNLOAD_UNREACHABLE: &str =
+        "Could not reach the sync server. Check your connection, then try again.";
+    const DOWNLOAD_UNSAVED: &str =
+        "Could not save the vault in that folder. Check its permissions and free space.";
+
+    fn restore_message(error: crate::sync_encrypted_enrollment::EnrollmentError) -> &'static str {
+        use crate::sync_encrypted_enrollment::EnrollmentError;
+        use writeback_sync_crypto::Error as Crypto;
+        match error {
+            EnrollmentError::Crypto(Crypto::InvalidRecoveryCode | Crypto::AuthenticationFailed) => {
+                WRONG_CODE
+            }
+            EnrollmentError::Crypto(Crypto::KeyStoreUnavailable) => NO_KEY_STORE,
+            EnrollmentError::Transport(_) => DOWNLOAD_UNREACHABLE,
+            EnrollmentError::Journal(_) => DOWNLOAD_UNSAVED,
+            _ => FAILED,
+        }
+    }
+
+    fn download_message(error: replica::Error) -> &'static str {
+        match error {
+            replica::Error::Transport(_) => DOWNLOAD_UNREACHABLE,
+            replica::Error::Filesystem => DOWNLOAD_UNSAVED,
+            _ => FAILED,
         }
     }
 
@@ -484,11 +520,12 @@ mod native {
             .try_write()
             .map_err(|_| "The vault is busy.")?;
         recovery_scope(desktop, root.as_deref())?;
-        let (run, who, identity) = verified(account).await?;
+        let (mut run, who, identity) = verified(account).await?;
         if who != original {
             return Err("The sign-in session changed. Try again.".into());
         }
         let runtime = tokio::runtime::Handle::current();
+        let app = window.app_handle().clone();
         off_thread(move || {
             // The name is unauthenticated: StagedVault rejects unsafe ones and
             // existing folders, and only this fresh name is used instead.
@@ -508,20 +545,42 @@ mod native {
                 &who.subject,
             ))?;
             let mut enrollment = safe(Enrollment::new(&mut slot, &keys, &remote))?;
-            safe(runtime.block_on(enrollment.restore(id, code)))?;
+            runtime
+                .block_on(enrollment.restore(id, code))
+                .map_err(restore_message)?;
             drop(slot);
             genesis(&folder, identity, &keys)?;
             let mut through = None;
             let mut cursor = 0;
+            let mut renewals = 0;
             loop {
-                let tick = safe(runtime.block_on(replica::pull_only(
+                let pulled = runtime.block_on(replica::pull_only(
                     &folder,
                     &run,
                     &who.issuer,
                     &who.subject,
                     &keys,
                     through,
-                )))?;
+                ));
+                // A run lasts about a minute, less than a large vault needs.
+                // Every received file is durable, so continue from there, but
+                // only as the same account. Release the old run first: a
+                // queued sign-out waits for it and would block the new one.
+                if matches!(
+                    pulled,
+                    Err(replica::Error::Transport(TransportError::RunUnavailable))
+                ) && renewals < MAX_RENEWALS
+                {
+                    renewals += 1;
+                    drop(run);
+                    let (next, now, _) = runtime.block_on(verified(&app.state::<SyncAccount>()))?;
+                    if now != who {
+                        return Err("The sign-in session changed. Try again.".into());
+                    }
+                    run = next;
+                    continue;
+                }
+                let tick = pulled.map_err(download_message)?;
                 if tick.uploaded
                     || tick.cursor > tick.through
                     || through.is_some_and(|pin| pin != tick.through)
@@ -710,7 +769,6 @@ mod native {
     }
 
     fn replica_message(error: replica::Error) -> &'static str {
-        use crate::sync_encrypted_transport::TransportError;
         use replica::Error;
         match error {
             Error::Conflict | Error::Transport(TransportError::StaleHead | TransportError::StaleCursor) =>

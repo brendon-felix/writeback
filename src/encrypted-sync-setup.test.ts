@@ -150,3 +150,11 @@ it.each([
   if (action === 'Resolve…') expect(onResolve).toHaveBeenCalledOnce();
   else expect(onPaused).toHaveBeenCalledExactlyOnceWith(action === 'Pause sync');
 });
+
+it('says which part of a download failed', async () => {
+  replies.encrypted_sync_vaults = [vault('b', 'Work')];
+  replies.encrypted_sync_recover = () => { throw 'That recovery code did not unlock this vault. Copy it again from a device that has the vault.'; };
+  render({ root: null });
+  await vi.waitFor(() => button('Download…').click());
+  await vi.waitFor(() => expect(text()).toContain('did not unlock this vault'));
+});
