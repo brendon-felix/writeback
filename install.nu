@@ -88,6 +88,12 @@ def main [
         error make {msg: '--open is only supported on macOS.'}
     }
     cd $env.FILE_PWD
+    # Public build settings, so installed apps need no environment variables.
+    if $os in [macos linux] {
+        $env.WRITEBACK_SYNC_ENCRYPTED_PILOT = ($env.WRITEBACK_SYNC_ENCRYPTED_PILOT? | default '1')
+        $env.WRITEBACK_SYNC_API_ORIGIN = ($env.WRITEBACK_SYNC_API_ORIGIN? | default 'https://fermi.tail0d3a19.ts.net:9444')
+        $env.WRITEBACK_SYNC_OAUTH_CLIENT_ID = ($env.WRITEBACK_SYNC_OAUTH_CLIENT_ID? | default 'client_01MAJZMM47TGJK3TYVKP0QQ3G4')
+    }
     if $offline {
         $env.CARGO_NET_OFFLINE = 'true'
         if not ('node_modules' | path exists) {
