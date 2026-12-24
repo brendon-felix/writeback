@@ -38,8 +38,13 @@ impl NSSecureTextField {
 pub(crate) struct RecoveryCode(Zeroizing<String>);
 
 impl RecoveryCode {
+    #[cfg(test)]
     pub(crate) fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+
+    pub(crate) fn into_secret(self) -> Zeroizing<String> {
+        self.0
     }
 }
 
@@ -86,15 +91,15 @@ impl Drop for DialogGuard {
 /// `Vault::recover` with the expected UUID and trusted check before using it.
 pub(crate) fn prompt_for_recovery_code(
     mtm: MainThreadMarker,
-    expected_vault: VaultId,
+    expected_vault: Option<VaultId>,
 ) -> Result<Option<RecoveryCode>, RecoveryDialogError> {
     let _guard = DialogGuard::acquire()?;
     autoreleasepool(|_| {
-        let prompt = alert(
-            mtm,
-            "Enter Writeback recovery code",
-            &format!("Enter the recovery code for encrypted vault {expected_vault}."),
-        );
+        let detail = match expected_vault {
+            Some(id) => format!("Enter the recovery code for encrypted vault {id}."),
+            None => "Enter the full code saved for the encrypted vault you want to recover.".into(),
+        };
+        let prompt = alert(mtm, "Enter Writeback recovery code", &detail);
         prompt.addButtonWithTitle(&NSString::from_str("Continue"));
         cancel_button(&prompt);
         let field =

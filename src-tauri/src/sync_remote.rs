@@ -61,13 +61,13 @@ pub(crate) struct VaultItem {
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
-struct Principal {
-    issuer: String,
-    subject: String,
+pub(crate) struct Principal {
+    pub(crate) issuer: String,
+    pub(crate) subject: String,
     session_id: String,
 }
 
-async fn principal(run: &AuthenticatedRun) -> Result<Principal, String> {
+pub(crate) async fn principal(run: &AuthenticatedRun) -> Result<Principal, String> {
     read_json(run.request(Method::GET, "/v2/me")?, 8 * 1024).await
 }
 
@@ -140,6 +140,9 @@ pub(crate) async fn sync_list_vaults(
     account: State<'_, SyncAccount>,
 ) -> Result<Vec<VaultItem>, String> {
     main_window(&window)?;
+    if crate::sync_encrypted_desktop::expected() {
+        return Err("The plaintext sync catalog is disabled in this build.".into());
+    }
     let request = account
         .authenticated_request(Method::GET, "/v2/vaults")
         .await?;
@@ -192,6 +195,9 @@ pub(crate) async fn sync_download_copy(
     enroll: Option<bool>,
 ) -> Result<String, String> {
     main_window(&window)?;
+    if crate::sync_encrypted_desktop::expected() {
+        return Err("Plaintext sync downloads are disabled in this build.".into());
+    }
     let enroll = enroll.unwrap_or(false);
     if enroll && !crate::sync_desktop::pilot_enabled() {
         return Err("Account replication is not available on this platform.".into());

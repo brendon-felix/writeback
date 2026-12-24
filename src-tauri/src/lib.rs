@@ -12,10 +12,13 @@ mod search;
 mod sync_account;
 mod sync_desktop;
 mod sync_download;
+mod sync_encrypted_desktop;
 mod sync_encrypted_enrollment;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sync_encrypted_enrollment_disk;
 mod sync_encrypted_history;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod sync_encrypted_replica;
 #[allow(dead_code)] // Not wired into enrollment or sync yet.
 mod sync_encrypted_transport;
 mod sync_key_store;
@@ -23,6 +26,8 @@ mod sync_preview;
 mod sync_recovery;
 #[cfg(target_os = "macos")]
 mod sync_recovery_dialog;
+#[cfg(target_os = "linux")]
+mod sync_recovery_dialog_linux;
 mod sync_remote;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sync_replica;
@@ -176,13 +181,21 @@ async fn open_enrolled_workspace(
     root: std::path::PathBuf,
 ) -> Result<vault::Info> {
     main_window(&window)?;
-    if !sync_desktop::pilot_enabled() {
+    if !sync_desktop::pilot_enabled() && !sync_encrypted_desktop::enabled() {
         return Err("Account replication is not enabled in this build.".into());
     }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let selection = vault::Selection::folder(&root)?;
-        if sync_replica::existing_binding(&root)?.is_none() {
+        let enrolled = if sync_encrypted_desktop::enabled() {
+            use sync_encrypted_enrollment::LocalStatus;
+            sync_encrypted_enrollment_disk::existing(&root)
+                .map_err(|_| "Could not inspect encrypted sync state.")?
+                .is_some_and(|record| matches!(record.local_status(), Ok(LocalStatus::Initialized)))
+        } else {
+            sync_replica::existing_binding(&root)?.is_some()
+        };
+        if !enrolled {
             return Err("The downloaded folder is no longer enrolled. Check its location.".into());
         }
         select_workspace(&window, &desktop, selection)
@@ -1377,6 +1390,12 @@ pub fn run() {
             sync_desktop::account_sync_enrolled,
             sync_desktop::account_sync_tick,
             sync_desktop::account_sync_enroll_upload,
+            sync_encrypted_desktop::encrypted_sync_expected,
+            sync_encrypted_desktop::encrypted_sync_supported,
+            sync_encrypted_desktop::encrypted_sync_status,
+            sync_encrypted_desktop::encrypted_sync_create_or_resume,
+            sync_encrypted_desktop::encrypted_sync_recover,
+            sync_encrypted_desktop::encrypted_sync_reveal_recovery_code,
             sync_recovery::account_sync_recovery_deleted,
             sync_recovery::account_sync_recovery_history,
             sync_recovery::account_sync_recovery_preview,

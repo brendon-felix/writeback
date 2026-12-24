@@ -73,6 +73,8 @@
   import { htmlSnippet } from './html-style';
   import Settings, { type SettingsSection } from './Settings.svelte';
   import SyncOnboarding from './SyncOnboarding.svelte';
+  import EncryptedSyncSetup from './EncryptedSyncSetup.svelte';
+  import { encryptedSyncNative } from './encrypted-sync-native';
   import { syncNative, type SyncAccountStatus } from './sync-native';
   import { SyncOnboardingError } from './sync-onboarding';
   import AiSettingsPanel from './AiSettings.svelte';
@@ -238,6 +240,23 @@
   let syncAccountStatus = $state.raw<SyncAccountStatus>();
   let syncStartupError = $state('');
   let accountReplication = $state(false);
+  let encryptedMode = $state(false);
+  let encryptedAvailable = $state(false);
+  let syncAuthBusy = $state(false);
+  let syncAuthError = $state('');
+
+  async function toggleSyncAuth(signOut: boolean) {
+    if (syncAuthBusy) return;
+    syncAuthBusy = true;
+    syncAuthError = '';
+    try {
+      syncAccountStatus = signOut ? await syncNative.signOut() : await syncNative.signIn(new AbortController().signal);
+      if (!signOut && !syncAccountStatus.signedIn) syncAuthError = 'Sign-in did not complete. Try again.';
+    } catch {
+      syncAuthError = signOut ? 'Sign-out did not complete. Check secure storage.' : 'Sign-in did not complete. Try again.';
+      try { syncAccountStatus = await syncNative.status(); } catch { /* Keep the error visible. */ }
+    } finally { syncAuthBusy = false; }
+  }
   let accountEnrollment = $state('');
   let accountRecoveryRoot = $state('');
   let accountSnapshot = $state.raw<AccountSyncSnapshot>({ phase: 'idle' });
@@ -278,7 +297,11 @@
 
   async function refreshAccountEnrollment(root: string) {
     if (!root) return;
-    const enrolled = await syncNative.enrolled(root);
+    const encrypted = await encryptedSyncNative.expected();
+    const enrolled = encrypted
+      ? await encryptedSyncNative.supported() && await encryptedSyncNative.status(root) === 'enrolled'
+      : await syncNative.enrolled(root);
+    if (root === accountRoot) encryptedMode = encrypted;
     if (root !== accountRoot || !enrolled) return;
     accountEnrollment = root;
     let paused = false;
@@ -310,8 +333,8 @@
     if (!settingsOpen || settingsSection !== 'sync') return;
     let current = true;
     syncStartupError = '';
-    void Promise.all([syncNative.status(), syncNative.supported()]).then(([status, supported]) => {
-      if (current) { syncAccountStatus = status; accountReplication = supported; }
+    void Promise.all([syncNative.status(), syncNative.supported(), encryptedSyncNative.expected(), encryptedSyncNative.supported()]).then(([status, supported, e2ee, e2eeSupported]) => {
+      if (current) { syncAccountStatus = status; accountReplication = supported; encryptedMode = e2ee; encryptedAvailable = e2eeSupported; }
     }, () => {
       if (current) syncStartupError = 'Could not load Writeback Sync settings. Close Settings and try again.';
     });
@@ -3607,7 +3630,7 @@
       {#if accountEnrollment === workspaceInfo.root}
         <AccountSyncStatus vaultKey={workspaceInfo.root} status={accountSnapshot} onPause={() => setAccountPaused(true)}
           onResume={() => setAccountPaused(false)} onSyncNow={runAccountTick}
-          onOpenRecovery={() => { accountRecoveryRoot = workspaceInfo.kind === 'folder' ? workspaceInfo.root : ''; }} />
+          onOpenRecovery={encryptedMode ? undefined : () => { accountRecoveryRoot = workspaceInfo.kind === 'folder' ? workspaceInfo.root : ''; }} />
       {:else}
         <SyncStatus root={workspaceInfo.root} activePath={activePath ?? undefined} refreshKey={syncRefreshKey} protectedPaths={protectedSyncPaths} />
       {/if}
@@ -3724,6 +3747,22 @@
       {:else if !syncAccountStatus.configured}
         <p>Writeback Sync keeps vaults in ordinary folders on each device.</p>
         <p role="status">Account sync is not configured in this build. Your vault stays local.</p>
+      {:else if encryptedMode}
+        {#if !encryptedAvailable}
+          <p role="status">Encrypted sync is unavailable in this build. No plaintext fallback is offered.</p>
+        {:else}
+          {#if syncAccountStatus.error}<p role="status">{syncAccountStatus.error}</p>{/if}
+          {#if syncAuthError}<p role="alert">{syncAuthError}</p>{/if}
+          <button type="button" disabled={syncAuthBusy || syncAccountStatus.signInPending} onclick={() => toggleSyncAuth(syncAccountStatus?.signedIn === true)}>
+            {syncAccountStatus.signedIn ? 'Sign out of Writeback Sync' : 'Sign in to Writeback Sync'}
+          </button>
+          {#if syncAccountStatus.signedIn}
+            <EncryptedSyncSetup root={workspaceInfo.kind === 'folder' ? workspaceInfo.root : null}
+              beforeCreate={async root => !(await Promise.all(bufferIds().map(flush))).includes(false) && root === accountRoot}
+              onEnrolled={root => { void refreshAccountEnrollment(root).catch(() => { error = 'Could not verify encrypted enrollment.'; }); }}
+              onRecovered={root => openWorkspace(false, root)} />
+          {/if}
+        {/if}
       {:else}
         {#if accountReplication}<p><strong>Pilot:</strong> Use disposable vaults only. Hidden folders and files larger than 256 KiB are not supported.</p>{/if}
         {#if syncAccountStatus.error}<p role="status">{syncAccountStatus.error}</p>{/if}

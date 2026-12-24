@@ -15,7 +15,7 @@ pub(crate) struct SyncTick {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn active_root(desktop: &Desktop, root: &std::path::Path) -> Result<()> {
+pub(crate) fn active_root(desktop: &Desktop, root: &std::path::Path) -> Result<()> {
     with_workspace(desktop, |workspace| {
         if workspace.folder() != Some(root) {
             return Err("The active vault changed.".into());
@@ -27,6 +27,7 @@ fn active_root(desktop: &Desktop, root: &std::path::Path) -> Result<()> {
 pub(crate) fn pilot_enabled() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux"))
         && option_env!("WRITEBACK_SYNC_PILOT") == Some("1")
+        && option_env!("WRITEBACK_SYNC_ENCRYPTED_PILOT") != Some("1")
 }
 
 #[tauri::command]
@@ -69,7 +70,8 @@ pub(crate) async fn account_sync_tick(
     root: PathBuf,
 ) -> Result<SyncTick> {
     main_window(&window)?;
-    if !pilot_enabled() {
+    let encrypted = crate::sync_encrypted_desktop::enabled();
+    if !pilot_enabled() && !encrypted {
         return Err("Account replication is not enabled in this build.".into());
     }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -79,6 +81,13 @@ pub(crate) async fn account_sync_tick(
             .try_write()
             .map_err(|_| "Vault is busy. Try again shortly.")?;
         active_root(&desktop, &root)?;
+        if encrypted {
+            let more = crate::sync_encrypted_desktop::tick(&window, &account, root).await?;
+            return Ok(SyncTick {
+                more,
+                excluded_hidden_entries: 0,
+            });
+        }
         let folder = root.clone();
         let expected =
             tauri::async_runtime::spawn_blocking(move || sync_replica::existing_binding(&folder))

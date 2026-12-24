@@ -1,0 +1,591 @@
+use super::*;
+use std::{
+    cell::{Cell, RefCell},
+    fs as diskfs,
+    path::PathBuf,
+};
+use tempfile::TempDir;
+use writeback_sync_core::apply::ApplyPoint;
+
+struct Fake<'a> {
+    root: &'a Path,
+    pin: VaultCheck,
+    entries: RefCell<Vec<(RevisionEntry, Vec<u8>)>>,
+    attempts: RefCell<Vec<Vec<u8>>>,
+    replacement: Cell<Option<&'static [u8]>>,
+    lose_response: Cell<bool>,
+    wrong_immutable: Cell<bool>,
+    pin_fetches: Cell<usize>,
+}
+
+impl Fake<'_> {
+    fn add(&self, sealed: &SealedRevision) -> RevisionEntry {
+        let mut entries = self.entries.borrow_mut();
+        let entry = RevisionEntry {
+            revision: entries.len() as i64 + 1,
+            object_id: sealed.object(),
+            commit_id: sealed.commit(),
+        };
+        entries.push((entry, sealed.as_wire().to_vec()));
+        entry
+    }
+}
+
+impl Remote for Fake<'_> {
+    async fn get_check(&self) -> Result<VaultCheck> {
+        self.pin_fetches.set(self.pin_fetches.get() + 1);
+        Ok(VaultCheck::from_wire(self.pin.as_wire().to_vec()).unwrap())
+    }
+    async fn page(&self, cursor: i64, through: Option<i64>) -> Result<ChangesPage> {
+        let entries = self.entries.borrow();
+        let through = through.unwrap_or(entries.len() as i64);
+        let next_after = (cursor + PAGE as i64).min(through);
+        Ok(ChangesPage {
+            changes: entries[cursor as usize..next_after as usize]
+                .iter()
+                .map(|(entry, _)| *entry)
+                .collect(),
+            next_after,
+            through,
+            has_more: next_after < through,
+        })
+    }
+    async fn read(&self, expected: RevisionEntry) -> Result<ReceivedRevision> {
+        let entries = self.entries.borrow();
+        let (entry, bytes) = &entries[expected.revision as usize - 1];
+        assert_eq!(*entry, expected);
+        let mut bytes = bytes.clone();
+        if self.wrong_immutable.get() {
+            *bytes.last_mut().unwrap() ^= 1;
+        }
+        Ok(ReceivedRevision::from_wire(entry.object_id, entry.commit_id, bytes).unwrap())
+    }
+    async fn append(
+        &self,
+        sealed: &SealedRevision,
+        parent: Option<CommitId>,
+        cursor: i64,
+    ) -> Result<RevisionEntry> {
+        let durable = diskfs::read(self.root.join(JOURNAL_DIR).join(STATE)).unwrap();
+        let state: State = serde_json::from_slice(&durable).unwrap();
+        assert_eq!(state.checkpoint.cursor(), cursor);
+        assert!(state.outbox.is_some());
+        let entries = self.entries.borrow();
+        let mut attempts = self.attempts.borrow_mut();
+        attempts.push(sealed.as_wire().to_vec());
+        if let Some((entry, bytes)) = entries
+            .iter()
+            .find(|(entry, _)| entry.commit_id == sealed.commit())
+        {
+            assert_eq!(bytes, sealed.as_wire());
+            assert_eq!(entry.revision, cursor + 1);
+            return Ok(*entry);
+        }
+        if cursor != entries.len() as i64 {
+            return Err(TransportError::StaleCursor.into());
+        }
+        assert_eq!(
+            parent,
+            entries
+                .iter()
+                .rev()
+                .find(|(entry, _)| entry.object_id == sealed.object())
+                .map(|(entry, _)| entry.commit_id)
+        );
+        drop(entries);
+        let entry = self.add(sealed);
+        if let Some(newer) = self.replacement.take() {
+            diskfs::write(self.root.join("Note.md"), newer).unwrap();
+        }
+        if self.lose_response.replace(false) {
+            return Err(TransportError::RequestFailed.into());
+        }
+        Ok(entry)
+    }
+}
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    id: VaultId,
+    keys: Keys,
+    check: VaultCheck,
+}
+
+struct Keys {
+    account: EnrollmentAccount,
+    root: RefCell<Option<zeroize::Zeroizing<[u8; 32]>>>,
+}
+
+impl writeback_sync_crypto::NativeKeyStore for Keys {
+    fn store_new(
+        &self,
+        _: VaultId,
+        root: &[u8; 32],
+    ) -> std::result::Result<(), writeback_sync_crypto::Error> {
+        let mut slot = self.root.borrow_mut();
+        assert!(slot.is_none());
+        *slot = Some(zeroize::Zeroizing::new(*root));
+        Ok(())
+    }
+    fn load(
+        &self,
+        _: VaultId,
+    ) -> std::result::Result<zeroize::Zeroizing<[u8; 32]>, writeback_sync_crypto::Error> {
+        self.root
+            .borrow()
+            .clone()
+            .ok_or(writeback_sync_crypto::Error::KeyStoreUnavailable)
+    }
+}
+
+impl EnrollmentKeyStore for Keys {
+    fn account(&self) -> &EnrollmentAccount {
+        &self.account
+    }
+    fn presence(
+        &self,
+        _: VaultId,
+    ) -> std::result::Result<enrollment::KeyPresence, writeback_sync_crypto::Error> {
+        Ok(if self.root.borrow().is_some() {
+            enrollment::KeyPresence::Present
+        } else {
+            enrollment::KeyPresence::Absent
+        })
+    }
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "baadf00d-0000-4000-8000-000000000001".parse().unwrap();
+        let keys = Keys {
+            account: EnrollmentAccount::new("https://sync.example", "issuer", "subject").unwrap(),
+            root: RefCell::new(None),
+        };
+        let (key, check) = Vault::create(id).unwrap();
+        key.store_new(&keys).unwrap();
+        Self {
+            root: dir.path().canonicalize().unwrap(),
+            _dir: dir,
+            id,
+            keys,
+            check,
+        }
+    }
+
+    fn unlock(&self) -> Unlocked {
+        let apply = ApplyJournal::open(&self.root).unwrap();
+        let root = File::open(&self.root).unwrap();
+        let dir = File::open(self.root.join(JOURNAL_DIR)).unwrap();
+        Unlocked {
+            disk: Disk { root, dir, apply },
+            account: self.keys.account.clone(),
+            id: self.id,
+            key: Vault::unlock(self.id, &self.keys, &self.check).unwrap(),
+            check: VaultCheck::from_wire(self.check.as_wire().to_vec()).unwrap(),
+        }
+    }
+
+    fn remote(&self) -> Fake<'_> {
+        Fake {
+            root: &self.root,
+            pin: VaultCheck::from_wire(self.check.as_wire().to_vec()).unwrap(),
+            entries: RefCell::default(),
+            attempts: RefCell::default(),
+            replacement: Cell::new(None),
+            lose_response: Cell::new(false),
+            wrong_immutable: Cell::new(false),
+            pin_fetches: Cell::new(0),
+        }
+    }
+}
+
+fn initialize_fixture() -> Fixture {
+    let fixture = Fixture::new();
+    initialize_unlocked(&fixture.unlock()).unwrap();
+    fixture
+}
+
+fn put(
+    ready: &Unlocked,
+    remote: &Fake<'_>,
+    object: ObjectId,
+    parent: Option<CommitId>,
+    path: &str,
+    bytes: &[u8],
+) -> RevisionEntry {
+    remote.add(
+        &ready
+            .key
+            .seal(object, parent, Mutation::Put { path, bytes })
+            .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn retry_uses_same_durable_envelope_and_keeps_newer_edits_and_recreations() {
+    let fixture = initialize_fixture();
+    let remote = fixture.remote();
+    let note = fixture.root.join("Note.md");
+    diskfs::write(fixture.root.join(".writeback-sync-encrypted-pilot"), b"").unwrap();
+    diskfs::write(&note, b"old sent text").unwrap();
+    remote.lose_response.set(true);
+    remote.replacement.set(Some(b"newer live edit"));
+    assert!(matches!(
+        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate).await,
+        Err(Error::Transport(TransportError::RequestFailed))
+    ));
+    let ready = fixture.unlock();
+    let state = ready.load().unwrap().unwrap();
+    assert_eq!(state.checkpoint.cursor(), 0);
+    assert!(state.outbox.is_some());
+    let durable = diskfs::read(fixture.root.join(JOURNAL_DIR).join(STATE)).unwrap();
+    assert!(!durable
+        .windows(b"old sent text".len())
+        .any(|x| x == b"old sent text"));
+    drop(ready);
+    remote.wrong_immutable.set(true);
+    assert!(matches!(
+        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate).await,
+        Err(Error::ReceiptMismatch)
+    ));
+    assert!(fixture.unlock().load().unwrap().unwrap().outbox.is_some());
+    remote.wrong_immutable.set(false);
+    assert_eq!(
+        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate)
+            .await
+            .unwrap()
+            .cursor,
+        1
+    );
+    assert_eq!(diskfs::read(&note).unwrap(), b"newer live edit");
+    assert!(remote
+        .attempts
+        .borrow()
+        .windows(2)
+        .all(|pair| pair[0] == pair[1]));
+    assert_eq!(
+        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate)
+            .await
+            .unwrap()
+            .cursor,
+        2
+    );
+    diskfs::remove_file(&note).unwrap();
+    remote.replacement.set(Some(b"recreated"));
+    assert_eq!(
+        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate)
+            .await
+            .unwrap()
+            .cursor,
+        3
+    );
+    assert_eq!(diskfs::read(&note).unwrap(), b"recreated");
+}
+
+#[tokio::test]
+async fn pull_pins_one_window_and_never_uploads() {
+    let fixture = initialize_fixture();
+    let remote = fixture.remote();
+    diskfs::write(fixture.root.join("local.md"), b"not uploaded").unwrap();
+    let ready = fixture.unlock();
+    let object = ObjectId::generate().unwrap();
+    let first = put(&ready, &remote, object, None, "Nested/Note.md", b"initial");
+    let mut head = first;
+    for _ in 0..PAGE {
+        head = put(
+            &ready,
+            &remote,
+            object,
+            Some(head.commit_id),
+            "Nested/Note.md",
+            b"updated",
+        );
+    }
+    drop(ready);
+    let first = tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None))
+        .await
+        .unwrap();
+    assert_eq!(
+        (first.cursor, first.through),
+        (PAGE as i64, PAGE as i64 + 1)
+    );
+    let ready = fixture.unlock();
+    remote.add(
+        &ready
+            .key
+            .seal(
+                object,
+                Some(head.commit_id),
+                Mutation::Delete {
+                    path: "Nested/Note.md",
+                },
+            )
+            .unwrap(),
+    );
+    drop(ready);
+    let second = tick_unlocked(
+        fixture.unlock(),
+        &remote,
+        ModeOfTick::Pull(Some(first.through)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(second.cursor, first.through);
+    assert_eq!(
+        diskfs::read(fixture.root.join("Nested/Note.md")).unwrap(),
+        b"updated"
+    );
+    let last = tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None))
+        .await
+        .unwrap();
+    assert_eq!(last.cursor, first.through + 1);
+    assert!(!fixture.root.join("Nested/Note.md").exists());
+    assert!(remote.attempts.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn missing_genesis_foreign_apply_conflicts_and_renames_do_not_mutate() {
+    let fixture = Fixture::new();
+    let remote = fixture.remote();
+    assert!(matches!(
+        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate).await,
+        Err(Error::NotInitialized)
+    ));
+    assert_eq!(remote.pin_fetches.get(), 0);
+    let mut ready = fixture.unlock();
+    initialize_unlocked(&ready).unwrap();
+    ready
+        .disk
+        .apply
+        .prepare("foreign.md", None, Some(b"foreign"), b"other-mode")
+        .unwrap();
+    assert!(matches!(
+        tick_unlocked(ready, &remote, ModeOfTick::Replicate).await,
+        Err(Error::InvalidState)
+    ));
+    assert!(!fixture.root.join("foreign.md").exists());
+    let mut ready = fixture.unlock();
+    ready.disk.apply.acknowledge().unwrap(); // synthetic cleanup only
+    let object = ObjectId::generate().unwrap();
+    let first = put(&ready, &remote, object, None, "Note.md", b"remote");
+    let note = fixture.root.join("Note.md");
+    diskfs::write(&note, b"local edit").unwrap();
+    assert!(matches!(
+        tick_unlocked(ready, &remote, ModeOfTick::Replicate).await,
+        Err(Error::Conflict)
+    ));
+    assert_eq!(diskfs::read(&note).unwrap(), b"local edit");
+    diskfs::remove_file(&note).unwrap();
+    tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    let moved = fixture.root.join("Moved.md");
+    diskfs::rename(&note, &moved).unwrap();
+    assert!(matches!(
+        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate).await,
+        Err(Error::RenameBlocked)
+    ));
+    assert!(remote.attempts.borrow().is_empty());
+    diskfs::rename(&moved, &note).unwrap();
+    let ready = fixture.unlock();
+    put(
+        &ready,
+        &remote,
+        object,
+        Some(first.commit_id),
+        "Moved.md",
+        b"remote",
+    );
+    assert!(matches!(
+        tick_unlocked(ready, &remote, ModeOfTick::Replicate).await,
+        Err(Error::RenameBlocked)
+    ));
+    assert!(!moved.exists());
+    assert_eq!(diskfs::read(&note).unwrap(), b"remote");
+}
+
+#[tokio::test]
+async fn stale_cursor_preserves_exact_pending_intent_and_blocks_pull() {
+    let fixture = initialize_fixture();
+    let remote = fixture.remote();
+    let ready = fixture.unlock();
+    let mut state = ready.load().unwrap().unwrap();
+    let local = fixture.root.join("Note.md");
+    diskfs::write(&local, b"my queued save").unwrap();
+    state.outbox = outgoing(&ready, &state.checkpoint).unwrap();
+    ready.disk.save(&state).unwrap();
+    put(
+        &ready,
+        &remote,
+        ObjectId::generate().unwrap(),
+        None,
+        "Other.md",
+        b"won CAS",
+    );
+    drop(ready);
+    let path = fixture.root.join(JOURNAL_DIR).join(STATE);
+    let staged = diskfs::read(&path).unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate).await,
+            Err(Error::Transport(TransportError::StaleCursor))
+        ));
+        assert_eq!(diskfs::read(&path).unwrap(), staged);
+    }
+    assert!(matches!(
+        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None)).await,
+        Err(Error::OutboxPending)
+    ));
+    assert_eq!(remote.attempts.borrow()[0], remote.attempts.borrow()[1]);
+    assert_eq!(diskfs::read(local).unwrap(), b"my queued save");
+    assert!(!fixture.root.join("Other.md").exists());
+}
+
+#[test]
+fn actual_disk_enrollment_gates_missing_key_and_reinitialization() {
+    use enrollment::{EnrollmentJournal, EnrollmentRecord};
+
+    let fixture = Fixture::new();
+    let account = fixture.keys.account.clone();
+    let mut disk = DiskEnrollment::open(&fixture.root, account.clone()).unwrap();
+    let record: EnrollmentRecord = serde_json::from_value(serde_json::json!({
+        "version": 1,
+        "account": &account,
+        "vault": fixture.id.to_string(),
+        "check": fixture.check.as_wire(),
+        "phase": "ready",
+        "replica_initialized": false
+    }))
+    .unwrap();
+    disk.commit(&record).unwrap();
+    drop(disk);
+    assert!(matches!(
+        Unlocked::open(&fixture.root, account.clone(), &fixture.keys, true),
+        Err(Error::NotInitialized)
+    ));
+    initialize(&fixture.root, account.clone(), &fixture.keys).unwrap();
+    initialize(&fixture.root, account.clone(), &fixture.keys).unwrap();
+    let mut disk = DiskEnrollment::open(&fixture.root, account.clone()).unwrap();
+    disk.finish_genesis().unwrap();
+    drop(disk);
+    assert!(matches!(
+        initialize(&fixture.root, account.clone(), &fixture.keys),
+        Err(Error::InvalidState)
+    ));
+    assert!(Unlocked::open(&fixture.root, account.clone(), &fixture.keys, true).is_ok());
+    let saved_key = fixture.keys.root.replace(None);
+    assert!(matches!(
+        Unlocked::open(&fixture.root, account.clone(), &fixture.keys, true),
+        Err(Error::Enrollment(enrollment::EnrollmentError::Crypto(
+            writeback_sync_crypto::Error::KeyStoreUnavailable
+        )))
+    ));
+    fixture.keys.root.replace(saved_key);
+    diskfs::remove_file(fixture.root.join(JOURNAL_DIR).join(STATE)).unwrap();
+    assert!(matches!(
+        initialize(&fixture.root, account, &fixture.keys),
+        Err(Error::InvalidState)
+    ));
+}
+
+#[test]
+fn preflight_is_read_only_and_rejects_files_over_the_envelope_limit() {
+    let fixture = Fixture::new();
+    let note = fixture.root.join("Note.md");
+    diskfs::write(&note, b"small").unwrap();
+    preflight(&fixture.root).unwrap();
+    assert!(!fixture.root.join(JOURNAL_DIR).exists());
+    diskfs::OpenOptions::new()
+        .write(true)
+        .open(note)
+        .unwrap()
+        .set_len(MAX_FILE as u64 + 1)
+        .unwrap();
+    assert_eq!(preflight(&fixture.root), Err(Error::Limit));
+    assert!(!fixture.root.join(JOURNAL_DIR).exists());
+}
+
+#[tokio::test]
+async fn authenticated_apply_recovers_before_and_after_checkpoint() {
+    for durable_checkpoint in [false, true] {
+        let fixture = initialize_fixture();
+        let remote = fixture.remote();
+        let mut ready = fixture.unlock();
+        let state = ready.load().unwrap().unwrap();
+        let object = ObjectId::generate().unwrap();
+        let entry = put(&ready, &remote, object, None, "Note.md", b"remote");
+        let packet = remote.read(entry).await.unwrap();
+        let verified = state.checkpoint.verify(&ready.key, entry, &packet).unwrap();
+        let next = next_state(&state, &verified).unwrap();
+        let marker = ApplyMarker {
+            encrypted_replica_v1: true,
+            before_state: state_hash(&state).unwrap(),
+            after_state: state_hash(&next).unwrap(),
+            revision: entry.revision,
+            object: entry.object_id.to_string(),
+            commit: entry.commit_id.to_string(),
+            envelope: hash(packet.as_wire()),
+        };
+        ready
+            .disk
+            .apply
+            .prepare(
+                "Note.md",
+                None,
+                Some(b"remote"),
+                &serde_json::to_vec(&marker).unwrap(),
+            )
+            .unwrap();
+        if durable_checkpoint {
+            assert_eq!(
+                ready.disk.apply.recover().unwrap().unwrap().status,
+                ApplyStatus::Applied
+            );
+            ready.disk.save(&next).unwrap();
+            diskfs::write(fixture.root.join("Note.md"), b"edited after commit").unwrap();
+        } else {
+            let interrupted = ready.disk.apply.recover_with(|point| {
+                if point == ApplyPoint::AfterMutation {
+                    Err(std::io::Error::other("interrupted"))
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(interrupted.is_err());
+        }
+        drop(ready);
+        remote.wrong_immutable.set(true);
+        if !durable_checkpoint {
+            assert!(matches!(
+                tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None)).await,
+                Err(Error::ReceiptMismatch)
+            ));
+            assert_eq!(
+                fixture
+                    .unlock()
+                    .load()
+                    .unwrap()
+                    .unwrap()
+                    .checkpoint
+                    .cursor(),
+                0
+            );
+            remote.wrong_immutable.set(false);
+        }
+        let tick = tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None))
+            .await
+            .unwrap();
+        assert_eq!(tick.cursor, 1);
+        assert!(fixture.unlock().disk.apply.pending().unwrap().is_none());
+        assert_eq!(
+            diskfs::read(fixture.root.join("Note.md")).unwrap(),
+            if durable_checkpoint {
+                b"edited after commit".as_slice()
+            } else {
+                b"remote"
+            }
+        );
+    }
+}

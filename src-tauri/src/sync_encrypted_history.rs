@@ -116,6 +116,24 @@ impl Checkpoint {
         Ok(())
     }
 
+    pub(crate) fn live_paths(
+        &self,
+    ) -> impl Iterator<Item = Result<(&str, ObjectId, [u8; 32])>> + '_ {
+        self.heads.iter().filter_map(|(id, head)| {
+            head.digest.map(|digest| {
+                id.parse()
+                    .map(|object| (head.path.as_str(), object, digest))
+                    .map_err(|_| Error::InvalidCheckpoint)
+            })
+        })
+    }
+
+    pub(crate) fn is_move(&self, verified: &Verified) -> bool {
+        self.heads
+            .get(&verified.entry.object_id.to_string())
+            .is_some_and(|head| head.digest.is_some() && head.path != verified.head.path)
+    }
+
     fn predecessor(&self, object: ObjectId) -> Result<Option<CommitId>> {
         self.heads
             .get(&object.to_string())

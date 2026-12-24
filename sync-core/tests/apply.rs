@@ -100,6 +100,34 @@ fn restart_at_each_boundary_for_create_replace_and_delete() {
 }
 
 #[test]
+fn pending_peek_does_not_apply_and_lease_matches_both_descriptors() {
+    let vault = tempdir().unwrap();
+    let other = tempdir().unwrap();
+    let root = fs::File::open(vault.path()).unwrap();
+    let wrong = fs::File::open(other.path()).unwrap();
+    let mut journal = ApplyJournal::open(vault.path()).unwrap();
+    let dir = fs::File::open(vault.path().join(JOURNAL_DIR)).unwrap();
+    assert!(journal.holds(&root, &dir).unwrap());
+    assert!(!journal.holds(&wrong, &dir).unwrap());
+    assert!(!journal.holds(&root, &wrong).unwrap());
+    assert!(journal.pending().unwrap().is_none());
+    let path = "Note.md";
+    journal
+        .prepare(path, None, Some(b"new"), b"encrypted caller marker")
+        .unwrap();
+    let pending = journal.pending().unwrap().unwrap();
+    assert_eq!(pending.path, path);
+    assert_eq!(pending.checkpoint, b"encrypted caller marker");
+    assert!(pending.before.is_none());
+    assert!(pending.after.is_some());
+    assert!(!vault.path().join(path).exists());
+    assert_eq!(
+        journal.recover().unwrap().unwrap().status,
+        ApplyStatus::Applied
+    );
+}
+
+#[test]
 fn intervening_edits_before_mutation_stay_at_the_original_path() {
     for after in [Some(b"remote".as_slice()), None] {
         let vault = tempdir().unwrap();

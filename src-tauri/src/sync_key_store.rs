@@ -8,12 +8,52 @@ use sha2::{Digest, Sha256};
 use writeback_sync_crypto::{Error, NativeKeyStore, VaultId};
 use zeroize::Zeroizing;
 
+use crate::sync_encrypted_enrollment::{EnrollmentAccount, EnrollmentKeyStore, KeyPresence};
+
 type Result<T> = std::result::Result<T, Error>;
 const UNAVAILABLE: Error = Error::KeyStoreUnavailable;
 
 pub(crate) struct OsVaultKeyStore {
     account_scope: Sha256,
     backend: Box<dyn CredentialStore + Send + Sync>,
+}
+
+/// Bind an already verified native account to the enrollment contract.
+pub(crate) struct EnrollmentOsKeys {
+    account: EnrollmentAccount,
+    store: OsVaultKeyStore,
+}
+
+impl EnrollmentOsKeys {
+    pub(crate) fn new(account: EnrollmentAccount) -> Result<Self> {
+        let store =
+            OsVaultKeyStore::for_account(account.origin(), account.issuer(), account.subject())?;
+        Ok(Self { account, store })
+    }
+}
+
+impl NativeKeyStore for EnrollmentOsKeys {
+    fn store_new(&self, vault: VaultId, root: &[u8; 32]) -> Result<()> {
+        self.store.store_new(vault, root)
+    }
+
+    fn load(&self, vault: VaultId) -> Result<Zeroizing<[u8; 32]>> {
+        self.store.load(vault)
+    }
+}
+
+impl EnrollmentKeyStore for EnrollmentOsKeys {
+    fn account(&self) -> &EnrollmentAccount {
+        &self.account
+    }
+
+    fn presence(&self, vault: VaultId) -> Result<KeyPresence> {
+        self.store.backend.presence(&self.store.entry(vault))
+    }
+
+    fn can_abandon_missing_candidate(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
 }
 
 impl OsVaultKeyStore {
@@ -102,6 +142,9 @@ trait CredentialStore {
     /// Atomic create-only write, including across cooperating app processes.
     fn create(&self, entry: &str, root: &[u8; 32]) -> Result<()>;
     fn read(&self, entry: &str) -> Result<Zeroizing<Vec<u8>>>;
+    fn presence(&self, _entry: &str) -> Result<KeyPresence> {
+        Err(UNAVAILABLE)
+    }
 }
 
 struct OsCredentials;
@@ -133,6 +176,15 @@ mod macos {
                 .find_generic_password(SERVICE, entry)
                 .map_err(|_| UNAVAILABLE)?;
             Ok(Zeroizing::new(secret.to_vec()))
+        }
+
+        fn presence(&self, entry: &str) -> Result<KeyPresence> {
+            match keychain()?.find_generic_password(SERVICE, entry) {
+                Ok(_) => Ok(KeyPresence::Present),
+                // errSecItemNotFound; all other OS errors are inconclusive.
+                Err(error) if error.code() == -25300 => Ok(KeyPresence::Absent),
+                Err(_) => Err(UNAVAILABLE),
+            }
         }
     }
 }
@@ -300,6 +352,19 @@ mod linux {
             item.get_secret()
                 .map(Zeroizing::new)
                 .map_err(|_| UNAVAILABLE)
+        }
+
+        fn presence(&self, entry: &str) -> Result<KeyPresence> {
+            let _lock = lock()?;
+            let service = session()?;
+            let collection = collection(&service)?;
+            // Absence permits initial recovery of the code-verified root,
+            // not abandonment of an ambiguous create (disabled above).
+            Ok(if find(&service, &collection, entry)?.is_some() {
+                KeyPresence::Present
+            } else {
+                KeyPresence::Absent
+            })
         }
     }
 }

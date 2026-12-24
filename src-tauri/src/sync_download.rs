@@ -35,8 +35,14 @@ impl StagedVault {
             }
             Err(_) => return Err("Could not check the download destination.".into()),
         }
-        let staging = tempfile::Builder::new()
-            .prefix(".writeback-download-")
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".writeback-download-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let staging = builder
             .tempdir_in(&parent)
             .map_err(|_| "Could not stage a download in the chosen folder.")?;
         Ok(Self {

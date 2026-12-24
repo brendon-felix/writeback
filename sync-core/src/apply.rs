@@ -73,6 +73,14 @@ pub struct ApplyReport {
     pub status: ApplyStatus,
 }
 
+/// Read-only view for validating pending intent provenance before replay.
+pub struct PendingApply {
+    pub path: String,
+    pub checkpoint: Vec<u8>,
+    pub before: Option<[u8; 32]>,
+    pub after: Option<[u8; 32]>,
+}
+
 /// One pending operation per vault. Keep this locked through recovery, caller
 /// checkpoint persistence and acknowledgement. Other editors do not take this lock.
 pub struct ApplyJournal {
@@ -207,6 +215,24 @@ impl ApplyJournal {
         )?;
         self.journal.sync_all()?;
         hook(ApplyPoint::JournalDurable)
+    }
+
+    /// Check that separately opened descriptors refer to this lease's root
+    /// and journal; compare descriptors rather than re-resolving pathnames.
+    pub fn holds(&self, root: &File, journal: &File) -> io::Result<bool> {
+        Ok(identity(&fstat(&self.root)?) == identity(&fstat(root)?)
+            && identity(&fstat(&self.journal)?) == identity(&fstat(journal)?))
+    }
+
+    /// Inspect a pending operation without applying it. A caller sharing the
+    /// lease across sync modes must validate ownership before calling recover.
+    pub fn pending(&self) -> io::Result<Option<PendingApply>> {
+        Ok(self.intent()?.map(|intent| PendingApply {
+            path: intent.path,
+            checkpoint: intent.checkpoint,
+            before: intent.before.map(|revision| revision.digest),
+            after: intent.after.map(|revision| revision.digest),
+        }))
     }
 
     pub fn recover(&mut self) -> io::Result<Option<ApplyReport>> {
@@ -442,12 +468,14 @@ fn regular(dir: &File, name: &str) -> io::Result<Option<File>> {
     let Some(metadata) = stat(dir, name)? else {
         return Ok(None);
     };
-    if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
-        return Err(invalid("apply entry is not a regular file"));
+    if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile || metadata.st_nlink != 1
+    {
+        return Err(invalid("apply entry is not a singly-linked regular file"));
     }
     let file = File::from(openat(dir, name, READ, Mode::empty())?);
     let opened = fstat(&file)?;
     if FileType::from_raw_mode(opened.st_mode) != FileType::RegularFile
+        || opened.st_nlink != 1
         || identity(&opened) != identity(&metadata)
     {
         return Err(invalid("apply entry changed while being opened"));

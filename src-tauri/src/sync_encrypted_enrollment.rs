@@ -74,7 +74,7 @@ impl EnrollmentAccount {
         Self::new(run.api_origin(), issuer, subject)
     }
 
-    fn new(origin: &str, issuer: &str, subject: &str) -> Result<Self> {
+    pub(crate) fn new(origin: &str, issuer: &str, subject: &str) -> Result<Self> {
         let url = Url::parse(origin).map_err(|_| EnrollmentError::InvalidAccount)?;
         if url.scheme() != "https"
             || url.origin().ascii_serialization() != origin
@@ -113,6 +113,15 @@ pub(crate) struct EnrollmentRecord {
     vault: String,
     check: Vec<u8>,
     phase: Phase,
+    #[serde(default)]
+    replica_initialized: bool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum LocalStatus {
+    Creating,
+    NeedsGenesis,
+    Initialized,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -133,7 +142,33 @@ impl EnrollmentRecord {
             vault: id.to_string(),
             check: check.as_wire().to_vec(),
             phase,
+            replica_initialized: false,
         }
+    }
+
+    pub(crate) fn local_status(&self) -> Result<LocalStatus> {
+        if self.version != VERSION {
+            return Err(EnrollmentError::UnsupportedVersion);
+        }
+        self.pinned()?;
+        match (self.phase, self.replica_initialized) {
+            (Phase::Ready, true) => Ok(LocalStatus::Initialized),
+            (Phase::Ready, false) => Ok(LocalStatus::NeedsGenesis),
+            (Phase::CreateStaged | Phase::PublishPending, false) => Ok(LocalStatus::Creating),
+            _ => Err(EnrollmentError::WrongPhase),
+        }
+    }
+
+    pub(crate) fn account_matches(&self, account: &EnrollmentAccount) -> bool {
+        &self.account == account
+    }
+
+    pub(crate) fn finish_genesis(&mut self) -> Result<()> {
+        if self.local_status()? != LocalStatus::NeedsGenesis {
+            return Err(EnrollmentError::WrongPhase);
+        }
+        self.replica_initialized = true;
+        Ok(())
     }
 
     fn pinned(&self) -> Result<(VaultId, VaultCheck)> {
@@ -174,6 +209,9 @@ pub(crate) trait EnrollmentJournal {
 pub(crate) trait EnrollmentKeyStore: NativeKeyStore {
     fn account(&self) -> &EnrollmentAccount;
     fn presence(&self, vault: VaultId) -> std::result::Result<KeyPresence, CryptoError>;
+    fn can_abandon_missing_candidate(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -241,6 +279,29 @@ pub(crate) struct EnrolledVault {
     pub(crate) vault: Vault,
 }
 
+/// Unlock an already-ready enrollment without provisioning or network I/O.
+pub(crate) fn unlock_ready<J: EnrollmentJournal, K: EnrollmentKeyStore>(
+    journal: &mut J,
+    keys: &K,
+) -> Result<(EnrolledVault, VaultCheck)> {
+    if journal.account() != keys.account() {
+        return Err(EnrollmentError::AccountMismatch);
+    }
+    let record = journal.read()?.ok_or(EnrollmentError::NoEnrollment)?;
+    if &record.account != keys.account() {
+        return Err(EnrollmentError::AccountMismatch);
+    }
+    if record.version != VERSION {
+        return Err(EnrollmentError::UnsupportedVersion);
+    }
+    if record.phase != Phase::Ready {
+        return Err(EnrollmentError::WrongPhase);
+    }
+    let (id, check) = record.pinned()?;
+    let vault = Vault::unlock(id, keys, &check)?;
+    Ok((EnrolledVault { id, vault }, check))
+}
+
 pub(crate) struct Enrollment<'a, J, K, R> {
     journal: &'a mut J,
     keys: &'a K,
@@ -289,7 +350,9 @@ impl<'a, J: EnrollmentJournal, K: EnrollmentKeyStore, R: EnrollmentRemote> Enrol
         if record.phase != Phase::CreateStaged {
             return Err(EnrollmentError::WrongPhase);
         }
-        if self.keys.presence(id)? != KeyPresence::Absent {
+        if !self.keys.can_abandon_missing_candidate()
+            || self.keys.presence(id)? != KeyPresence::Absent
+        {
             return Err(EnrollmentError::WrongPhase);
         }
         record.phase = Phase::Abandoned;
@@ -522,6 +585,10 @@ mod tests {
     }
 
     impl EnrollmentKeyStore for Keys {
+        fn can_abandon_missing_candidate(&self) -> bool {
+            true
+        }
+
         fn account(&self) -> &EnrollmentAccount {
             &self.account
         }

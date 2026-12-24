@@ -1,5 +1,12 @@
 # Writeback: first capture-to-resume slice
 
+## Encrypted sync candidate — not released
+
+- The gated native desktop flow now creates or resumes an encrypted vault, reveals the recovery code only in a native dialog, and recovers into a new private staging folder. Recovery pulls one pinned snapshot without uploading, then publishes without overwriting an existing folder. Local enrollment must explicitly finish replica initialization before the timer can sync. The encrypted build disables the plaintext account catalog, download, enrollment and recovery paths.
+- Build only for disposable tests with `WRITEBACK_SYNC_ENCRYPTED_PILOT=1` and the staging OAuth client and HTTPS API origin pinned at build time. For creation, open a synthetic folder containing an empty `.writeback-sync-encrypted-pilot` file. Recovery requires the same signed-in account and a code saved from another device. Choose a parent outside the active vault; the recovered copy is published to a new `Writeback Recovered …` folder. Never put recovery codes in chat, logs, vault files, or test artifacts.
+- Replica limits are about 254 KiB per visible file, 4,096 entries and 64 MiB total. Ambiguous changes and conflicting revisions stop rather than overwrite local data. Encrypted rename convergence, larger attachments and interactive conflict/history recovery are not release-ready. The plaintext pilot is not converted or upgraded by this build.
+- Next: verify on macOS and Linux against an isolated HTTPS candidate, including native secure storage after restart, live renames, rejected recovery, outages and rollback. Then verify a Developer ID–signed, notarized build. No live encrypted success, release, or migration is claimed; Arrowhead stays on Obsidian Sync.
+
 ## Private Writeback Sync milestone
 
 - `feeaa9c` and `bdfe3f3` are the currently installed styling/localhost-preview baseline, not a production build.
