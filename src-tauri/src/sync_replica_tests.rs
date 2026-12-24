@@ -48,6 +48,7 @@ fn setup(path: &Path) -> Replica {
         bases: BTreeMap::new(),
         pending: None,
         pending_rename: None,
+        observed_files: BTreeMap::new(),
     };
     save(&directory, &state).unwrap();
     Replica {
@@ -56,6 +57,12 @@ fn setup(path: &Path) -> Replica {
         journal,
         state,
     }
+}
+
+fn stage_scan(replica: &mut Replica, scan: &Scan) -> Result<bool> {
+    let mut observed = BTreeMap::new();
+    let intent = replica.outgoing(scan, None, &mut observed)?;
+    replica.stage_outgoing(intent, observed)
 }
 
 fn private_stage(parent: &Path) -> tempfile::TempDir {
@@ -271,7 +278,7 @@ fn remote_rename_moves_one_file_without_copying_and_checkpoints_new_path() {
     assert!(replica.state.pending_rename.is_none());
     let mut scan = Scan::default();
     scan.walk(&replica.root, "").unwrap();
-    assert!(!replica.stage_outgoing(&scan).unwrap());
+    assert!(!stage_scan(&mut replica, &scan).unwrap());
 }
 
 #[test]
@@ -511,8 +518,7 @@ fn local_scan_reports_exclusions_and_never_treats_unsupported_or_moved_data_as_a
     let mut scan = Scan::default();
     scan.walk(&replica.root, "").unwrap();
     assert_eq!(scan.hidden, 1);
-    assert!(replica
-        .stage_outgoing(&scan)
+    assert!(stage_scan(&mut replica, &scan)
         .unwrap_err()
         .contains("may have been moved"));
     assert_eq!(fs::read(path.join("Moved.md")).unwrap(), b"test");
@@ -539,8 +545,7 @@ fn a_move_over_a_tracked_destination_is_not_split_into_a_delete_and_upload() {
     fs::rename(root.join("Source.md"), root.join("Target.md")).unwrap();
     let mut scan = Scan::default();
     scan.walk(&replica.root, "").unwrap();
-    assert!(replica
-        .stage_outgoing(&scan)
+    assert!(stage_scan(&mut replica, &scan)
         .unwrap_err()
         .contains("may have been moved"));
     assert!(replica.state.pending.is_none());
@@ -578,6 +583,7 @@ struct Server {
     transfer_calls: Vec<(String, String, usize)>,
     lose_chunk: bool,
     bad_chunk: bool,
+    path_reservations: Option<u32>,
 }
 
 type TestServer = Arc<Mutex<Server>>;
@@ -708,12 +714,19 @@ async fn complete_upload(
     if server.reject || head != begin["expected_head"].as_u64() {
         return (StatusCode::CONFLICT, Json(json!({"error":"stale_head"}))).into_response();
     }
-    let receipt = change(
-        id,
-        begin["path"].as_str().unwrap(),
-        server.revisions.len() as u64 + 1,
-        Kind::Put,
-    );
+    let path = begin["path"].as_str().unwrap();
+    if server.path_reservations == Some(1)
+        && server.revisions.iter().any(|(change, _)| {
+            change.document_id != id
+                && change
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| path_collision(p, path))
+        })
+    {
+        return (StatusCode::CONFLICT, Json(json!({"error":"path_conflict"}))).into_response();
+    }
+    let receipt = change(id, path, server.revisions.len() as u64 + 1, Kind::Put);
     let data = STANDARD.encode(data);
     server.revisions.push((receipt.clone(), data));
     server.receipts.insert(key.clone(), receipt.clone());
@@ -812,6 +825,19 @@ fn mutate(
             request["content_base64"].as_str().unwrap(),
         )
     };
+    if server.path_reservations == Some(1) && kind == Kind::Put {
+        let mut seen = BTreeSet::new();
+        if server.revisions.iter().rev().any(|(change, _)| {
+            seen.insert(&change.document_id)
+                && change.document_id != id
+                && change
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| path_collision(p, path))
+        }) {
+            return (StatusCode::CONFLICT, Json(json!({"error":"path_conflict"}))).into_response();
+        }
+    }
     let revision = server.revisions.len() as u64 + 1;
     let c = change(&id, path, revision, kind);
     server.revisions.push((c.clone(), data.to_owned()));
@@ -829,6 +855,15 @@ async fn serve(server: TestServer) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let app = Router::new()
+        .route(
+            "/v2/capabilities",
+            route_get(|AxumState(server): AxumState<TestServer>| async move {
+                match server.lock().unwrap().path_reservations {
+                    Some(version) => Json(json!({"path_reservations":version})).into_response(),
+                    None => StatusCode::NOT_FOUND.into_response(),
+                }
+            }),
+        )
         .route("/v2/vaults/synthetic_vault/changes", route_get(changes))
         .route(
             "/v2/vaults/synthetic_vault/documents/{id}/revisions/{revision}",
@@ -863,6 +898,313 @@ async fn serve(server: TestServer) -> (String, tokio::task::JoinHandle<()>) {
         origin,
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
     )
+}
+
+fn install_rename_source(root: &Path, server: &TestServer) {
+    let mut replica = setup(root);
+    let first = change("stable_doc", "Source.md", 1, Kind::Put);
+    replica
+        .consume(first.clone(), Some(b"old bytes".to_vec()), 1)
+        .unwrap();
+    let mut scan = Scan::default();
+    scan.walk(&replica.root, "").unwrap();
+    assert!(!stage_scan(&mut replica, &scan).unwrap());
+    assert!(
+        replica.state.observed_files.contains_key("stable_doc"),
+        "test requires creation-time support"
+    );
+    server
+        .lock()
+        .unwrap()
+        .revisions
+        .push((first, STANDARD.encode(b"old bytes")));
+}
+
+#[tokio::test]
+async fn outgoing_rename_reuses_exact_cas_after_lost_receipt_and_keeps_reedit() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let server = TestServer::default();
+    install_rename_source(&root, &server);
+    let from = root.join("Source.md");
+    let to = root.join("Target.md");
+    fs::rename(&from, &to).unwrap();
+    let (origin, task) = serve(server.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request =
+        |method, path| std::future::ready(Ok(client.request(method, format!("{origin}{path}"))));
+    // Older servers authorize neither staging nor replay.
+    let error = replicate(&root, &binding(), request).await.unwrap_err();
+    assert!(error.contains("path reservations"));
+    assert!(Replica::open(&root, &binding())
+        .unwrap()
+        .state
+        .pending
+        .is_none());
+    server.lock().unwrap().path_reservations = Some(1);
+    assert!(replicate(&root, &binding(), request).await.unwrap().more);
+    let pending = || {
+        Replica::open(&root, &binding())
+            .unwrap()
+            .state
+            .pending
+            .unwrap()
+    };
+    let original = pending();
+    assert_eq!(original.rename_from.as_deref(), Some("Source.md"));
+    assert_eq!(original.document_id, "stable_doc");
+    assert_eq!(original.expected_head, Some(1));
+    assert_eq!(original.path, "Target.md");
+    server.lock().unwrap().path_reservations = Some(2);
+    assert!(replicate(&root, &binding(), request)
+        .await
+        .unwrap_err()
+        .contains("path reservations"));
+    assert!(server.lock().unwrap().calls.is_empty());
+    assert_eq!(pending().key, original.key);
+    {
+        let mut server = server.lock().unwrap();
+        server.path_reservations = Some(1);
+        server.lose_response = true;
+    }
+    assert!(replicate(&root, &binding(), request).await.is_err());
+    fs::write(&to, b"new local bytes").unwrap();
+    assert_eq!(
+        replicate(&root, &binding(), request).await.unwrap().cursor,
+        2
+    );
+    assert!(!from.exists());
+    assert_eq!(fs::read(&to).unwrap(), b"new local bytes");
+    let newer = pending();
+    assert!(newer.rename_from.is_none());
+    assert_eq!(newer.expected_head, Some(2));
+    let server = server.lock().unwrap();
+    assert_eq!(server.revisions.len(), 2);
+    assert_eq!(server.calls.len(), 2);
+    assert_eq!(server.calls[0], server.calls[1]);
+    assert_eq!(server.calls[0].1, original.key);
+    assert_eq!(
+        server.calls[0].2,
+        json!({"path":"Target.md","expected_head":1,"content_base64":STANDARD.encode(b"old bytes")})
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn outgoing_rename_path_claim_conflict_keeps_bytes_and_original_intent() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let server = TestServer::default();
+    install_rename_source(&root, &server);
+    server.lock().unwrap().path_reservations = Some(1);
+    fs::rename(root.join("Source.md"), root.join("Target.md")).unwrap();
+    let (origin, task) = serve(server.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request =
+        |method, path| std::future::ready(Ok(client.request(method, format!("{origin}{path}"))));
+    assert!(replicate(&root, &binding(), request).await.unwrap().more);
+    let replica = Replica::open(&root, &binding()).unwrap();
+    let key = replica.state.pending.as_ref().unwrap().key.clone();
+    drop(replica);
+    server.lock().unwrap().revisions.push((
+        change("competitor", "target.md", 2, Kind::Put),
+        STANDARD.encode(b"remote competitor"),
+    ));
+    assert!(replicate(&root, &binding(), request)
+        .await
+        .unwrap_err()
+        .contains("destination is reserved remotely"));
+    let replica = Replica::open(&root, &binding()).unwrap();
+    assert_eq!(replica.state.cursor, 1);
+    assert_eq!(replica.state.pending.as_ref().unwrap().key, key);
+    assert_eq!(fs::read(root.join("Target.md")).unwrap(), b"old bytes");
+    assert!(!root.join("Source.md").exists());
+    let server = server.lock().unwrap();
+    assert_eq!(server.revisions.len(), 2);
+    assert_eq!(server.calls[0].1, key);
+    assert_eq!(
+        STANDARD.decode(&server.revisions[1].1).unwrap(),
+        b"remote competitor"
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn attachment_rename_reports_path_conflict_and_keeps_staged_intent() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let mut replica = setup(&root);
+    let data = vec![0xA6; INLINE_FILE + 1];
+    let first = change("stable_doc", "Source.bin", 1, Kind::Put);
+    replica
+        .consume(first.clone(), Some(data.clone()), 1)
+        .unwrap();
+    let mut scan = Scan::default();
+    scan.walk(&replica.root, "").unwrap();
+    assert!(!stage_scan(&mut replica, &scan).unwrap());
+    drop(replica);
+    fs::rename(root.join("Source.bin"), root.join("Target.bin")).unwrap();
+    let server = TestServer::default();
+    {
+        let mut server = server.lock().unwrap();
+        server.path_reservations = Some(1);
+        server.revisions.push((first, STANDARD.encode(&data)));
+    }
+    let (origin, task) = serve(server.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request =
+        |method, path| std::future::ready(Ok(client.request(method, format!("{origin}{path}"))));
+    assert!(replicate(&root, &binding(), request).await.unwrap().more);
+    let key = Replica::open(&root, &binding())
+        .unwrap()
+        .state
+        .pending
+        .unwrap()
+        .key;
+    server.lock().unwrap().revisions.push((
+        change("competitor", "target.bin", 2, Kind::Put),
+        STANDARD.encode(b"remote competitor"),
+    ));
+    for _ in 0..2 {
+        assert!(replicate(&root, &binding(), request)
+            .await
+            .unwrap_err()
+            .contains("attachment destination is reserved remotely"));
+        let replica = Replica::open(&root, &binding()).unwrap();
+        assert_eq!(replica.state.cursor, 1);
+        let pending = replica.state.pending.unwrap();
+        assert_eq!(pending.key, key);
+        assert!(pending.completion_attempted);
+    }
+    assert_eq!(fs::read(root.join("Target.bin")).unwrap(), data);
+    let server = server.lock().unwrap();
+    assert_eq!(server.revisions.len(), 2);
+    assert_eq!(server.staged[&key].1, data);
+    assert_eq!(
+        server
+            .transfer_calls
+            .iter()
+            .filter(|(op, _, _)| op == "begin")
+            .count(),
+        1
+    );
+    task.abort();
+}
+
+#[test]
+fn moving_onto_another_tracked_file_with_identical_bytes_is_not_a_delete() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    install_rename_source(&root, &TestServer::default());
+    let mut replica = Replica::open(&root, &binding()).unwrap();
+    replica
+        .consume(
+            change("other", "Target.md", 2, Kind::Put),
+            Some(b"old bytes".to_vec()),
+            2,
+        )
+        .unwrap();
+    fs::rename(root.join("Source.md"), root.join("Target.md")).unwrap();
+    let mut scan = Scan::default();
+    scan.walk(&replica.root, "").unwrap();
+    assert!(stage_scan(&mut replica, &scan)
+        .unwrap_err()
+        .contains("may have been moved"));
+    assert!(replica.state.pending.is_none());
+}
+
+#[test]
+fn duplicate_live_bytes_block_delete_without_a_saved_observation() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let mut replica = setup(&root);
+    for (rev, id, path) in [(1, "source", "Source.md"), (2, "target", "Target.md")] {
+        replica
+            .consume(
+                change(id, path, rev, Kind::Put),
+                Some(b"duplicate".to_vec()),
+                2,
+            )
+            .unwrap();
+    }
+    fs::rename(root.join("Source.md"), root.join("Target.md")).unwrap();
+    assert!(replica.state.observed_files.is_empty());
+    let mut scan = Scan::default();
+    scan.walk(&replica.root, "").unwrap();
+    assert!(stage_scan(&mut replica, &scan)
+        .unwrap_err()
+        .contains("may have been moved"));
+    assert!(replica.state.pending.is_none());
+}
+
+#[test]
+fn second_missing_identity_blocks_retry_of_an_ordinary_delete() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let mut replica = setup(&root);
+    for (rev, id, path, bytes) in [
+        (1, "a_first", "First.md", b"first".as_slice()),
+        (2, "b_second", "Second.md", b"second".as_slice()),
+        (3, "target", "Target.md", b"target".as_slice()),
+    ] {
+        replica
+            .consume(change(id, path, rev, Kind::Put), Some(bytes.to_vec()), 3)
+            .unwrap();
+    }
+    let scan = |replica: &Replica| {
+        let mut scan = Scan::default();
+        scan.walk(&replica.root, "").unwrap();
+        scan
+    };
+    let clean = scan(&replica);
+    assert!(!stage_scan(&mut replica, &clean).unwrap());
+    fs::remove_file(root.join("First.md")).unwrap();
+    let mut observed = BTreeMap::new();
+    let pending = replica
+        .outgoing(&scan(&replica), None, &mut observed)
+        .unwrap()
+        .unwrap();
+    assert!(pending.kind == IntentKind::Delete);
+    assert_eq!(pending.document_id, "a_first");
+    // The old digest for Second is different, so only its saved identity
+    // (not the duplicate-content guard) can detect the overwrite.
+    fs::write(root.join("Second.md"), b"target").unwrap();
+    fs::rename(root.join("Second.md"), root.join("Target.md")).unwrap();
+    let error = replica
+        .outgoing(&scan(&replica), None, &mut BTreeMap::new())
+        .err()
+        .unwrap();
+    assert!(error.contains("Second.md"), "{error}");
+    assert!(replica.stage_outgoing(Some(pending), observed).unwrap());
+    drop(replica);
+    let replica = Replica::open(&root, &binding()).unwrap();
+    let error = replica
+        .outgoing(
+            &scan(&replica),
+            replica.state.pending.as_ref(),
+            &mut BTreeMap::new(),
+        )
+        .err()
+        .unwrap();
+    assert!(error.contains("Second.md"), "{error}");
+    assert_eq!(fs::read(root.join("Target.md")).unwrap(), b"target");
+}
+
+#[test]
+fn outgoing_rename_does_not_infer_identity_from_identical_bytes() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    install_rename_source(&root, &TestServer::default());
+    fs::copy(root.join("Source.md"), root.join("Target.md")).unwrap();
+    fs::remove_file(root.join("Source.md")).unwrap();
+    let mut replica = Replica::open(&root, &binding()).unwrap();
+    let mut scan = Scan::default();
+    scan.walk(&replica.root, "").unwrap();
+    assert!(stage_scan(&mut replica, &scan)
+        .unwrap_err()
+        .contains("may have been moved"));
+    assert!(replica.state.pending.is_none());
+    assert_eq!(fs::read(root.join("Target.md")).unwrap(), b"old bytes");
 }
 
 #[tokio::test]

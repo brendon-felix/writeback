@@ -165,6 +165,8 @@ struct Intent {
     content_base64: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     completion_attempted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rename_from: Option<String>,
     path: String,
     receipt: Option<Change>,
 }
@@ -226,6 +228,8 @@ struct State {
     pending: Option<Intent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_rename: Option<PullRename>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    observed_files: BTreeMap<String, ObservedFile>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -248,10 +252,24 @@ struct PullRename {
     destination_parent: FileIdentity,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 struct FileIdentity {
     device: u64,
     inode: u64,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ObservedFile {
+    file: FileIdentity,
+    parent: FileIdentity,
+    created: std::time::SystemTime,
+}
+
+impl ObservedFile {
+    fn same_file(self, other: Self) -> bool {
+        self.file == other.file && self.created == other.created
+    }
 }
 
 struct Replica {
@@ -417,17 +435,40 @@ fn load(directory: &File) -> Result<Option<State>> {
         if !token(&p.key)
             || !token(&p.document_id)
             || p.expected_head != base.map(|b| b.revision)
-            || base.is_some_and(|b| b.path != p.path || b.digest.is_none())
+            || base.is_some_and(|b| b.digest.is_none())
+            || (p.rename_from.is_none() && base.is_some_and(|b| b.path != p.path))
             || (p.kind == IntentKind::Delete && base.is_none())
             || (p.kind != IntentKind::Attachment && p.completion_attempted)
             || (p.kind == IntentKind::Attachment && p.receipt.is_some() && !p.completion_attempted)
         {
             return Err("Replica state has an invalid pending mutation.".into());
         }
-        p.bytes()?;
+        let bytes = p.bytes()?;
+        if let Some(from) = &p.rename_from {
+            if p.kind == IntentKind::Delete
+                || !base
+                    .is_some_and(|b| &b.path == from && b.digest == bytes.as_deref().map(digest))
+                || state
+                    .bases
+                    .values()
+                    .any(|b| path_collision(&b.path, &p.path))
+            {
+                return Err("Replica state has an invalid outgoing rename.".into());
+            }
+        }
         if let Some(receipt) = &p.receipt {
             check_receipt(p, receipt, state.cursor)?;
         }
+    }
+    if state.observed_files.len() > MAX_ENTRIES
+        || state.observed_files.keys().any(|id| {
+            !state
+                .bases
+                .get(id)
+                .is_some_and(|base| base.digest.is_some())
+        })
+    {
+        return Err("Replica state has inconsistent local file observations.".into());
     }
     if let Some(rename) = &state.pending_rename {
         rename_base(&state, &rename.next, rename.through)?;
@@ -616,6 +657,10 @@ fn leaf(path: &str) -> &str {
 }
 
 fn local(root: &File, path: &str) -> Result<Option<Vec<u8>>> {
+    Ok(local_entry(root, path)?.map(|(bytes, _)| bytes))
+}
+
+fn local_entry(root: &File, path: &str) -> Result<Option<(Vec<u8>, Option<ObservedFile>)>> {
     let Some(dir) = parent(root, path, false)? else {
         return Ok(None);
     };
@@ -624,7 +669,22 @@ fn local(root: &File, path: &str) -> Result<Option<Vec<u8>>> {
     };
     fsync(&file)?;
     fsync(&dir)?;
-    Ok(Some(bytes))
+    let metadata = file
+        .metadata()
+        .map_err(context("Could not inspect local file"))?;
+    let observed = match metadata.created() {
+        Ok(created) => Some(ObservedFile {
+            file: FileIdentity {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            },
+            parent: identity(&dir)?,
+            created,
+        }),
+        // Inode recycling is not distinguishable without a creation time.
+        Err(_) => None,
+    };
+    Ok(Some((bytes, observed)))
 }
 
 fn read_entry(dir: &File, leaf: &str, path: &str) -> Result<Option<(File, Vec<u8>)>> {
@@ -766,6 +826,7 @@ impl Replica {
         {
             return Err("Apply journal does not match the replica cursor; sync paused.".into());
         }
+        self.state.observed_files.remove(&next.change.document_id);
         self.state
             .bases
             .insert(next.change.document_id.clone(), next.base.clone());
@@ -998,18 +1059,28 @@ impl Replica {
         self.recover()
     }
 
-    fn outgoing(&self, scan: &Scan, retry_delete: Option<&Intent>) -> Result<Option<Intent>> {
-        let missing = self.state.bases.iter().find(|(id, b)| {
-            retry_delete.is_none_or(|intent| &intent.document_id == *id)
-                && b.digest.is_some()
-                && !scan.paths.contains(&b.path)
-        });
+    fn outgoing(
+        &self,
+        scan: &Scan,
+        retry_delete: Option<&Intent>,
+        observed: &mut BTreeMap<String, ObservedFile>,
+    ) -> Result<Option<Intent>> {
+        let missing_files: Vec<_> = self
+            .state
+            .bases
+            .iter()
+            .filter(|(_, b)| b.digest.is_some() && !scan.paths.contains(&b.path))
+            .collect();
+        let missing = missing_files
+            .iter()
+            .copied()
+            .find(|(id, _)| retry_delete.is_none_or(|intent| &intent.document_id == *id));
+        let only_one_missing = missing_files.len() == 1;
         if let Some(intent) = retry_delete.filter(|_| missing.is_none()) {
             return Err(format!("Sync paused: {:?} reappeared; the pending delete was retained and may already have reached the service.", intent.path));
         }
-        // Without stable local file identities, even an edited move or a move
-        // over another tracked file can look like missing + added/changed. Do
-        // not upload either half. Excluded subtrees cannot rule out a move.
+        // Unknown destinations, edited moves and moves onto other tracked
+        // paths never authorize uploading either half.
         let ambiguous = |base: &Base| {
             format!("Sync paused: missing tracked file {:?} may have been moved; reconcile the local rename or delete before syncing. Any pending request was retained.", base.path)
         };
@@ -1022,12 +1093,24 @@ impl Replica {
             .iter()
             .map(|(id, base)| (base.path.as_str(), (id, base)))
             .collect();
+        // Index every missing file, even when revalidating just one pending
+        // delete. Any ambiguity must stop the tick before the first deletion.
+        let missing_hashes: BTreeMap<_, _> = missing_files
+            .iter()
+            .filter_map(|(_, base)| base.digest.as_deref().map(|hash| (hash, *base)))
+            .collect();
+        let missing_identities: BTreeMap<_, _> = missing_files
+            .iter()
+            .filter_map(|(id, base)| {
+                self.state
+                    .observed_files
+                    .get(*id)
+                    .map(|file| ((file.file, file.created), *base))
+            })
+            .collect();
         let mut candidate = None;
         for path in &scan.paths {
             let tracked = paths.get(path.as_str()).copied();
-            if let Some((_, base)) = missing.filter(|_| tracked.is_none()) {
-                return Err(ambiguous(base));
-            }
             if tracked.is_none()
                 && self
                     .state
@@ -1035,18 +1118,65 @@ impl Replica {
                     .values()
                     .any(|b| path_collision(&b.path, path))
             {
-                return Err(format!(
-                    "Sync paused: local path {path:?} conflicts with a remote path."
+                return Err(missing.map_or_else(
+                    || format!("Sync paused: local path {path:?} conflicts with a remote path."),
+                    |(_, base)| ambiguous(base),
                 ));
             }
-            let bytes = local(&self.root, path)?
+            let (bytes, entry) = local_entry(&self.root, path)?
                 .ok_or("A replica file disappeared during scan; retry sync.")?;
-            if tracked.is_some_and(|(_, b)| b.digest.as_deref() == Some(digest(&bytes).as_str())) {
+            let hash = digest(&bytes);
+            if let Some((id, _)) =
+                tracked.filter(|(_, b)| b.digest.as_deref() == Some(hash.as_str()))
+            {
+                if let Some(entry) = entry {
+                    if let Some(base) = missing_identities.get(&(entry.file, entry.created)) {
+                        return Err(ambiguous(base));
+                    }
+                    observed.insert(id.clone(), entry);
+                }
+                // Equal-content tracked paths may conceal an overwrite even
+                // without earlier identity observations (e.g. new enrollment).
+                if let Some(base) = missing_hashes.get(hash.as_str()) {
+                    return Err(ambiguous(base));
+                }
                 continue;
             }
-            if let Some((_, base)) = missing {
-                return Err(ambiguous(base));
-            }
+            let rename_from = if let Some((id, base)) = missing {
+                if tracked.is_some()
+                    || retry_delete.is_some()
+                    || !only_one_missing
+                    || candidate.is_some()
+                    || base.digest.as_deref() != Some(hash.as_str())
+                    || self
+                        .state
+                        .bases
+                        .values()
+                        .filter(|other| other.digest == base.digest)
+                        .count()
+                        != 1
+                {
+                    return Err(ambiguous(base));
+                }
+                let same_file = self
+                    .state
+                    .observed_files
+                    .get(id)
+                    .zip(entry)
+                    .filter(|(old, new)| old.same_file(*new));
+                let Some((old, _)) = same_file else {
+                    return Err(ambiguous(base));
+                };
+                // A missing or replaced source parent could be a directory move.
+                let from_dir =
+                    parent(&self.root, &base.path, false)?.ok_or_else(|| ambiguous(base))?;
+                if identity(&from_dir)? != old.parent {
+                    return Err(ambiguous(base));
+                }
+                Some((id, base))
+            } else {
+                None
+            };
             if tracked.is_some_and(|(_, b)| b.digest.is_none()) {
                 return Err(format!("Sync paused: {path:?} was recreated locally after a remote delete; use an explicit remote restore first."));
             }
@@ -1055,11 +1185,11 @@ impl Replica {
                     key: Uuid::new_v4().simple().to_string(),
                     // Cooperating replicas creating the same path concurrently
                     // must race on the same CAS document, not create twins.
-                    document_id: tracked.map_or_else(
+                    document_id: rename_from.or(tracked).map_or_else(
                         || digest(path.to_ascii_lowercase().as_bytes()),
                         |(id, _)| id.clone(),
                     ),
-                    expected_head: tracked.map(|(_, b)| b.revision),
+                    expected_head: rename_from.or(tracked).map(|(_, b)| b.revision),
                     kind: if bytes.len() > INLINE_FILE {
                         IntentKind::Attachment
                     } else {
@@ -1067,6 +1197,7 @@ impl Replica {
                     },
                     content_base64: Some(STANDARD.encode(bytes)),
                     completion_attempted: false,
+                    rename_from: rename_from.map(|(_, b)| b.path.clone()),
                     path: path.clone(),
                     receipt: None,
                 });
@@ -1074,7 +1205,7 @@ impl Replica {
         }
         if let Some((id, base)) = missing {
             confirm_absent(&self.root, &base.path)?;
-            if retry_delete.is_none() {
+            if retry_delete.is_none() && candidate.is_none() {
                 candidate = Some(Intent {
                     key: Uuid::new_v4().simple().to_string(),
                     document_id: id.clone(),
@@ -1082,22 +1213,35 @@ impl Replica {
                     kind: IntentKind::Delete,
                     content_base64: None,
                     completion_attempted: false,
+                    rename_from: None,
                     path: base.path.clone(),
                     receipt: None,
                 });
             }
         }
+        // Keep evidence for missing files until their mutations checkpoint;
+        // a staged delete must still detect a late move on the retry scan.
+        for (id, _) in missing_files {
+            if let Some(entry) = self.state.observed_files.get(id) {
+                observed.insert(id.clone(), *entry);
+            }
+        }
         Ok(candidate)
     }
 
-    fn stage_outgoing(&mut self, scan: &Scan) -> Result<bool> {
-        if let Some(intent) = self.outgoing(scan, None)? {
+    fn stage_outgoing(
+        &mut self,
+        intent: Option<Intent>,
+        observed: BTreeMap<String, ObservedFile>,
+    ) -> Result<bool> {
+        let more = intent.is_some();
+        if more || self.state.observed_files != observed {
             // No server write until the exact request and key are durable.
-            self.state.pending = Some(intent);
+            self.state.pending = intent;
+            self.state.observed_files = observed;
             save(&self.directory, &self.state)?;
-            return Ok(true);
         }
-        Ok(false)
+        Ok(more)
     }
 }
 
@@ -1268,6 +1412,27 @@ where
     Ok((replica, receipt))
 }
 
+async fn require_path_reservations<F, Fut>(request: &mut F) -> Result<()>
+where
+    F: FnMut(Method, String) -> Fut,
+    Fut: Future<Output = Result<RequestBuilder>>,
+{
+    #[derive(Deserialize)]
+    struct Capabilities {
+        path_reservations: u32,
+    }
+    let response = send(request(Method::GET, "/v2/capabilities".into()).await?).await?;
+    if response.status() == StatusCode::OK {
+        if let Ok(Capabilities {
+            path_reservations: 1,
+        }) = read_json(response).await
+        {
+            return Ok(());
+        }
+    }
+    Err("Sync paused: outgoing renames require server path reservations version 1. Any pending rename was retained.".into())
+}
+
 async fn disk<T: Send + 'static>(task: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(task)
         .await
@@ -1338,6 +1503,7 @@ where
                 bases: BTreeMap::new(),
                 pending: None,
                 pending_rename: None,
+                observed_files: BTreeMap::new(),
             },
         )
     })
@@ -1462,6 +1628,7 @@ pub(crate) fn enroll_download(
             bases: tracked,
             pending: None,
             pending_rename: None,
+            observed_files: BTreeMap::new(),
         },
     )?;
     fsync(&root)
@@ -1522,6 +1689,10 @@ where
             .await?;
             validate_page(&page, replica.state.cursor, Some(through))?;
         }
+        if intent.rename_from.is_some() {
+            // Never send or replay a path-changing mutation to an older server.
+            require_path_reservations(&mut request).await?;
+        }
         let receipt = if intent.kind == IntentKind::Attachment {
             let (updated, receipt) =
                 send_attachment(replica, &prefix, &intent, &mut request).await?;
@@ -1548,7 +1719,7 @@ where
                     replica = disk(move || {
                         let mut scan = Scan::default();
                         scan.walk(&replica.root, "")?;
-                        replica.outgoing(&scan, Some(&retry))?;
+                        replica.outgoing(&scan, Some(&retry), &mut BTreeMap::new())?;
                         Ok(replica)
                     })
                     .await?;
@@ -1560,9 +1731,26 @@ where
                 }
             };
             let response = send(request.header("Idempotency-Key", &intent.key)).await?;
-            let label = intent.kind.label();
+            let label = if intent.rename_from.is_some() {
+                "rename"
+            } else {
+                intent.kind.label()
+            };
             if response.status() == StatusCode::CONFLICT {
-                return Err(format!("Sync paused: {label} conflict for {:?}; the original request and idempotency key were retained.", intent.path));
+                #[derive(Deserialize)]
+                struct Problem {
+                    error: String,
+                }
+                let claimed = intent.rename_from.is_some()
+                    && read_json::<Problem>(response)
+                        .await
+                        .is_ok_and(|problem| problem.error == "path_conflict");
+                let reason = if claimed {
+                    ": destination is reserved remotely"
+                } else {
+                    ""
+                };
+                return Err(format!("Sync paused: {label} conflict for {:?}{reason}; the original request and idempotency key were retained.", intent.path));
             }
             if response.status() != StatusCode::CREATED {
                 return Err(format!(
@@ -1634,14 +1822,26 @@ where
             excluded_hidden_entries: 0,
         });
     }
-    disk(move || {
+    let (mut replica, intent, observed, hidden) = disk(move || {
         let mut scan = Scan::default();
         scan.walk(&replica.root, "")?;
-        let more = replica.stage_outgoing(&scan)?;
+        let mut observed = BTreeMap::new();
+        let intent = replica.outgoing(&scan, None, &mut observed)?;
+        Ok((replica, intent, observed, scan.hidden))
+    })
+    .await?;
+    if intent
+        .as_ref()
+        .is_some_and(|intent| intent.rename_from.is_some())
+    {
+        require_path_reservations(&mut request).await?;
+    }
+    disk(move || {
+        let more = replica.stage_outgoing(intent, observed)?;
         Ok(ReplicaReport {
             cursor,
             more,
-            excluded_hidden_entries: scan.hidden,
+            excluded_hidden_entries: hidden,
         })
     })
     .await

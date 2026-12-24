@@ -123,12 +123,21 @@ where
     Fut: Future<Output = Result<RequestBuilder>>,
 {
     let response = send(request(Method::POST, format!("{upload}/complete")).await?).await?;
+    #[derive(Deserialize)]
+    struct Problem {
+        error: String,
+    }
+    if response.status() == StatusCode::CONFLICT {
+        if read_control::<Problem>(response)
+            .await
+            .is_ok_and(|problem| problem.error == "path_conflict")
+        {
+            return Err("Sync paused: attachment destination is reserved remotely; the durable upload was retained.".into());
+        }
+        return Err("Sync attachment request was not confirmed (HTTP 409); any pending intent was retained.".into());
+    }
     if response.status() == StatusCode::NOT_FOUND {
         // Do not mistake a proxy's plain 404 for a definitive missing reservation.
-        #[derive(Deserialize)]
-        struct Problem {
-            error: String,
-        }
         let problem: Problem = read_control(response).await?;
         if problem.error == "not_found" {
             return Ok(None);
