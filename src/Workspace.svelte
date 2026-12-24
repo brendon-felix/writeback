@@ -20,8 +20,8 @@
   import type { ViewUpdate } from '@codemirror/view';
   import type { EditorState } from '@codemirror/state';
   import { desktop } from './native';
-  import type { AliasMention, AttachmentDrop, ContextMenuChoice, ImportedAttachments, Note, NoteHit, NoteSummary, VaultCatalog, WorkspaceInfo } from './native';
-  import { FolderOpen } from 'lucide-svelte';
+  import type { AliasMention, AttachmentDrop, ContextMenuChoice, ImportedAttachments, Note, NoteHit, NoteSummary, VaultCatalog, KnownVault, WorkspaceInfo } from './native';
+  import { ChevronsUpDown, FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
   import TagBrowser from './TagBrowser.svelte';
@@ -265,6 +265,29 @@
   let accountSyncInterval: ReturnType<typeof setTimeout> | undefined;
   let accountBackoff = 1000;
   const accountRoot = $derived(loaded && workspaceInfo.kind === 'folder' ? workspaceInfo.root : '');
+
+  let knownVaults = $state.raw<KnownVault[]>([]);
+  $effect(() => {
+    void accountRoot;
+    let current = true;
+    // Optional: the switcher still offers Open Folder without this list.
+    void desktop.knownVaults().then(list => { if (current) knownVaults = list ?? []; }, () => {});
+    return () => { current = false; };
+  });
+  const switchable = $derived(knownVaults.filter(vault => vault.available).map(vault => {
+    const twin = knownVaults.some(other => other.root !== vault.root && other.name === vault.name);
+    const parent = vault.root.split(/[\\/]/).at(-2);
+    return { root: vault.root, label: twin && parent ? `${vault.name} — ${parent}` : vault.name };
+  }));
+
+  function showVaultSwitcher(event: MouseEvent) {
+    void showContextMenu(event, [
+      ...switchable.map(({ root, label }) => ({ label, checked: root === accountRoot, run: () => { if (root !== accountRoot) void openWorkspace(false, undefined, root); } })),
+      ...(switchable.length ? [null] : []),
+      { label: 'Open Folder as Vault…', run: () => { void openWorkspace(); } },
+      { label: 'Synced Vaults…', run: () => { void showSettings('sync'); } },
+    ]);
+  }
 
   function queueAccountTick(delay: number) {
     clearTimeout(accountSyncInterval);
@@ -1534,6 +1557,7 @@
       { id: 'open-file', label: 'Open File', run: showFiles },
       { id: 'browse-files', label: 'Browse Files', run: () => { void browseDirect(); } },
       { id: 'open-vault', label: 'Open Folder as Vault', run: () => { void openWorkspace(); } },
+      ...switchable.filter(vault => vault.root !== accountRoot).map(({ root, label }) => ({ id: `switch-vault:${root}`, label: `Switch to ${label}`, keywords: 'vault open', run: () => { void openWorkspace(false, undefined, root); } })),
       { id: 'sidebar', label: 'Toggle Sidebar', icon: PanelLeftOpen, shortcut: `${mod} B`, run: toggleRail },
       ...(view ? [{ id: 'focus-note', label: 'Focus Current Note', run: withView(view => view.focus()) }]
         : lastNote ? [{ id: 'focus-last-note', label: 'Focus Last Note', run: () => navigateNote(lastNote.id) }] : []),
@@ -1819,7 +1843,7 @@
     }
   }
 
-  async function openWorkspace(preview = false, downloadedRoot?: string) {
+  async function openWorkspace(preview = false, downloadedRoot?: string, knownRoot?: string) {
     if (!loaded || switchingWorkspace || browsing || quitting || creatingNote || vaultAction || vaultChanging || closingTabs.size) {
       if (downloadedRoot) throw new SyncOnboardingError('The workspace is busy. Try opening the downloaded vault again.');
       return;
@@ -1845,7 +1869,7 @@
         error = 'Save pending edits before opening another vault.';
         return;
       }
-      const selected = await (downloadedRoot ? syncNative.openEnrolled(downloadedRoot) : preview ? desktop.previewWorkspace() : desktop.chooseWorkspace());
+      const selected = await (downloadedRoot ? syncNative.openEnrolled(downloadedRoot) : knownRoot ? desktop.openKnownWorkspace(knownRoot) : preview ? desktop.previewWorkspace() : desktop.chooseWorkspace());
       if (downloadedRoot && settingsOpen) dismissSettings();
       if (!selected || (selected.kind === workspaceInfo.kind && (selected.kind !== 'folder' || (workspaceInfo.kind === 'folder' && selected.root === workspaceInfo.root)))) return;
       await loadWorkspace(selected);
@@ -3488,7 +3512,7 @@
           </div>
         {/each}
       </div>
-      <div class="rail-footer"><button type="button" class="rail-settings" title={`Settings (${mod} ,)`} disabled={!loaded} onclick={(event) => showSettings('general', event.currentTarget)}><Settings2 size={15} aria-hidden="true" /> Settings</button></div>
+      <div class="rail-footer"><button type="button" class="rail-settings rail-vault" aria-haspopup="menu" aria-label={`Switch vault, ${workspaceName} open`} title="Switch vault" disabled={!loaded} onclick={showVaultSwitcher}><FolderOpen size={15} aria-hidden="true" /><span>{workspaceInfo.kind === 'none' ? 'Open a vault' : workspaceName}</span><ChevronsUpDown size={13} aria-hidden="true" /></button><button type="button" class="rail-settings" title={`Settings (${mod} ,)`} disabled={!loaded} onclick={(event) => showSettings('general', event.currentTarget)}><Settings2 size={15} aria-hidden="true" /> Settings</button></div>
 {/snippet}
 
 <svelte:window onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
@@ -3761,12 +3785,13 @@
           {#if syncAccountStatus.error}<p role="status">{syncAccountStatus.error}</p>{/if}
           {#if syncAuthError}<p role="alert">{syncAuthError}</p>{/if}
           <button type="button" class="settings-button" disabled={syncAuthBusy || syncAccountStatus.signInPending} onclick={() => toggleSyncAuth(syncAccountStatus?.signedIn === true)}>
-            {syncAccountStatus.signedIn ? 'Sign out of Writeback Sync' : 'Sign in to Writeback Sync'}
+            {syncAccountStatus.signedIn ? 'Sign out' : 'Sign in to Writeback Sync'}
           </button>
           {#if syncAccountStatus.signedIn}
             <EncryptedSyncSetup root={workspaceInfo.kind === 'folder' ? workspaceInfo.root : null}
               beforeCreate={async root => !(await Promise.all(bufferIds().map(flush))).includes(false) && root === accountRoot}
               onEnrolled={root => { void refreshAccountEnrollment(root).catch(() => { error = 'Could not verify encrypted enrollment.'; }); }}
+              onOpen={root => { void openWorkspace(false, undefined, root); }} onOpenFolder={() => { void openWorkspace(); }}
               onRecovered={root => openWorkspace(false, root)} />
           {/if}
         {/if}

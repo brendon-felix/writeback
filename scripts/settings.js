@@ -64,7 +64,7 @@ async (page) => page.evaluate(async () => {
   const show = async id => { tab(id).click(); await wait(() => selected(id), `Missing ${id} section`); };
   try {
     await wait(editor, 'Editor did not mount');
-    const launcher = document.querySelector('.rail-dock .rail-settings');
+    const launcher = document.querySelector('.rail-dock .rail-settings:not(.rail-vault)');
     launcher.click();
     await wait(dialog, 'Settings did not open from the sidebar');
     await wait(() => document.activeElement === tab('general'), 'General did not receive focus');

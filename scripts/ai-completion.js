@@ -79,7 +79,7 @@ async (page) => page.evaluate(async () => {
     key, keyCode: { Tab: 9, Escape: 27, Enter: 13 }[key] ?? 0, bubbles: true, cancelable: true, ...extra,
   }));
   const openAi = async () => {
-    document.querySelector('.rail-settings').click();
+    document.querySelector('.rail-settings:not(.rail-vault)').click();
     await wait(dialog, 'Settings did not open');
     dialog().querySelector('#settings-tab-ai').click();
     await wait(() => dialog().querySelector('#ai-mode'), 'Missing AI settings section');

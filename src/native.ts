@@ -8,6 +8,8 @@ export type Note = { summary: NoteSummary; text: string; revision: string };
 
 export type WorkspaceInfo = { kind: 'none' | 'preview' } | { kind: 'folder'; root: string; name: string };
 
+export type KnownVault = { root: string; name: string; available: boolean };
+
 export type VaultLinkUpdate = { id: string; previous: string; revision: string; changes: { from: number; to: number; insert: string }[] };
 export type VaultCatalog = { notes: NoteSummary[]; folders: string[]; attachments?: string[]; files?: string[]; attachmentTimes?: Record<string, Pick<NoteSummary, 'modifiedMs' | 'createdMs'>>; recovery?: string | null; linkUpdates?: VaultLinkUpdate[]; linkWarnings?: number };
 export type VaultChange = { kind: 'new-folder'; parent: string; name: string }
@@ -43,6 +45,8 @@ export type AliasMentions = { hits: AliasMention[]; truncated: boolean };
 export const desktop = {
   workspace: () => invoke<WorkspaceInfo>('get_workspace'),
   chooseWorkspace: () => invoke<WorkspaceInfo | null>('choose_workspace'),
+  knownVaults: () => invoke<KnownVault[]>('known_vaults'),
+  openKnownWorkspace: (root: string) => invoke<WorkspaceInfo>('open_known_workspace', { root }),
   previewWorkspace: () => invoke<WorkspaceInfo>('use_preview_workspace'),
   findFiles: (query: string, relativeTo: string | null) => invoke<FileMatch[]>('find_local_files', { query, relativeTo }),
   openFile: (path: string, relativeTo: string | null) => invoke<Note>('open_local_file', { path, relativeTo }),

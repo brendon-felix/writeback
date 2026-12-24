@@ -13,7 +13,19 @@ const root = '/pilot/current';
 const recovered = '/pilot/recovered';
 let app: ReturnType<typeof mount> | undefined;
 
-beforeEach(() => native.mockReset());
+type Reply = unknown | (() => unknown);
+let replies: Record<string, Reply>;
+const vault = (id: string, name: string | null, roots: string[] = []) => ({ id, name, created: null, empty: false, roots });
+const calls = (command: string) => native.mock.calls.filter(([name]) => name === command);
+
+beforeEach(() => {
+  native.mockReset();
+  replies = { encrypted_sync_supported: true, encrypted_sync_status: 'notEnrolled', encrypted_sync_vaults: [] };
+  native.mockImplementation(async command => {
+    const reply = replies[command];
+    return typeof reply === 'function' ? reply() : reply;
+  });
+});
 afterEach(async () => {
   if (app) await unmount(app);
   app = undefined;
@@ -31,79 +43,90 @@ function button(text: string) {
 const text = () => document.body.textContent;
 
 it('does not render controls or probe status without native support', async () => {
-  native.mockResolvedValue(false);
+  replies.encrypted_sync_supported = false;
   render();
   await vi.waitFor(() => expect(native).toHaveBeenCalledOnce());
-  expect(text()).not.toContain('Encrypted Writeback Sync');
-  expect(native.mock.calls).toEqual([['encrypted_sync_supported']]);
+  expect(text()).toBe('');
 });
 
-it('keeps status failure closed and offers a retry without exposing raw errors', async () => {
-  native.mockResolvedValueOnce(true).mockRejectedValueOnce('unexpected sensitive detail')
-    .mockResolvedValueOnce(true).mockResolvedValueOnce('pending');
+it('shows which vaults are synced here, where, and which are only on the account', async () => {
+  const onOpen = vi.fn();
+  replies.encrypted_sync_status = 'enrolled';
+  replies.encrypted_sync_vaults = [
+    vault('cccccccc-1', null), vault('b', 'Work', ['/notes/Work', '/backup/Work']), vault('a', 'Arrowhead', [root]),
+  ];
+  render({ onOpen });
+  await vi.waitFor(() => expect(document.querySelectorAll('li')).toHaveLength(3));
+  const rows = [...document.querySelectorAll('li')].map(row => row.textContent);
+  expect(rows[0]).toContain('/notes/Work');
+  expect(rows[1]).toContain('/backup/Work');
+  expect(rows[2]).toContain('Unnamed vault');
+  expect(rows[2]).toContain('Not on this device · ID cccccccc');
+  expect(document.querySelector('section')!.textContent).toMatch(/Arrowhead.*Synced/s);
+  document.querySelector<HTMLButtonElement>('li button')!.click();
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith('/notes/Work');
+});
+
+it('keeps local controls when the account list fails, and retries without raw errors', async () => {
+  replies.encrypted_sync_vaults = () => { throw 'unexpected sensitive detail'; };
   render();
-  await vi.waitFor(() => expect(text()).toContain('Could not check encrypted sync status'));
+  await vi.waitFor(() => expect(button('Try again')).toBeTruthy());
   expect(text()).not.toContain('unexpected sensitive detail');
-  expect(text()).not.toContain('Recover to a new folder');
-  button('Check status again').click();
-  await vi.waitFor(() => expect(button('Resume encrypted setup').disabled).toBe(true));
+  expect(button('Sync this vault…').disabled).toBe(false);
+  replies.encrypted_sync_vaults = [vault('b', 'Work')];
+  button('Try again').click();
+  await vi.waitFor(() => expect(text()).toContain('Work'));
 });
 
-it('requires confirmation and saved edits, then handles durable pending status after failure', async () => {
+it('keeps status failure closed and offers a retry', async () => {
+  replies.encrypted_sync_status = () => { throw 'unexpected sensitive detail'; };
+  render();
+  await vi.waitFor(() => expect(text()).toContain('Could not check sync'));
+  expect(text()).not.toContain('unexpected sensitive detail');
+  expect(text()).not.toContain('Sync this vault');
+  replies.encrypted_sync_status = 'pending';
+  button('Check again').click();
+  await vi.waitFor(() => expect(button('Finish setup…').disabled).toBe(false));
+});
+
+it('requires saved edits, then handles durable pending status after failure', async () => {
   const beforeCreate = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-  native.mockResolvedValueOnce(true).mockResolvedValueOnce('notEnrolled')
-    .mockRejectedValueOnce('unexpected sensitive detail').mockResolvedValueOnce('pending');
+  replies.encrypted_sync_create_or_resume = () => { throw 'unexpected sensitive detail'; };
   render({ beforeCreate });
-  await vi.waitFor(() => expect(button('Set up encrypted sync').disabled).toBe(true));
-  document.querySelector('input')!.click();
-  await vi.waitFor(() => expect(button('Set up encrypted sync').disabled).toBe(false));
-  button('Set up encrypted sync').click();
+  await vi.waitFor(() => button('Sync this vault…').click());
   await vi.waitFor(() => expect(text()).toContain('Save pending edits'));
-  expect(native).toHaveBeenCalledTimes(2);
-  button('Set up encrypted sync').click();
-  await vi.waitFor(() => expect(button('Resume encrypted setup').disabled).toBe(true));
+  expect(calls('encrypted_sync_create_or_resume')).toHaveLength(0);
+  replies.encrypted_sync_status = 'pending';
+  await vi.waitFor(() => expect(button('Sync this vault…').disabled).toBe(false));
+  button('Sync this vault…').click();
+  await vi.waitFor(() => expect(button('Finish setup…').disabled).toBe(false));
   expect(beforeCreate.mock.calls).toEqual([[root], [root]]);
-  expect(native).toHaveBeenNthCalledWith(3, 'encrypted_sync_create_or_resume', { root });
+  expect(calls('encrypted_sync_create_or_resume')).toEqual([['encrypted_sync_create_or_resume', { root }]]);
   expect(text()).not.toContain('unexpected sensitive detail');
 });
 
-it('recovers directly from a fresh workspace without a placeholder folder', async () => {
+it('downloads the chosen vault without an open folder and explains a wrong code', async () => {
   const onRecovered = vi.fn();
-  native.mockResolvedValueOnce(true).mockResolvedValueOnce({ openedRoot: recovered });
+  replies.encrypted_sync_vaults = [vault('b', 'Work')];
+  replies.encrypted_sync_recover = () => { throw 'That recovery code is for a different vault.'; };
   render({ root: null, onRecovered });
-  await vi.waitFor(() => expect(button('Recover to a new folder…').disabled).toBe(false));
-  button('Recover to a new folder…').click();
-  await vi.waitFor(() => expect(onRecovered).toHaveBeenCalledWith(recovered));
-  expect(native.mock.calls).toEqual([
-    ['encrypted_sync_supported'], ['encrypted_sync_recover', { root: null }],
-  ]);
-});
-
-it('opens only a finalized recovered folder and blocks other actions during recovery', async () => {
-  const onRecovered = vi.fn();
-  let finish!: (result: unknown) => void;
-  native.mockResolvedValueOnce(true).mockResolvedValueOnce('enrolled')
-    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
-    .mockResolvedValueOnce({ openedRoot: recovered });
-  render({ onRecovered });
-  await vi.waitFor(() => expect(button('Recover to a new folder…').disabled).toBe(false));
-  button('Recover to a new folder…').click();
-  await vi.waitFor(() => expect(button('Show recovery code…').disabled).toBe(true));
-  finish('cancelled');
-  await vi.waitFor(() => expect(text()).toContain('Recovery cancelled.'));
-  expect(onRecovered).not.toHaveBeenCalled();
-  button('Recover to a new folder…').click();
+  await vi.waitFor(() => button('Download…').click());
+  await vi.waitFor(() => expect(text()).toContain('That recovery code is for a different vault.'));
+  replies.encrypted_sync_recover = { openedRoot: recovered };
+  button('Download…').click();
   await vi.waitFor(() => expect(onRecovered).toHaveBeenCalledExactlyOnceWith(recovered));
+  expect(calls('encrypted_sync_recover')[1]).toEqual(['encrypted_sync_recover', { root: null, vault: 'b' }]);
 });
 
-it('does not open a recovered folder after Settings closes', async () => {
+it('blocks other actions during a download and does not open it after Settings closes', async () => {
   const onRecovered = vi.fn();
   let finish!: (result: unknown) => void;
-  native.mockResolvedValueOnce(true).mockResolvedValueOnce('notEnrolled')
-    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  replies.encrypted_sync_status = 'enrolled';
+  replies.encrypted_sync_vaults = [vault('b', 'Work')];
+  replies.encrypted_sync_recover = () => new Promise(resolve => { finish = resolve; });
   render({ onRecovered });
-  await vi.waitFor(() => expect(button('Recover to a new folder…').disabled).toBe(false));
-  button('Recover to a new folder…').click();
+  await vi.waitFor(() => button('Download…').click());
+  await vi.waitFor(() => expect(button('Show recovery code…').disabled).toBe(true));
   await unmount(app!);
   app = undefined;
   finish({ openedRoot: recovered });

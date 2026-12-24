@@ -108,6 +108,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail { min-height: 0; overflow: hidden; display: flex; flex-direction: column; border-radius: 19px; user-select: none; color: var(--rail-ink); }
 .rail-footer { flex: none; margin-block-start: auto; padding: 6px 12px 10px; }
 .rail-settings { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; border-radius: 8px; color: var(--rail-muted); text-align: start; }
+.rail-vault span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-settings:hover:not(:disabled) { background: var(--rail-hover); color: var(--rail-ink); }
 .dock-panel { position: absolute; top: 8px; bottom: 8px; right: 0; width: calc(var(--rail-width) - 8px); border: 1px solid var(--rail-border); background: var(--rail-dock-fill); box-shadow: 0 1px 2px #0004; }
 /* Only the overlay blurs; the dock is a tinted inset card. */

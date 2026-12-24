@@ -144,7 +144,7 @@ async (page) => page.evaluate(async () => {
       const home = homeCard().getBoundingClientRect();
       return trips.height > empty.height && Math.abs(home.left - empty.left) < 1 && Math.abs(home.top - empty.bottom - 14) < 1 && home.top < trips.bottom;
     }, 'Cards did not stack under the shorter column with independent heights');
-    rail().querySelector('.rail-settings').click();
+    rail().querySelector('.rail-settings:not(.rail-vault)').click();
     const settings = await wait(() => document.querySelector('.workspace-settings[open]'), 'Settings did not open');
     settings.querySelector('#settings-tab-appearance').click();
     const size = await wait(() => settings.querySelector('#settings-gallery-size'), 'Gallery size control was missing');
