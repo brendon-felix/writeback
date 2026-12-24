@@ -7,7 +7,7 @@ use aes_gcm_siv::{Aes256GcmSiv, Nonce, Tag};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use hkdf::Hkdf;
 use minicbor::{Decoder, Encoder};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::{fmt, str::FromStr};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -19,6 +19,10 @@ const RECOVERY_PREFIX: &str = "wb1.";
 const MAX_PATH_BYTES: usize = 1024;
 /// Maximum decoded envelope size, including all framing and crypto overhead.
 pub const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
+/// Plaintext bytes in every chunk of a large file except the last.
+pub const CHUNK_BYTES: usize = 255 * 1024;
+/// Largest file a manifest may describe.
+pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -100,6 +104,7 @@ macro_rules! opaque_id {
 }
 opaque_id!(ObjectId);
 opaque_id!(CommitId);
+opaque_id!(ChunkId);
 
 impl ObjectId {
     /// Assign once at creation and persist through revisions and renames.
@@ -199,28 +204,104 @@ impl ReceivedRevision {
 
 /// Inputs to the sealer; no transport serialization.
 pub enum Mutation<'a> {
-    Put { path: &'a str, bytes: &'a [u8] },
-    Delete { path: &'a str },
+    Put {
+        path: &'a str,
+        bytes: &'a [u8],
+    },
+    /// A large file whose chunks were sealed for this object beforehand.
+    PutChunked {
+        path: &'a str,
+        manifest: &'a Manifest,
+    },
+    Delete {
+        path: &'a str,
+    },
+}
+
+/// Ordered chunks of one large file. Authenticated by the sealed revision, so
+/// the service cannot reorder, drop, or substitute chunks.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Manifest {
+    length: usize,
+    digest: [u8; 32],
+    chunks: Vec<ChunkId>,
+}
+
+impl Manifest {
+    /// Describe `bytes`, whose [`CHUNK_BYTES`] pieces were sealed as `chunks`.
+    pub fn new(bytes: &[u8], chunks: Vec<ChunkId>) -> Result<Self, Error> {
+        Self::checked(bytes.len(), Sha256::digest(bytes).into(), chunks)
+    }
+
+    fn checked(length: usize, digest: [u8; 32], chunks: Vec<ChunkId>) -> Result<Self, Error> {
+        if length > MAX_FILE_BYTES {
+            return Err(Error::TooLarge);
+        }
+        let unique: std::collections::HashSet<_> = chunks.iter().collect();
+        if length == 0
+            || chunks.len() != length.div_ceil(CHUNK_BYTES)
+            || unique.len() != chunks.len()
+        {
+            return Err(Error::InvalidEnvelope);
+        }
+        Ok(Self {
+            length,
+            digest,
+            chunks,
+        })
+    }
+
+    pub fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+
+    pub fn chunks(&self) -> &[ChunkId] {
+        &self.chunks
+    }
+}
+
+enum Content {
+    Deleted,
+    Inline(std::ops::Range<usize>),
+    Chunked(Manifest),
+    Assembled(Zeroizing<Vec<u8>>),
 }
 
 /// Authenticated and parent-checked plaintext. Kept in a zeroizing buffer.
 pub struct OpenedRevision {
     plaintext: Zeroizing<Vec<u8>>,
     path: std::ops::Range<usize>,
-    bytes: Option<std::ops::Range<usize>>,
+    content: Content,
 }
 
 impl OpenedRevision {
     pub fn mutation(&self) -> Mutation<'_> {
         let path = std::str::from_utf8(&self.plaintext[self.path.clone()])
             .expect("CBOR text checked as UTF-8");
-        match &self.bytes {
-            Some(range) => Mutation::Put {
+        match &self.content {
+            Content::Inline(range) => Mutation::Put {
                 path,
                 bytes: &self.plaintext[range.clone()],
             },
-            None => Mutation::Delete { path },
+            Content::Assembled(bytes) => Mutation::Put { path, bytes },
+            Content::Chunked(manifest) => Mutation::PutChunked { path, manifest },
+            Content::Deleted => Mutation::Delete { path },
         }
+    }
+
+    /// Supply the concatenated, opened chunks. Afterwards [`Self::mutation`]
+    /// is an ordinary put of the whole file.
+    pub fn assemble(&mut self, bytes: Zeroizing<Vec<u8>>) -> Result<(), Error> {
+        let Content::Chunked(manifest) = &self.content else {
+            return Err(Error::InvalidEnvelope);
+        };
+        if bytes.len() != manifest.length
+            || <[u8; 32]>::from(Sha256::digest(bytes.as_slice())) != manifest.digest
+        {
+            return Err(Error::AuthenticationFailed);
+        }
+        self.content = Content::Assembled(bytes);
+        Ok(())
     }
 }
 
@@ -297,9 +378,10 @@ impl Vault {
         parent: Option<CommitId>,
         mutation: Mutation<'_>,
     ) -> Result<SealedRevision, Error> {
-        let (path, bytes) = match mutation {
-            Mutation::Put { path, bytes } => (path, Some(bytes)),
-            Mutation::Delete { path } => (path, None),
+        let (path, bytes, manifest) = match mutation {
+            Mutation::Put { path, bytes } => (path, Some(bytes), None),
+            Mutation::PutChunked { path, manifest } => (path, None, Some(manifest)),
+            Mutation::Delete { path } => (path, None, None),
         };
         validate_path(path)?;
         let content_len = bytes.map_or(0, <[u8]>::len);
@@ -323,6 +405,13 @@ impl Vault {
         e.str(path).expect("Vec writer is infallible");
         if let Some(bytes) = bytes {
             e.bytes(bytes).expect("Vec writer is infallible");
+        } else if let Some(manifest) = manifest {
+            let ids: Vec<u8> = manifest.chunks.iter().flat_map(|id| id.0).collect();
+            e.array(3)
+                .and_then(|e| e.u64(manifest.length as u64))
+                .and_then(|e| e.bytes(&manifest.digest))
+                .and_then(|e| e.bytes(&ids))
+                .expect("Vec writer is infallible");
         } else {
             e.null().expect("Vec writer is infallible");
         }
@@ -380,18 +469,43 @@ impl Vault {
         let path = decode(d.str())?;
         validate_path(path)?;
         let path = d.position() - path.len()..d.position();
-        let bytes = read_nullable(&mut d, |d| {
+        let content = read_nullable(&mut d, |d| {
+            if decode(d.datatype())? == minicbor::data::Type::Array {
+                return read_manifest(d).map(Content::Chunked);
+            }
             let len = decode(d.bytes())?.len();
-            Ok(d.position() - len..d.position())
-        })?;
+            Ok(Content::Inline(d.position() - len..d.position()))
+        })?
+        .unwrap_or(Content::Deleted);
         if d.position() != plaintext.len() {
             return Err(Error::InvalidEnvelope);
         }
         Ok(OpenedRevision {
             plaintext,
             path,
-            bytes,
+            content,
         })
+    }
+
+    /// Seal one piece of a large file. Upload it before the revision naming it.
+    pub fn seal_chunk(&self, object: ObjectId, bytes: &[u8]) -> Result<(ChunkId, Vec<u8>), Error> {
+        if bytes.is_empty() || bytes.len() > CHUNK_BYTES {
+            return Err(Error::TooLarge);
+        }
+        let id = ChunkId(random_bytes()?);
+        // Reserve the tag so plaintext is never left in a reallocated buffer.
+        let mut plaintext = Zeroizing::new(Vec::with_capacity(bytes.len() + TAG_BYTES));
+        plaintext.extend_from_slice(bytes);
+        Ok((id, self.seal_packet(Purpose::Chunk(object, id), plaintext)?))
+    }
+
+    pub fn open_chunk(
+        &self,
+        object: ObjectId,
+        id: ChunkId,
+        wire: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        self.open_packet(Purpose::Chunk(object, id), wire)
     }
 
     fn aead(&self, purpose: Purpose) -> Aes256GcmSiv {
@@ -450,6 +564,7 @@ impl Vault {
 enum Purpose {
     Check,
     Revision(ObjectId, CommitId),
+    Chunk(ObjectId, ChunkId),
 }
 
 impl Purpose {
@@ -457,6 +572,7 @@ impl Purpose {
         match self {
             Self::Check => b"writeback-sync/v1/vault-check",
             Self::Revision(..) => b"writeback-sync/v1/revision",
+            Self::Chunk(..) => b"writeback-sync/v1/chunk",
         }
     }
 
@@ -471,6 +587,7 @@ impl Purpose {
         match self {
             Self::Check => e.null().and_then(|e| e.null()),
             Self::Revision(object, commit) => e.bytes(&object.0).and_then(|e| e.bytes(&commit.0)),
+            Self::Chunk(object, chunk) => e.bytes(&object.0).and_then(|e| e.bytes(&chunk.0)),
         }
         .expect("Vec writer is infallible");
         aad
@@ -512,6 +629,25 @@ fn read_nullable<'a, T>(
     } else {
         read(d).map(Some)
     }
+}
+
+fn read_manifest(d: &mut Decoder<'_>) -> Result<Manifest, Error> {
+    if decode(d.array())? != Some(3) {
+        return Err(Error::InvalidEnvelope);
+    }
+    let length = usize::try_from(decode(d.u64())?).map_err(|_| Error::TooLarge)?;
+    let digest = decode(d.bytes())?
+        .try_into()
+        .map_err(|_| Error::InvalidEnvelope)?;
+    let ids = decode(d.bytes())?;
+    if ids.len() % 16 != 0 {
+        return Err(Error::InvalidEnvelope);
+    }
+    let chunks = ids
+        .chunks(16)
+        .map(|id| ChunkId(id.try_into().expect("16-byte chunks")))
+        .collect();
+    Manifest::checked(length, digest, chunks)
 }
 
 fn fill_random(out: &mut [u8]) -> Result<(), Error> {

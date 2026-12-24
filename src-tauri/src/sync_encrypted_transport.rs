@@ -11,7 +11,8 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use reqwest::{header, Method, RequestBuilder, Response, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use writeback_sync_crypto::{
-    CommitId, ObjectId, ReceivedRevision, SealedRevision, VaultCheck, VaultId, MAX_ENVELOPE_BYTES,
+    ChunkId, CommitId, ObjectId, ReceivedRevision, SealedRevision, VaultCheck, VaultId,
+    MAX_ENVELOPE_BYTES,
 };
 
 use crate::sync_account::AuthenticatedRun;
@@ -34,6 +35,7 @@ pub(crate) enum TransportError {
     StaleCursor,
     CursorAhead,
     CommitReused,
+    MissingChunks,
     TooLarge,
     InvalidResponse,
     InvalidRequest,
@@ -133,11 +135,13 @@ impl<'a> EncryptedTransport<'a> {
     /// response. Persist both with the original sealed bytes for exact retries.
     /// A definitive `StaleCursor` does not authorize replacing an attempt until
     /// missing history has been verified and the mutation reconciled.
+    /// `chunks` are the already uploaded pieces the sealed manifest names.
     pub(crate) async fn append(
         &self,
         sealed: &SealedRevision,
         expected_parent: Option<CommitId>,
         expected_cursor: i64,
+        chunks: &[ChunkId],
     ) -> Result<RevisionEntry> {
         let revision = expected_cursor
             .checked_add(1)
@@ -152,6 +156,7 @@ impl<'a> EncryptedTransport<'a> {
             expected_parent: expected_parent.map(|id| id.to_string()),
             expected_cursor,
             envelope: URL_SAFE_NO_PAD.encode(sealed.as_wire()),
+            chunks: chunks.iter().map(ChunkId::to_string).collect(),
         }))
         .await?;
         if response.status() == StatusCode::CONFLICT {
@@ -161,6 +166,7 @@ impl<'a> EncryptedTransport<'a> {
                 "stale_cursor" => TransportError::StaleCursor,
                 "cursor_ahead" => TransportError::CursorAhead,
                 "commit_reused" => TransportError::CommitReused,
+                "missing_chunks" => TransportError::MissingChunks,
                 _ => TransportError::UnexpectedStatus(StatusCode::CONFLICT),
             });
         }
@@ -175,6 +181,24 @@ impl<'a> EncryptedTransport<'a> {
             return Err(TransportError::InvalidResponse);
         }
         Ok(entry)
+    }
+
+    /// Store one sealed chunk. Retrying the same bytes is a no-op.
+    pub(crate) async fn put_chunk(&self, id: ChunkId, wire: Vec<u8>) -> Result<()> {
+        let response = send(
+            self.request(Method::PUT, &format!("/chunks/{id}"))?
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .body(wire),
+        )
+        .await?;
+        require_status(&response, StatusCode::NO_CONTENT)
+    }
+
+    /// The returned envelope is untrusted until opened under its chunk ID.
+    pub(crate) async fn get_chunk(&self, id: ChunkId) -> Result<Vec<u8>> {
+        let mut response = send(self.request(Method::GET, &format!("/chunks/{id}"))?).await?;
+        require_status(&response, StatusCode::OK)?;
+        read_body(&mut response, MAX_ENVELOPE_BYTES).await
     }
 
     /// Use `through: None` to capture a snapshot bound; pin the returned bound
@@ -246,6 +270,8 @@ struct Append {
     expected_parent: Option<String>, // Serialized as explicit null for genesis.
     expected_cursor: i64,
     envelope: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    chunks: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -379,9 +405,6 @@ fn require_status(response: &Response, expected: StatusCode) -> Result<()> {
 }
 
 async fn read_json<T: DeserializeOwned>(mut response: Response, limit: usize) -> Result<T> {
-    if response.content_length().is_some_and(|n| n > limit as u64) {
-        return Err(TransportError::TooLarge);
-    }
     if !response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -390,6 +413,14 @@ async fn read_json<T: DeserializeOwned>(mut response: Response, limit: usize) ->
         .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
     {
         return Err(TransportError::InvalidResponse);
+    }
+    let body = read_body(&mut response, limit).await?;
+    serde_json::from_slice(&body).map_err(|_| TransportError::InvalidResponse)
+}
+
+async fn read_body(response: &mut Response, limit: usize) -> Result<Vec<u8>> {
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(TransportError::TooLarge);
     }
     let mut body = Vec::new();
     while let Some(chunk) = response
@@ -402,7 +433,7 @@ async fn read_json<T: DeserializeOwned>(mut response: Response, limit: usize) ->
         }
         body.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&body).map_err(|_| TransportError::InvalidResponse)
+    Ok(body)
 }
 
 #[cfg(test)]
@@ -590,9 +621,9 @@ mod tests {
         assert_eq!(api.put_vault(&check).await, Ok(VaultPut::Created));
         assert_eq!(api.put_vault(&check).await, Ok(VaultPut::Replayed));
         assert_eq!(api.get_vault().await.unwrap().as_wire(), check.as_wire());
-        let first = api.append(&genesis, None, 0).await.unwrap();
-        let second = api.append(&deletion, parent, 1).await.unwrap();
-        assert_eq!(api.append(&genesis, None, 0).await.unwrap(), first);
+        let first = api.append(&genesis, None, 0, &[]).await.unwrap();
+        let second = api.append(&deletion, parent, 1, &[]).await.unwrap();
+        assert_eq!(api.append(&genesis, None, 0, &[]).await.unwrap(), first);
         let page = api.changes(0, None, 1).await.unwrap();
         assert_eq!(page.changes, [first]);
         assert!(page.has_more);
@@ -697,16 +728,16 @@ mod tests {
         let request = |method, path: &str| server.request(method, path);
         let api = transport(&request);
         assert_eq!(
-            api.append(&wrong_vault, None, 0).await,
+            api.append(&wrong_vault, None, 0, &[]).await,
             Err(TransportError::InvalidRequest)
         );
         assert_eq!(
-            api.append(&sealed, Some(sealed.commit()), 0).await,
+            api.append(&sealed, Some(sealed.commit()), 0, &[]).await,
             Err(TransportError::InvalidRequest)
         );
         for cursor in [-1, i64::MAX] {
             assert_eq!(
-                api.append(&sealed, None, cursor).await,
+                api.append(&sealed, None, cursor, &[]).await,
                 Err(TransportError::InvalidRequest)
             );
         }
@@ -731,11 +762,11 @@ mod tests {
             Err(TransportError::UnexpectedStatus(StatusCode::UNAUTHORIZED))
         ));
         assert_eq!(
-            api.append(&sealed, None, 0).await,
+            api.append(&sealed, None, 0, &[]).await,
             Err(TransportError::StaleHead)
         );
         assert_eq!(
-            api.append(&sealed, None, 0).await,
+            api.append(&sealed, None, 0, &[]).await,
             Err(TransportError::CommitReused)
         );
         for error in [
@@ -744,7 +775,7 @@ mod tests {
             TransportError::InvalidResponse,
             TransportError::InvalidResponse,
         ] {
-            assert_eq!(api.append(&sealed, None, 0).await, Err(error));
+            assert_eq!(api.append(&sealed, None, 0, &[]).await, Err(error));
         }
         let expected = RevisionEntry {
             revision: 1,

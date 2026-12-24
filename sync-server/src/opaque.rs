@@ -3,8 +3,9 @@
 
 use axum::{
     Extension, Json, Router,
+    body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State, rejection::JsonRejection},
-    http::StatusCode,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -52,6 +53,24 @@ pub(crate) const CURSOR_SCHEMA: &str = "
         CHECK (expected_cursor IS NULL OR (expected_cursor >= 0 AND expected_cursor = revision - 1));
 ";
 
+// v7: pieces of large files. A chunk belongs to history once a revision claims
+// it; unclaimed uploads expire.
+pub(crate) const CHUNK_SCHEMA: &str = "
+    CREATE TABLE opaque_chunks (
+        vault_id TEXT NOT NULL REFERENCES opaque_vaults (id),
+        chunk_id TEXT NOT NULL CHECK (length(chunk_id) = 22),
+        claimed INTEGER,
+        touched INTEGER NOT NULL,
+        envelope BLOB NOT NULL CHECK (length(envelope) BETWEEN 1 AND 262144),
+        PRIMARY KEY (vault_id, chunk_id),
+        FOREIGN KEY (vault_id, claimed) REFERENCES opaque_revisions (vault_id, revision)
+    );
+    CREATE INDEX opaque_unclaimed_chunks ON opaque_chunks (touched) WHERE claimed IS NULL;
+";
+
+const CHUNK_EXPIRY: i64 = 24 * 60 * 60;
+const MAX_UNCLAIMED: i64 = 1024;
+const MAX_REVISION_CHUNKS: usize = 256;
 const MAX_PAGE: u32 = 100;
 const MAX_ENCODED_BYTES: usize = (MAX_BYTES * 4).div_ceil(3);
 
@@ -64,6 +83,10 @@ pub(crate) fn routes() -> Router<Db> {
             get(get_revision),
         )
         .route("/encrypted-vaults/{vault}/changes", get(changes))
+        .route(
+            "/encrypted-vaults/{vault}/chunks/{chunk}",
+            get(get_chunk).put(put_chunk),
+        )
         .layer(DefaultBodyLimit::max(MAX_JSON))
 }
 
@@ -93,6 +116,8 @@ struct AppendRequest {
     expected_parent: Option<String>,
     expected_cursor: i64,
     envelope: String,
+    #[serde(default)]
+    chunks: Vec<String>,
 }
 
 struct Write {
@@ -101,6 +126,7 @@ struct Write {
     expected_parent: Option<String>,
     expected_cursor: i64,
     envelope: Vec<u8>,
+    chunks: Vec<String>,
 }
 
 impl TryFrom<AppendRequest> for Write {
@@ -117,12 +143,19 @@ impl TryFrom<AppendRequest> for Write {
                 "expected cursor must allow a positive next revision",
             ));
         }
+        if body.chunks.len() > MAX_REVISION_CHUNKS {
+            return Err(ApiError::TooLarge);
+        }
+        for chunk in &body.chunks {
+            validate_id(chunk)?;
+        }
         Ok(Self {
             object_id: body.object_id,
             commit_id: body.commit_id,
             expected_parent: body.expected_parent,
             expected_cursor: body.expected_cursor,
             envelope: decode_packet(&body.envelope)?,
+            chunks: body.chunks,
         })
     }
 }
@@ -141,6 +174,7 @@ enum Append {
     StaleCursor,
     CursorAhead,
     StaleHead,
+    MissingChunks,
 }
 
 #[derive(Serialize)]
@@ -288,6 +322,10 @@ async fn append(
             "stale_head",
             "expected parent does not match the object head",
         ),
+        Append::MissingChunks => (
+            "missing_chunks",
+            "revision names chunks that are not stored",
+        ),
     };
     Ok((
         StatusCode::CONFLICT,
@@ -311,6 +349,41 @@ async fn get_revision(
         }))
     })
     .await
+}
+
+async fn put_chunk(
+    State(db): State<Db>,
+    Extension(identity): Extension<Identity>,
+    Path((vault, chunk)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<StatusCode> {
+    validate_vault(&vault)?;
+    validate_id(&chunk)?;
+    if body.len() > MAX_BYTES {
+        return Err(ApiError::TooLarge);
+    }
+    if body.is_empty() {
+        return Err(ApiError::Invalid("opaque chunk must not be empty"));
+    }
+    account(db, identity, true, move |account| {
+        account.opaque().put_chunk(&vault, &chunk, &body)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_chunk(
+    State(db): State<Db>,
+    Extension(identity): Extension<Identity>,
+    Path((vault, chunk)): Path<(String, String)>,
+) -> Result<Response> {
+    validate_vault(&vault)?;
+    validate_id(&chunk)?;
+    let bytes = account(db, identity, false, move |account| {
+        account.opaque().chunk(&vault, &chunk)
+    })
+    .await?;
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response())
 }
 
 async fn changes(
@@ -442,17 +515,88 @@ impl<'a> Journal<'a> {
         if head != write.expected_parent {
             return Ok(Append::StaleHead);
         }
+        for chunk in &write.chunks {
+            let stored: bool = self.conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM opaque_chunks WHERE vault_id = ?1 AND chunk_id = ?2)",
+                params![vault, chunk],
+                |row| row.get(0),
+            )?;
+            if !stored {
+                return Ok(Append::MissingChunks);
+            }
+        }
         let revision = cursor.checked_add(1).ok_or(ApiError::Internal)?;
         self.conn.execute(
             "INSERT INTO opaque_revisions (vault_id, revision, object_id, commit_id, expected_parent, envelope, expected_cursor)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![vault, revision, write.object_id, write.commit_id, write.expected_parent, write.envelope, cursor],
         )?;
+        for chunk in &write.chunks {
+            // A rename names chunks an earlier revision already claimed.
+            self.conn.execute(
+                "UPDATE opaque_chunks SET claimed = ?3
+                 WHERE vault_id = ?1 AND chunk_id = ?2 AND claimed IS NULL",
+                params![vault, chunk, revision],
+            )?;
+        }
         Ok(Append::Accepted(Entry {
             revision,
             object_id: write.object_id,
             commit_id: write.commit_id,
         }))
+    }
+
+    fn put_chunk(&self, vault: &str, chunk: &str, bytes: &[u8]) -> Result<()> {
+        self.require_vault(vault)?;
+        self.conn.execute(
+            "DELETE FROM opaque_chunks WHERE claimed IS NULL AND touched <= unixepoch() - ?1",
+            [CHUNK_EXPIRY],
+        )?;
+        let existing: Option<bool> = self
+            .conn
+            .query_row(
+                "SELECT envelope = ?3 FROM opaque_chunks WHERE vault_id = ?1 AND chunk_id = ?2",
+                params![vault, chunk, bytes],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match existing {
+            Some(true) => {
+                self.conn.execute(
+                    "UPDATE opaque_chunks SET touched = unixepoch() WHERE vault_id = ?1 AND chunk_id = ?2",
+                    params![vault, chunk],
+                )?;
+                return Ok(());
+            }
+            Some(false) => return Err(ApiError::InvalidState("chunk is immutable")),
+            None => {}
+        }
+        let unclaimed: i64 = self.conn.query_row(
+            "SELECT count(*) FROM opaque_chunks WHERE vault_id = ?1 AND claimed IS NULL",
+            [vault],
+            |row| row.get(0),
+        )?;
+        if unclaimed >= MAX_UNCLAIMED {
+            return Err(ApiError::UploadQuota);
+        }
+        self.conn.execute(
+            "INSERT INTO opaque_chunks (vault_id, chunk_id, touched, envelope)
+             VALUES (?1, ?2, unixepoch(), ?3)",
+            params![vault, chunk, bytes],
+        )?;
+        Ok(())
+    }
+
+    fn chunk(&self, vault: &str, chunk: &str) -> Result<Vec<u8>> {
+        self.require_vault(vault)?;
+        self.conn
+            .query_row(
+                "SELECT envelope FROM opaque_chunks WHERE vault_id = ?1 AND chunk_id = ?2",
+                params![vault, chunk],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(ApiError::NotFound("encrypted chunk not found"))
     }
 
     fn high_water(&self, vault: &str) -> Result<i64> {
@@ -813,6 +957,7 @@ mod tests {
     fn db() -> Connection {
         let conn = v5_db();
         conn.execute_batch(CURSOR_SCHEMA).unwrap();
+        conn.execute_batch(CHUNK_SCHEMA).unwrap();
         conn
     }
 
@@ -827,6 +972,7 @@ mod tests {
             expected_parent: before.map(id),
             expected_cursor: cursor,
             envelope: vec![packet, 0, 0xff],
+            chunks: Vec::new(),
         }
     }
 
@@ -946,6 +1092,44 @@ mod tests {
         let journal = Journal::new(&conn, "alice");
         assert_eq!(journal.high_water(A).unwrap(), 2);
         assert_eq!(journal.high_water(B).unwrap(), 0);
+    }
+
+    #[test]
+    fn chunks_are_claimed_atomically_reused_and_expire_only_when_unclaimed() {
+        let conn = db();
+        let alice = Journal::new(&conn, "alice");
+        alice.put_vault(A, &[1]).unwrap();
+        alice.put_chunk(A, &id(50), &[7, 8]).unwrap();
+        alice.put_chunk(A, &id(50), &[7, 8]).unwrap();
+        assert!(matches!(
+            alice.put_chunk(A, &id(50), &[9]),
+            Err(ApiError::InvalidState(_))
+        ));
+        let bob = Journal::new(&conn, "bob");
+        assert!(matches!(bob.chunk(A, &id(50)), Err(ApiError::NotFound(_))));
+        assert!(matches!(
+            bob.put_chunk(A, &id(51), &[1]),
+            Err(ApiError::NotFound(_))
+        ));
+        let mut first = write(1, 2, None, 0, 3);
+        first.chunks = vec![id(50), id(51)];
+        assert_eq!(alice.append(A, first).unwrap(), Append::MissingChunks);
+        assert_eq!(alice.high_water(A).unwrap(), 0);
+        let mut first = write(1, 2, None, 0, 3);
+        first.chunks = vec![id(50)];
+        assert_eq!(alice.append(A, first).unwrap(), accepted(1, 1, 2));
+        alice.put_chunk(A, &id(51), &[1]).unwrap();
+        conn.execute("UPDATE opaque_chunks SET touched = 0", [])
+            .unwrap();
+        alice.put_chunk(A, &id(52), &[2]).unwrap();
+        assert!(matches!(
+            alice.chunk(A, &id(51)),
+            Err(ApiError::NotFound(_))
+        ));
+        assert_eq!(alice.chunk(A, &id(50)).unwrap(), [7, 8]);
+        let mut renamed = write(1, 3, Some(2), 1, 4);
+        renamed.chunks = vec![id(50)];
+        assert_eq!(alice.append(A, renamed).unwrap(), accepted(2, 1, 3));
     }
 
     #[test]

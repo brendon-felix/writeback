@@ -21,8 +21,8 @@ use writeback_sync_core::apply::{
     ApplyJournal, ApplyPoint, ApplyStatus, PendingApply, JOURNAL_DIR,
 };
 use writeback_sync_crypto::{
-    CommitId, Mutation, ObjectId, ReceivedRevision, SealedRevision, Vault, VaultCheck, VaultId,
-    MAX_ENVELOPE_BYTES,
+    ChunkId, CommitId, Manifest, Mutation, ObjectId, ReceivedRevision, SealedRevision, Vault,
+    VaultCheck, VaultId, CHUNK_BYTES, MAX_ENVELOPE_BYTES, MAX_FILE_BYTES,
 };
 
 use crate::{
@@ -38,10 +38,12 @@ const TEMP: &str = "encrypted-replica-v1.tmp";
 const CONFLICT_TEMP: &str = "encrypted-replica-conflict-copy.tmp";
 const VERSION: u8 = 1;
 const PAGE: u32 = 8;
-const MAX_STATE: usize = 8 * 1024 * 1024;
-const MAX_ENTRIES: usize = 4096;
-const MAX_SCAN_BYTES: usize = 64 * 1024 * 1024;
-const MAX_FILE: usize = MAX_ENVELOPE_BYTES - 2048;
+const MAX_STATE: usize = 32 * 1024 * 1024;
+const MAX_ENTRIES: usize = 50_000;
+const MAX_SCAN_BYTES: usize = 2 * 1024 * 1024 * 1024;
+const MAX_FILE: usize = MAX_FILE_BYTES;
+/// Larger files are uploaded as separately sealed chunks.
+const MAX_INLINE: usize = MAX_ENVELOPE_BYTES - 2048;
 const PRIVATE_FILE: Mode = Mode::RUSR.union(Mode::WUSR);
 const PRIVATE_DIR: Mode = PRIVATE_FILE.union(Mode::XUSR);
 const DIR: OFlags = OFlags::RDONLY
@@ -249,7 +251,10 @@ trait Remote {
         sealed: &SealedRevision,
         parent: Option<CommitId>,
         cursor: i64,
+        chunks: &[ChunkId],
     ) -> Result<RevisionEntry>;
+    async fn put_chunk(&self, id: ChunkId, wire: Vec<u8>) -> Result<()>;
+    async fn get_chunk(&self, id: ChunkId) -> Result<Vec<u8>>;
 }
 
 impl Remote for EncryptedTransport<'_> {
@@ -270,8 +275,17 @@ impl Remote for EncryptedTransport<'_> {
         sealed: &SealedRevision,
         parent: Option<CommitId>,
         cursor: i64,
+        chunks: &[ChunkId],
     ) -> Result<RevisionEntry> {
-        Ok(EncryptedTransport::append(self, sealed, parent, cursor).await?)
+        Ok(EncryptedTransport::append(self, sealed, parent, cursor, chunks).await?)
+    }
+
+    async fn put_chunk(&self, id: ChunkId, wire: Vec<u8>) -> Result<()> {
+        Ok(EncryptedTransport::put_chunk(self, id, wire).await?)
+    }
+
+    async fn get_chunk(&self, id: ChunkId) -> Result<Vec<u8>> {
+        Ok(EncryptedTransport::get_chunk(self, id).await?)
     }
 }
 
@@ -558,7 +572,8 @@ async fn probe_conflict(
         return Ok(None);
     };
     let packet = remote.read(entry).await?;
-    let verified = state.checkpoint.verify(&ready.key, entry, &packet)?;
+    let mut verified = state.checkpoint.verify(&ready.key, entry, &packet)?;
+    fetch_chunks(ready, remote, entry.object_id, &mut verified).await?;
     let Mutation::Put { path, bytes } = verified.mutation() else {
         return Ok(None);
     };
@@ -722,7 +737,7 @@ async fn keep_both_unlocked(
     if found.token != *consent {
         return Err(Error::Conflict);
     }
-    let (path, Some(bytes)) = mutation_parts(found.verified.mutation()) else {
+    let (path, Some(bytes)) = mutation_parts(found.verified.mutation())? else {
         return Err(Error::InvalidState);
     };
     validate_copy_path(&state.checkpoint, path, copy_path)?;
@@ -761,7 +776,7 @@ async fn keep_both_unlocked(
         Some(copy),
         hook,
     )?;
-    remember_matching(&ready, &mut state, found.verified.mutation())
+    remember_matching(&ready, &mut state, &found.verified)
 }
 
 #[derive(Clone, Copy)]
@@ -842,7 +857,11 @@ async fn tick_unlocked(
     validate_page(&page, after, through)?;
     for entry in page.changes {
         let packet = remote.read(entry).await?;
-        receive(&mut ready, &mut state, entry, &packet)?;
+        let mut verified = state.checkpoint.verify(&ready.key, entry, &packet)?;
+        if !state.checkpoint.is_move(&verified) {
+            fetch_chunks(&ready, remote, entry.object_id, &mut verified).await?;
+        }
+        receive(&mut ready, &mut state, entry, &packet, verified)?;
     }
     let mut result = Tick {
         cursor: state.checkpoint.cursor(),
@@ -852,7 +871,7 @@ async fn tick_unlocked(
     if page.has_more || matches!(mode, ModeOfTick::Pull(_)) {
         return Ok(result);
     }
-    if let Some(outbox) = outgoing(&ready, &mut state)? {
+    if let Some(outbox) = outgoing(&ready, remote, &mut state).await? {
         state.outbox = Some(outbox);
         ready.disk.save(&state)?;
         match publish(&ready, remote, &mut state).await {
@@ -935,7 +954,7 @@ async fn publish(ready: &Unlocked, remote: &impl Remote, state: &mut State) -> R
         (Some(intent), Some((from, to, digest)))
             if intent.from == from
                 && intent.to == to
-                && mutation_parts(candidate.mutation()).1.map(hash) == Some(digest)
+                && candidate.digest() == Some(digest)
                 && state
                     .observed
                     .get(from)
@@ -945,7 +964,20 @@ async fn publish(ready: &Unlocked, remote: &impl Remote, state: &mut State) -> R
         }
         _ => return Err(Error::RenameBlocked),
     }
-    let receipt = remote.append(&sealed, parent, cursor).await?;
+    let receipt = match remote
+        .append(&sealed, parent, cursor, &candidate.chunks())
+        .await
+    {
+        Err(Error::Transport(TransportError::MissingChunks)) => {
+            // The service checks for an accepted commit first, so this attempt
+            // never landed. Its chunks expired: seal and upload them again.
+            state.outbox = None;
+            state.outgoing_move = None;
+            ready.disk.save(state)?;
+            return Err(TransportError::MissingChunks.into());
+        }
+        result => result?,
+    };
     if receipt != expected {
         return Err(Error::ReceiptMismatch);
     }
@@ -968,14 +1000,14 @@ async fn publish(ready: &Unlocked, remote: &impl Remote, state: &mut State) -> R
     ready.disk.save(&next)?;
     *state = next;
     if !is_move {
-        remember_matching(ready, state, verified.mutation())?;
+        remember_matching(ready, state, &verified)?;
     }
     Ok(())
 }
 
 fn next_state(state: &State, verified: &Verified) -> Result<State> {
     let mut observed = state.observed.clone();
-    observed.remove(mutation_parts(verified.mutation()).0);
+    observed.remove(verified.path());
     Ok(State {
         version: VERSION,
         account: state.account.clone(),
@@ -997,11 +1029,11 @@ fn move_base<'a>(
     if !checkpoint.is_move(verified) {
         return Ok(None);
     }
-    let (to, bytes) = mutation_parts(verified.mutation());
+    let to = verified.path();
     for head in checkpoint.live_paths() {
         let (from, id, digest) = head?;
         if id == object {
-            if bytes.map(hash) != Some(digest)
+            if verified.digest() != Some(digest)
                 || !matches!(
                     checkpoint.plan(verified, None, Some(digest)),
                     Ok(Apply::Move { .. })
@@ -1015,15 +1047,15 @@ fn move_base<'a>(
     Err(Error::InvalidState)
 }
 
-fn remember_matching(ready: &Unlocked, state: &mut State, mutation: Mutation<'_>) -> Result<()> {
-    let (path, Some(bytes)) = mutation_parts(mutation) else {
+fn remember_matching(ready: &Unlocked, state: &mut State, verified: &Verified) -> Result<()> {
+    let (path, Some(digest)) = (verified.path(), verified.digest()) else {
         return Ok(());
     };
     let Some(dir) = parent(&ready.disk.root, path, false)? else {
         return Ok(());
     };
     if let Some((live, Some(identity))) = observe_at(&dir, leaf(path))? {
-        if live == bytes && state.observed.get(path) != Some(&identity) {
+        if hash(&live) == digest && state.observed.get(path) != Some(&identity) {
             state.observed.insert(path.into(), identity);
             ready.disk.save(state)?;
         }
@@ -1158,11 +1190,64 @@ fn finish_move(
     Ok(())
 }
 
-fn mutation_parts(mutation: Mutation<'_>) -> (&str, Option<&[u8]>) {
+/// Never report an unfetched large file as a deletion.
+fn mutation_parts(mutation: Mutation<'_>) -> Result<(&str, Option<&[u8]>)> {
     match mutation {
-        Mutation::Put { path, bytes } => (path, Some(bytes)),
-        Mutation::Delete { path } => (path, None),
+        Mutation::Put { path, bytes } => Ok((path, Some(bytes))),
+        Mutation::Delete { path } => Ok((path, None)),
+        Mutation::PutChunked { .. } => Err(Error::InvalidState),
     }
+}
+
+/// Download, authenticate and join the chunks of a large incoming file.
+async fn fetch_chunks(
+    ready: &Unlocked,
+    remote: &impl Remote,
+    object: ObjectId,
+    verified: &mut Verified,
+) -> Result<()> {
+    let chunks = verified.chunks();
+    if chunks.is_empty() {
+        return Ok(());
+    }
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(chunks.len() * CHUNK_BYTES));
+    for id in chunks {
+        let wire = remote.get_chunk(id).await?;
+        let part = ready
+            .key
+            .open_chunk(object, id, &wire)
+            .map_err(|_| Error::ReceiptMismatch)?;
+        if part.len() > CHUNK_BYTES {
+            return Err(Error::Limit);
+        }
+        bytes.extend_from_slice(&part);
+    }
+    Ok(verified.assemble(bytes)?)
+}
+
+/// Seal a file, uploading its chunks before any revision can name them.
+async fn stage_put(
+    ready: &Unlocked,
+    remote: &impl Remote,
+    checkpoint: &Checkpoint,
+    object: ObjectId,
+    path: &str,
+    bytes: &[u8],
+) -> Result<Outbox> {
+    if bytes.len() <= MAX_INLINE {
+        return Ok(checkpoint.stage(&ready.key, object, Mutation::Put { path, bytes })?);
+    }
+    let mut chunks = Vec::new();
+    for part in bytes.chunks(CHUNK_BYTES) {
+        let (id, wire) = ready
+            .key
+            .seal_chunk(object, part)
+            .map_err(|_| Error::InvalidState)?;
+        remote.put_chunk(id, wire).await?;
+        chunks.push(id);
+    }
+    let manifest = &Manifest::new(bytes, chunks).map_err(|_| Error::Limit)?;
+    Ok(checkpoint.stage(&ready.key, object, Mutation::PutChunked { path, manifest })?)
 }
 
 fn receive(
@@ -1170,13 +1255,13 @@ fn receive(
     state: &mut State,
     entry: RevisionEntry,
     packet: &ReceivedRevision,
+    verified: Verified,
 ) -> Result<()> {
-    let verified = state.checkpoint.verify(&ready.key, entry, packet)?;
     if state.checkpoint.is_move(&verified) {
         prepare_move(ready, state, entry, packet, &verified)?;
         return finish_move(ready, state, entry, packet, || Ok(()));
     }
-    let (path, remote) = mutation_parts(verified.mutation());
+    let (path, remote) = mutation_parts(verified.mutation())?;
     if remote.is_some_and(|bytes| bytes.len() > MAX_FILE) {
         return Err(Error::Limit);
     }
@@ -1217,7 +1302,7 @@ fn receive(
         None,
         |_| Ok(()),
     )?;
-    remember_matching(ready, state, verified.mutation())
+    remember_matching(ready, state, &verified)
 }
 
 fn apply_marker(
@@ -1321,11 +1406,12 @@ async fn recover(
     if hash(packet.as_wire()) != marker.envelope {
         return Err(Error::ReceiptMismatch);
     }
-    let verified = state.checkpoint.verify(&ready.key, entry, &packet)?;
+    let mut verified = state.checkpoint.verify(&ready.key, entry, &packet)?;
     if state.checkpoint.is_move(&verified) {
         return Err(Error::RenameBlocked);
     }
-    let (path, bytes) = mutation_parts(verified.mutation());
+    fetch_chunks(ready, remote, entry.object_id, &mut verified).await?;
+    let (path, bytes) = mutation_parts(verified.mutation())?;
     if path != pending.path || bytes.map(hash) != pending.after {
         return Err(Error::InvalidState);
     }
@@ -1354,7 +1440,7 @@ async fn recover(
         marker.keep_both.as_ref(),
         |_| Ok(()),
     )?;
-    remember_matching(ready, state, verified.mutation())
+    remember_matching(ready, state, &verified)
 }
 
 fn supported(path: &str) -> Result<()> {
@@ -1549,7 +1635,11 @@ fn move_source<'a>(
     Ok(None)
 }
 
-fn outgoing(ready: &Unlocked, state: &mut State) -> Result<Option<Outbox>> {
+async fn outgoing(
+    ready: &Unlocked,
+    remote: &impl Remote,
+    state: &mut State,
+) -> Result<Option<Outbox>> {
     let checkpoint = &state.checkpoint;
     let present = checkpoint
         .live_paths()
@@ -1610,14 +1700,7 @@ fn outgoing(ready: &Unlocked, state: &mut State) -> Result<Option<Outbox>> {
             return Err(Error::RenameBlocked);
         }
         fs_err(old_parent.sync_all())?;
-        let outbox = checkpoint.stage(
-            &ready.key,
-            object,
-            Mutation::Put {
-                path: to,
-                bytes: &bytes,
-            },
-        )?;
+        let outbox = stage_put(ready, remote, checkpoint, object, to, &bytes).await?;
         let (sealed, _, cursor) = checkpoint.resume(&ready.key, &outbox)?;
         let entry = RevisionEntry {
             revision: cursor.checked_add(1).ok_or(Error::Limit)?,
@@ -1644,14 +1727,7 @@ fn outgoing(ready: &Unlocked, state: &mut State) -> Result<Option<Outbox>> {
             Some(object) => object,
             None => ObjectId::generate().map_err(|_| Error::InvalidState)?,
         };
-        let outbox = checkpoint.stage(
-            &ready.key,
-            object,
-            Mutation::Put {
-                path,
-                bytes: &bytes,
-            },
-        )?;
+        let outbox = stage_put(ready, remote, checkpoint, object, path, &bytes).await?;
         state.observed = observed;
         return Ok(Some(outbox));
     }

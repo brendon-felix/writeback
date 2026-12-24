@@ -12,6 +12,7 @@ struct Fake<'a> {
     pin: VaultCheck,
     entries: RefCell<Vec<(RevisionEntry, Vec<u8>)>>,
     attempts: RefCell<Vec<Vec<u8>>>,
+    chunks: RefCell<BTreeMap<String, Vec<u8>>>,
     replacement: Cell<Option<&'static [u8]>>,
     lose_response: Cell<bool>,
     wrong_immutable: Cell<bool>,
@@ -65,6 +66,7 @@ impl Remote for Fake<'_> {
         sealed: &SealedRevision,
         parent: Option<CommitId>,
         cursor: i64,
+        chunks: &[ChunkId],
     ) -> Result<RevisionEntry> {
         let durable = diskfs::read(self.root.get().join(JOURNAL_DIR).join(STATE)).unwrap();
         let state: State = serde_json::from_slice(&durable).unwrap();
@@ -93,6 +95,14 @@ impl Remote for Fake<'_> {
                 .map(|(entry, _)| entry.commit_id)
         );
         drop(entries);
+        let stored = self.chunks.borrow();
+        if chunks
+            .iter()
+            .any(|id| !stored.contains_key(&id.to_string()))
+        {
+            return Err(TransportError::MissingChunks.into());
+        }
+        drop(stored);
         let entry = self.add(sealed);
         if let Some(newer) = self.replacement.take() {
             diskfs::write(self.root.get().join("Note.md"), newer).unwrap();
@@ -101,6 +111,14 @@ impl Remote for Fake<'_> {
             return Err(TransportError::RequestFailed.into());
         }
         Ok(entry)
+    }
+    async fn put_chunk(&self, id: ChunkId, wire: Vec<u8>) -> Result<()> {
+        self.chunks.borrow_mut().insert(id.to_string(), wire);
+        Ok(())
+    }
+    async fn get_chunk(&self, id: ChunkId) -> Result<Vec<u8>> {
+        let chunk = self.chunks.borrow().get(&id.to_string()).cloned();
+        chunk.ok_or(TransportError::RequestFailed.into())
     }
 }
 
@@ -193,6 +211,7 @@ impl Fixture {
             pin: VaultCheck::from_wire(self.check.as_wire().to_vec()).unwrap(),
             entries: RefCell::default(),
             attempts: RefCell::default(),
+            chunks: RefCell::default(),
             replacement: Cell::new(None),
             lose_response: Cell::new(false),
             wrong_immutable: Cell::new(false),
@@ -1012,13 +1031,9 @@ async fn incoming_move_does_not_replace_destination_and_resumes_after_syscall() 
         let mut state = ready.load().unwrap().unwrap();
         drop(ready);
         let mut ready = fixture.unlock();
-        receive(
-            &mut ready,
-            &mut state,
-            first,
-            &remote.read(first).await.unwrap(),
-        )
-        .unwrap();
+        let packet = remote.read(first).await.unwrap();
+        let verified = state.checkpoint.verify(&ready.key, first, &packet).unwrap();
+        receive(&mut ready, &mut state, first, &packet, verified).unwrap();
         let packet = remote.read(second).await.unwrap();
         let verified = state
             .checkpoint
@@ -1071,7 +1086,7 @@ async fn stale_cursor_retires_the_attempt_then_pulls_and_uploads_the_same_bytes(
     let mut state = ready.load().unwrap().unwrap();
     let local = fixture.root.join("Note.md");
     diskfs::write(&local, b"my queued save").unwrap();
-    state.outbox = outgoing(&ready, &mut state).unwrap();
+    state.outbox = outgoing(&ready, &remote, &mut state).await.unwrap();
     ready.disk.save(&state).unwrap();
     put(
         &ready,
@@ -1107,7 +1122,7 @@ async fn stale_edit_of_the_same_note_becomes_a_resolvable_conflict() {
     let remote = fixture.remote();
     let ready = fixture.unlock();
     let mut state = ready.load().unwrap().unwrap();
-    state.outbox = outgoing(&ready, &mut state).unwrap();
+    state.outbox = outgoing(&ready, &remote, &mut state).await.unwrap();
     assert!(state.outbox.is_some());
     ready.disk.save(&state).unwrap();
     drop(ready);
@@ -1319,6 +1334,68 @@ async fn ordinary_vault_changes_converge_beside_hidden_entries_and_unicode_names
         );
     }
     assert!(!right.root.join(".obsidian").exists());
+}
+
+fn paired() -> (Fixture, Fixture) {
+    let left = initialize_fixture();
+    let mut right = Fixture::new();
+    right.id = left.id;
+    right.keys.root.replace(left.keys.root.borrow().clone());
+    right.check = VaultCheck::from_wire(left.check.as_wire().to_vec()).unwrap();
+    initialize_unlocked(&right.unlock()).unwrap();
+    (left, right)
+}
+
+#[tokio::test]
+async fn large_files_edit_rename_and_recover_from_lost_or_damaged_chunks() {
+    let (left, right) = paired();
+    let remote = left.remote();
+    let mut bytes: Vec<u8> = (0..MAX_INLINE * 3).map(|n| (n % 253) as u8).collect();
+    diskfs::write(left.root.join("Big.pdf"), &bytes).unwrap();
+    // Chunks that expired before the revision was accepted are sent again.
+    let ready = left.unlock();
+    let mut state = ready.load().unwrap().unwrap();
+    state.outbox = outgoing(&ready, &remote, &mut state).await.unwrap();
+    ready.disk.save(&state).unwrap();
+    drop(ready);
+    remote.chunks.borrow_mut().clear();
+    assert!(matches!(
+        tick_unlocked(left.unlock(), &remote, ModeOfTick::Replicate).await,
+        Err(Error::Transport(TransportError::MissingChunks))
+    ));
+    settle(&left, &right, &remote).await;
+    assert_eq!(diskfs::read(right.root.join("Big.pdf")).unwrap(), bytes);
+
+    diskfs::rename(left.root.join("Big.pdf"), left.root.join("Moved.pdf")).unwrap();
+    settle(&left, &right, &remote).await;
+    assert!(!right.root.join("Big.pdf").exists());
+    assert_eq!(remote.entries.borrow().len(), 2);
+
+    // A damaged chunk must neither change the file nor advance the cursor.
+    let old = bytes.clone();
+    bytes[MAX_INLINE + 9] ^= 1;
+    diskfs::write(left.root.join("Moved.pdf"), &bytes).unwrap();
+    let known: BTreeSet<String> = remote.chunks.borrow().keys().cloned().collect();
+    tick_unlocked(left.unlock(), &remote, ModeOfTick::Replicate)
+        .await
+        .unwrap();
+    let flip = || {
+        for (id, wire) in remote.chunks.borrow_mut().iter_mut() {
+            if !known.contains(id) {
+                *wire.last_mut().unwrap() ^= 1;
+            }
+        }
+    };
+    flip();
+    assert!(
+        tick_unlocked(right.unlock(), &remote, ModeOfTick::Pull(None))
+            .await
+            .is_err()
+    );
+    assert_eq!(diskfs::read(right.root.join("Moved.pdf")).unwrap(), old);
+    flip();
+    settle(&left, &right, &remote).await;
+    assert_eq!(diskfs::read(right.root.join("Moved.pdf")).unwrap(), bytes);
 }
 
 async fn settle(from: &Fixture, to: &Fixture, remote: &Fake<'_>) {

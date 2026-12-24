@@ -9,7 +9,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use writeback_sync_crypto::{
-    CommitId, Mutation, ObjectId, OpenedRevision, ReceivedRevision, SealedRevision, Vault,
+    ChunkId, CommitId, Mutation, ObjectId, OpenedRevision, ReceivedRevision, SealedRevision, Vault,
     MAX_ENVELOPE_BYTES,
 };
 
@@ -182,6 +182,11 @@ impl Checkpoint {
                 self.check_path(&object, path)?;
                 (path, Some(Sha256::digest(bytes).into()))
             }
+            Mutation::PutChunked { path, manifest } => {
+                supported(path)?;
+                self.check_path(&object, path)?;
+                (path, Some(manifest.digest()))
+            }
             Mutation::Delete { path } => {
                 supported(path)?;
                 if !self
@@ -251,6 +256,8 @@ impl Checkpoint {
         Ok(match verified.mutation() {
             Mutation::Put { path, bytes } => Apply::Put { path, bytes },
             Mutation::Delete { path } => Apply::Remove { path },
+            // The caller must fetch and assemble the chunks first.
+            Mutation::PutChunked { .. } => return Err(Error::InvalidPosition),
         })
     }
 
@@ -351,6 +358,29 @@ impl Checkpoint {
 impl Verified {
     pub(crate) fn mutation(&self) -> Mutation<'_> {
         self.opened.mutation()
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        &self.head.path
+    }
+
+    /// Digest of the whole live file, or `None` for a deletion.
+    pub(crate) fn digest(&self) -> Option<[u8; 32]> {
+        self.head.digest
+    }
+
+    /// Chunks still to be fetched before a large file can be applied.
+    pub(crate) fn chunks(&self) -> Vec<ChunkId> {
+        match self.opened.mutation() {
+            Mutation::PutChunked { manifest, .. } => manifest.chunks().to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn assemble(&mut self, bytes: zeroize::Zeroizing<Vec<u8>>) -> Result<()> {
+        self.opened
+            .assemble(bytes)
+            .map_err(|_| Error::Authentication)
     }
 }
 
