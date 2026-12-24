@@ -443,11 +443,27 @@ async fn divergent_edits_can_be_preserved_and_reconciled_without_resetting_state
     );
     assert_eq!(remote.entries.borrow().len(), 2);
 
-    // Model an explicit user decision in a disposable vault: save the local
-    // version as a new note, then restore the common base at the blocked path.
+    let consent = conflict_token(&right, &remote).await;
+    assert_eq!(consent.path(), "Note.md");
     let copy = "Note (right edit).md";
-    diskfs::copy(&second, right.root.join(copy)).unwrap();
-    diskfs::write(&second, b"common base").unwrap();
+    keep_both_unlocked(right.unlock(), &remote, &consent, copy, |point| {
+        if point == ApplyPoint::JournalDurable {
+            assert_eq!(diskfs::read(&second).unwrap(), b"right edit");
+            assert_eq!(diskfs::read(right.root.join(copy)).unwrap(), b"right edit");
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(diskfs::read(&second).unwrap(), b"left edit");
+    assert_eq!(remote.entries.borrow().len(), 2);
+    {
+        let ready = right.unlock();
+        let state = ready.load().unwrap().unwrap();
+        assert_eq!(state.checkpoint.cursor(), 2);
+        assert!(state.outbox.is_none());
+        assert!(ready.disk.apply.pending().unwrap().is_none());
+    }
     remote.root.set(&right.root);
     tick_unlocked(right.unlock(), &remote, ModeOfTick::Replicate)
         .await
@@ -459,6 +475,353 @@ async fn divergent_edits_can_be_preserved_and_reconciled_without_resetting_state
         assert_eq!(diskfs::read(root.join("Note.md")).unwrap(), b"left edit");
         assert_eq!(diskfs::read(root.join(copy)).unwrap(), b"right edit");
     }
+}
+
+async fn conflict_token(fixture: &Fixture, remote: &Fake<'_>) -> NoteConflict {
+    let ready = fixture.unlock();
+    let state = conflict_state(&ready).unwrap();
+    probe_conflict(&ready, remote, &state)
+        .await
+        .unwrap()
+        .unwrap()
+        .token
+}
+
+async fn divergent_fixture() -> (Fixture, ObjectId, Vec<(RevisionEntry, Vec<u8>)>) {
+    let fixture = initialize_fixture();
+    let remote = fixture.remote();
+    let object = ObjectId::generate().unwrap();
+    let base = put(
+        &fixture.unlock(),
+        &remote,
+        object,
+        None,
+        "notes/Note.md",
+        b"base",
+    );
+    tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None))
+        .await
+        .unwrap();
+    diskfs::write(fixture.root.join("notes/Note.md"), b"local edit").unwrap();
+    put(
+        &fixture.unlock(),
+        &remote,
+        object,
+        Some(base.commit_id),
+        "notes/Note.md",
+        b"remote edit",
+    );
+    let entries = remote.entries.into_inner();
+    (fixture, object, entries)
+}
+
+#[tokio::test]
+async fn keep_both_rejects_stale_bytes_unauthenticated_revision_and_occupied_paths() {
+    let (fixture, _, entries) = divergent_fixture().await;
+    let remote = fixture.remote();
+    remote.entries.replace(entries);
+    let note = fixture.root.join("notes/Note.md");
+    let copy = "notes/Recovered.md";
+    let consent = conflict_token(&fixture, &remote).await;
+    for (candidate, existing) in [
+        ("notes/Note.md", None),
+        ("Recovered.md", None),
+        (copy, Some(copy)),
+        (copy, Some("notes/recovered.md")),
+    ] {
+        if let Some(existing) = existing {
+            diskfs::write(fixture.root.join(existing), b"unrelated").unwrap();
+        }
+        assert_eq!(
+            keep_both_unlocked(fixture.unlock(), &remote, &consent, candidate, |_| Ok(())).await,
+            Err(Error::Conflict)
+        );
+        if let Some(existing) = existing {
+            assert_eq!(
+                diskfs::read(fixture.root.join(existing)).unwrap(),
+                b"unrelated"
+            );
+            diskfs::remove_file(fixture.root.join(existing)).unwrap();
+        }
+    }
+    remote.wrong_immutable.set(true);
+    assert_eq!(
+        keep_both_unlocked(fixture.unlock(), &remote, &consent, copy, |_| Ok(())).await,
+        Err(Error::History(history::Error::Authentication))
+    );
+    remote.wrong_immutable.set(false);
+    diskfs::write(&note, b"newer local edit").unwrap();
+    assert_eq!(
+        keep_both_unlocked(fixture.unlock(), &remote, &consent, copy, |_| Ok(())).await,
+        Err(Error::Conflict)
+    );
+    assert!(!fixture.root.join(copy).exists());
+    assert_eq!(diskfs::read(&note).unwrap(), b"newer local edit");
+    let ready = fixture.unlock();
+    assert_eq!(ready.load().unwrap().unwrap().checkpoint.cursor(), 1);
+    assert!(ready.disk.apply.pending().unwrap().is_none());
+    assert!(remote.attempts.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn probe_only_offers_existing_same_path_put_with_divergent_local_file() {
+    for (incoming, local) in [
+        ("create", Some(b"local edit".as_slice())),
+        ("move", Some(b"local edit".as_slice())),
+        ("delete", Some(b"local edit".as_slice())),
+        ("edit", None),
+        ("edit", Some(b"base".as_slice())),
+        ("edit", Some(b"remote edit".as_slice())),
+    ] {
+        let (fixture, object, mut entries) = divergent_fixture().await;
+        let remote = fixture.remote();
+        let r1 = entries[0].0;
+        if incoming == "edit" {
+            remote.entries.replace(entries);
+        } else {
+            entries.pop();
+            remote.entries.replace(entries);
+            let (id, parent, mutation) = match incoming {
+                "move" => (
+                    object,
+                    Some(r1.commit_id),
+                    Mutation::Put {
+                        path: "notes/Moved.md",
+                        bytes: b"base",
+                    },
+                ),
+                "create" => (
+                    ObjectId::generate().unwrap(),
+                    None,
+                    Mutation::Put {
+                        path: "notes/Local-only.md",
+                        bytes: b"remote edit",
+                    },
+                ),
+                "delete" => (
+                    object,
+                    Some(r1.commit_id),
+                    Mutation::Delete {
+                        path: "notes/Note.md",
+                    },
+                ),
+                _ => unreachable!(),
+            };
+            remote.add(&fixture.unlock().key.seal(id, parent, mutation).unwrap());
+        }
+        let note = if incoming == "create" {
+            "notes/Local-only.md"
+        } else {
+            "notes/Note.md"
+        };
+        if let Some(local) = local {
+            diskfs::write(fixture.root.join(note), local).unwrap();
+        } else {
+            diskfs::remove_file(fixture.root.join(note)).unwrap();
+        }
+        let ready = fixture.unlock();
+        let state = conflict_state(&ready).unwrap();
+        assert!(
+            probe_conflict(&ready, &remote, &state)
+                .await
+                .unwrap()
+                .is_none(),
+            "{incoming}"
+        );
+        assert_eq!(ready.load().unwrap().unwrap().checkpoint.cursor(), 1);
+        assert!(ready.disk.apply.pending().unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn keep_both_rechecks_copy_before_first_replacement() {
+    let (fixture, _, entries) = divergent_fixture().await;
+    let remote = fixture.remote();
+    remote.entries.replace(entries);
+    let consent = conflict_token(&fixture, &remote).await;
+    let copy = "notes/Recovered.md";
+    assert_eq!(
+        keep_both_unlocked(fixture.unlock(), &remote, &consent, copy, |point| {
+            if point == ApplyPoint::AfterFinalCheck {
+                diskfs::remove_file(fixture.root.join(copy))?;
+            }
+            Ok(())
+        })
+        .await,
+        Err(Error::Conflict)
+    );
+    assert_eq!(
+        diskfs::read(fixture.root.join("notes/Note.md")).unwrap(),
+        b"local edit"
+    );
+    assert!(matches!(
+        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None)).await,
+        Err(Error::Conflict)
+    ));
+    assert_eq!(
+        diskfs::read(fixture.root.join("notes/Note.md")).unwrap(),
+        b"local edit"
+    );
+}
+
+#[tokio::test]
+async fn keep_both_reauthenticates_durable_intent_and_preserves_copy_across_crashes() {
+    for stop in [
+        ApplyPoint::JournalDurable,
+        ApplyPoint::AfterMutation,
+        ApplyPoint::Acknowledged,
+    ] {
+        let (fixture, _, entries) = divergent_fixture().await;
+        let remote = fixture.remote();
+        remote.entries.replace(entries);
+        let consent = conflict_token(&fixture, &remote).await;
+        let note = fixture.root.join("notes/Note.md");
+        let copy = "notes/Recovered.md";
+        assert_eq!(
+            keep_both_unlocked(fixture.unlock(), &remote, &consent, copy, |point| {
+                if point == stop {
+                    return Err(std::io::Error::other("interrupted"));
+                }
+                Ok(())
+            })
+            .await,
+            Err(Error::Filesystem)
+        );
+        assert_eq!(
+            diskfs::read(fixture.root.join(copy)).unwrap(),
+            b"local edit"
+        );
+        if stop == ApplyPoint::JournalDurable {
+            assert_eq!(diskfs::read(&note).unwrap(), b"local edit");
+        } else {
+            assert_eq!(diskfs::read(&note).unwrap(), b"remote edit");
+        }
+        if stop != ApplyPoint::Acknowledged {
+            assert!(fixture.unlock().disk.apply.pending().unwrap().is_some());
+            remote.wrong_immutable.set(true);
+            assert!(matches!(
+                tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None)).await,
+                Err(Error::ReceiptMismatch)
+            ));
+            remote.wrong_immutable.set(false);
+        } else {
+            diskfs::write(&note, b"edited after commit").unwrap();
+        }
+        assert_eq!(
+            tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None))
+                .await
+                .unwrap()
+                .cursor,
+            2
+        );
+        assert!(fixture.unlock().disk.apply.pending().unwrap().is_none());
+        assert_eq!(
+            diskfs::read(&note).unwrap(),
+            if stop == ApplyPoint::Acknowledged {
+                b"edited after commit".as_slice()
+            } else {
+                b"remote edit"
+            }
+        );
+        assert_eq!(
+            diskfs::read(fixture.root.join(copy)).unwrap(),
+            b"local edit"
+        );
+        assert!(remote.attempts.borrow().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn keep_both_leaves_intervening_edits_and_missing_copy_unacknowledged() {
+    for replace_target in [false, true] {
+        let (fixture, _, entries) = divergent_fixture().await;
+        let remote = fixture.remote();
+        remote.entries.replace(entries);
+        let consent = conflict_token(&fixture, &remote).await;
+        let note = fixture.root.join("notes/Note.md");
+        let copy = "notes/Recovered.md";
+        let copy_file = fixture.root.join(copy);
+        assert_eq!(
+            keep_both_unlocked(fixture.unlock(), &remote, &consent, copy, |point| {
+                if (!replace_target && point == ApplyPoint::AfterMutation)
+                    || (replace_target && point == ApplyPoint::AfterFinalCheck)
+                {
+                    diskfs::write(
+                        if replace_target { &note } else { &copy_file },
+                        b"intervening edit",
+                    )?;
+                }
+                Ok(())
+            })
+            .await,
+            Err(Error::Conflict)
+        );
+        assert_eq!(diskfs::read(&note).unwrap(), b"remote edit");
+        let ready = fixture.unlock();
+        assert_eq!(ready.load().unwrap().unwrap().checkpoint.cursor(), 1);
+        assert!(ready.disk.apply.pending().unwrap().is_some());
+        let stage = fixture
+            .root
+            .join(JOURNAL_DIR)
+            .join(writeback_sync_core::apply::DISPLACED_ENTRY);
+        assert_eq!(
+            diskfs::read(stage).unwrap(),
+            if replace_target {
+                b"intervening edit".as_slice()
+            } else {
+                b"local edit"
+            }
+        );
+        drop(ready);
+        assert!(matches!(
+            tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Pull(None)).await,
+            Err(Error::Conflict)
+        ));
+        assert!(fixture.unlock().disk.apply.pending().unwrap().is_some());
+    }
+}
+
+#[tokio::test]
+async fn keep_both_does_not_read_or_change_pending_outbox() {
+    let (fixture, object, entries) = divergent_fixture().await;
+    let remote = fixture.remote();
+    remote.entries.replace(entries);
+    let consent = conflict_token(&fixture, &remote).await;
+    let ready = fixture.unlock();
+    let mut state = ready.load().unwrap().unwrap();
+    state.outbox = Some(
+        state
+            .checkpoint
+            .stage(
+                &ready.key,
+                object,
+                Mutation::Put {
+                    path: "notes/Note.md",
+                    bytes: b"chosen outgoing bytes",
+                },
+            )
+            .unwrap(),
+    );
+    ready.disk.save(&state).unwrap();
+    let path = fixture.root.join(JOURNAL_DIR).join(STATE);
+    let before = diskfs::read(&path).unwrap();
+    drop(ready);
+    let fetches = remote.pin_fetches.get();
+    assert_eq!(
+        keep_both_unlocked(
+            fixture.unlock(),
+            &remote,
+            &consent,
+            "notes/Recovered.md",
+            |_| Ok(())
+        )
+        .await,
+        Err(Error::OutboxPending)
+    );
+    assert_eq!(remote.pin_fetches.get(), fetches);
+    assert_eq!(diskfs::read(path).unwrap(), before);
+    assert!(!fixture.root.join("notes/Recovered.md").exists());
+    assert!(remote.attempts.borrow().is_empty());
 }
 
 #[tokio::test]
@@ -727,6 +1090,7 @@ async fn authenticated_apply_recovers_before_and_after_checkpoint() {
             object: entry.object_id.to_string(),
             commit: entry.commit_id.to_string(),
             envelope: hash(packet.as_wire()),
+            keep_both: None,
         };
         ready
             .disk

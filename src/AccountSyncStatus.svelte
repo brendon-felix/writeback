@@ -30,13 +30,14 @@
     onRefresh?: SyncAction;
     /** Opens the caller's recovery flow; this control does not restore anything itself. */
     onOpenRecovery?: SyncAction;
+    onResolveConflict?: SyncAction;
   };
 </script>
 
 <script lang="ts">
   import { AlertCircle, Check, Cloud, CloudOff, LoaderCircle, Pause, RefreshCw } from 'lucide-svelte';
 
-  let { vaultKey, status, statusError, onPause, onResume, onSyncNow, onRefresh, onOpenRecovery }: AccountSyncStatusProps = $props();
+  let { vaultKey, status, statusError, onPause, onResume, onSyncNow, onRefresh, onOpenRecovery, onResolveConflict }: AccountSyncStatusProps = $props();
   const id = $props.id();
   const panelId = `${id}-account-sync`;
   const labels = {
@@ -50,7 +51,7 @@
   } as const;
   const working = {
     pause: 'Pausing sync…', resume: 'Resuming sync…', sync: 'Requesting sync…',
-    refresh: 'Checking account sync status…', recovery: 'Opening recovery…',
+    refresh: 'Checking account sync status…', recovery: 'Opening recovery…', conflict: 'Checking for a note conflict…',
   } as const;
   type Action = keyof typeof working;
 
@@ -145,6 +146,9 @@
     {/if}
     {#if onRefresh}
       <button type="button" aria-disabled={!!pending} onclick={() => void run('refresh', onRefresh)}>Check status</button>
+    {/if}
+    {#if onResolveConflict && phase === 'attention'}
+      <button type="button" aria-disabled={!!pending} onclick={() => void run('conflict', onResolveConflict)}>Resolve note conflict…</button>
     {/if}
     {#if onOpenRecovery}
       <button type="button" aria-disabled={!!pending} onclick={() => void run('recovery', onOpenRecovery)}>Open recovery…</button>

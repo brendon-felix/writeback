@@ -1,6 +1,6 @@
 //! Bounded encrypted replica ticks. The native caller must also hold the
 //! workspace writer guard; ApplyJournal serializes sync across processes, not
-//! Writeback editors. No provisioning, conflict resolution or plaintext API.
+//! Writeback editors. No provisioning or plaintext API.
 #![allow(dead_code)] // Integration is separately gated.
 
 use std::{
@@ -17,7 +17,9 @@ use rustix::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use writeback_sync_core::apply::{ApplyJournal, ApplyStatus, PendingApply, JOURNAL_DIR};
+use writeback_sync_core::apply::{
+    ApplyJournal, ApplyPoint, ApplyStatus, PendingApply, JOURNAL_DIR,
+};
 use writeback_sync_crypto::{
     CommitId, Mutation, ObjectId, ReceivedRevision, SealedRevision, Vault, VaultCheck, VaultId,
     MAX_ENVELOPE_BYTES,
@@ -33,6 +35,7 @@ use crate::{
 
 const STATE: &str = "encrypted-replica-v1.json";
 const TEMP: &str = "encrypted-replica-v1.tmp";
+const CONFLICT_TEMP: &str = "encrypted-replica-conflict-copy.tmp";
 const VERSION: u8 = 1;
 const PAGE: u32 = 8;
 const MAX_STATE: usize = 8 * 1024 * 1024;
@@ -180,6 +183,35 @@ struct ApplyMarker {
     object: String,
     commit: String,
     envelope: Hash,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keep_both: Option<ConflictCopy>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConflictCopy {
+    path: String,
+    parent: Inode,
+    digest: Hash,
+}
+
+/// Opaque, in-memory consent target; do not log or persist it. The caller must
+/// ask for fresh consent if a recheck fails. It contains no note bytes.
+#[derive(PartialEq, Eq)]
+pub(crate) struct NoteConflict {
+    root: Inode,
+    state: Hash,
+    entry: RevisionEntry,
+    envelope: Hash,
+    path: String,
+    parent: Inode,
+    local: Hash,
+}
+
+impl NoteConflict {
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
 }
 
 impl ApplyMarker {
@@ -448,6 +480,290 @@ pub(crate) async fn pull_only<K: EnrollmentKeyStore + Sync>(
     tick(root, run, issuer, subject, keys, ModeOfTick::Pull(through)).await
 }
 
+/// Inspect only the next authenticated incoming revision. No file or cursor is
+/// changed. The native caller must hold the workspace writer guard during each
+/// call (not across the time spent asking the user for consent).
+pub(crate) async fn inspect_note_conflict<K: EnrollmentKeyStore + Sync>(
+    root: &Path,
+    run: &AuthenticatedRun,
+    issuer: &str,
+    subject: &str,
+    keys: &K,
+) -> Result<Option<NoteConflict>> {
+    let account =
+        EnrollmentAccount::from_verified(run, issuer, subject).map_err(Error::Enrollment)?;
+    let ready = Unlocked::open(root, account, keys, true)?;
+    let remote = EncryptedTransport::new(run, ready.id);
+    let state = conflict_state(&ready)?;
+    Ok(probe_conflict(&ready, &remote, &state)
+        .await?
+        .map(|found| found.token))
+}
+
+/// Explicitly preserve the inspected local bytes in a new sibling Markdown
+/// note, then accept the selected remote revision at the original path. No
+/// outbound request is staged or sent; normal replication can publish the copy.
+/// If interrupted before journal publication, a completed sibling may remain;
+/// retry must not silently reuse, remove, or replace it.
+pub(crate) async fn keep_both_note_conflict<K: EnrollmentKeyStore + Sync>(
+    root: &Path,
+    run: &AuthenticatedRun,
+    issuer: &str,
+    subject: &str,
+    keys: &K,
+    consent: &NoteConflict,
+    copy_path: &str,
+) -> Result<()> {
+    let account =
+        EnrollmentAccount::from_verified(run, issuer, subject).map_err(Error::Enrollment)?;
+    let ready = Unlocked::open(root, account, keys, true)?;
+    let remote = EncryptedTransport::new(run, ready.id);
+    keep_both_unlocked(ready, &remote, consent, copy_path, |_| Ok(())).await
+}
+
+fn conflict_state(ready: &Unlocked) -> Result<State> {
+    let state = ready.load()?.ok_or(Error::NotInitialized)?;
+    if state.outbox.is_some() {
+        return Err(Error::OutboxPending);
+    }
+    if state.incoming_move.is_some()
+        || state.outgoing_move.is_some()
+        || fs_err(ready.disk.apply.pending())?.is_some()
+    {
+        return Err(Error::InvalidState);
+    }
+    Ok(state)
+}
+
+struct FoundConflict {
+    token: NoteConflict,
+    packet: ReceivedRevision,
+    verified: Verified,
+    dir: File,
+    local: Vec<u8>,
+}
+
+async fn probe_conflict(
+    ready: &Unlocked,
+    remote: &impl Remote,
+    state: &State,
+) -> Result<Option<FoundConflict>> {
+    if remote.get_check().await?.as_wire() != ready.check.as_wire() {
+        return Err(Error::PinChanged);
+    }
+    let after = state.checkpoint.cursor();
+    let page = remote.page(after, None).await?;
+    validate_page(&page, after, None)?;
+    let Some(&entry) = page.changes.first() else {
+        return Ok(None);
+    };
+    let packet = remote.read(entry).await?;
+    let verified = state.checkpoint.verify(&ready.key, entry, &packet)?;
+    let Mutation::Put { path, bytes } = verified.mutation() else {
+        return Ok(None);
+    };
+    if bytes.len() > MAX_FILE {
+        return Err(Error::Limit);
+    }
+    if !markdown(path) || state.checkpoint.is_move(&verified) {
+        return Ok(None);
+    }
+    let Some(dir) = parent(&ready.disk.root, path, false)? else {
+        return Ok(None);
+    };
+    let Some((local, _)) = observe_at(&dir, leaf(path))? else {
+        return Ok(None);
+    };
+    let digest = hash(&local);
+    if !divergent_note(&state.checkpoint, &verified, entry.object_id, digest)? {
+        return Ok(None);
+    }
+    let token = NoteConflict {
+        root: inode(&ready.disk.root)?,
+        state: state_hash(state)?,
+        entry,
+        envelope: hash(packet.as_wire()),
+        path: path.into(),
+        parent: inode(&dir)?,
+        local: digest,
+    };
+    Ok(Some(FoundConflict {
+        token,
+        packet,
+        verified,
+        dir,
+        local,
+    }))
+}
+
+fn markdown(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+fn live_note(checkpoint: &Checkpoint, object: ObjectId, path: &str) -> Result<bool> {
+    for head in checkpoint.live_paths() {
+        let (live_path, id, _) = head?;
+        if id == object {
+            return Ok(live_path == path);
+        }
+    }
+    Ok(false)
+}
+
+fn divergent_note(
+    checkpoint: &Checkpoint,
+    verified: &Verified,
+    object: ObjectId,
+    local: Hash,
+) -> Result<bool> {
+    let Mutation::Put { path, bytes } = verified.mutation() else {
+        return Ok(false);
+    };
+    if bytes.len() > MAX_FILE || !markdown(path) || !live_note(checkpoint, object, path)? {
+        return Ok(false);
+    }
+    match checkpoint.plan(verified, Some(local), None) {
+        Err(history::Error::LocalConflict) => Ok(true),
+        Err(error) => Err(error.into()),
+        Ok(_) => Ok(false),
+    }
+}
+
+fn parent_path(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+fn validate_sibling(path: &str, copy: &str) -> Result<()> {
+    supported(copy)?;
+    if !markdown(path)
+        || !markdown(copy)
+        || parent_path(path) != parent_path(copy)
+        || leaf(path).eq_ignore_ascii_case(leaf(copy))
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+
+fn validate_copy_path(checkpoint: &Checkpoint, path: &str, copy: &str) -> Result<()> {
+    validate_sibling(path, copy)?;
+    for head in checkpoint.live_paths() {
+        let (tracked, _, _) = head?;
+        // Never put local bytes at a tracked path, even if its file (or an
+        // entire tracked subtree) is currently missing on disk.
+        if tracked
+            .split('/')
+            .zip(copy.split('/'))
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        {
+            return Err(Error::Conflict);
+        }
+    }
+    Ok(())
+}
+
+fn check_conflict_copy(root: &File, copy: &ConflictCopy) -> Result<()> {
+    let dir = parent(root, &copy.path, false)?.ok_or(Error::Conflict)?;
+    if inode(&dir)? != copy.parent
+        || !observe_at(&dir, leaf(&copy.path))?
+            .is_some_and(|(bytes, _)| hash(&bytes) == copy.digest)
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+
+fn persist_conflict_copy(disk: &Disk, dir: &File, dest: &str, bytes: &[u8]) -> Result<()> {
+    if exact_stat(dir, dest)?.is_some() {
+        return Err(Error::Conflict);
+    }
+    // This private fixed slot is used only while holding the same sync lease.
+    // A previous interrupted write cannot be mistaken for a published note.
+    match fs::unlinkat(&disk.dir, CONFLICT_TEMP, AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => (),
+        Err(_) => return Err(Error::Filesystem),
+    }
+    let mut file = File::from(fs_err(fs::openat(
+        &disk.dir,
+        CONFLICT_TEMP,
+        NEW,
+        PRIVATE_FILE,
+    ))?);
+    fs_err(file.write_all(bytes))?;
+    fs_err(file.sync_all())?;
+    match fs::renameat_with(
+        &disk.dir,
+        CONFLICT_TEMP,
+        dir,
+        dest,
+        fs::RenameFlags::NOREPLACE,
+    ) {
+        Ok(()) => (),
+        Err(Errno::EXIST) => return Err(Error::Conflict),
+        Err(_) => return Err(Error::Filesystem),
+    }
+    fs_err(dir.sync_all())?;
+    fs_err(disk.dir.sync_all())
+}
+
+async fn keep_both_unlocked(
+    mut ready: Unlocked,
+    remote: &impl Remote,
+    consent: &NoteConflict,
+    copy_path: &str,
+    mut hook: impl FnMut(ApplyPoint) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut state = conflict_state(&ready)?;
+    let found = probe_conflict(&ready, remote, &state)
+        .await?
+        .ok_or(Error::Conflict)?;
+    if found.token != *consent {
+        return Err(Error::Conflict);
+    }
+    let (path, Some(bytes)) = mutation_parts(found.verified.mutation()) else {
+        return Err(Error::InvalidState);
+    };
+    validate_copy_path(&state.checkpoint, path, copy_path)?;
+    if inode(&ready.disk.dir)?.device != consent.parent.device {
+        return Err(Error::Filesystem);
+    }
+    let copy = ConflictCopy {
+        path: copy_path.into(),
+        parent: consent.parent,
+        digest: consent.local,
+    };
+    let next = next_state(&state, &found.verified)?;
+    let marker = apply_marker(&state, &next, consent.entry, &found.packet, Some(copy))?;
+    let copy = marker.keep_both.as_ref().ok_or(Error::InvalidState)?;
+    let wire = serde_json::to_vec(&marker).map_err(|_| Error::InvalidState)?;
+    persist_conflict_copy(&ready.disk, &found.dir, leaf(copy_path), &found.local)?;
+    check_conflict_copy(&ready.disk.root, copy)?;
+    let dir = parent(&ready.disk.root, path, false)?.ok_or(Error::Conflict)?;
+    if inode(&dir)? != consent.parent
+        || !observe_at(&dir, leaf(path))?.is_some_and(|(live, _)| live == found.local)
+    {
+        return Err(Error::Conflict);
+    }
+    fs_err(
+        ready
+            .disk
+            .apply
+            .prepare_with(path, Some(&found.local), Some(bytes), &wire, &mut hook),
+    )?;
+    finish_apply(
+        &mut ready.disk,
+        &mut state,
+        next,
+        path,
+        &wire,
+        Some(copy),
+        hook,
+    )?;
+    remember_matching(&ready, &mut state, found.verified.mutation())
+}
+
 #[derive(Clone, Copy)]
 enum ModeOfTick {
     Replicate,
@@ -516,23 +832,7 @@ async fn tick_unlocked(
     }
     let after = state.checkpoint.cursor();
     let page = remote.page(after, through).await?;
-    // The transport checks this too; do not rely on an unchecked high-water
-    // response to enable outgoing writes or bootstrap publication.
-    if page.through < after
-        || through.is_some_and(|end| page.through != end)
-        || page.changes.len() > PAGE as usize
-        || after.checked_add(page.changes.len() as i64) != Some(page.next_after)
-        || page.next_after > page.through
-        || page.has_more != (page.next_after < page.through)
-        || (page.has_more && page.changes.is_empty())
-    {
-        return Err(Error::InvalidState);
-    }
-    for (offset, entry) in page.changes.iter().enumerate() {
-        if entry.revision != after + offset as i64 + 1 {
-            return Err(Error::InvalidState);
-        }
-    }
+    validate_page(&page, after, through)?;
     for entry in page.changes {
         let packet = remote.read(entry).await?;
         receive(&mut ready, &mut state, entry, &packet)?;
@@ -554,6 +854,26 @@ async fn tick_unlocked(
         result.uploaded = true;
     }
     Ok(result)
+}
+
+fn validate_page(page: &ChangesPage, after: i64, through: Option<i64>) -> Result<()> {
+    // Independently validate the high-water response before taking action.
+    if page.through < after
+        || through.is_some_and(|end| page.through != end)
+        || page.changes.len() > PAGE as usize
+        || after.checked_add(page.changes.len() as i64) != Some(page.next_after)
+        || page.next_after > page.through
+        || page.has_more != (page.next_after < page.through)
+        || (page.has_more && page.changes.is_empty())
+    {
+        return Err(Error::InvalidState);
+    }
+    for (offset, entry) in page.changes.iter().enumerate() {
+        if entry.revision != after + offset as i64 + 1 {
+            return Err(Error::InvalidState);
+        }
+    }
+    Ok(())
 }
 
 async fn publish(ready: &Unlocked, remote: &impl Remote, state: &mut State) -> Result<()> {
@@ -825,15 +1145,7 @@ fn receive(
         .checkpoint
         .plan(&verified, local.as_deref().map(hash), None)?;
     let next = next_state(state, &verified)?;
-    let marker = ApplyMarker {
-        encrypted_replica_v1: true,
-        before_state: state_hash(state)?,
-        after_state: state_hash(&next)?,
-        revision: entry.revision,
-        object: entry.object_id.to_string(),
-        commit: entry.commit_id.to_string(),
-        envelope: hash(packet.as_wire()),
-    };
+    let marker = apply_marker(state, &next, entry, packet, None)?;
     let parent = match plan {
         Apply::AlreadyMatches | Apply::Remove { .. } => parent(&ready.disk.root, path, false)?,
         Apply::Put { .. } => parent(&ready.disk.root, path, true)?,
@@ -856,8 +1168,35 @@ fn receive(
             .apply
             .prepare(path, local.as_deref(), remote, &marker),
     )?;
-    finish_apply(&mut ready.disk, state, next, path, &marker)?;
+    finish_apply(
+        &mut ready.disk,
+        state,
+        next,
+        path,
+        &marker,
+        None,
+        |_| Ok(()),
+    )?;
     remember_matching(ready, state, verified.mutation())
+}
+
+fn apply_marker(
+    state: &State,
+    next: &State,
+    entry: RevisionEntry,
+    packet: &ReceivedRevision,
+    keep_both: Option<ConflictCopy>,
+) -> Result<ApplyMarker> {
+    Ok(ApplyMarker {
+        encrypted_replica_v1: true,
+        before_state: state_hash(state)?,
+        after_state: state_hash(next)?,
+        revision: entry.revision,
+        object: entry.object_id.to_string(),
+        commit: entry.commit_id.to_string(),
+        envelope: hash(packet.as_wire()),
+        keep_both,
+    })
 }
 
 fn finish_apply(
@@ -866,16 +1205,43 @@ fn finish_apply(
     next: State,
     path: &str,
     marker: &[u8],
+    copy: Option<&ConflictCopy>,
+    mut hook: impl FnMut(ApplyPoint) -> std::io::Result<()>,
 ) -> Result<()> {
-    let report = fs_err(disk.apply.recover())?.ok_or(Error::InvalidState)?;
+    if let Some(copy) = copy {
+        check_conflict_copy(&disk.root, copy)?;
+    }
+    let mut copy_error = None;
+    let report = disk.apply.recover_with(|point| {
+        hook(point)?;
+        if let Some(copy) = copy.filter(|_| point == ApplyPoint::AfterFinalCheck) {
+            if let Err(error) = check_conflict_copy(&disk.root, copy) {
+                copy_error = Some(error);
+                return Err(std::io::Error::other("conflict copy changed"));
+            }
+        }
+        Ok(())
+    });
+    if let Some(error) = copy_error {
+        return Err(error);
+    }
+    let report = fs_err(report)?.ok_or(Error::InvalidState)?;
     if report.path != path || report.checkpoint != marker {
         return Err(Error::InvalidState);
     }
     if report.status != ApplyStatus::Applied {
         return Err(Error::Conflict); // Leave intent and any displaced edit intact.
     }
+    if let Some(copy) = copy {
+        // If a non-cooperating editor changed the copy after our precheck,
+        // leave the original local bytes in the journal's displaced entry.
+        check_conflict_copy(&disk.root, copy)?;
+    }
     disk.save(&next)?;
-    fs_err(disk.apply.acknowledge())?;
+    if let Some(copy) = copy {
+        check_conflict_copy(&disk.root, copy)?;
+    }
+    fs_err(disk.apply.acknowledge_with(hook))?;
     *state = next;
     Ok(())
 }
@@ -897,6 +1263,13 @@ async fn recover(
     if current == marker.after_state && entry.revision == state.checkpoint.cursor() {
         // The apply was already durably accepted. Do not recover/replay it
         // against a potentially newer user edit after that transaction.
+        if let Some(copy) = &marker.keep_both {
+            validate_sibling(&pending.path, &copy.path)?;
+            if pending.before != Some(copy.digest) || pending.after == pending.before {
+                return Err(Error::InvalidState);
+            }
+            check_conflict_copy(&ready.disk.root, copy)?;
+        }
         return fs_err(ready.disk.apply.acknowledge());
     }
     if current != marker.before_state
@@ -916,14 +1289,31 @@ async fn recover(
     if path != pending.path || bytes.map(hash) != pending.after {
         return Err(Error::InvalidState);
     }
-    // The original compare operand must be either the old base, or the after
-    // bytes in the AlreadyMatches no-op case. Never authorize a local conflict.
-    state.checkpoint.plan(&verified, pending.before, None)?;
+    if let Some(copy) = &marker.keep_both {
+        validate_copy_path(&state.checkpoint, path, &copy.path)?;
+        if pending.before != Some(copy.digest)
+            || !divergent_note(&state.checkpoint, &verified, entry.object_id, copy.digest)?
+        {
+            return Err(Error::InvalidState);
+        }
+    } else {
+        // The default journal may replay only the old base or the after bytes
+        // in the AlreadyMatches no-op case. Never authorize a local conflict.
+        state.checkpoint.plan(&verified, pending.before, None)?;
+    }
     let next = next_state(state, &verified)?;
     if state_hash(&next)? != marker.after_state {
         return Err(Error::InvalidState);
     }
-    finish_apply(&mut ready.disk, state, next, path, &pending.checkpoint)?;
+    finish_apply(
+        &mut ready.disk,
+        state,
+        next,
+        path,
+        &pending.checkpoint,
+        marker.keep_both.as_ref(),
+        |_| Ok(()),
+    )?;
     remember_matching(ready, state, verified.mutation())
 }
 

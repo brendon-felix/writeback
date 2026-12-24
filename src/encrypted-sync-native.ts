@@ -41,6 +41,11 @@ export const encryptedSyncNative = {
     }
     throw new Error('Invalid encrypted sync recovery result.');
   },
+  async resolveNoteConflict(root: string): Promise<boolean> {
+    const result = await call<unknown>('encrypted_sync_resolve_note_conflict', root);
+    if (typeof result === 'boolean') return result;
+    throw new Error('Invalid encrypted sync conflict result.');
+  },
   async revealRecoveryCode(root: string): Promise<void> {
     await call<void>('encrypted_sync_reveal_recovery_code', root);
   },

@@ -34,6 +34,16 @@ it('sends only the current root and returns only contracted metadata', async () 
   ]);
 });
 
+it('resolves a conflict with native confirmation and only boolean metadata', async () => {
+  native.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    .mockResolvedValueOnce({ note: 'unexpected' }).mockRejectedValueOnce('unexpected native detail');
+  expect(await encryptedSyncNative.resolveNoteConflict(root)).toBe(false);
+  expect(await encryptedSyncNative.resolveNoteConflict(root)).toBe(true);
+  await expect(encryptedSyncNative.resolveNoteConflict(root)).rejects.toThrow('Invalid encrypted sync conflict result.');
+  await expect(encryptedSyncNative.resolveNoteConflict(root)).rejects.toThrow(/^Encrypted sync request failed\.$/);
+  expect(native.mock.calls).toEqual(Array.from({ length: 4 }, () => ['encrypted_sync_resolve_note_conflict', { root }]));
+});
+
 it('rejects invalid metadata and redacts native errors', async () => {
   native.mockResolvedValueOnce('unexpected').mockResolvedValueOnce(undefined).mockResolvedValueOnce({ openedRoot: root })
     .mockRejectedValueOnce(new Error('unexpected sensitive native detail'));

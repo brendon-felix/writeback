@@ -1396,6 +1396,7 @@ pub fn run() {
             sync_encrypted_desktop::encrypted_sync_create_or_resume,
             sync_encrypted_desktop::encrypted_sync_recover,
             sync_encrypted_desktop::encrypted_sync_reveal_recovery_code,
+            sync_encrypted_desktop::encrypted_sync_resolve_note_conflict,
             sync_recovery::account_sync_recovery_deleted,
             sync_recovery::account_sync_recovery_history,
             sync_recovery::account_sync_recovery_preview,

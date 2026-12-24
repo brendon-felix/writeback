@@ -129,6 +129,23 @@ pub(crate) async fn encrypted_sync_reveal_recovery_code(
     }
 }
 
+#[tauri::command]
+pub(crate) async fn encrypted_sync_resolve_note_conflict(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+    account: State<'_, SyncAccount>,
+    root: PathBuf,
+) -> Result<bool> {
+    require(&window)?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    return native::resolve_note_conflict(window, &desktop, &account, root).await;
+    #[allow(unreachable_code)]
+    {
+        let _ = (desktop, account, root);
+        Err(DISABLED.into())
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use native::tick;
 
@@ -463,6 +480,86 @@ mod native {
             display_code(&vault)
         })
         .await
+    }
+
+    pub(super) async fn resolve_note_conflict(
+        window: WebviewWindow,
+        desktop: &Desktop,
+        account: &SyncAccount,
+        root: PathBuf,
+    ) -> Result<bool> {
+        let _setup = SETUP.try_lock().map_err(|_| BUSY)?;
+        let (original, conflict) = {
+            let _writer = desktop
+                .vault_writes
+                .try_write()
+                .map_err(|_| "The vault is busy.")?;
+            active_root(desktop, &root)?;
+            let (run, who, identity) = verified(account).await?;
+            let folder = root.clone();
+            let issuer = who.issuer.clone();
+            let subject = who.subject.clone();
+            let runtime = tokio::runtime::Handle::current();
+            let conflict = off_thread(move || {
+                let keys = safe(EnrollmentOsKeys::new(identity))?;
+                runtime
+                    .block_on(replica::inspect_note_conflict(
+                        &folder, &run, &issuer, &subject, &keys,
+                    ))
+                    .map_err(replica_message)
+                    .map_err(str::to_owned)
+            })
+            .await?
+            .ok_or("There is no conflicting note eligible for Keep Both. No files were changed.")?;
+            (who, conflict)
+        };
+        let filename = format!("Conflict {}.md", uuid::Uuid::new_v4());
+        let copy = conflict.path().rsplit_once('/').map_or_else(
+            || filename.clone(),
+            |(parent, _)| format!("{parent}/{filename}"),
+        );
+        if copy.len() > 1024 {
+            return Err(
+                "The conflict folder path is too long to save a safe copy. No files were changed."
+                    .into(),
+            );
+        }
+        let dialog = window.dialog().message(format!(
+            "Keep both versions of {}? Your local version will be saved as {}. The synced version will take the original name. If the note changes before confirmation, Writeback will stop.", conflict.path(), filename,
+        )).title("Resolve encrypted sync conflict").parent(&window)
+            .buttons(MessageDialogButtons::OkCancelCustom("Keep Both".into(), "Cancel".into()));
+        if !off_thread(move || Ok(dialog.blocking_show())).await? {
+            return Ok(false);
+        }
+        let _writer = desktop
+            .vault_writes
+            .try_write()
+            .map_err(|_| "The vault is busy.")?;
+        active_root(desktop, &root)?;
+        let (run, who, identity) = verified(account).await?;
+        if who != original {
+            return Err("The sign-in session changed. Try again.".into());
+        }
+        let folder = root.clone();
+        let runtime = tokio::runtime::Handle::current();
+        let result = off_thread(move || {
+            let keys = safe(EnrollmentOsKeys::new(identity))?;
+            runtime
+                .block_on(replica::keep_both_note_conflict(
+                    &folder,
+                    &run,
+                    &who.issuer,
+                    &who.subject,
+                    &keys,
+                    &conflict,
+                    &copy,
+                ))
+                .map_err(replica_message)
+                .map_err(str::to_owned)
+        })
+        .await;
+        let _ = window.emit("vault-files-changed", root.to_string_lossy());
+        result.map(|()| true)
     }
 
     fn replica_message(error: replica::Error) -> &'static str {

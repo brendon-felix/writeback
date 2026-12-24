@@ -261,6 +261,7 @@
   let accountRecoveryRoot = $state('');
   let accountSnapshot = $state.raw<AccountSyncSnapshot>({ phase: 'idle' });
   let accountSyncBusy = false;
+  let resolvingSyncConflict = $state(false);
   let accountSyncInterval: ReturnType<typeof setTimeout> | undefined;
   let accountBackoff = 1000;
   const accountRoot = $derived(loaded && workspaceInfo.kind === 'folder' ? workspaceInfo.root : '');
@@ -273,7 +274,7 @@
   async function runAccountTick() {
     const root = accountEnrollment;
     if (!root || root !== accountRoot || accountSnapshot.paused || quitting) return;
-    if (accountSyncBusy || switchingWorkspace || vaultChanging || protectedSyncPaths().length) { queueAccountTick(1200); return; }
+    if (accountSyncBusy || resolvingSyncConflict || switchingWorkspace || vaultChanging || protectedSyncPaths().length) { queueAccountTick(1200); return; }
     accountSyncBusy = true;
     accountSnapshot = { ...accountSnapshot, phase: 'syncing', error: null };
     try {
@@ -3069,7 +3070,7 @@
 
   function runShortcut(command: WorkspaceShortcut): boolean {
     if (quitting || switchingWorkspace) return false;
-    if (vaultChanging) return true;
+    if (vaultChanging || resolvingSyncConflict) return true;
     if (palette) {
       if (command === 'command-palette' || command === 'close-tab') void dismissCommandPalette();
       else if (command === 'quit') void quitAfterSaving();
@@ -3495,7 +3496,7 @@
 
 <svelte:window onpointermove={trackPointer} onpointerup={endResize} onpointercancel={endResize} onblur={endResize} />
 
-<div class="workspace" class:rail-collapsed={!railDocked} class:focus-mode={focusMode} class:resizing inert={quitting || switchingWorkspace || vaultChanging} style:--rail-width={`${railWidth}px`}>
+<div class="workspace" class:rail-collapsed={!railDocked} class:focus-mode={focusMode} class:resizing inert={quitting || switchingWorkspace || vaultChanging || resolvingSyncConflict} style:--rail-width={`${railWidth}px`}>
   {#if isWindows}<WindowControls />{/if}
   <aside class="rail-dock" id="notes-sidebar" aria-label="Notes sidebar" inert={!railDocked} aria-hidden={!railDocked}>
     <div class="rail dock-panel">{@render sidebar(false)}</div>
@@ -3630,6 +3631,16 @@
       {#if accountEnrollment === workspaceInfo.root}
         <AccountSyncStatus vaultKey={workspaceInfo.root} status={accountSnapshot} onPause={() => setAccountPaused(true)}
           onResume={() => setAccountPaused(false)} onSyncNow={runAccountTick}
+          onResolveConflict={encryptedMode ? async () => {
+            const root = accountRoot;
+            if (!root || root !== accountEnrollment || accountSyncBusy || resolvingSyncConflict || switchingWorkspace || vaultChanging || protectedSyncPaths().length) {
+              throw new Error('Save pending edits and wait for vault operations to finish before resolving a conflict.');
+            }
+            resolvingSyncConflict = true;
+            try {
+              if (await encryptedSyncNative.resolveNoteConflict(root) && root === accountEnrollment) queueAccountTick(0);
+            } finally { resolvingSyncConflict = false; }
+          } : undefined}
           onOpenRecovery={encryptedMode ? undefined : () => { accountRecoveryRoot = workspaceInfo.kind === 'folder' ? workspaceInfo.root : ''; }} />
       {:else}
         <SyncStatus root={workspaceInfo.root} activePath={activePath ?? undefined} refreshKey={syncRefreshKey} protectedPaths={protectedSyncPaths} />
