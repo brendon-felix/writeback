@@ -482,6 +482,42 @@ mod native {
         .await
     }
 
+    enum Issue {
+        Note(replica::NoteConflict),
+        Deletions(replica::HeldDeletions),
+    }
+
+    /// Consent covers only the listed files. A file that comes back before it
+    /// is deleted elsewhere is no longer missing, so it is kept.
+    async fn confirm_deletions(
+        window: &WebviewWindow,
+        desktop: &Desktop,
+        root: PathBuf,
+        held: replica::HeldDeletions,
+    ) -> Result<bool> {
+        const SHOWN: usize = 10;
+        let paths = held.paths();
+        let mut list = paths
+            .iter()
+            .take(SHOWN)
+            .map(|path| format!("• {path}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if paths.len() > SHOWN {
+            list.push_str(&format!("\n…and {} more", paths.len() - SHOWN));
+        }
+        let dialog = window.dialog().message(format!(
+            "{} synced files are missing from this vault. Delete them from your other devices too?\n\n{list}\n\nIf you did not delete them, choose Cancel and put the files back. Nothing is deleted elsewhere until you confirm.", paths.len(),
+        )).title("Review deletions").parent(window)
+            .buttons(MessageDialogButtons::OkCancelCustom("Delete Everywhere".into(), "Cancel".into()));
+        if !off_thread(move || Ok(dialog.blocking_show())).await? {
+            return Ok(false);
+        }
+        active_root(desktop, &root)?;
+        held.approve();
+        Ok(true)
+    }
+
     pub(super) async fn resolve_note_conflict(
         window: WebviewWindow,
         desktop: &Desktop,
@@ -489,7 +525,7 @@ mod native {
         root: PathBuf,
     ) -> Result<bool> {
         let _setup = SETUP.try_lock().map_err(|_| BUSY)?;
-        let (original, conflict) = {
+        let (original, issue) = {
             let _writer = desktop
                 .vault_writes
                 .try_write()
@@ -500,18 +536,29 @@ mod native {
             let issuer = who.issuer.clone();
             let subject = who.subject.clone();
             let runtime = tokio::runtime::Handle::current();
-            let conflict = off_thread(move || {
-                let keys = safe(EnrollmentOsKeys::new(identity))?;
-                runtime
+            let issue = off_thread(move || {
+                let keys = safe(EnrollmentOsKeys::new(identity.clone()))?;
+                let conflict = runtime
                     .block_on(replica::inspect_note_conflict(
                         &folder, &run, &issuer, &subject, &keys,
                     ))
-                    .map_err(replica_message)
-                    .map_err(str::to_owned)
+                    .map_err(replica_message)?;
+                if let Some(conflict) = conflict {
+                    return Ok(Some(Issue::Note(conflict)));
+                }
+                Ok(replica::held_deletions(&folder, identity, &keys)
+                    .map_err(replica_message)?
+                    .map(Issue::Deletions))
             })
             .await?
-            .ok_or("There is no conflicting note eligible for Keep Both. No files were changed.")?;
-            (who, conflict)
+            .ok_or(
+                "There is no conflicting note or held deletion to review. No files were changed.",
+            )?;
+            (who, issue)
+        };
+        let conflict = match issue {
+            Issue::Note(conflict) => conflict,
+            Issue::Deletions(held) => return confirm_deletions(&window, desktop, root, held).await,
         };
         let filename = format!("Conflict {}.md", uuid::Uuid::new_v4());
         let copy = conflict.path().rsplit_once('/').map_or_else(
@@ -570,6 +617,8 @@ mod native {
                 "Encrypted sync is blocked by conflicting changes. Keep both devices’ files; don’t remove sync state or enroll this folder again.",
             Error::RenameBlocked =>
                 "Encrypted sync could not safely identify a rename or deletion. Keep a backup of this folder before moving or restoring any files.",
+            Error::DeletionsPaused =>
+                "Many files are missing from this vault, so Writeback has not deleted them from your other devices. Choose Resolve sync issue… to review them, or put the files back.",
             Error::Limit | Error::Transport(TransportError::TooLarge) =>
                 "This vault exceeds an encrypted sync size limit. Your files remain local; keep a backup.",
             Error::Transport(TransportError::RequestFailed | TransportError::RunUnavailable) =>
@@ -597,10 +646,13 @@ mod native {
                     &keys,
                 ))
                 .map_err(replica_message)?;
-            Ok(tick.cursor < tick.through || tick.uploaded)
+            Ok((tick.cursor < tick.through || tick.uploaded, tick.received))
         })
         .await;
-        let _ = window.emit("vault-files-changed", root.to_string_lossy());
-        result
+        // A failed tick can apply a revision before reporting its error.
+        if !matches!(result, Ok((_, false))) {
+            let _ = window.emit("vault-files-changed", root.to_string_lossy());
+        }
+        result.map(|(more, _)| more)
     }
 }

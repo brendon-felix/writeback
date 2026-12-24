@@ -51,7 +51,7 @@
   } as const;
   const working = {
     pause: 'Pausing sync…', resume: 'Resuming sync…', sync: 'Requesting sync…',
-    refresh: 'Checking sync…', recovery: 'Opening recovery…', conflict: 'Checking for a note conflict…',
+    refresh: 'Checking sync…', recovery: 'Opening recovery…', conflict: 'Checking the sync issue…',
   } as const;
   type Action = keyof typeof working;
 
@@ -147,7 +147,7 @@
       <button type="button" aria-disabled={!!pending} onclick={() => void run('refresh', onRefresh)}>Check status</button>
     {/if}
     {#if onResolveConflict && phase === 'attention'}
-      <button type="button" aria-disabled={!!pending} onclick={() => void run('conflict', onResolveConflict)}>Resolve note conflict…</button>
+      <button type="button" aria-disabled={!!pending} onclick={() => void run('conflict', onResolveConflict)}>Resolve sync issue…</button>
     {/if}
     {#if onOpenRecovery}
       <button type="button" aria-disabled={!!pending} onclick={() => void run('recovery', onOpenRecovery)}>Recover deleted files…</button>

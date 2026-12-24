@@ -8,7 +8,8 @@ use std::{
     fs::File,
     io::{Read, Write},
     path::Path,
-    time::SystemTime,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use rustix::{
@@ -60,6 +61,16 @@ const NEW: OFlags = OFlags::WRONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
+/// One tick holds the workspace writer lock, so start no more work after this.
+const BUDGET: Duration = Duration::from_secs(1);
+/// A file changed this recently could change again within one timestamp step.
+const SETTLED: Duration = Duration::from_secs(2);
+/// Reread everything this often, in case a change left no trace in metadata.
+const FULL_SCAN: Duration = Duration::from_secs(15 * 60);
+/// Ask before sending this many deletions, or half of a small vault.
+const MANY_DELETIONS: usize = 25;
+const FEW_DELETIONS: usize = 5;
+
 type Hash = [u8; 32];
 type Result<T> = std::result::Result<T, Error>;
 
@@ -77,6 +88,7 @@ pub(crate) enum Error {
     Conflict,
     RenameBlocked,
     OutboxPending,
+    DeletionsPaused,
     Limit,
 }
 
@@ -100,6 +112,8 @@ pub(crate) struct Tick {
     pub(crate) cursor: i64,
     pub(crate) through: i64,
     pub(crate) uploaded: bool,
+    /// Files here may have changed.
+    pub(crate) received: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -238,6 +252,7 @@ struct Unlocked {
     id: VaultId,
     key: Vault,
     check: VaultCheck,
+    budget: Duration,
 }
 
 // Private remote seam so tests can model ambiguous responses and immutable
@@ -415,6 +430,7 @@ impl Unlocked {
             id: enrolled.id,
             key: enrolled.vault,
             check,
+            budget: BUDGET,
         })
     }
 
@@ -805,8 +821,10 @@ async fn tick_unlocked(
     remote: &impl Remote,
     mode: ModeOfTick,
 ) -> Result<Tick> {
+    let started = Instant::now();
     let mut state = ready.load()?.ok_or(Error::NotInitialized)?;
     let pending = fs_err(ready.disk.apply.pending())?;
+    let mut received = pending.is_some() || state.incoming_move.is_some();
     let through = match mode {
         ModeOfTick::Replicate => None,
         ModeOfTick::Pull(through) => through,
@@ -848,30 +866,41 @@ async fn tick_unlocked(
                     cursor: state.checkpoint.cursor(),
                     through: state.checkpoint.cursor(),
                     uploaded: true,
+                    received,
                 });
             }
         }
     }
-    let after = state.checkpoint.cursor();
-    let page = remote.page(after, through).await?;
-    validate_page(&page, after, through)?;
-    for entry in page.changes {
-        let packet = remote.read(entry).await?;
-        let mut verified = state.checkpoint.verify(&ready.key, entry, &packet)?;
-        if !state.checkpoint.is_move(&verified) {
-            fetch_chunks(&ready, remote, entry.object_id, &mut verified).await?;
+    let mut result = loop {
+        let after = state.checkpoint.cursor();
+        let page = remote.page(after, through).await?;
+        validate_page(&page, after, through)?;
+        for entry in page.changes {
+            received = true;
+            let packet = remote.read(entry).await?;
+            let mut verified = state.checkpoint.verify(&ready.key, entry, &packet)?;
+            if !state.checkpoint.is_move(&verified) {
+                fetch_chunks(&ready, remote, entry.object_id, &mut verified).await?;
+            }
+            receive(&mut ready, &mut state, entry, &packet, verified)?;
         }
-        receive(&mut ready, &mut state, entry, &packet, verified)?;
-    }
-    let mut result = Tick {
-        cursor: state.checkpoint.cursor(),
-        through: page.through,
-        uploaded: false,
+        let result = Tick {
+            cursor: state.checkpoint.cursor(),
+            through: page.through,
+            uploaded: false,
+            received,
+        };
+        if matches!(mode, ModeOfTick::Pull(_)) {
+            return Ok(result);
+        }
+        if !page.has_more {
+            break result;
+        }
+        if started.elapsed() >= ready.budget {
+            return Ok(result);
+        }
     };
-    if page.has_more || matches!(mode, ModeOfTick::Pull(_)) {
-        return Ok(result);
-    }
-    if let Some(outbox) = outgoing(&ready, remote, &mut state).await? {
+    while let Some(outbox) = outgoing(&ready, remote, &mut state).await? {
         state.outbox = Some(outbox);
         ready.disk.save(&state)?;
         match publish(&ready, remote, &mut state).await {
@@ -885,6 +914,9 @@ async fn tick_unlocked(
         result.cursor = state.checkpoint.cursor();
         result.through = result.cursor;
         result.uploaded = true;
+        if started.elapsed() >= ready.budget {
+            break;
+        }
     }
     Ok(result)
 }
@@ -1544,11 +1576,123 @@ fn observe_at(dir: &File, leaf: &str) -> Result<Option<(Vec<u8>, Option<Observed
     Ok(Some((bytes, identity)))
 }
 
+/// Metadata that changes whenever a file's bytes or folder do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Fingerprint {
+    file: (u64, u64),
+    parent: Inode,
+    size: i64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl Fingerprint {
+    #[allow(clippy::unnecessary_cast)] // Field types differ between platforms.
+    fn new(stat: &Stat, parent: Inode) -> Self {
+        Self {
+            file: (stat.st_dev as u64, stat.st_ino as u64),
+            parent,
+            size: stat.st_size as i64,
+            modified: (stat.st_mtime as i64, stat.st_mtime_nsec as i64),
+            changed: (stat.st_ctime as i64, stat.st_ctime_nsec as i64),
+        }
+    }
+
+    /// Whether the file last changed well before `now`. Unlike the
+    /// modification time, programs cannot set the change time.
+    fn settled(&self, now: SystemTime) -> bool {
+        let changed = u64::try_from(self.changed.0).map(|s| UNIX_EPOCH + Duration::from_secs(s));
+        changed.is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > SETTLED))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Seen {
+    fingerprint: Fingerprint,
+    digest: Hash,
+    identity: Option<Observed>,
+}
+
+/// What this process remembers about an open vault. Losing it costs one full
+/// scan and, during a large deletion, one more confirmation.
+#[derive(Default)]
+struct Memory {
+    files: BTreeMap<String, Seen>,
+    full_scan: Option<Instant>,
+    /// Objects whose deletion the user confirmed.
+    approved: BTreeSet<String>,
+}
+
+static MEMORY: Mutex<BTreeMap<(u64, u64), Memory>> = Mutex::new(BTreeMap::new());
+
+fn memory() -> MutexGuard<'static, BTreeMap<(u64, u64), Memory>> {
+    MEMORY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[derive(Default)]
 struct Scan {
     paths: BTreeSet<String>,
     visited: usize,
     bytes: usize,
+    /// Contents by path, if asked for. Files being written are left out.
+    files: Option<BTreeMap<String, Seen>>,
+    known: BTreeMap<String, Seen>,
+}
+
+/// Hash a file without forcing it to disk; whatever is sent is read again by
+/// `observe_at`. `None` if the file is changing underneath.
+fn glance(dir: &File, name: &str, before: &Stat, parent: Inode) -> Result<Option<Seen>> {
+    let fingerprint = Fingerprint::new(before, parent);
+    let file = open_regular(dir, name, before)?;
+    let bytes = zeroize::Zeroizing::new(bounded_read(&file, MAX_FILE)?);
+    let after = fs_err(fs::fstat(&file))?;
+    if Fingerprint::new(&after, parent) != fingerprint || after.st_size as usize != bytes.len() {
+        return Ok(None);
+    }
+    let identity = match fs_err(file.metadata())?.created() {
+        Ok(created) => Some(Observed {
+            file: inode(&file)?,
+            created,
+            parent,
+        }),
+        Err(_) => None, // This filesystem cannot prove rename identity.
+    };
+    Ok(Some(Seen {
+        fingerprint,
+        digest: hash(&bytes),
+        identity,
+    }))
+}
+
+/// Scan with contents, rereading only files whose metadata changed.
+fn scan_contents(root: &File) -> Result<Scan> {
+    let id = inode(root)?;
+    let key = (id.device, id.inode);
+    let mut scan = Scan {
+        files: Some(BTreeMap::new()),
+        ..Scan::default()
+    };
+    let mut full_scan = None;
+    if let Some(memory) = memory().get(&key) {
+        full_scan = memory.full_scan.filter(|at| at.elapsed() < FULL_SCAN);
+        if full_scan.is_some() {
+            scan.known = memory.files.clone();
+        }
+    }
+    // Judge age from before any read: a later write must get a newer time.
+    let now = SystemTime::now();
+    scan.walk(root, "")?;
+    let files = scan.files.iter().flatten();
+    let settled = files
+        .filter(|(_, seen)| seen.fingerprint.settled(now))
+        .map(|(path, seen)| (path.clone(), *seen))
+        .collect();
+    let mut all = memory();
+    let memory = all.entry(key).or_default();
+    memory.files = settled;
+    memory.full_scan = full_scan.or_else(|| Some(Instant::now()));
+    drop(all);
+    Ok(scan)
 }
 
 /// Check a candidate upload tree without modifying it or contacting a service.
@@ -1566,6 +1710,7 @@ pub(crate) fn preflight(root: &Path) -> Result<()> {
 impl Scan {
     fn walk(&mut self, dir: &File, prefix: &str) -> Result<()> {
         let mut folded = BTreeSet::new();
+        let here = inode(dir)?;
         for entry in fs_err(Dir::read_from(dir))? {
             let entry = fs_err(entry)?;
             let bytes = entry.file_name().to_bytes();
@@ -1600,6 +1745,17 @@ impl Scan {
                         return Err(Error::Limit);
                     }
                     self.bytes += size;
+                    if let Some(files) = &mut self.files {
+                        let fingerprint = Fingerprint::new(&found, here);
+                        let known = self.known.get(&path);
+                        let seen = match known.filter(|seen| seen.fingerprint == fingerprint) {
+                            Some(seen) => Some(*seen),
+                            None => glance(dir, name, &found, here)?,
+                        };
+                        if let Some(seen) = seen {
+                            files.insert(path.clone(), seen);
+                        }
+                    }
                     self.paths.insert(path);
                 }
                 _ => return Err(Error::Conflict),
@@ -1635,67 +1791,157 @@ fn move_source<'a>(
     Ok(None)
 }
 
+type Present<'a> = BTreeMap<&'a str, (ObjectId, Hash)>;
+type Missing<'a> = Vec<(&'a str, ObjectId, Hash)>;
+
+fn present(checkpoint: &Checkpoint) -> Result<Present<'_>> {
+    Ok(checkpoint
+        .live_paths()
+        .map(|item| item.map(|(path, object, digest)| (path, (object, digest))))
+        .collect::<std::result::Result<_, _>>()?)
+}
+
+/// Hidden entries are never synced, so moving a file into one is a deletion.
+fn missing<'a>(present: &Present<'a>, scan: &Scan) -> Missing<'a> {
+    present
+        .iter()
+        .filter(|(path, _)| !scan.paths.contains(**path))
+        .map(|(path, (object, digest))| (*path, *object, *digest))
+        .collect()
+}
+
+/// Large losses the user has not confirmed. A file whose bytes are still in the
+/// vault, or whose name only changed spelling, is not a loss.
+fn unconfirmed<'a>(
+    root: &File,
+    missing: &Missing<'a>,
+    scan: &Scan,
+    tracked: usize,
+) -> Result<Missing<'a>> {
+    let id = inode(root)?;
+    let mut all = memory();
+    let approved = &mut all.entry((id.device, id.inode)).or_default().approved;
+    if !approved.is_empty() {
+        // Consent ends once a file is deleted or comes back.
+        let gone: BTreeSet<_> = missing.iter().map(|(_, id, _)| id.to_string()).collect();
+        approved.retain(|object| gone.contains(object));
+    }
+    if missing.len() < FEW_DELETIONS {
+        return Ok(Vec::new());
+    }
+    let names: BTreeSet<_> = scan
+        .paths
+        .iter()
+        .map(|path| writeback_sync_core::fold_name(path))
+        .collect();
+    let kept: BTreeSet<_> = scan.files.iter().flatten().map(|(_, s)| s.digest).collect();
+    let lost: Missing<'a> = missing
+        .iter()
+        .filter(|(path, object, digest)| {
+            !kept.contains(digest)
+                && !names.contains(&writeback_sync_core::fold_name(path))
+                && !approved.contains(&object.to_string())
+        })
+        .copied()
+        .collect();
+    let many =
+        lost.len() >= MANY_DELETIONS || lost.len() >= FEW_DELETIONS && lost.len() * 2 >= tracked;
+    Ok(if many { lost } else { Vec::new() })
+}
+
+/// Deletions held back until the user confirms them. In memory only: do not
+/// log or persist the paths.
+pub(crate) struct HeldDeletions {
+    root: (u64, u64),
+    objects: BTreeSet<String>,
+    paths: Vec<String>,
+}
+
+impl HeldDeletions {
+    pub(crate) fn paths(&self) -> &[String] {
+        &self.paths
+    }
+
+    /// Let exactly these files be deleted on every device by the next ticks.
+    pub(crate) fn approve(self) {
+        let mut all = memory();
+        let memory = all.entry(self.root).or_default();
+        memory.approved.extend(self.objects);
+    }
+}
+
+/// Local only. The caller holds the workspace writer guard during the call.
+pub(crate) fn held_deletions<K: EnrollmentKeyStore>(
+    root: &Path,
+    account: EnrollmentAccount,
+    keys: &K,
+) -> Result<Option<HeldDeletions>> {
+    held_unlocked(&Unlocked::open(root, account, keys, true)?)
+}
+
+fn held_unlocked(ready: &Unlocked) -> Result<Option<HeldDeletions>> {
+    let state = ready.load()?.ok_or(Error::NotInitialized)?;
+    let present = present(&state.checkpoint)?;
+    let scan = scan_contents(&ready.disk.root)?;
+    let missing = missing(&present, &scan);
+    let held = unconfirmed(&ready.disk.root, &missing, &scan, present.len())?;
+    if held.is_empty() {
+        return Ok(None);
+    }
+    let id = inode(&ready.disk.root)?;
+    Ok(Some(HeldDeletions {
+        root: (id.device, id.inode),
+        objects: held.iter().map(|(_, id, _)| id.to_string()).collect(),
+        paths: held.iter().map(|(path, _, _)| (*path).into()).collect(),
+    }))
+}
+
 async fn outgoing(
     ready: &Unlocked,
     remote: &impl Remote,
     state: &mut State,
 ) -> Result<Option<Outbox>> {
     let checkpoint = &state.checkpoint;
-    let present = checkpoint
-        .live_paths()
-        .map(|item| item.map(|(path, object, digest)| (path, (object, digest))))
-        .collect::<std::result::Result<BTreeMap<_, _>, _>>()?;
-    let mut scan = Scan::default();
-    scan.walk(&ready.disk.root, "")?;
-    // Hidden entries are never synced, so moving a file into one is a deletion.
-    let missing: Vec<_> = present
-        .iter()
-        .filter(|(path, _)| !scan.paths.contains(**path))
-        .map(|(path, (object, digest))| (*path, *object, *digest))
-        .collect();
-    let mut total = 0;
+    let present = present(checkpoint)?;
+    let scan = scan_contents(&ready.disk.root)?;
+    let missing = missing(&present, &scan);
     let mut put = None;
     let mut rename = None;
     let mut observed = state.observed.clone();
-    for path in &scan.paths {
-        let dir = parent(&ready.disk.root, path, false)?.ok_or(Error::Conflict)?;
-        let (bytes, identity) = observe_at(&dir, leaf(path))?.ok_or(Error::Conflict)?;
-        total += bytes.len();
-        if total > MAX_SCAN_BYTES {
-            return Err(Error::Limit);
-        }
-        let digest = hash(&bytes);
+    for (path, seen) in scan.files.iter().flatten() {
         let base = present.get(path.as_str());
-        if base.is_some_and(|(_, base_digest)| *base_digest == digest) {
-            if let Some(identity) = identity {
+        if base.is_some_and(|(_, digest)| *digest == seen.digest) {
+            if let Some(identity) = seen.identity {
                 observed.insert(path.clone(), identity);
             }
             continue;
         }
         // A proven move keeps its object. Anything else is an independent put,
         // uploaded before the old path is deleted so no bytes go missing.
-        let source = match identity {
+        let source = match seen.identity {
             Some(identity) if base.is_none() && rename.is_none() => {
-                move_source(ready, state, &missing, path, digest, identity)?
+                move_source(ready, state, &missing, path, seen.digest, identity)?
                     .map(|(from, object)| (from, object, identity))
             }
             _ => None,
         };
         if let Some((from, object, identity)) = source {
-            rename = Some((from, object, path, bytes, identity));
+            rename = Some((from, object, path, seen.digest, identity));
         } else if put.is_none() {
-            put = Some((path, bytes, base.map(|(object, _)| *object)));
+            put = Some((path, base.map(|(object, _)| *object)));
         }
     }
-    if let Some((from, object, to, bytes, identity)) = rename {
+    if let Some((from, object, to, digest, identity)) = rename {
         // Require the original parent, durable source absence, and the same
         // destination inode and bytes immediately before staging the intent.
         let old_parent = parent(&ready.disk.root, from, false)?.ok_or(Error::RenameBlocked)?;
         let new_parent = parent(&ready.disk.root, to, false)?.ok_or(Error::RenameBlocked)?;
         let old = state.observed.get(from).ok_or(Error::RenameBlocked)?;
+        let (bytes, live) = observe_at(&new_parent, leaf(to))?.ok_or(Error::RenameBlocked)?;
         if inode(&old_parent)? != old.parent
             || exact_stat(&old_parent, leaf(from))?.is_some()
-            || observe_at(&new_parent, leaf(to))? != Some((bytes.clone(), Some(identity)))
+            || live != Some(identity)
+            || hash(&bytes) != digest
         {
             return Err(Error::RenameBlocked);
         }
@@ -1717,12 +1963,14 @@ async fn outgoing(
         return Ok(Some(outbox));
     }
     // A path can only be reused once the tracked file it replaces is deleted.
-    let blocking = put.as_ref().and_then(|(path, _, _)| {
+    let blocking = put.as_ref().and_then(|(path, _)| {
         missing
             .iter()
             .find(|(old, _, _)| history::collides(old, path))
     });
-    if let (Some((path, bytes, object)), None) = (put, blocking) {
+    if let (Some((path, object)), None) = (put, blocking) {
+        // Read again, durably: the bytes sent must survive a crash here too.
+        let bytes = observe(&ready.disk.root, path)?.ok_or(Error::Conflict)?;
         let object = match object {
             Some(object) => object,
             None => ObjectId::generate().map_err(|_| Error::InvalidState)?,
@@ -1731,7 +1979,16 @@ async fn outgoing(
         state.observed = observed;
         return Ok(Some(outbox));
     }
-    if let Some((path, object, _)) = blocking.or(missing.first()) {
+    let held = unconfirmed(&ready.disk.root, &missing, &scan, present.len())?;
+    let is_held = |object: &ObjectId| held.iter().any(|(_, id, _)| id == object);
+    let next = match blocking {
+        Some(blocking) => Some(blocking).filter(|(_, object, _)| !is_held(object)),
+        None => missing.iter().find(|(_, object, _)| !is_held(object)),
+    };
+    if next.is_none() && !held.is_empty() {
+        return Err(Error::DeletionsPaused);
+    }
+    if let Some((path, object, _)) = next {
         match observe(&ready.disk.root, path) {
             Ok(None) => (),
             // Only another spelling of this path is present.

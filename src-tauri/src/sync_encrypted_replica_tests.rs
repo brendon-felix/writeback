@@ -202,6 +202,7 @@ impl Fixture {
             id: self.id,
             key: Vault::unlock(self.id, &self.keys, &self.check).unwrap(),
             check: VaultCheck::from_wire(self.check.as_wire().to_vec()).unwrap(),
+            budget: Duration::ZERO, // One page or upload per tick.
         }
     }
 
@@ -1400,11 +1401,130 @@ async fn large_files_edit_rename_and_recover_from_lost_or_damaged_chunks() {
 
 async fn settle(from: &Fixture, to: &Fixture, remote: &Fake<'_>) {
     for (fixture, mode) in [(from, ModeOfTick::Replicate), (to, ModeOfTick::Pull(None))] {
-        for _ in 0..40 {
+        for _ in 0..200 {
             let tick = tick_unlocked(fixture.unlock(), remote, mode).await.unwrap();
             if !tick.uploaded && tick.cursor == tick.through {
                 break;
             }
         }
     }
+}
+
+#[tokio::test]
+async fn many_deletions_wait_for_consent_while_other_changes_sync() {
+    let (left, right) = paired();
+    let remote = left.remote();
+    diskfs::create_dir(left.root.join("Old")).unwrap();
+    for n in 0..MANY_DELETIONS {
+        diskfs::write(left.root.join(format!("Old/{n}.md")), format!("note {n}")).unwrap();
+    }
+    settle(&left, &right, &remote).await;
+    // Moving a whole folder loses nothing, so it needs no consent.
+    diskfs::rename(left.root.join("Old"), left.root.join("New")).unwrap();
+    settle(&left, &right, &remote).await;
+    assert_eq!(
+        diskfs::read(right.root.join("New/3.md")).unwrap(),
+        b"note 3"
+    );
+    assert!(!right.root.join("Old/3.md").exists());
+    assert!(held_unlocked(&left.unlock()).unwrap().is_none());
+
+    diskfs::remove_dir_all(left.root.join("New")).unwrap();
+    diskfs::write(left.root.join("Fresh.md"), b"still uploads").unwrap();
+    let sent = remote.entries.borrow().len();
+    assert!(
+        tick_unlocked(left.unlock(), &remote, ModeOfTick::Replicate)
+            .await
+            .unwrap()
+            .uploaded
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            tick_unlocked(left.unlock(), &remote, ModeOfTick::Replicate)
+                .await
+                .err(),
+            Some(Error::DeletionsPaused)
+        );
+    }
+    assert_eq!(remote.entries.borrow().len(), sent + 1);
+    // Incoming changes are still applied while deletions wait.
+    diskfs::write(right.root.join("Other.md"), b"from right").unwrap();
+    remote.root.set(&right.root);
+    for _ in 0..2 {
+        tick_unlocked(right.unlock(), &remote, ModeOfTick::Replicate)
+            .await
+            .unwrap();
+    }
+    remote.root.set(&left.root);
+    assert_eq!(
+        tick_unlocked(left.unlock(), &remote, ModeOfTick::Replicate)
+            .await
+            .err(),
+        Some(Error::DeletionsPaused)
+    );
+    assert!(left.root.join("Other.md").exists());
+
+    let held = held_unlocked(&left.unlock()).unwrap().unwrap();
+    assert_eq!(held.paths().len(), MANY_DELETIONS);
+    held.approve();
+    settle(&left, &right, &remote).await;
+    assert!(!right.root.join("New/3.md").exists());
+    assert!(right.root.join("Fresh.md").exists());
+}
+
+#[tokio::test]
+async fn one_tick_uploads_and_pulls_many_files_within_its_budget() {
+    let (left, right) = paired();
+    let remote = left.remote();
+    for n in 0..PAGE * 2 + 3 {
+        diskfs::write(left.root.join(format!("{n}.md")), format!("{n}")).unwrap();
+    }
+    for (fixture, uploaded) in [(&left, true), (&right, false)] {
+        let mut ready = fixture.unlock();
+        ready.budget = Duration::from_secs(600);
+        let tick = tick_unlocked(ready, &remote, ModeOfTick::Replicate)
+            .await
+            .unwrap();
+        assert_eq!((tick.uploaded, tick.received), (uploaded, !uploaded));
+        assert_eq!(
+            (tick.cursor, tick.through),
+            (PAGE as i64 * 2 + 3, PAGE as i64 * 2 + 3)
+        );
+    }
+    assert!(right.root.join("18.md").exists());
+}
+
+#[test]
+fn scans_reuse_unchanged_files_but_notice_edits_that_keep_size_and_time() {
+    let fixture = Fixture::new();
+    let note = fixture.root.join("Note.md");
+    diskfs::write(&note, b"one").unwrap();
+    let root = File::open(&fixture.root).unwrap();
+    let digest = |scan: Scan| scan.files.unwrap()["Note.md"].digest;
+    let id = inode(&root).unwrap();
+    let key = (id.device, id.inode);
+    assert_eq!(digest(scan_contents(&root).unwrap()), hash(b"one"));
+    // Too recent to trust.
+    assert!(memory()[&key].files.is_empty());
+    std::thread::sleep(SETTLED + Duration::from_secs(1));
+    scan_contents(&root).unwrap();
+    // Prove the remembered digest is used, then that an edit replaces it.
+    let planted = [7; 32];
+    memory()
+        .get_mut(&key)
+        .unwrap()
+        .files
+        .get_mut("Note.md")
+        .unwrap()
+        .digest = planted;
+    assert_eq!(digest(scan_contents(&root).unwrap()), planted);
+    let modified = diskfs::metadata(&note).unwrap().modified().unwrap();
+    diskfs::write(&note, b"two").unwrap();
+    File::options()
+        .write(true)
+        .open(&note)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(digest(scan_contents(&root).unwrap()), hash(b"two"));
 }
