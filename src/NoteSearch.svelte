@@ -96,5 +96,5 @@
       </button>
     {/each}
   </div>
-  <p class="note-search-status" role="status">{#if error}{error}{:else if busy}Searching…{:else if !query.trim()}Search workspace notes and opened files. Use tag:#name to find notes by tag.{:else if !hits.length}No matches.{:else if truncated}Showing {hits.length} matches. Refine your search for more specific results.{:else}{hits.length} {hits.length === 1 ? 'match' : 'matches'}{/if}</p>
+  <p class="note-search-status" role="status">{#if error}{error}{:else if busy}Searching…{:else if !query.trim()}Filter by tag with tag:#name{:else if !hits.length}No matches.{:else if truncated}First {hits.length} matches{:else}{hits.length} {hits.length === 1 ? 'match' : 'matches'}{/if}</p>
 </dialog>

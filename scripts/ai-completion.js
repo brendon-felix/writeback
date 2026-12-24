@@ -84,7 +84,7 @@ async (page) => page.evaluate(async () => {
     dialog().querySelector('#settings-tab-ai').click();
     await wait(() => dialog().querySelector('#ai-mode'), 'Missing AI settings section');
   };
-  const apply = async () => { action('Apply AI settings').click(); await wait(() => dialog().textContent.includes('Saved for this workspace.'), 'AI settings did not save'); };
+  const apply = async () => { action('Apply').click(); await wait(() => dialog().textContent.includes('Saved for this workspace.'), 'AI settings did not save'); };
   try {
     await wait(content, 'Editor did not mount');
     await openAi();
@@ -99,7 +99,7 @@ async (page) => page.evaluate(async () => {
       'Connection test did not use the protected, native sample route');
     await apply();
     assert(invoked('ai_configure').at(-1)?.enabled === true, 'Note egress was not explicitly enabled');
-    action('Done').click();
+    dialog().querySelector('[aria-label="Close settings"]').click();
     await wait(() => !dialog(), 'Settings did not close');
     content().focus();
     await wait(() => !content().closest('[data-wb-caret-parked]') && document.activeElement === content(), 'Editor did not restore the caret');

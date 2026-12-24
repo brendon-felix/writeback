@@ -87,7 +87,7 @@ async (page) => page.evaluate(async () => {
     input('trash-destination', 'vault', 'change');
     keypress('ArrowDown');
     await wait(() => selected('editor') && document.activeElement === tab('editor'), 'Keyboard did not switch and focus the Editor tab');
-    for (const label of ['Live Preview', 'Vim editing', 'Line numbers', 'Spellcheck']) control(label).click();
+    for (const label of ['Live Preview', 'Vim mode', 'Line numbers', 'Spellcheck']) control(label).click();
     await wait(() => editor().classList.contains('wb-source') && editor().querySelector('.cm-lineNumbers'), 'Editor controls did not apply immediately');
     assert(layout(a).modal && layout(a).spellcheck, 'Editor preferences were not saved');
     const properties = dialog().querySelector('select');
@@ -105,8 +105,8 @@ async (page) => page.evaluate(async () => {
     await wait(() => fontSize() === '15px' && size.value === '15', 'Reset text size did not apply');
     control('Readable line width').click();
     assert(layout(a).readableWidth === false, 'Readable width preference did not save');
-    action('Done').click();
-    await wait(() => !dialog() && document.activeElement === launcher, 'Done did not return focus to the sidebar');
+    dialog().querySelector('[aria-label="Close settings"]').click();
+    await wait(() => !dialog() && document.activeElement === launcher, 'Closing did not return focus to the sidebar');
     keypress('?');
     await wait(() => selected('shortcuts') && document.activeElement === tab('shortcuts'), '? did not land directly in Shortcuts');
     dialog().dispatchEvent(new Event('cancel', { cancelable: true }));
@@ -139,7 +139,7 @@ async (page) => page.evaluate(async () => {
     assert(setting('folder-notes').value === 'Inbox/Today' && setting('attachment-subfolder').value === 'Media' && setting('trash-destination').value === 'vault', 'Location settings did not survive remount');
     input('location-attachments', 'specified', 'change');
     await wait(() => setting('folder-attachments')?.value === 'Central', 'Switching modes forgot the attachment folder');
-    action('Done').click();
+    dialog().querySelector('[aria-label="Close settings"]').click();
     await wait(() => !dialog(), 'Settings did not close');
     keypress('n', { [accel]: true });
     await wait(() => creations[0]?.defaultFolder === 'Inbox/Today', 'New Note did not use the saved location');

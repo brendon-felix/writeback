@@ -366,9 +366,9 @@ func exerciseVault() throws {
     key(125) // Down: Move to vault trash
     key(36) // Return
     waitFor("Did not select the vault trash destination") {
-        lookup("Move to vault trash (.trash folder)", role: "AXPopUpButton")
+        lookup("Move to vault trash (.trash)", role: "AXPopUpButton")
     }
-    click("Done")
+    click("Close settings")
     click("Ideas", right: true)
     click("Move to Trash…")
     click("Move to Trash")

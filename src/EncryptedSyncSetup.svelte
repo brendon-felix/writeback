@@ -122,10 +122,10 @@
 {#if active}
   <section class="encrypted-setup" aria-labelledby={headingId}>
     <h3 id={headingId}>Encrypted Writeback Sync</h3>
-    <p><strong>Synthetic pilot only.</strong> Use disposable vaults with test data, never your main vault or personal files.</p>
+    <p><strong>Pilot:</strong> use disposable test data, never your main vault or personal files.</p>
 
     {#if !active.root}
-      <p>Open a disposable vault folder to start syncing it, or recover an existing encrypted vault directly into a new folder.</p>
+      <p>Open a disposable vault to sync it, or recover an existing one.</p>
       <div class="actions"><button type="button" disabled={!!pending} onclick={() => perform('recover')}>Recover to a new folder…</button></div>
     {:else if active.statusFailed}
       <p role="alert">Could not check encrypted sync status for this folder.</p>
@@ -134,19 +134,17 @@
       <p role="status">Checking encrypted sync status…</p>
     {:else}
       <div class="setup-card">
-        <p>Current folder: <span class="path">{active.root}</span></p>
+        <p class="path">{active.root}</p>
         {#if active.status === 'enrolled'}
-          <p>Encrypted sync is set up for this folder. Save its recovery code somewhere safe, outside the vault.</p>
+          <p>Encrypted sync is on. Save the recovery code outside this vault; you’ll need it to recover on another device.</p>
           <div class="actions">
             <button type="button" disabled={!!pending} onclick={() => perform('reveal')}>Show recovery code…</button>
           </div>
         {:else}
           {#if active.status === 'pending'}
-            <p>Encrypted sync setup is incomplete. Resume setup for this folder.</p>
-          {:else}
-            <p>Encrypted sync is not set up for this folder.</p>
+            <p>Setup is incomplete.</p>
           {/if}
-          <label><input type="checkbox" bind:checked={confirmed} disabled={!!pending} /> This is a disposable folder with synthetic data only.</label>
+          <label><input type="checkbox" bind:checked={confirmed} disabled={!!pending} /> This folder contains only disposable test data.</label>
           <div class="actions">
             <button type="button" class="primary" disabled={!!pending || !confirmed} onclick={() => perform('create')}>
               {active.status === 'pending' ? 'Resume encrypted setup' : 'Set up encrypted sync'}
@@ -155,8 +153,8 @@
         {/if}
       </div>
       <div class="setup-card">
-        <h4>Recover a pilot vault</h4>
-        <p>Recover to a new folder, not the current vault. Choose the recovery destination and enter the recovery code in the native prompts.</p>
+        <h4>Recover another vault</h4>
+        <p>You’ll need its recovery code. The current vault isn’t changed.</p>
         <div class="actions"><button type="button" disabled={!!pending} onclick={() => perform('recover')}>Recover to a new folder…</button></div>
       </div>
     {/if}
@@ -173,7 +171,7 @@
   h4 { font-size: 13px; }
   p, [role='status'] { color: var(--muted); line-height: 1.5; }
   strong { color: var(--ink); }
-  .setup-card { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+  .setup-card { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .path { font-family: var(--mono); }
   label { display: flex; align-items: baseline; gap: 6px; }

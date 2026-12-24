@@ -87,7 +87,7 @@ async (page) => page.evaluate(async () => {
     assert(attempts.length === 0, 'Unconfigured archiving wrote to the vault');
     location.value = `${folder}/`;
     location.dispatchEvent(new Event('input', { bubbles: true }));
-    [...$('.workspace-settings[open]').querySelectorAll('button')].find(button => button.textContent === 'Done').click();
+    $('.workspace-settings[open] [aria-label="Close settings"]').click();
     await wait(() => !$('.workspace-settings[open]'), 'Settings did not close');
     view().dispatch({ changes: { from: 0, insert: 'Edited: ' }, userEvent: 'input.type' });
     await archive();

@@ -88,6 +88,6 @@
   <div class="file-picker-actions">
     <button disabled={busy} onclick={() => browse(false)}><FolderOpen size={15} /> Browse…</button>
     <button disabled={busy} onclick={() => browse(true)}>Choose Search Folder…</button>
-    <span>⇧↵ opens the typed path</span>
+    {#if query.trim()}<span>Shift+Enter opens the typed path</span>{/if}
   </div>
 </dialog>

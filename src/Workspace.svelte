@@ -368,7 +368,7 @@
   let aiGeneration = 0;
   $effect(() => { if (settingsOpen && settingsSection === 'ai' && aiSavedKey) void checkAiKey(); });
   let settingsTrigger: HTMLElement | undefined;
-  let palette = $state.raw<{ commands: AppCommand[]; context: string; vim?: VimPalettePrompt }>();
+  let palette = $state.raw<{ commands: AppCommand[]; vim?: VimPalettePrompt }>();
   let paletteTrigger: HTMLElement | undefined;
   let propertiesMode = $state<PropertyDisplay>('visible');
   let propertySchema = $state.raw<PropertyTypes>({});
@@ -1578,8 +1578,7 @@
   function showCommandPalette(vim?: VimPalettePrompt) {
     if (palette || !loaded || quitting || switchingWorkspace || vaultChanging || browsing || nativeMenuOpen) return false;
     paletteTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    const context = galleryVisible ? 'Vault Gallery' : activeNote?.attachment ? 'Attachment' : editor ? 'Note' : 'Workspace';
-    palette = { commands: appCommands(), context, vim };
+    palette = { commands: appCommands(), vim };
     return true;
   }
 
@@ -3431,7 +3430,7 @@
           onclick={toggleGallery}><Grid2X2 size={14} aria-hidden="true" /> Gallery</button>
       {/if}
       <div class="rail-inner rail-tabs-view" id={`rail-${panel}-tabs`} hidden={railView !== 'tabs'}>
-        <div class="rail-tabs-heading"><div class="rail-heading">Open tabs</div><button class="icon-button" aria-label="New tab" title={`New tab (${mod} T)`} onclick={showNewTab}><Plus size={14} /></button></div>
+        <button type="button" class="rail-new-tab" aria-label="New tab" title={`New tab (${mod} T)`} onclick={showNewTab}><Plus size={15} aria-hidden="true" /> New tab</button>
         <nav aria-label="Vertical note tabs" class="vertical-tabs" ondragover={(event) => tabDragOver(event, floating)}
           ondragleave={(event) => { if (tabDrag?.floating === floating && !event.currentTarget.contains(event.relatedTarget as Node | null)) tabDrop = undefined; }}
           ondrop={(event) => tabDropOn(event, floating)}>
@@ -3459,17 +3458,15 @@
       </div>
       <div class="rail-inner rail-files-view" id={`rail-${panel}-files`} hidden={railView !== 'files'}>
         {#if workspaceInfo.kind === 'folder'}
-          <div class="rail-tabs-heading"><div class="rail-heading">Vault files</div>
-            <button type="button" class="icon-button" aria-label="Sort file tree" aria-haspopup="menu" title="Sort file tree" disabled={!loaded || vaultChanging}
-              onclick={event => showVaultSort(event, 'files')}><ArrowDownUp size={14} aria-hidden="true" /></button>
-          </div>
+          <button type="button" class="icon-button rail-sort" aria-label="Sort file tree" aria-haspopup="menu" title="Sort file tree" disabled={!loaded || vaultChanging}
+            onclick={event => showVaultSort(event, 'files')}><ArrowDownUp size={14} aria-hidden="true" /></button>
           {#key workspaceInfo.root}
             <VaultTree folders={vaultFolders} notes={summaries} sort={fileTreeSort} name={workspaceInfo.name} {active} {vaultDrag} expanded={vaultExpanded}
               busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={openTreeNote}
               onAction={requestVaultAction} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
           {/key}
         {:else if workspaceInfo.kind === 'none' && !summaries.length}
-          <p class="rail-empty">Open a vault or file to browse it here.</p>
+          <p class="rail-empty">No files open</p>
         {/if}
         {#each groups.filter(group => group === 'Workspace' ? workspaceInfo.kind === 'preview' : summaries.some(note => note.group === group)) as group (group)}
           {@const items = summaries.filter(note => note.group === group)}
@@ -3546,10 +3543,10 @@
               <ChevronRight size={13} aria-hidden="true" />
               <button type="button" class="path-folder" data-vault-drop-folder={folder} title={folder} onclick={() => showGallery(folder)}>{baseName(folder)}</button>
             {/each}
-          {:else}
+          {:else if workspaceInfo.kind !== 'none' || active}
             <span class="path-group">{activeNote?.group === 'Files' ? 'Files' : activeNote?.group === 'Capture' ? 'Capture' : workspaceName}</span>
           {/if}
-          <ChevronRight size={13} class={activePath ? undefined : 'path-separator'} aria-hidden="true" />
+          {#if workspaceInfo.kind !== 'none' || active}<ChevronRight size={13} class={activePath ? undefined : 'path-separator'} aria-hidden="true" />{/if}
           {#if activePath}
             <button type="button" class="note-title" title={`${activePath} — Rename file (F2)`} aria-label={`Rename ${baseName(activePath)}`} onclick={renameActiveNote}>{baseName(activePath)}</button>
           {:else}
@@ -3692,7 +3689,7 @@
       <h2>{label}</h2>
       {#if 'parent' in vaultAction && (kind === 'new-note' || kind === 'new-folder')}
         <p>In {vaultAction.parent || workspaceName}</p>
-      {:else if 'path' in vaultAction}
+      {:else if 'path' in vaultAction && (kind !== 'rename' || vaultAction.path.includes('/'))}
         <p>{vaultAction.path}</p>
       {:else if 'items' in vaultAction}
         <p>{vaultAction.items.length} selected {vaultAction.items.length === 1 ? 'item' : 'items'}</p>
@@ -3714,11 +3711,11 @@
           </select>
         </label>
       {:else}
-        <p>{kind === 'remove-many' ? 'The listed items, including the contents of selected folders,' : 'entry' in vaultAction && vaultAction.entry === 'folder' ? 'This folder and everything in it' : 'This file'} will be moved to {#if fileLocations.trash === 'vault'}<code>.trash</code> in this vault{:else}the system trash{/if}. You can recover {kind === 'remove-many' ? 'them' : 'it'} from there using your file manager.</p>
+        <p>{kind === 'remove-many' ? 'These items, including everything in selected folders,' : 'entry' in vaultAction && vaultAction.entry === 'folder' ? 'This folder and everything in it' : 'This file'} will move to {#if fileLocations.trash === 'vault'}<code>.trash</code> in this vault{:else}the system trash{/if}, where you can recover {kind === 'remove-many' ? 'them' : 'it'}.</p>
       {/if}
       {#if vaultAction.kind === 'rename' && vaultAction.entry === 'note'}
         {#if isAttachmentPath(vaultAction.path)}
-          <p>Writeback keeps the file extension and updates links to this attachment throughout the vault.</p>
+          <p>The file extension stays the same. Links to this attachment will update.</p>
         {:else}
           <label class="rename-update-links"><input type="checkbox" bind:checked={updateRenameLinks} disabled={vaultChanging} /> Update links to this note</label>
         {/if}
@@ -3754,17 +3751,16 @@
       {#if syncStartupError}
         <p role="alert">{syncStartupError}</p>
       {:else if !syncAccountStatus}
-        <p role="status">Checking Writeback Sync availability…</p>
+        <p role="status">Checking sync…</p>
       {:else if !syncAccountStatus.configured}
-        <p>Writeback Sync keeps vaults in ordinary folders on each device.</p>
-        <p role="status">Account sync is not configured in this build. Your vault stays local.</p>
+        <p role="status">Sync isn’t available in this build. Your vault stays on this device.</p>
       {:else if encryptedMode}
         {#if !encryptedAvailable}
-          <p role="status">Encrypted sync is unavailable in this build. No plaintext fallback is offered.</p>
+          <p role="status">Encrypted sync isn’t available in this build. Nothing will sync unencrypted.</p>
         {:else}
           {#if syncAccountStatus.error}<p role="status">{syncAccountStatus.error}</p>{/if}
           {#if syncAuthError}<p role="alert">{syncAuthError}</p>{/if}
-          <button type="button" disabled={syncAuthBusy || syncAccountStatus.signInPending} onclick={() => toggleSyncAuth(syncAccountStatus?.signedIn === true)}>
+          <button type="button" class="settings-button" disabled={syncAuthBusy || syncAccountStatus.signInPending} onclick={() => toggleSyncAuth(syncAccountStatus?.signedIn === true)}>
             {syncAccountStatus.signedIn ? 'Sign out of Writeback Sync' : 'Sign in to Writeback Sync'}
           </button>
           {#if syncAccountStatus.signedIn}
@@ -3775,7 +3771,7 @@
           {/if}
         {/if}
       {:else}
-        {#if accountReplication}<p><strong>Pilot:</strong> Use disposable vaults only. Hidden folders and files larger than 256 KiB are not supported.</p>{/if}
+        {#if accountReplication}<p><strong>Pilot:</strong> use disposable vaults only. Hidden folders and files over 256 KiB aren’t supported.</p>{/if}
         {#if syncAccountStatus.error}<p role="status">{syncAccountStatus.error}</p>{/if}
         <SyncOnboarding account={syncAccountStatus.signedIn ? { label: 'Writeback account' } : null}
           allowExistingFolder={false} copyOnly={!accountReplication}

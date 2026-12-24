@@ -1,6 +1,6 @@
 # AI completion in Writeback
 
-Open **Settings → AI Completion** or run **Configure or Repair AI Completion** from the command palette. Completion is **Off** by default in each workspace. Choose **On request** or **As you type**, select a provider, and click **Apply AI settings**. The first time you enable a destination for note completion, approve that destination in the native confirmation dialog. Model and server settings for each provider are remembered separately in each workspace.
+Open **Settings → AI completion** or run **Configure or Repair AI Completion** from the command palette. Completion is **Off** by default in each workspace. Choose **On request** or **As you type**, select a provider, and click **Apply**. The first time you enable a destination for note completion, approve that destination in the native confirmation dialog. Model and server settings for each provider are remembered separately in each workspace.
 
 - **Request**: `⌘⇧Enter` on macOS, `Ctrl+Shift+Enter` elsewhere, or **Request AI Completion** in the command palette.
 - **Accept**: `Tab` inserts the visible suggestion as plain Markdown. If you type text that matches the suggestion, the untyped part stays visible and Tab inserts only that remainder. One Undo removes the text inserted by Tab. Without a suggestion, Tab keeps its existing editor behavior. Existing wikilink, tag, and highlight pickers have priority.

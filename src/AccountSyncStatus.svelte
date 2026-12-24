@@ -41,9 +41,9 @@
   const id = $props.id();
   const panelId = `${id}-account-sync`;
   const labels = {
-    idle: 'Account sync ready', synced: 'Account sync up to date', syncing: 'Syncing account vault',
-    paused: 'Account sync paused', offline: 'Account sync offline', attention: 'Account sync needs attention',
-    unavailable: 'Account sync unavailable', loading: 'Checking account sync status',
+    idle: 'Ready to sync', synced: 'Up to date', syncing: 'Syncing…',
+    paused: 'Sync paused', offline: 'Sync offline', attention: 'Sync needs attention',
+    unavailable: 'Sync unavailable', loading: 'Checking sync…',
   } as const;
   const icons = {
     idle: Cloud, synced: Check, syncing: RefreshCw, paused: Pause, offline: CloudOff,
@@ -51,7 +51,7 @@
   } as const;
   const working = {
     pause: 'Pausing sync…', resume: 'Resuming sync…', sync: 'Requesting sync…',
-    refresh: 'Checking account sync status…', recovery: 'Opening recovery…', conflict: 'Checking for a note conflict…',
+    refresh: 'Checking sync…', recovery: 'Opening recovery…', conflict: 'Checking for a note conflict…',
   } as const;
   type Action = keyof typeof working;
 
@@ -122,19 +122,18 @@
 
 <div class="account-sync-status" bind:this={host}>
   <button type="button" class="status-trigger glass" data-phase={phase} title={labels[phase]}
-    aria-label={`${labels[phase]} — Account sync controls`} aria-expanded={open} aria-controls={panelId}
+    aria-label={`${labels[phase]} — Sync controls`} aria-expanded={open} aria-controls={panelId}
     bind:this={trigger} onclick={() => { open = !open; }}>
     <StatusIcon size={17} aria-hidden="true" class={phase === 'syncing' || phase === 'loading' ? 'account-sync-spin' : undefined} />
   </button>
   <span class="visually-hidden" role="status">{pending ? working[pending] : labels[phase]}</span>
-  <div class="sync-panel legible" id={panelId} role="group" aria-label="Account sync controls" hidden={!open}>
-    <header><strong>{labels[phase]}</strong><span>Account vault</span></header>
+  <div class="sync-panel legible" id={panelId} role="group" aria-label="Sync controls" hidden={!open}>
+    <header><strong>{labels[phase]}</strong>{#if lastSynced}<span>Last synced <time datetime={lastSynced.iso}>{lastSynced.label}</time></span>{/if}</header>
     {#if paused && phase !== 'paused'}<p>Sync is paused.</p>{/if}
     {#if status?.message && status.message !== error}<p>{status.message}</p>{/if}
     {#if error}<p class="error">{error}</p>{/if}
     {#if actionError && actionError !== error}<p class="error" role="alert">{actionError}</p>{/if}
     {#if pending}<p>{working[pending]}</p>{/if}
-    {#if lastSynced}<p>Last successful sync: <time datetime={lastSynced.iso}>{lastSynced.label}</time></p>{/if}
 
     {#if toggleSync}
       <button type="button" aria-disabled={!!pending || controlsUnavailable}
@@ -151,22 +150,20 @@
       <button type="button" aria-disabled={!!pending} onclick={() => void run('conflict', onResolveConflict)}>Resolve note conflict…</button>
     {/if}
     {#if onOpenRecovery}
-      <button type="button" aria-disabled={!!pending} onclick={() => void run('recovery', onOpenRecovery)}>Open recovery…</button>
+      <button type="button" aria-disabled={!!pending} onclick={() => void run('recovery', onOpenRecovery)}>Recover deleted files…</button>
     {/if}
 
-    <div class="activity" role="group" aria-label="Recent activity">
-      <strong>Recent activity</strong>
-      {#if status?.activity?.length}
+    {#if status?.activity?.length}
+      <div class="activity" role="group" aria-label="Recent activity">
+        <strong>Recent activity</strong>
         <ul>
           {#each status.activity.slice(0, 5) as entry}
             {@const at = formatTime(entry.at)}
             <li>{entry.label}{#if at}<time datetime={at.iso}>{at.label}</time>{/if}</li>
           {/each}
         </ul>
-      {:else}
-        <p>{status?.activity ? 'No recent sync activity.' : 'Recent sync activity is not available.'}</p>
-      {/if}
-    </div>
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -191,7 +188,6 @@
   .sync-panel button[aria-disabled='true'] { color: var(--muted); cursor: default; }
   .sync-panel button[aria-disabled='false']:hover { background: var(--rail-hover); }
   .status-trigger:focus-visible, .sync-panel button:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; }
-  .activity p { margin: 4px 0 0; }
   .activity ul { margin: 4px 0 0; padding-left: 1.25em; }
   .activity li + li { margin-top: 4px; }
 </style>

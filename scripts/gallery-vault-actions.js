@@ -134,7 +134,7 @@ async (page) => page.evaluate(async () => {
     const select = await wait(() => document.querySelector('#settings-trash-destination'), 'Missing Deleted files setting');
     select.value = 'vault';
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    item(document.querySelector('.workspace-settings[open]'), 'Done').click();
+    document.querySelector('.workspace-settings[open] [aria-label="Close settings"]').click();
     await wait(() => !document.querySelector('.workspace-settings[open]'), 'Settings did not close');
     const trashFolder = await action(folder('Notebook/Archive'), 'Move to Trash…');
     assert(trashFolder.textContent.includes('This folder and everything in it') && trashFolder.textContent.includes('.trash'), 'Folder confirmation did not name the folder contents and configured vault trash');

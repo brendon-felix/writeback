@@ -207,21 +207,16 @@
   }
 </script>
 
-<section class="onboarding" aria-labelledby={id}>
-  <h3 {id} tabindex="-1" bind:this={heading}>{copyOnly ? 'Download a vault copy' : 'Set up Sync'}</h3>
+<section class="onboarding" aria-label={copyOnly ? 'Download a vault copy' : 'Sync setup'}>
   {#if !account}
-    <p>Sign in with your provider in your browser to find your remote vaults.</p>
+    <h3 tabindex="-1" bind:this={heading}>{copyOnly ? 'Sign in to download a vault' : 'Sign in to sync'}</h3>
     <div class="actions"><button class="primary" type="button" disabled={!!operation || !onSignIn} onclick={signIn}>{failure?.action === 'signIn' ? 'Retry browser sign-in' : 'Sign in with browser'}</button></div>
     {#if !onSignIn}<p class="hint">Account sign-in is not available in this build.</p>{/if}
   {:else}
-    <div class="row account">
-      <strong>Signed in as {account.label}</strong>
-      {#if onSignOut}<button type="button" disabled={!!operation} onclick={signOut}>{failure?.action === 'signOut' ? 'Retry sign-out' : 'Sign out'}</button>{/if}
-    </div>
     {#if step.kind === 'home' || (copyOnly && (step.kind === 'create' || step.kind === 'confirm'))}
-      <div class="card">
+      <div>
         <div class="row">
-          <h4>Remote vaults</h4>
+          <h3 tabindex="-1" bind:this={heading}>Remote vaults</h3>
           {#if onListVaults && !catalogError}<button type="button" disabled={!!catalog || !!operation} onclick={() => refreshCatalog()}>Refresh</button>{/if}
         </div>
         {#if !onListVaults}
@@ -230,40 +225,36 @@
           <p class="error" role="alert">{catalogError}</p>
           <button type="button" disabled={!!operation} onclick={() => refreshCatalog()}>Retry loading vaults</button>
         {:else if vaults?.length}
-          <p>Download a copy of a remote vault to {allowExistingFolder ? 'a new or empty' : 'a new'} folder on this device.</p>
-          {#if copyOnly}<p class="hint">This is a one-time download. Changes will not sync between this copy and the remote vault.</p>{/if}
+          {#if copyOnly}<p class="hint">Downloads are one-time copies. Later changes will not sync.</p>{/if}
           {#if !onDownload || !onChooseFolder}<p class="hint">Vault download is not available in this build.</p>{/if}
           <ul class="vaults">
             {#each vaults as vault (vault.id)}
               <li class="row">
                 <strong>{vault.name}</strong>
-                <button type="button" aria-label={`Download a copy of ${vault.name}`} disabled={!!operation || !onDownload || !onChooseFolder} onclick={() => startDownload(vault)}><CloudDownload size={15} aria-hidden="true" /> Download copy</button>
+                <button type="button" aria-label={`Download a copy of ${vault.name}`} disabled={!!operation || !onDownload || !onChooseFolder} onclick={() => startDownload(vault)}><CloudDownload size={15} aria-hidden="true" /> Download…</button>
               </li>
             {/each}
           </ul>
-        {:else if catalog}
-          <p>Checking this account for remote vaults…</p>
         {:else if vaults}
-          <p>This account does not have any remote vaults yet.</p>
+          <p>No remote vaults yet.</p>
         {/if}
       </div>
       {#if !copyOnly}
-        <div class="card">
-          <h4>Create a remote vault</h4>
-          {#if activeVault}
-            <p>Upload the active local vault, <strong>{activeVault.name}</strong>, to a new remote vault so you can download it on another device.</p>
-          {:else}
-            <p>Open a local vault to create a remote vault from it.</p>
-          {/if}
-          {#if !onCreate}<p class="hint">Remote vault creation is not available in this build.</p>{/if}
-          <button type="button" disabled={!!operation || !activeVault || !onCreate} onclick={startCreate}><CloudUpload size={15} aria-hidden="true" /> Set up remote vault</button>
+        <div class="row section">
+          {#if !onCreate}<p class="hint">Remote vault creation is not available in this build.</p>
+          {:else if activeVault}<span>Upload <strong>{activeVault.name}</strong> as a new remote vault</span>
+          {:else}<p>To upload a vault, open one that isn’t syncing yet.</p>{/if}
+          {#if onCreate && activeVault}<button type="button" disabled={!!operation} onclick={startCreate}><CloudUpload size={15} aria-hidden="true" /> Upload…</button>{/if}
         </div>
       {/if}
+      <div class="row section">
+        <span>Signed in as {account.label}</span>
+        {#if onSignOut}<button type="button" disabled={!!operation} onclick={signOut}>{failure?.action === 'signOut' ? 'Retry sign-out' : 'Sign out'}</button>{/if}
+      </div>
     {:else if step.kind === 'download'}
       <div class="card">
         <h4 tabindex="-1" bind:this={actionHeading}>Download a copy of {step.vault.name}</h4>
-        <p>{allowExistingFolder ? 'Choose an empty local folder or create a new one. Writeback will not merge this download into an existing vault.' : 'Choose a parent folder and name the new folder where Writeback will save the copy.'}</p>
-        {#if copyOnly}<p class="hint">This download does not enable ongoing sync.</p>{/if}
+        <p>{allowExistingFolder ? 'It can’t be merged into an existing vault.' : 'It will be saved in a new folder.'}{copyOnly ? ' Later changes will not sync.' : ''}</p>
         <form onsubmit={download}>
           <fieldset disabled={!!operation}>
             {#if allowExistingFolder}
@@ -291,14 +282,13 @@
       </div>
     {:else if step.kind === 'create' && !copyOnly}
       <div class="card">
-        <h4 tabindex="-1" bind:this={actionHeading}>Create a remote vault</h4>
-        <p>{activeVault ? `Name the remote vault for the active local vault, “${activeVault.name}”.` : 'Open a local vault first.'}</p>
+        <h4 tabindex="-1" bind:this={actionHeading}>{activeVault ? `Upload ${activeVault.name}` : 'Open a local vault first'}</h4>
         <form onsubmit={reviewCreate}>
           <fieldset disabled={!!operation}>
             <label for={`${id}-remote-name`}>Remote vault name</label>
             <input id={`${id}-remote-name`} bind:value={remoteName} required />
             <div class="actions">
-              <button type="button" onclick={() => show({ kind: 'home' })}>Cancel setup</button>
+              <button type="button" onclick={() => show({ kind: 'home' })}>Cancel</button>
               <button class="primary" type="submit" disabled={!activeVault || !onCreate || !remoteName.trim()}>Review upload</button>
             </div>
           </fieldset>
@@ -306,15 +296,14 @@
       </div>
     {:else if step.kind === 'confirm' && !copyOnly}
       <div class="card">
-        <h4 tabindex="-1" bind:this={actionHeading}>Confirm vault upload</h4>
-        <p>Writeback will upload files from <strong>{step.request.source.name}</strong> to a new remote vault named <strong>{step.request.name}</strong>.</p>
-        <p class="path">Local folder: {step.request.source.root}</p>
-        <p>Continue only if you intend to send these files to your signed-in provider account.</p>
+        <h4 tabindex="-1" bind:this={actionHeading}>Upload to your account?</h4>
+        <p>Files in <strong>{step.request.source.name}</strong> will be sent to your signed-in account as a new remote vault, <strong>{step.request.name}</strong>.</p>
+        <p class="path">{step.request.source.root}</p>
         {#if !validSource}<p class="error" role="alert">The active vault changed. Go back and review the new source before uploading.</p>{/if}
         <div class="actions">
-          <button type="button" disabled={!!operation} onclick={() => show({ kind: 'home' })}>Cancel setup</button>
+          <button type="button" disabled={!!operation} onclick={() => show({ kind: 'home' })}>Cancel</button>
           <button type="button" disabled={!!operation} onclick={() => show({ kind: 'create' })}>Back</button>
-          <button class="primary" type="button" disabled={!!operation || !onCreate || !validSource} onclick={create}>{failure?.action === 'create' ? 'Retry upload' : 'Create and upload vault'}</button>
+          <button class="primary" type="button" disabled={!!operation || !onCreate || !validSource} onclick={create}>{failure?.action === 'create' ? 'Retry upload' : 'Upload vault'}</button>
         </div>
       </div>
     {:else if step.kind === 'success'}
@@ -344,18 +333,21 @@
   h4 { font-size: 13px; }
   p, .feedback { color: var(--muted); line-height: 1.5; }
   p strong { color: var(--ink); }
-  .card, .account { padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
   .card { display: grid; gap: 10px; justify-items: start; }
   .row, .actions, .feedback { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .row { justify-content: space-between; width: 100%; }
   .row > :first-child { min-width: 0; overflow-wrap: anywhere; }
   .actions { margin-top: 4px; }
+  .section { padding-top: 12px; border-top: 1px solid var(--line); }
+  .section span { color: var(--muted); }
+  .section strong { color: var(--ink); }
   .path { font-family: var(--mono); overflow-wrap: anywhere; }
   .hint { font-size: 12px; }
   .error { color: var(--danger); }
   .feedback.empty, .error:empty { margin-top: -12px; }
   .vaults { display: grid; width: 100%; list-style: none; margin: 0; padding: 0; }
-  .vaults li { padding: 8px 0; border-top: 1px solid var(--line); }
+  .vaults li { padding: 8px 0; }
+  .vaults li + li { border-top: 1px solid var(--line); }
   form { width: 100%; }
   fieldset { display: grid; gap: 8px; border: 0; margin: 0; padding: 0; min-width: 0; }
   label { font-weight: 600; }

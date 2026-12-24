@@ -130,10 +130,15 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail-gallery { display: flex; align-items: center; gap: 7px; min-height: 28px; margin: 0 10px 8px; padding: 0 8px; border-radius: 7px; color: var(--rail-muted); font-size: 12px; font-weight: 580; text-align: start; }
 .rail-gallery:hover { background: var(--rail-hover); color: var(--rail-ink); }
 .rail-gallery[aria-pressed='true'] { background: var(--rail-selected); color: var(--rail-ink); }
-.rail-tabs-heading { display: flex; align-items: center; justify-content: space-between; padding-right: 4px; }
-.rail-tabs-heading .icon-button { min-width: 24px; height: 24px; }
+.rail-new-tab { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; border-radius: 8px; color: var(--rail-muted); text-align: start; }
+.rail-new-tab:hover { background: var(--rail-hover); color: var(--rail-ink); }
+.rail-files-view { position: relative; }
+/* Sorting applies to the whole tree, so it sits on the vault's own row. */
+.rail-sort { position: absolute; z-index: 1; top: 4px; right: 12px; min-width: 24px; height: 24px; }
+.rail-files-view [data-tree-path=''] { padding-inline-end: 32px; }
+.settings-button { min-height: 30px; margin-bottom: 14px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--rail-control); }
+.settings-button:hover:not(:disabled) { background: var(--teal-wash); }
 .rail-inner { flex: 1; min-height: 0; overflow: auto; padding: 2px 8px 12px; }
-.rail-heading { color: var(--rail-muted); font-size: 11px; font-weight: 540; padding: 0 9px 6px; letter-spacing: .025em; }
 .vertical-tabs { display: grid; grid-template-columns: minmax(0, 1fr); }
 .tab-slot { padding-block-start: 3px; }
 .tab-row { position: relative; display: flex; align-items: center; min-height: 34px; border-radius: 8px; }
