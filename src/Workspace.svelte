@@ -3784,9 +3784,6 @@
         {:else}
           {#if syncAccountStatus.error}<p role="status">{syncAccountStatus.error}</p>{/if}
           {#if syncAuthError}<p role="alert">{syncAuthError}</p>{/if}
-          <button type="button" class="settings-button" disabled={syncAuthBusy || syncAccountStatus.signInPending} onclick={() => toggleSyncAuth(syncAccountStatus?.signedIn === true)}>
-            {syncAccountStatus.signedIn ? 'Sign out' : 'Sign in to Writeback Sync'}
-          </button>
           {#if syncAccountStatus.signedIn}
             <EncryptedSyncSetup root={workspaceInfo.kind === 'folder' ? workspaceInfo.root : null}
               beforeCreate={async root => !(await Promise.all(bufferIds().map(flush))).includes(false) && root === accountRoot}
@@ -3794,6 +3791,9 @@
               onOpen={root => { void openWorkspace(false, undefined, root); }} onOpenFolder={() => { void openWorkspace(); }}
               onRecovered={root => openWorkspace(false, root)} />
           {/if}
+          <button type="button" class="settings-button" style:margin-top={syncAccountStatus.signedIn ? '18px' : undefined} disabled={syncAuthBusy || syncAccountStatus.signInPending} onclick={() => toggleSyncAuth(syncAccountStatus?.signedIn === true)}>
+            {syncAccountStatus.signedIn ? 'Sign out' : 'Sign in to Writeback Sync'}
+          </button>
         {/if}
       {:else}
         {#if accountReplication}<p><strong>Pilot:</strong> use disposable vaults only. Hidden folders and files over 256 KiB aren’t supported.</p>{/if}
