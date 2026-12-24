@@ -4,7 +4,7 @@
 pub mod apply;
 mod selective_sync;
 
-pub use selective_sync::{validate_path, Exclusions};
+pub use selective_sync::{fold_name, same_name, validate_path, validate_sync_path, Exclusions};
 
 use std::borrow::Cow;
 

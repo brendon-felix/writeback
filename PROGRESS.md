@@ -1,5 +1,17 @@
 # Writeback: first capture-to-resume slice
 
+## Arrowhead sync blockers — in progress
+
+Goal: live encrypted sync of the real vault (1,856 visible files, 89 MiB, 73 files over 254 KiB, none over 8 MiB, 5 non-ASCII paths) from the installed app, on macOS and Linux first, then Windows, with a core Android can reuse. Test on a copy; Arrowhead stays on Obsidian Sync until acceptance passes. `.obsidian` and all other hidden entries stay local.
+
+- Done: a stale cursor retires the rejected attempt, pulls and retries (`b37c03f`). `install.nu` builds in the sync settings (`45fbf59`). The server runs as `writeback-sync.service` on fermi with daily same-disk snapshots.
+- Done: hidden entries no longer block deletes and renames; NFC Unicode paths sync; folder, case-only and unproven renames converge, falling back to a put followed by a delete. Covered by `ordinary_vault_changes_converge_beside_hidden_entries_and_unicode_names`, against a fake remote only.
+- Next, large files: encrypted chunks up to 8 MiB per file. Upload every chunk before the revision that names it (the Self-hosted LiveSync ordering), authenticate chunk order and completeness in the sealed manifest, keep v1 envelopes readable, and collect unreferenced chunks on the server (schema v7). Raise the 64 MiB scan and 4,096 entry limits.
+- Next, speed: `outgoing` rereads and fsyncs every file each tick and uploads one file per tick. Skip unchanged files by size, mtime, ctime and inode, keep a periodic full scan, and upload several files per tick.
+- Next, setup: remove the marker-file requirement and the disposable-data wording in `sync_encrypted_desktop.rs` and `EncryptedSyncSetup.svelte`, only after the items above pass.
+- Then: two-device acceptance on a copy of Arrowhead, off-host backups, and Windows file application and key storage.
+- Known: some `sync_replica` tests fail intermittently in parallel with a journal lock error, also before these changes. Use `--test-threads=1`.
+
 ## Encrypted sync candidate — not released
 
 - The gated native desktop flow now creates or resumes an encrypted vault, reveals the recovery code only in a native dialog, and recovers into a new private staging folder. Recovery pulls one pinned snapshot without uploading, then publishes without overwriting an existing folder. Local enrollment must explicitly finish replica initialization before the timer can sync. The encrypted build disables the plaintext account catalog, download, enrollment and recovery paths.

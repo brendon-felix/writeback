@@ -1,6 +1,6 @@
 //! Durable application of one reconciled file revision. See `DURABLE-APPLY.md`.
 
-use crate::validate_path;
+use crate::{same_name, validate_path};
 use rustix::fs::{
     flock, fstat, mkdirat, open, openat, renameat_with, statat, unlinkat, AtFlags, Dir, FileType,
     FlockOperation, Mode, OFlags, RenameFlags, Stat,
@@ -447,13 +447,12 @@ fn stat(dir: &File, name: &str) -> io::Result<Option<Stat>> {
 
 fn exact_stat(dir: &File, name: &str) -> io::Result<Option<Stat>> {
     let mut exact = false;
-    let folded = name.to_lowercase();
     for entry in Dir::read_from(dir)? {
         let entry = entry?;
         let bytes = entry.file_name().to_bytes();
         if bytes == name.as_bytes() {
             exact = true;
-        } else if std::str::from_utf8(bytes).is_ok_and(|s| s.to_lowercase() == folded) {
+        } else if std::str::from_utf8(bytes).is_ok_and(|other| same_name(other, name)) {
             return Err(invalid("apply path has a case collision"));
         }
     }

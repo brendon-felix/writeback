@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use unicode_normalization::{is_nfc, UnicodeNormalization};
+
 /// Literal vault-relative paths excluded from syncing, including their descendants.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Exclusions {
@@ -88,4 +90,33 @@ fn is_windows_device_name(component: &str) -> bool {
             &stem[3..],
             "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
         )
+}
+
+/// Key under which case-insensitive or normalizing filesystems may alias names.
+pub fn fold_name(name: &str) -> String {
+    if name.is_ascii() {
+        return name.to_ascii_lowercase();
+    }
+    name.nfc().flat_map(char::to_lowercase).nfc().collect()
+}
+
+/// Whether two names could refer to the same entry on another platform.
+pub fn same_name(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
+    fold_name(a) == fold_name(b)
+}
+
+/// [`validate_path`] plus replica bounds. Paths must be NFC so every device
+/// stores one spelling.
+pub fn validate_sync_path(path: &str) -> Result<(), String> {
+    validate_path(path)?;
+    if path.len() > 1024 || path.split('/').count() > 24 {
+        return Err("path is too long or too deeply nested to sync".into());
+    }
+    if !is_nfc(path) {
+        return Err("path must use composed (NFC) Unicode".into());
+    }
+    Ok(())
 }

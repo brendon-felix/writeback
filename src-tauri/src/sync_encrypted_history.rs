@@ -101,6 +101,8 @@ impl Checkpoint {
             }
         }
         let mut heads = BTreeSet::new();
+        // Folded path prefix -> exact spelling, and whether it is a file.
+        let mut names = BTreeMap::new();
         for (object, head) in &self.heads {
             if object.parse::<ObjectId>().is_err()
                 || !self.accepted.contains_key(&head.commit)
@@ -110,7 +112,14 @@ impl Checkpoint {
             }
             supported(&head.path)?;
             if head.digest.is_some() {
-                self.check_path(object, &head.path)?;
+                let ends = head.path.match_indices('/').map(|(end, _)| end);
+                for end in ends.chain([head.path.len()]) {
+                    let entry = (&head.path[..end], end == head.path.len());
+                    let old = names.insert(writeback_sync_core::fold_name(entry.0), entry);
+                    if old.is_some_and(|old| old != entry || entry.1) {
+                        return Err(Error::PathConflict);
+                    }
+                }
             }
         }
         Ok(())
@@ -346,16 +355,12 @@ impl Verified {
 }
 
 fn supported(path: &str) -> Result<()> {
-    writeback_sync_core::validate_path(path).map_err(|_| Error::UnsafePath)?;
-    if path.len() > 1024 || path.split('/').count() > 24 || !path.is_ascii() {
-        return Err(Error::UnsafePath);
-    }
-    Ok(())
+    writeback_sync_core::validate_sync_path(path).map_err(|_| Error::UnsafePath)
 }
 
-fn collides(a: &str, b: &str) -> bool {
+pub(crate) fn collides(a: &str, b: &str) -> bool {
     for (a, b) in a.split('/').zip(b.split('/')) {
-        if !a.eq_ignore_ascii_case(b) {
+        if !writeback_sync_core::same_name(a, b) {
             return false;
         }
         if a != b {

@@ -382,14 +382,6 @@ async fn missing_genesis_foreign_apply_conflicts_and_renames_do_not_mutate() {
         .await
         .unwrap();
     let moved = fixture.root.join("Moved.md");
-    diskfs::copy(&note, &moved).unwrap();
-    diskfs::remove_file(&note).unwrap();
-    assert!(matches!(
-        tick_unlocked(fixture.unlock(), &remote, ModeOfTick::Replicate).await,
-        Err(Error::RenameBlocked)
-    ));
-    assert!(remote.attempts.borrow().is_empty());
-    diskfs::rename(&moved, &note).unwrap();
     let ready = fixture.unlock();
     put(
         &ready,
@@ -1288,5 +1280,54 @@ async fn authenticated_apply_recovers_before_and_after_checkpoint() {
                 b"remote"
             }
         );
+    }
+}
+
+#[tokio::test]
+async fn ordinary_vault_changes_converge_beside_hidden_entries_and_unicode_names() {
+    let left = initialize_fixture();
+    let mut right = Fixture::new();
+    right.id = left.id;
+    right.keys.root.replace(left.keys.root.borrow().clone());
+    right.check = VaultCheck::from_wire(left.check.as_wire().to_vec()).unwrap();
+    initialize_unlocked(&right.unlock()).unwrap();
+    let remote = left.remote();
+    diskfs::create_dir(left.root.join(".obsidian")).unwrap();
+    diskfs::write(left.root.join(".obsidian/app.json"), b"local").unwrap();
+    diskfs::write(left.root.join("._Files"), b"local").unwrap();
+    diskfs::create_dir(left.root.join("Old")).unwrap();
+    for name in ["Old/A.md", "Old/B.md", "Caf\u{e9}.md", "Gone.md", "case.md"] {
+        diskfs::write(left.root.join(name), name).unwrap();
+    }
+    settle(&left, &right, &remote).await;
+    // Everything at once: folder rename, delete, edit and case-only rename.
+    diskfs::rename(left.root.join("Old"), left.root.join("New")).unwrap();
+    diskfs::remove_file(left.root.join("Gone.md")).unwrap();
+    diskfs::write(left.root.join("Caf\u{e9}.md"), b"edited").unwrap();
+    diskfs::rename(left.root.join("case.md"), left.root.join("Case.md")).unwrap();
+    settle(&left, &right, &remote).await;
+    let mut scan = Scan::default();
+    scan.walk(&File::open(&right.root).unwrap(), "").unwrap();
+    assert_eq!(
+        scan.paths.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["Caf\u{e9}.md", "Case.md", "New/A.md", "New/B.md"]
+    );
+    for path in &scan.paths {
+        assert_eq!(
+            diskfs::read(left.root.join(path)).unwrap(),
+            diskfs::read(right.root.join(path)).unwrap()
+        );
+    }
+    assert!(!right.root.join(".obsidian").exists());
+}
+
+async fn settle(from: &Fixture, to: &Fixture, remote: &Fake<'_>) {
+    for (fixture, mode) in [(from, ModeOfTick::Replicate), (to, ModeOfTick::Pull(None))] {
+        for _ in 0..40 {
+            let tick = tick_unlocked(fixture.unlock(), remote, mode).await.unwrap();
+            if !tick.uploaded && tick.cursor == tick.through {
+                break;
+            }
+        }
     }
 }

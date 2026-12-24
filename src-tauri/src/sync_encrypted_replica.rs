@@ -640,7 +640,7 @@ fn validate_sibling(path: &str, copy: &str) -> Result<()> {
     if !markdown(path)
         || !markdown(copy)
         || parent_path(path) != parent_path(copy)
-        || leaf(path).eq_ignore_ascii_case(leaf(copy))
+        || writeback_sync_core::same_name(leaf(path), leaf(copy))
     {
         return Err(Error::Conflict);
     }
@@ -656,7 +656,7 @@ fn validate_copy_path(checkpoint: &Checkpoint, path: &str, copy: &str) -> Result
         if tracked
             .split('/')
             .zip(copy.split('/'))
-            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+            .all(|(a, b)| writeback_sync_core::same_name(a, b))
         {
             return Err(Error::Conflict);
         }
@@ -1358,14 +1358,7 @@ async fn recover(
 }
 
 fn supported(path: &str) -> Result<()> {
-    if path.len() > 1024
-        || path.split('/').count() > 24
-        || !path.is_ascii()
-        || writeback_sync_core::validate_path(path).is_err()
-    {
-        return Err(Error::Conflict);
-    }
-    Ok(())
+    writeback_sync_core::validate_sync_path(path).map_err(|_| Error::Conflict)
 }
 
 fn exact_stat(dir: &File, name: &str) -> Result<Option<Stat>> {
@@ -1379,7 +1372,7 @@ fn exact_stat(dir: &File, name: &str) -> Result<Option<Stat>> {
         if bytes == name.as_bytes() {
             exact = true;
         } else if std::str::from_utf8(bytes)
-            .is_ok_and(|other| other.to_lowercase() == name.to_ascii_lowercase())
+            .is_ok_and(|other| writeback_sync_core::same_name(other, name))
         {
             return Err(Error::Conflict);
         }
@@ -1468,7 +1461,6 @@ fn observe_at(dir: &File, leaf: &str) -> Result<Option<(Vec<u8>, Option<Observed
 #[derive(Default)]
 struct Scan {
     paths: BTreeSet<String>,
-    unknown_hidden: bool,
     visited: usize,
     bytes: usize,
 }
@@ -1501,17 +1493,6 @@ impl Scan {
                 return Err(Error::Limit);
             }
             if bytes.starts_with(b".") {
-                let trash = prefix.is_empty()
-                    && matches!(bytes, b".trash" | b".writeback-trash")
-                    && std::str::from_utf8(bytes).ok().is_some_and(|name| {
-                        matches!(stat(dir, name), Ok(Some(s)) if FileType::from_raw_mode(s.st_mode) == FileType::Directory)
-                    });
-                // This exact root marker is required by the pilot and cannot
-                // be a rename destination containing a tracked file tree.
-                let pilot_marker = prefix.is_empty()
-                    && bytes == b".writeback-sync-encrypted-pilot"
-                    && matches!(stat(dir, ".writeback-sync-encrypted-pilot"), Ok(Some(s)) if regular(&s) && s.st_size == 0);
-                self.unknown_hidden |= !(trash || pilot_marker);
                 continue;
             }
             let name = std::str::from_utf8(bytes).map_err(|_| Error::Conflict)?;
@@ -1521,7 +1502,7 @@ impl Scan {
                 format!("{prefix}/{name}")
             };
             supported(&path)?;
-            if !folded.insert(name.to_ascii_lowercase()) {
+            if !folded.insert(writeback_sync_core::fold_name(name)) {
                 return Err(Error::Conflict);
             }
             let found = stat(dir, name)?.ok_or(Error::Conflict)?;
@@ -1542,6 +1523,32 @@ impl Scan {
     }
 }
 
+/// Find the missing tracked file this new path was provably renamed from.
+fn move_source<'a>(
+    ready: &Unlocked,
+    state: &State,
+    missing: &[(&'a str, ObjectId, Hash)],
+    to: &str,
+    digest: Hash,
+    identity: Observed,
+) -> Result<Option<(&'a str, ObjectId)>> {
+    for (from, object, old_digest) in missing {
+        let Some(old) = state.observed.get(*from) else {
+            continue;
+        };
+        if *old_digest != digest || !old.same_file(identity) || history::collides(from, to) {
+            continue;
+        }
+        // The replica protocol only moves files between surviving folders.
+        return match parent(&ready.disk.root, from, false) {
+            Ok(Some(dir)) if inode(&dir)? == old.parent => Ok(Some((from, *object))),
+            Ok(_) | Err(Error::Conflict) => Ok(None),
+            Err(error) => Err(error),
+        };
+    }
+    Ok(None)
+}
+
 fn outgoing(ready: &Unlocked, state: &mut State) -> Result<Option<Outbox>> {
     let checkpoint = &state.checkpoint;
     let present = checkpoint
@@ -1550,14 +1557,12 @@ fn outgoing(ready: &Unlocked, state: &mut State) -> Result<Option<Outbox>> {
         .collect::<std::result::Result<BTreeMap<_, _>, _>>()?;
     let mut scan = Scan::default();
     scan.walk(&ready.disk.root, "")?;
-    let mut missing = present
+    // Hidden entries are never synced, so moving a file into one is a deletion.
+    let missing: Vec<_> = present
         .iter()
-        .filter(|(path, _)| !scan.paths.contains(**path));
-    let first_missing = missing.next();
-    let multiple_missing = missing.next().is_some();
-    if first_missing.is_some() && scan.unknown_hidden {
-        return Err(Error::RenameBlocked);
-    }
+        .filter(|(path, _)| !scan.paths.contains(**path))
+        .map(|(path, (object, digest))| (*path, *object, *digest))
+        .collect();
     let mut total = 0;
     let mut put = None;
     let mut rename = None;
@@ -1572,33 +1577,22 @@ fn outgoing(ready: &Unlocked, state: &mut State) -> Result<Option<Outbox>> {
         let digest = hash(&bytes);
         let base = present.get(path.as_str());
         if base.is_some_and(|(_, base_digest)| *base_digest == digest) {
-            // A tracked destination with identical bytes might still be the
-            // result of a rename-overwrite. Do not ignore a changed identity
-            // while also processing a disappearance.
-            if first_missing.is_some()
-                && identity.is_none_or(|live| state.observed.get(path) != Some(&live))
-            {
-                return Err(Error::RenameBlocked);
-            }
             if let Some(identity) = identity {
                 observed.insert(path.clone(), identity);
             }
             continue;
         }
-        if let Some((from, (object, old_digest))) = first_missing {
-            let identity = identity.ok_or(Error::RenameBlocked)?;
-            if multiple_missing
-                || rename.is_some()
-                || base.is_some()
-                || digest != *old_digest
-                || !state
-                    .observed
-                    .get(*from)
-                    .is_some_and(|old| old.same_file(identity))
-            {
-                return Err(Error::RenameBlocked);
+        // A proven move keeps its object. Anything else is an independent put,
+        // uploaded before the old path is deleted so no bytes go missing.
+        let source = match identity {
+            Some(identity) if base.is_none() && rename.is_none() => {
+                move_source(ready, state, &missing, path, digest, identity)?
+                    .map(|(from, object)| (from, object, identity))
             }
-            rename = Some((*from, *object, path, bytes, identity));
+            _ => None,
+        };
+        if let Some((from, object, identity)) = source {
+            rename = Some((from, object, path, bytes, identity));
         } else if put.is_none() {
             put = Some((path, bytes, base.map(|(object, _)| *object)));
         }
@@ -1639,7 +1633,13 @@ fn outgoing(ready: &Unlocked, state: &mut State) -> Result<Option<Outbox>> {
         });
         return Ok(Some(outbox));
     }
-    if let Some((path, bytes, object)) = put {
+    // A path can only be reused once the tracked file it replaces is deleted.
+    let blocking = put.as_ref().and_then(|(path, _, _)| {
+        missing
+            .iter()
+            .find(|(old, _, _)| history::collides(old, path))
+    });
+    if let (Some((path, bytes, object)), None) = (put, blocking) {
         let object = match object {
             Some(object) => object,
             None => ObjectId::generate().map_err(|_| Error::InvalidState)?,
@@ -1655,9 +1655,14 @@ fn outgoing(ready: &Unlocked, state: &mut State) -> Result<Option<Outbox>> {
         state.observed = observed;
         return Ok(Some(outbox));
     }
-    if let Some((path, (object, _))) = first_missing {
-        if observe(&ready.disk.root, path)?.is_some() {
-            return Err(Error::Conflict);
+    if let Some((path, object, _)) = blocking.or(missing.first()) {
+        match observe(&ready.disk.root, path) {
+            Ok(None) => (),
+            // Only another spelling of this path is present.
+            Err(Error::Conflict) if scan.paths.iter().any(|live| history::collides(live, path)) => {
+            }
+            Ok(Some(_)) => return Err(Error::Conflict),
+            Err(error) => return Err(error),
         }
         return Ok(Some(checkpoint.stage(
             &ready.key,
