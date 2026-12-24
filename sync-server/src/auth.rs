@@ -379,4 +379,6 @@ pub(crate) async fn no_store(req: Request, next: Next) -> Response {
 }
 
 #[cfg(test)]
+mod attachment_tests;
+#[cfg(test)]
 mod tests;

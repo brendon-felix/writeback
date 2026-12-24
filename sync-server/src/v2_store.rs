@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    ApiError, Result,
+    ApiError, MAX_BYTES, Result,
     auth::Identity,
     store::{self, Change, Mutation, Version},
 };
@@ -86,7 +86,7 @@ pub(crate) fn connect(
             tx.execute("INSERT INTO v2_config (issuer) VALUES (?1)", [issuer])?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         }
-        (APPLICATION_ID, 1 | 2) => {
+        (APPLICATION_ID, 1..=3) => {
             let stored: String =
                 tx.query_row("SELECT issuer FROM v2_config", [], |row| row.get(0))?;
             if stored != issuer {
@@ -97,7 +97,10 @@ pub(crate) fn connect(
     }
     if user_version < 2 {
         tx.execute_batch(VAULT_CREATE_RECEIPTS)?;
-        tx.pragma_update(None, "user_version", 2)?;
+    }
+    if user_version < 3 {
+        tx.execute_batch(crate::attachments::SCHEMA)?;
+        tx.pragma_update(None, "user_version", 3)?;
     }
     tx.commit()?;
     Ok(conn)
@@ -254,25 +257,52 @@ impl Account<'_> {
 }
 
 pub(crate) struct Vault<'a> {
-    conn: &'a Connection,
-    id: &'a str,
+    pub(crate) conn: &'a Connection,
+    pub(crate) id: &'a str,
 }
 
-const CHANGE_COLUMNS: &str = "document_id, revision, kind, source_revision, path, timestamp";
+pub(crate) const CHANGE_COLUMNS: &str =
+    "document_id, revision, kind, source_revision, path, timestamp";
 
 impl Vault<'_> {
     pub(crate) fn head(&self, id: &str) -> Result<Version> {
-        self.conn.query_row(
-            &format!("SELECT {CHANGE_COLUMNS}, content FROM v2_revisions WHERE vault_id = ?1 AND document_id = ?2 ORDER BY revision DESC LIMIT 1"),
-            params![self.id, id], store::version_row,
-        ).optional()?.ok_or(ApiError::NotFound("document not found"))
+        self.inline_version(id, None)
     }
 
     pub(crate) fn version(&self, id: &str, revision: i64) -> Result<Version> {
-        self.conn.query_row(
-            &format!("SELECT {CHANGE_COLUMNS}, content FROM v2_revisions WHERE vault_id = ?1 AND document_id = ?2 AND revision = ?3"),
-            params![self.id, id, revision], store::version_row,
-        ).optional()?.ok_or(ApiError::NotFound("revision not found"))
+        self.inline_version(id, Some(revision))
+    }
+
+    fn inline_version(&self, id: &str, revision: Option<i64>) -> Result<Version> {
+        // Never materialize content above the inline transport limit, and never
+        // represent out-of-line bytes as a tombstone (which also uses SQL NULL).
+        let predicate = if revision.is_some() {
+            " AND revision = ?4"
+        } else {
+            ""
+        };
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHANGE_COLUMNS}, CASE WHEN length(content) <= ?3 THEN content END,
+                    length(content) > ?3
+             FROM v2_revisions WHERE vault_id = ?1 AND document_id = ?2{predicate}
+             ORDER BY revision DESC LIMIT 1"
+        ))?;
+        let limit = MAX_BYTES as i64;
+        let mut rows = match revision {
+            Some(revision) => stmt.query(params![self.id, id, limit, revision])?,
+            None => stmt.query(params![self.id, id, limit])?,
+        };
+        let row = rows
+            .next()?
+            .ok_or(ApiError::NotFound(if revision.is_some() {
+                "revision not found"
+            } else {
+                "document not found"
+            }))?;
+        if row.get::<_, Option<bool>>(7)? == Some(true) {
+            return Err(ApiError::TooLarge);
+        }
+        Ok(store::version_row(row)?)
     }
 
     pub(crate) fn changes(
@@ -331,6 +361,11 @@ impl Vault<'_> {
         mutation: Mutation,
         key: &str,
     ) -> Result<Change> {
+        if self.uses_upload_key(key)? {
+            return Err(ApiError::InvalidState(
+                "mutation key already used for an attachment upload",
+            ));
+        }
         let fingerprint = fingerprint(id, expected, &mutation);
         let receipt = self.conn.query_row(
             "SELECT fingerprint, revision FROM v2_mutation_receipts WHERE vault_id = ?1 AND mutation_key = ?2",
@@ -364,11 +399,17 @@ impl Vault<'_> {
             }
             Mutation::Delete => return Err(ApiError::InvalidState("delete requires a live head")),
             Mutation::Restore(source) if tombstoned => {
-                let content = self
-                    .version(id, source)?
-                    .content
-                    .ok_or(ApiError::InvalidState("restore source must contain bytes"))?;
-                ("restore", Some(content), Some(source), current_path)
+                let has_bytes: Option<bool> = self.conn.query_row(
+                    "SELECT content IS NOT NULL FROM v2_revisions WHERE vault_id = ?1 AND document_id = ?2 AND revision = ?3",
+                    params![self.id, id, source], |row| row.get(0),
+                ).optional()?;
+                match has_bytes {
+                    None => return Err(ApiError::NotFound("revision not found")),
+                    Some(false) => {
+                        return Err(ApiError::InvalidState("restore source must contain bytes"));
+                    }
+                    Some(true) => ("restore", None, Some(source), current_path),
+                }
             }
             Mutation::Restore(_) => {
                 return Err(ApiError::InvalidState("restore requires a tombstone head"));
@@ -376,8 +417,9 @@ impl Vault<'_> {
         };
         let change = self.conn.query_row(
             &format!("INSERT INTO v2_revisions (vault_id, revision, document_id, kind, content, source_revision, path, timestamp)
-             VALUES (?1, (SELECT COALESCE(MAX(revision), 0) + 1 FROM v2_revisions WHERE vault_id = ?1), ?2, ?3, ?4, ?5, ?6,
-                CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER)) RETURNING {CHANGE_COLUMNS}"),
+             VALUES (?1, (SELECT COALESCE(MAX(revision), 0) + 1 FROM v2_revisions WHERE vault_id = ?1), ?2, ?3,
+                CASE WHEN ?5 IS NULL THEN ?4 ELSE (SELECT content FROM v2_revisions WHERE vault_id = ?1 AND document_id = ?2 AND revision = ?5) END,
+                ?5, ?6, CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER)) RETURNING {CHANGE_COLUMNS}"),
             params![self.id, id, kind, content, source, path], store::change_row,
         )?;
         self.conn.execute("INSERT INTO v2_mutation_receipts (vault_id, mutation_key, fingerprint, revision) VALUES (?1, ?2, ?3, ?4)",

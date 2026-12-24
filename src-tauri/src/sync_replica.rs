@@ -15,8 +15,8 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use rustix::fs::{
-    fstat, mkdirat, open, openat, renameat, statat, unlinkat, AtFlags, Dir, FileType, Mode, OFlags,
-    Stat,
+    fstat, mkdirat, open, openat, renameat, renameat_with, statat, unlinkat, AtFlags, Dir,
+    FileType, Mode, OFlags, RenameFlags, Stat,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -25,17 +25,20 @@ use std::{
     fs::File,
     future::Future,
     io::{Read, Write},
+    os::unix::fs::MetadataExt,
     path::Path,
 };
 use uuid::Uuid;
+
+use crate::sync_transfer::{self, INLINE_FILE, MAX_FILE};
 use writeback_sync_core::{
     apply::{ApplyJournal, ApplyStatus, JOURNAL_DIR},
     validate_path,
 };
 
-const MAX_FILE: usize = 256 * 1024;
 const MAX_JSON: usize = 400 * 1024;
-const MAX_STATE: usize = 8 * 1024 * 1024;
+// One bounded, atomically persisted upload body plus the existing metadata budget.
+const MAX_STATE: usize = 8 * 1024 * 1024 + MAX_FILE.div_ceil(3) * 4;
 const MAX_ENTRIES: usize = 10_000;
 const PAGE: usize = 16;
 const MAX_PATH: usize = 1024;
@@ -160,6 +163,8 @@ struct Intent {
     #[serde(default)]
     kind: IntentKind,
     content_base64: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    completion_attempted: bool,
     path: String,
     receipt: Option<Change>,
 }
@@ -169,20 +174,21 @@ struct Intent {
 enum IntentKind {
     #[default]
     Put,
+    Attachment,
     Delete,
 }
 
 impl IntentKind {
     fn label(self) -> &'static str {
         match self {
-            Self::Put => "upload",
+            Self::Put | Self::Attachment => "upload",
             Self::Delete => "delete",
         }
     }
 
     fn change(self) -> Kind {
         match self {
-            Self::Put => Kind::Put,
+            Self::Put | Self::Attachment => Kind::Put,
             Self::Delete => Kind::Delete,
         }
     }
@@ -192,6 +198,15 @@ impl Intent {
     fn bytes(&self) -> Result<Option<Vec<u8>>> {
         match (self.kind, self.content_base64.as_deref()) {
             (IntentKind::Put, Some(payload)) => decode(payload).map(Some),
+            (IntentKind::Attachment, Some(payload)) => decode_bounded(payload, MAX_FILE)
+                .and_then(|bytes| {
+                    if bytes.len() > INLINE_FILE {
+                        Ok(bytes)
+                    } else {
+                        Err("Replica state has invalid bytes for its pending attachment.".into())
+                    }
+                })
+                .map(Some),
             (IntentKind::Delete, None) => Ok(None),
             _ => Err("Replica state has invalid bytes for its pending mutation.".into()),
         }
@@ -209,6 +224,8 @@ struct State {
     anchor: Option<Checkpoint>,
     bases: BTreeMap<String, Base>,
     pending: Option<Intent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_rename: Option<PullRename>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -216,6 +233,25 @@ struct Checkpoint {
     generation: String,
     change: Change,
     base: Base,
+}
+
+/// An incoming move is authorized by the exact next immutable revision.
+/// Retaining the source identity distinguishes a completed syscall from a
+/// merely byte-identical file that appeared at the destination.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PullRename {
+    next: Checkpoint,
+    through: u64,
+    source: FileIdentity,
+    source_parent: FileIdentity,
+    destination_parent: FileIdentity,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+struct FileIdentity {
+    device: u64,
+    inode: u64,
 }
 
 struct Replica {
@@ -383,12 +419,24 @@ fn load(directory: &File) -> Result<Option<State>> {
             || p.expected_head != base.map(|b| b.revision)
             || base.is_some_and(|b| b.path != p.path || b.digest.is_none())
             || (p.kind == IntentKind::Delete && base.is_none())
+            || (p.kind != IntentKind::Attachment && p.completion_attempted)
+            || (p.kind == IntentKind::Attachment && p.receipt.is_some() && !p.completion_attempted)
         {
             return Err("Replica state has an invalid pending mutation.".into());
         }
         p.bytes()?;
         if let Some(receipt) = &p.receipt {
             check_receipt(p, receipt, state.cursor)?;
+        }
+    }
+    if let Some(rename) = &state.pending_rename {
+        rename_base(&state, &rename.next, rename.through)?;
+        if state
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.document_id == rename.next.change.document_id || p.receipt.is_none())
+        {
+            return Err("Replica contains conflicting local mutation and rename intents.".into());
         }
     }
     // If a prior rename succeeded but its directory sync returned an error,
@@ -434,10 +482,14 @@ fn check_change(change: &Change) -> Result<&str> {
 }
 
 fn decode(payload: &str) -> Result<Vec<u8>> {
-    STANDARD
-        .decode(payload)
-        .ok()
-        .filter(|bytes| bytes.len() <= MAX_FILE)
+    decode_bounded(payload, INLINE_FILE)
+}
+
+fn decode_bounded(payload: &str, max: usize) -> Result<Vec<u8>> {
+    (payload.len() <= max.div_ceil(3) * 4)
+        .then(|| STANDARD.decode(payload).ok())
+        .flatten()
+        .filter(|bytes| bytes.len() <= max)
         .ok_or_else(|| {
             "The sync service or local upload intent contained invalid file data.".into()
         })
@@ -559,19 +611,61 @@ fn confirm_absent(root: &File, path: &str) -> Result<()> {
     Err("Invalid replica path.".into())
 }
 
+fn leaf(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, leaf)| leaf)
+}
+
 fn local(root: &File, path: &str) -> Result<Option<Vec<u8>>> {
     let Some(dir) = parent(root, path, false)? else {
         return Ok(None);
     };
-    let leaf = path.rsplit('/').next().ok_or("Invalid replica path.")?;
-    let Some(found) = exact_stat(&dir, leaf)? else {
+    let Some((file, bytes)) = read_entry(&dir, leaf(path), path)? else {
         return Ok(None);
     };
-    let file = open_regular(&dir, leaf, &found)?;
-    let bytes = bounded_read(&file, MAX_FILE, path)?;
     fsync(&file)?;
     fsync(&dir)?;
     Ok(Some(bytes))
+}
+
+fn read_entry(dir: &File, leaf: &str, path: &str) -> Result<Option<(File, Vec<u8>)>> {
+    let Some(found) = exact_stat(dir, leaf)? else {
+        return Ok(None);
+    };
+    let file = open_regular(dir, leaf, &found)?;
+    let bytes = bounded_read(&file, MAX_FILE, path)?;
+    Ok(Some((file, bytes)))
+}
+
+fn identity(file: &File) -> Result<FileIdentity> {
+    let metadata = file
+        .metadata()
+        .map_err(context("Could not inspect rename file"))?;
+    Ok(FileIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    })
+}
+
+fn rename_base<'a>(state: &'a State, next: &Checkpoint, through: u64) -> Result<&'a Base> {
+    let path = check_change(&next.change)?;
+    let old = state.bases.get(&next.change.document_id);
+    let safe = next.change.kind == Kind::Put
+        && state.cursor.checked_add(1) == Some(next.change.revision)
+        && through >= next.change.revision
+        && state.through.is_none_or(|bound| bound == through)
+        && next.generation == state.generation
+        && next.base.revision == next.change.revision
+        && next.base.path == path
+        && old.is_some_and(|b| {
+            b.digest.is_some() && b.digest == next.base.digest && !path_collision(&b.path, path)
+        })
+        && !state
+            .bases
+            .iter()
+            .any(|(id, b)| id != &next.change.document_id && path_collision(&b.path, path));
+    old.filter(|_| safe).ok_or_else(|| {
+        format!("Sync paused: remote rename to {path:?} is not a byte-identical move between non-aliasing file paths.")
+    })
 }
 
 #[derive(Default)]
@@ -685,6 +779,9 @@ impl Replica {
     }
 
     fn recover(&mut self) -> Result<()> {
+        if self.state.pending_rename.is_some() && stat(&self.directory, "intent")?.is_some() {
+            return Err("Replica contains conflicting local apply intents; sync paused.".into());
+        }
         let Some(report) = self
             .journal
             .recover()
@@ -710,15 +807,100 @@ impl Replica {
             .map_err(context("Could not acknowledge the replica apply journal"))
     }
 
+    fn prepare_rename(&mut self, next: Checkpoint, through: u64, remote: &[u8]) -> Result<()> {
+        let from = &rename_base(&self.state, &next, through)?.path;
+        let to = &next.base.path;
+        let conflict = || {
+            format!("Sync paused: local source at {from:?} is missing or changed; remote rename to {to:?} was not applied.")
+        };
+        let from_dir = parent(&self.root, from, false)?.ok_or_else(conflict)?;
+        let (source, bytes) = read_entry(&from_dir, leaf(from), from)?.ok_or_else(conflict)?;
+        if bytes != remote {
+            return Err(conflict());
+        }
+        let to_dir = parent(&self.root, to, true)?.ok_or("Replica rename parent is missing.")?;
+        if exact_stat(&to_dir, leaf(to))?.is_some() {
+            return Err(format!(
+                "Sync paused: remote rename destination {to:?} already exists."
+            ));
+        }
+        fsync(&source)?;
+        fsync(&from_dir)?;
+        fsync(&to_dir)?;
+        self.state.pending_rename = Some(PullRename {
+            source: identity(&source)?,
+            source_parent: identity(&from_dir)?,
+            destination_parent: identity(&to_dir)?,
+            next,
+            through,
+        });
+        save(&self.directory, &self.state)
+    }
+
+    fn resume_rename(
+        &mut self,
+        next: Checkpoint,
+        through: u64,
+        after_move: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let rename = self
+            .state
+            .pending_rename
+            .as_ref()
+            .ok_or("Missing durable rename intent.")?;
+        if rename.next != next || rename.through != through {
+            return Err("Remote journal changed during a pending rename; sync paused.".into());
+        }
+        let from = &rename_base(&self.state, &next, through)?.path;
+        let to = &next.base.path;
+        let conflict = || {
+            format!("Sync paused: a local edit or collision at {from:?} or {to:?} prevents remote rename recovery; the rename intent and all existing entries were retained.")
+        };
+        let from_dir = parent(&self.root, from, false)?.ok_or_else(conflict)?;
+        let to_dir = parent(&self.root, to, false)?.ok_or_else(conflict)?;
+        if identity(&from_dir)? != rename.source_parent
+            || identity(&to_dir)? != rename.destination_parent
+        {
+            return Err(conflict());
+        }
+        let from_leaf = leaf(from);
+        let to_leaf = leaf(to);
+        if let Some((source, bytes)) = read_entry(&from_dir, from_leaf, from)? {
+            if identity(&source)? != rename.source
+                || Some(digest(&bytes)) != next.base.digest
+                || exact_stat(&to_dir, to_leaf)?.is_some()
+            {
+                return Err(conflict());
+            }
+            // No fallback on unsupported filesystems. In the last syscall
+            // race the source entry may change, but neither item is replaced
+            // or deleted. Recheck the moved inode and bytes before checkpointing.
+            sys(renameat_with(
+                &from_dir,
+                from_leaf,
+                &to_dir,
+                to_leaf,
+                RenameFlags::NOREPLACE,
+            ))?;
+            after_move()?;
+        }
+        let (moved, bytes) = read_entry(&to_dir, to_leaf, to)?.ok_or_else(conflict)?;
+        if exact_stat(&from_dir, from_leaf)?.is_some()
+            || identity(&moved)? != rename.source
+            || Some(digest(&bytes)) != next.base.digest
+        {
+            return Err(conflict());
+        }
+        fsync(&moved)?;
+        fsync(&to_dir)?;
+        fsync(&from_dir)?;
+        self.state.pending_rename = None;
+        self.checkpoint(next, through)
+    }
+
     fn consume(&mut self, change: Change, remote: Option<Vec<u8>>, through: u64) -> Result<()> {
         let path = check_change(&change)?;
         let old = self.state.bases.get(&change.document_id);
-        if let Some(old) = old.filter(|b| b.path != path) {
-            return Err(format!(
-                "Sync paused: remote rename from {:?} to {path:?} requires manual reconciliation; local files were not moved or overwritten.",
-                old.path
-            ));
-        }
         if self
             .state
             .bases
@@ -732,6 +914,17 @@ impl Replica {
             revision: change.revision,
             digest: remote.as_deref().map(digest),
         };
+        if self.state.pending_rename.is_some() {
+            return self.resume_rename(
+                Checkpoint {
+                    generation: self.state.generation.clone(),
+                    change,
+                    base,
+                },
+                through,
+                || Ok(()),
+            );
+        }
         let own_receipt = self
             .state
             .pending
@@ -759,6 +952,18 @@ impl Replica {
             if intent.document_id == change.document_id {
                 return Err("The remote journal contradicts the accepted mutation's expected head; sync paused.".into());
             }
+        }
+        if old.is_some_and(|old| old.path != path) {
+            let remote = remote
+                .as_deref()
+                .ok_or("Sync paused: remote rename has no live bytes.")?;
+            let next = Checkpoint {
+                generation: self.state.generation.clone(),
+                change,
+                base,
+            };
+            self.prepare_rename(next.clone(), through, remote)?;
+            return self.resume_rename(next, through, || Ok(()));
         }
         let live = local(&self.root, path)?;
         let old_digest = old.and_then(|b| b.digest.as_deref());
@@ -855,8 +1060,13 @@ impl Replica {
                         |(id, _)| id.clone(),
                     ),
                     expected_head: tracked.map(|(_, b)| b.revision),
-                    kind: IntentKind::Put,
+                    kind: if bytes.len() > INLINE_FILE {
+                        IntentKind::Attachment
+                    } else {
+                        IntentKind::Put
+                    },
                     content_base64: Some(STANDARD.encode(bytes)),
+                    completion_attempted: false,
                     path: path.clone(),
                     receipt: None,
                 });
@@ -871,6 +1081,7 @@ impl Replica {
                     expected_head: Some(base.revision),
                     kind: IntentKind::Delete,
                     content_base64: None,
+                    completion_attempted: false,
                     path: base.path.clone(),
                     receipt: None,
                 });
@@ -955,6 +1166,108 @@ fn version_path(prefix: &str, change: &Change) -> String {
     )
 }
 
+async fn read_version<F, Fut>(
+    prefix: &str,
+    change: &Change,
+    request: &mut F,
+) -> Result<Option<Vec<u8>>>
+where
+    F: FnMut(Method, String) -> Fut,
+    Fut: Future<Output = Result<RequestBuilder>>,
+{
+    check_change(change)?;
+    let path = version_path(prefix, change);
+    let response = send(request(Method::GET, path.clone()).await?).await?;
+    match response.status() {
+        StatusCode::OK => version_bytes(read_json(response).await?, change),
+        StatusCode::PAYLOAD_TOO_LARGE if change.kind != Kind::Delete => {
+            // Chunk responses carry no metadata. The ordered journal binds
+            // document ID, kind, path and revision; anchor recovery must also
+            // recheck that metadata, not just compare the chunk digest.
+            let page: Page = get(request(Method::GET, format!("{prefix}/changes"))
+                .await?
+                .query(&[
+                    ("after", change.revision - 1),
+                    ("through", change.revision),
+                    ("limit", 1),
+                ]))
+            .await?;
+            validate_page(&page, change.revision - 1, Some(change.revision))?;
+            if page.items.as_slice() != std::slice::from_ref(change) {
+                return Err(
+                    "Remote attachment metadata did not match the journal; sync paused.".into(),
+                );
+            }
+            sync_transfer::download(&path, request).await.map(Some)
+        }
+        status => Err(format!(
+            "Sync service refused the request (HTTP {}).",
+            status.as_u16()
+        )),
+    }
+}
+
+async fn send_attachment<F, Fut>(
+    mut replica: Replica,
+    prefix: &str,
+    intent: &Intent,
+    request: &mut F,
+) -> Result<(Replica, Change)>
+where
+    F: FnMut(Method, String) -> Fut,
+    Fut: Future<Output = Result<RequestBuilder>>,
+{
+    let upload = format!("{prefix}/uploads/{}", intent.key);
+    if intent.completion_attempted {
+        // A lost response can mean a committed revision; always replay the
+        // same completion before attempting to open a reservation again.
+        if let Some(receipt) = sync_transfer::complete(&upload, request).await? {
+            return Ok((replica, receipt));
+        }
+        // A definitive absence can mean expiry. Save the transition before
+        // staging: a later retry must not complete a partially staged body.
+        replica = disk(move || {
+            replica
+                .state
+                .pending
+                .as_mut()
+                .ok_or("Missing durable attachment intent.")?
+                .completion_attempted = false;
+            save(&replica.directory, &replica.state)?;
+            Ok(replica)
+        })
+        .await?;
+    }
+    let bytes = intent.bytes()?.ok_or("Missing durable attachment bytes.")?;
+    sync_transfer::stage(
+        &upload,
+        sync_transfer::Begin {
+            document_id: &intent.document_id,
+            expected_head: intent.expected_head,
+            path: &intent.path,
+            content_length: bytes.len(),
+        },
+        &bytes,
+        request,
+    )
+    .await?;
+    replica = disk(move || {
+        replica
+            .state
+            .pending
+            .as_mut()
+            .ok_or("Missing durable attachment intent.")?
+            .completion_attempted = true;
+        save(&replica.directory, &replica.state)?;
+        Ok(replica)
+    })
+    .await?;
+    let receipt = sync_transfer::complete(&upload, request)
+        .await?
+        .ok_or("Attachment reservation expired; the durable upload was retained for retry.")?;
+    Ok((replica, receipt))
+}
+
 async fn disk<T: Send + 'static>(task: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(task)
         .await
@@ -1024,6 +1337,7 @@ where
                 anchor: None,
                 bases: BTreeMap::new(),
                 pending: None,
+                pending_rename: None,
             },
         )
     })
@@ -1147,6 +1461,7 @@ pub(crate) fn enroll_download(
             anchor,
             bases: tracked,
             pending: None,
+            pending_rename: None,
         },
     )?;
     fsync(&root)
@@ -1171,9 +1486,8 @@ where
     // Verify connectivity and the last immutable observed revision before any
     // write. A coherent rollback to an identical prefix is not detectable.
     if let Some(anchor) = &replica.state.anchor {
-        let version =
-            get(request(Method::GET, version_path(&prefix, &anchor.change)).await?).await?;
-        if version_bytes(version, &anchor.change)?
+        if read_version(&prefix, &anchor.change, &mut request)
+            .await?
             .as_deref()
             .map(digest)
             != anchor.base.digest
@@ -1208,46 +1522,56 @@ where
             .await?;
             validate_page(&page, replica.state.cursor, Some(through))?;
         }
-        let document = format!("{prefix}/documents/{}", intent.document_id);
-        let request = match intent.kind {
-            IntentKind::Put => request(Method::PUT, document).await?.json(&PutRequest {
-                expected_head: intent.expected_head,
-                path: &intent.path,
-                content_base64: intent
-                    .content_base64
-                    .as_deref()
-                    .ok_or("Missing durable upload bytes.")?,
-            }),
-            IntentKind::Delete => {
-                let request = request(Method::POST, format!("{document}/delete")).await?;
-                let retry = intent.clone();
-                // A delete staged on an earlier tick may now look like part of
-                // a move. Pause rather than risk sending it for the first time.
-                // It may already have reached the service: retain its key.
-                replica = disk(move || {
-                    let mut scan = Scan::default();
-                    scan.walk(&replica.root, "")?;
-                    replica.outgoing(&scan, Some(&retry))?;
-                    Ok(replica)
-                })
-                .await?;
-                request.json(&DeleteRequest {
-                    expected_head: intent.expected_head.ok_or("Missing durable delete head.")?,
-                })
+        let receipt = if intent.kind == IntentKind::Attachment {
+            let (updated, receipt) =
+                send_attachment(replica, &prefix, &intent, &mut request).await?;
+            replica = updated;
+            receipt
+        } else {
+            let document = format!("{prefix}/documents/{}", intent.document_id);
+            let request = match intent.kind {
+                IntentKind::Put => request(Method::PUT, document).await?.json(&PutRequest {
+                    expected_head: intent.expected_head,
+                    path: &intent.path,
+                    content_base64: intent
+                        .content_base64
+                        .as_deref()
+                        .ok_or("Missing durable upload bytes.")?,
+                }),
+                IntentKind::Attachment => unreachable!("handled by staged upload"),
+                IntentKind::Delete => {
+                    let request = request(Method::POST, format!("{document}/delete")).await?;
+                    let retry = intent.clone();
+                    // A delete staged on an earlier tick may now look like part of
+                    // a move. Pause rather than risk sending it for the first time.
+                    // It may already have reached the service: retain its key.
+                    replica = disk(move || {
+                        let mut scan = Scan::default();
+                        scan.walk(&replica.root, "")?;
+                        replica.outgoing(&scan, Some(&retry))?;
+                        Ok(replica)
+                    })
+                    .await?;
+                    request.json(&DeleteRequest {
+                        expected_head: intent
+                            .expected_head
+                            .ok_or("Missing durable delete head.")?,
+                    })
+                }
+            };
+            let response = send(request.header("Idempotency-Key", &intent.key)).await?;
+            let label = intent.kind.label();
+            if response.status() == StatusCode::CONFLICT {
+                return Err(format!("Sync paused: {label} conflict for {:?}; the original request and idempotency key were retained.", intent.path));
             }
+            if response.status() != StatusCode::CREATED {
+                return Err(format!(
+                    "Sync {label} was not confirmed (HTTP {}); the original request was retained.",
+                    response.status().as_u16()
+                ));
+            }
+            read_json(response).await?
         };
-        let response = send(request.header("Idempotency-Key", &intent.key)).await?;
-        let label = intent.kind.label();
-        if response.status() == StatusCode::CONFLICT {
-            return Err(format!("Sync paused: {label} conflict for {:?}; the original request and idempotency key were retained.", intent.path));
-        }
-        if response.status() != StatusCode::CREATED {
-            return Err(format!(
-                "Sync {label} was not confirmed (HTTP {}); the original request was retained.",
-                response.status().as_u16()
-            ));
-        }
-        let receipt = read_json(response).await?;
         check_receipt(&intent, &receipt, replica.state.cursor)?;
         replica = disk(move || {
             replica
@@ -1263,7 +1587,15 @@ where
     }
 
     let after = replica.state.cursor;
-    let through = replica.state.through;
+    // A rename staged on the first revision of a page may not have checkpointed
+    // its boundary yet. Re-verify the same ordered change and immutable bytes
+    // at its original boundary before recovering the filesystem operation.
+    let through = replica
+        .state
+        .pending_rename
+        .as_ref()
+        .map(|rename| rename.through)
+        .or(replica.state.through);
     let mut changes = request(Method::GET, format!("{prefix}/changes"))
         .await?
         .query(&[("after", after), ("limit", PAGE as u64)]);
@@ -1274,9 +1606,7 @@ where
     validate_page(&page, after, through)?;
     let boundary = page.snapshot_revision;
     for change in page.items {
-        check_change(&change)?;
-        let version = get(request(Method::GET, version_path(&prefix, &change)).await?).await?;
-        let bytes = version_bytes(version, &change)?;
+        let bytes = read_version(&prefix, &change, &mut request).await?;
         replica = disk(move || {
             replica.consume(change, bytes, boundary)?;
             Ok(replica)

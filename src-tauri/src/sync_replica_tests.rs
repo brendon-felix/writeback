@@ -47,6 +47,7 @@ fn setup(path: &Path) -> Replica {
         anchor: None,
         bases: BTreeMap::new(),
         pending: None,
+        pending_rename: None,
     };
     save(&directory, &state).unwrap();
     Replica {
@@ -180,7 +181,7 @@ fn requires_enrollment_and_immutable_binding() {
 }
 
 #[test]
-fn pulls_nested_binary_and_tombstones_but_refuses_divergence_and_renames() {
+fn pulls_nested_binary_and_tombstones_but_refuses_divergence() {
     let vault = tempdir().unwrap();
     let path = vault.path().canonicalize().unwrap();
     let mut replica = setup(&path);
@@ -229,6 +230,165 @@ fn pulls_nested_binary_and_tombstones_but_refuses_divergence_and_renames() {
     replica.consume(restored, Some(vec![]), 3).unwrap();
     assert_eq!(fs::read(media).unwrap(), b"");
     assert_eq!(replica.state.through, None);
+}
+
+fn rename_fixture(root: &Path) -> (Replica, Checkpoint) {
+    let mut replica = setup(root);
+    replica
+        .consume(
+            change("doc", "From/note.md", 1, Kind::Put),
+            Some(b"base".to_vec()),
+            1,
+        )
+        .unwrap();
+    let next = Checkpoint {
+        generation: replica.state.generation.clone(),
+        change: change("doc", "To/note.md", 2, Kind::Put),
+        base: Base {
+            path: "To/note.md".into(),
+            revision: 2,
+            digest: Some(digest(b"base")),
+        },
+    };
+    (replica, next)
+}
+
+#[test]
+fn remote_rename_moves_one_file_without_copying_and_checkpoints_new_path() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let (mut replica, next) = rename_fixture(&root);
+    let from = root.join("From/note.md");
+    let to = root.join("To/note.md");
+    let old_inode = fs::metadata(&from).unwrap().ino();
+    replica
+        .consume(next.change.clone(), Some(b"base".to_vec()), 2)
+        .unwrap();
+    assert!(!from.exists());
+    assert_eq!(fs::read(&to).unwrap(), b"base");
+    assert_eq!(fs::metadata(&to).unwrap().ino(), old_inode);
+    assert_eq!(replica.state.anchor, Some(next));
+    assert!(replica.state.pending_rename.is_none());
+    let mut scan = Scan::default();
+    scan.walk(&replica.root, "").unwrap();
+    assert!(!replica.stage_outgoing(&scan).unwrap());
+}
+
+#[test]
+fn remote_rename_refuses_local_edit_collision_alias_and_content_change() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let (mut replica, next) = rename_fixture(&root);
+    let from = root.join("From/note.md");
+    let to = root.join("To/note.md");
+    fs::create_dir(root.join("To")).unwrap();
+    // Even identical bytes do not prove that the destination belongs to this document.
+    fs::write(&to, b"base").unwrap();
+    assert!(replica
+        .consume(next.change.clone(), Some(b"base".to_vec()), 2)
+        .is_err());
+    assert_eq!(fs::read(&from).unwrap(), b"base");
+    assert_eq!(fs::read(&to).unwrap(), b"base");
+    fs::remove_file(&to).unwrap();
+    fs::write(&from, b"unsynced").unwrap();
+    assert!(replica
+        .consume(next.change.clone(), Some(b"base".to_vec()), 2)
+        .is_err());
+    assert_eq!(fs::read(&from).unwrap(), b"unsynced");
+    fs::write(&from, b"base").unwrap();
+    assert!(replica
+        .consume(next.change.clone(), Some(b"changed on server".to_vec()), 2)
+        .is_err());
+    for aliased in ["From/Note.md", "from/new.md", "From", "From/note.md/nested"] {
+        let mut change = next.change.clone();
+        change.path = Some(aliased.into());
+        assert!(replica.consume(change, Some(b"base".to_vec()), 2).is_err());
+    }
+    fs::write(root.join("To/NOTE.md"), b"case obstruction").unwrap();
+    assert!(replica
+        .consume(next.change, Some(b"base".to_vec()), 2)
+        .is_err());
+    assert_eq!(fs::read(&from).unwrap(), b"base");
+    assert_eq!(
+        fs::read(root.join("To/NOTE.md")).unwrap(),
+        b"case obstruction"
+    );
+    assert_eq!(replica.state.cursor, 1);
+    assert!(replica.state.pending_rename.is_none());
+}
+
+#[test]
+fn remote_rename_cannot_claim_another_documents_tombstone() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let (mut replica, next) = rename_fixture(&root);
+    replica
+        .consume(
+            change("other", "To/note.md", 2, Kind::Put),
+            Some(b"other".to_vec()),
+            3,
+        )
+        .unwrap();
+    replica
+        .consume(change("other", "To/note.md", 3, Kind::Delete), None, 3)
+        .unwrap();
+    let mut renamed = next.change;
+    renamed.revision = 4;
+    assert!(replica
+        .consume(renamed, Some(b"base".to_vec()), 4)
+        .unwrap_err()
+        .contains("conflicting remote path"));
+    assert_eq!(fs::read(root.join("From/note.md")).unwrap(), b"base");
+    assert!(!root.join("To/note.md").exists());
+    assert_eq!(replica.state.cursor, 3);
+}
+
+#[test]
+fn pending_remote_rename_rechecks_paths_after_restart_and_keeps_colliding_bytes() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let (mut replica, next) = rename_fixture(&root);
+    replica.prepare_rename(next.clone(), 2, b"base").unwrap();
+    drop(replica);
+    let mut replica = Replica::open(&root, &binding()).unwrap();
+    let from = root.join("From/note.md");
+    let to = root.join("To/note.md");
+    fs::write(&to, b"unrelated").unwrap();
+    assert!(replica
+        .consume(next.change.clone(), Some(b"base".to_vec()), 2)
+        .is_err());
+    assert_eq!(fs::read(&from).unwrap(), b"base");
+    assert_eq!(fs::read(&to).unwrap(), b"unrelated");
+    assert_eq!(replica.state.cursor, 1);
+    assert!(replica.state.pending_rename.is_some());
+    fs::remove_file(&to).unwrap();
+    replica
+        .consume(next.change, Some(b"base".to_vec()), 2)
+        .unwrap();
+    assert_eq!(fs::read(&to).unwrap(), b"base");
+}
+
+#[test]
+fn edited_destination_after_rename_is_not_checkpointed_and_is_preserved() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let (mut replica, next) = rename_fixture(&root);
+    let to = root.join("To/note.md");
+    replica.prepare_rename(next.clone(), 2, b"base").unwrap();
+    assert!(replica
+        .resume_rename(next.clone(), 2, || {
+            fs::write(&to, b"concurrent edit").unwrap();
+            Ok(())
+        })
+        .is_err());
+    drop(replica);
+    let mut replica = Replica::open(&root, &binding()).unwrap();
+    assert!(replica
+        .consume(next.change, Some(b"base".to_vec()), 2)
+        .is_err());
+    assert_eq!(fs::read(&to).unwrap(), b"concurrent edit");
+    assert!(replica.state.pending_rename.is_some());
+    assert_eq!(replica.state.cursor, 1);
 }
 
 #[test]
@@ -414,6 +574,10 @@ struct Server {
     fail_feed: bool,
     receipts: BTreeMap<String, Change>,
     throughs: Vec<Option<u64>>,
+    staged: BTreeMap<String, (Value, Vec<u8>)>,
+    transfer_calls: Vec<(String, String, usize)>,
+    lose_chunk: bool,
+    bad_chunk: bool,
 }
 
 type TestServer = Arc<Mutex<Server>>;
@@ -457,6 +621,13 @@ async fn revision(
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if change.kind != Kind::Delete && STANDARD.decode(data).unwrap().len() > INLINE_FILE {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({"error":"content_too_large"})),
+        )
+            .into_response();
+    }
     let mut version = serde_json::to_value(change).unwrap();
     version["content_base64"] = if change.kind == Kind::Delete {
         Value::Null
@@ -464,6 +635,119 @@ async fn revision(
         json!(data)
     };
     Json(version).into_response()
+}
+
+async fn begin_upload(
+    AxumState(server): AxumState<TestServer>,
+    Parts(key): Parts<String>,
+    Json(body): Json<Value>,
+) -> AxumResponse {
+    let mut server = server.lock().unwrap();
+    server.transfer_calls.push(("begin".into(), key.clone(), 0));
+    assert!(!server.receipts.contains_key(&key));
+    let entry = server
+        .staged
+        .entry(key)
+        .or_insert_with(|| (body.clone(), Vec::new()));
+    assert_eq!(entry.0, body);
+    Json(json!({"next_offset":entry.1.len(),"content_length":body["content_length"]}))
+        .into_response()
+}
+
+async fn upload_chunk(
+    AxumState(server): AxumState<TestServer>,
+    Parts((key, offset)): Parts<(String, usize)>,
+    headers: HeaderMap,
+    bytes: axum::body::Bytes,
+) -> AxumResponse {
+    assert_eq!(headers["content-type"], "application/octet-stream");
+    let mut server = server.lock().unwrap();
+    server
+        .transfer_calls
+        .push(("chunk".into(), key.clone(), offset));
+    let (begin, staged) = server.staged.get_mut(&key).unwrap();
+    let length = begin["content_length"].as_u64().unwrap() as usize;
+    assert_eq!(bytes.len(), (length - offset).min(INLINE_FILE));
+    if offset < staged.len() {
+        assert_eq!(&staged[offset..offset + bytes.len()], bytes.as_ref());
+    } else {
+        assert_eq!(offset, staged.len());
+        staged.extend_from_slice(&bytes);
+    }
+    let response = json!({"next_offset":staged.len(),"content_length":length});
+    if std::mem::take(&mut server.lose_chunk) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    Json(response).into_response()
+}
+
+async fn complete_upload(
+    AxumState(server): AxumState<TestServer>,
+    Parts(key): Parts<String>,
+) -> AxumResponse {
+    let mut server = server.lock().unwrap();
+    server
+        .transfer_calls
+        .push(("complete".into(), key.clone(), 0));
+    if let Some(receipt) = server.receipts.get(&key) {
+        return (StatusCode::CREATED, Json(receipt.clone())).into_response();
+    }
+    let Some((begin, data)) = server.staged.get(&key) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found"}))).into_response();
+    };
+    assert_eq!(
+        data.len(),
+        begin["content_length"].as_u64().unwrap() as usize
+    );
+    let id = begin["document_id"].as_str().unwrap();
+    let head = server
+        .revisions
+        .iter()
+        .rfind(|(change, _)| change.document_id == id)
+        .map(|(change, _)| change.revision);
+    if server.reject || head != begin["expected_head"].as_u64() {
+        return (StatusCode::CONFLICT, Json(json!({"error":"stale_head"}))).into_response();
+    }
+    let receipt = change(
+        id,
+        begin["path"].as_str().unwrap(),
+        server.revisions.len() as u64 + 1,
+        Kind::Put,
+    );
+    let data = STANDARD.encode(data);
+    server.revisions.push((receipt.clone(), data));
+    server.receipts.insert(key.clone(), receipt.clone());
+    server.staged.remove(&key);
+    if std::mem::take(&mut server.lose_response) {
+        return (StatusCode::CREATED, "truncated").into_response();
+    }
+    (StatusCode::CREATED, Json(receipt)).into_response()
+}
+
+async fn download_chunk(
+    AxumState(server): AxumState<TestServer>,
+    Parts((id, revision, offset)): Parts<(String, u64, usize)>,
+) -> AxumResponse {
+    let server = server.lock().unwrap();
+    let Some((_, data)) = server
+        .revisions
+        .get((revision - 1) as usize)
+        .filter(|(change, _)| change.document_id == id && change.kind != Kind::Delete)
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let data = STANDARD.decode(data).unwrap();
+    assert_eq!(offset % INLINE_FILE, 0);
+    let end = (offset + INLINE_FILE).min(data.len());
+    let advertised = data.len() - usize::from(server.bad_chunk && offset != 0);
+    (
+        [
+            ("content-type", "application/octet-stream".to_owned()),
+            ("writeback-content-length", advertised.to_string()),
+        ],
+        data[offset..end].to_vec(),
+    )
+        .into_response()
 }
 
 async fn put(
@@ -558,11 +842,189 @@ async fn serve(server: TestServer) -> (String, tokio::task::JoinHandle<()>) {
             "/v2/vaults/synthetic_vault/documents/{id}/delete",
             axum::routing::post(delete),
         )
+        .route(
+            "/v2/vaults/synthetic_vault/uploads/{key}",
+            axum::routing::put(begin_upload),
+        )
+        .route(
+            "/v2/vaults/synthetic_vault/uploads/{key}/chunks/{offset}",
+            axum::routing::put(upload_chunk),
+        )
+        .route(
+            "/v2/vaults/synthetic_vault/uploads/{key}/complete",
+            axum::routing::post(complete_upload),
+        )
+        .route(
+            "/v2/vaults/synthetic_vault/documents/{id}/revisions/{revision}/chunks/{offset}",
+            route_get(download_chunk),
+        )
         .with_state(server);
     (
         origin,
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
     )
+}
+
+#[tokio::test]
+async fn attachment_replays_exact_bytes_after_lost_chunk_and_completion() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let file = root.join("attachment.bin");
+    let data: Vec<u8> = (0..(2 * INLINE_FILE + 19))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    fs::write(&file, &data).unwrap();
+    drop(setup(&root));
+    let server = TestServer::default();
+    let (origin, task) = serve(server.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request =
+        |method, path| std::future::ready(Ok(client.request(method, format!("{origin}{path}"))));
+    assert!(replicate(&root, &binding(), request).await.unwrap().more);
+    {
+        let mut server = server.lock().unwrap();
+        assert!(server.transfer_calls.is_empty());
+        server.lose_chunk = true;
+        server.lose_response = true;
+    }
+    let pending = |root: &Path| {
+        Replica::open(root, &binding())
+            .unwrap()
+            .state
+            .pending
+            .unwrap()
+    };
+    let original = pending(&root);
+    assert!(original.kind == IntentKind::Attachment);
+    assert_eq!(original.bytes().unwrap().as_deref(), Some(data.as_slice()));
+    assert!(replicate(&root, &binding(), request).await.is_err());
+    assert!(!pending(&root).completion_attempted);
+    assert!(server.lock().unwrap().revisions.is_empty());
+    fs::write(&file, b"new local bytes").unwrap();
+    assert!(replicate(&root, &binding(), request).await.is_err());
+    assert!(pending(&root).completion_attempted);
+    assert_eq!(pending(&root).key, original.key);
+    let report = replicate(&root, &binding(), request).await.unwrap();
+    assert_eq!(report.cursor, 1);
+    assert_eq!(fs::read(&file).unwrap(), b"new local bytes");
+    let newer = pending(&root);
+    assert_ne!(newer.key, original.key);
+    assert!(newer.kind == IntentKind::Put);
+    assert_eq!(newer.expected_head, Some(1));
+    let server = server.lock().unwrap();
+    assert!(server.calls.is_empty());
+    assert!(server.staged.is_empty());
+    assert_eq!(server.revisions.len(), 1);
+    assert_eq!(STANDARD.decode(&server.revisions[0].1).unwrap(), data);
+    let calls: Vec<_> = server
+        .transfer_calls
+        .iter()
+        .map(|(op, key, offset)| {
+            assert_eq!(key, &original.key);
+            (op.as_str(), *offset)
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("begin", 0),
+            ("chunk", 0),
+            ("begin", 0),
+            ("chunk", 0),
+            ("chunk", INLINE_FILE),
+            ("chunk", 2 * INLINE_FILE),
+            ("complete", 0),
+            ("complete", 0)
+        ]
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn attachment_pull_rejects_malformed_chunks_before_any_checkpoint_or_apply() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    drop(setup(&root));
+    let file = root.join("attachment.bin");
+    let server = TestServer::default();
+    let data = vec![0xA6; MAX_FILE];
+    {
+        let mut server = server.lock().unwrap();
+        server.revisions.push((
+            change("doc", "attachment.bin", 1, Kind::Put),
+            STANDARD.encode(&data),
+        ));
+        server.bad_chunk = true;
+    }
+    let (origin, task) = serve(server.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request =
+        |method, path| std::future::ready(Ok(client.request(method, format!("{origin}{path}"))));
+    let error = replicate(&root, &binding(), request).await.unwrap_err();
+    assert!(
+        error.contains("Inconsistent attachment chunk headers"),
+        "{error}"
+    );
+    assert!(!file.exists());
+    assert_eq!(Replica::open(&root, &binding()).unwrap().state.cursor, 0);
+    server.lock().unwrap().bad_chunk = false;
+    assert_eq!(
+        replicate(&root, &binding(), request).await.unwrap().cursor,
+        1
+    );
+    assert_eq!(fs::read(&file).unwrap(), data);
+    server.lock().unwrap().revisions[0].0.timestamp += 1;
+    assert!(replicate(&root, &binding(), request)
+        .await
+        .unwrap_err()
+        .contains("metadata did not match"));
+    assert_eq!(fs::read(&file).unwrap(), data);
+    task.abort();
+}
+
+#[tokio::test]
+async fn interrupted_rename_recovers_at_its_original_boundary_without_a_remote_write() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().canonicalize().unwrap();
+    let (mut replica, next) = rename_fixture(&root);
+    let original = replica.state.anchor.as_ref().unwrap().change.clone();
+    replica.prepare_rename(next.clone(), 2, b"base").unwrap();
+    assert!(replica
+        .resume_rename(next.clone(), 2, || Err("simulated interruption".into()))
+        .is_err());
+    assert_eq!(replica.state.cursor, 1);
+    assert!(!root.join("From/note.md").exists());
+    assert_eq!(fs::read(root.join("To/note.md")).unwrap(), b"base");
+    drop(replica);
+    let server = TestServer::default();
+    server.lock().unwrap().revisions.extend([
+        (original, STANDARD.encode(b"base")),
+        (next.change.clone(), STANDARD.encode(b"base")),
+        (
+            change("other", "extra.md", 3, Kind::Put),
+            STANDARD.encode(b"next page"),
+        ),
+    ]);
+    let (origin, task) = serve(server.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let request =
+        |method, path| std::future::ready(Ok(client.request(method, format!("{origin}{path}"))));
+    let report = replicate(&root, &binding(), request).await.unwrap();
+    assert_eq!(report.cursor, 2);
+    assert!(report.more);
+    let replica = Replica::open(&root, &binding()).unwrap();
+    assert_eq!(replica.state.anchor, Some(next));
+    assert!(replica.state.pending_rename.is_none());
+    assert!(!root.join("extra.md").exists());
+    assert_eq!(server.lock().unwrap().throughs, vec![Some(2)]);
+    assert!(server.lock().unwrap().calls.is_empty());
+    drop(replica);
+    assert_eq!(
+        replicate(&root, &binding(), request).await.unwrap().cursor,
+        3
+    );
+    assert_eq!(fs::read(root.join("extra.md")).unwrap(), b"next page");
+    task.abort();
 }
 
 #[tokio::test]

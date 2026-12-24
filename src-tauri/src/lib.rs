@@ -18,6 +18,7 @@ mod sync_remote;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sync_replica;
 mod sync_snapshot;
+mod sync_transfer;
 mod tags;
 mod vault;
 mod vault_watch;

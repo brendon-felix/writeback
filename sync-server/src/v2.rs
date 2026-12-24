@@ -52,6 +52,7 @@ pub(crate) fn open_with_oidc(
         .route("/vaults/{vault}/documents/{id}/restore", post(restore))
         .route("/vaults/{vault}/changes", get(changes))
         .route("/vaults/{vault}/deleted", get(deleted))
+        .merge(crate::attachments::routes())
         .layer(DefaultBodyLimit::max(MAX_JSON))
         .route_layer(middleware::from_fn_with_state(oidc, auth::require_bearer))
         .layer(middleware::from_fn(auth::no_store))
@@ -69,7 +70,7 @@ async fn account<T: Send + 'static>(
         .await
 }
 
-async fn vault<T: Send + 'static>(
+pub(crate) async fn vault<T: Send + 'static>(
     db: Db,
     identity: Identity,
     id: String,

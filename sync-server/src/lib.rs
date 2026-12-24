@@ -1,3 +1,4 @@
+mod attachments;
 mod auth;
 mod store;
 mod v2;
@@ -72,6 +73,11 @@ impl Db {
 enum ApiError {
     Invalid(&'static str),
     TooLarge,
+    AttachmentTooLarge,
+    ChunkTooLarge,
+    TransferBusy,
+    UploadQuota,
+    TransferTimeout,
     Unauthorized,
     Forbidden(&'static str),
     AuthUnavailable,
@@ -119,6 +125,31 @@ impl IntoResponse for ApiError {
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "content_too_large",
                 "decoded content exceeds 256 KiB",
+            ),
+            Self::AttachmentTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "content_too_large",
+                "attachment exceeds 8 MiB",
+            ),
+            Self::ChunkTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "content_too_large",
+                "chunk exceeds 256 KiB",
+            ),
+            Self::TransferBusy => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "transfer_busy",
+                "too many active transfer requests; retry with backoff",
+            ),
+            Self::UploadQuota => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "upload_quota",
+                "too many staged uploads; finish or cancel an upload",
+            ),
+            Self::TransferTimeout => (
+                StatusCode::REQUEST_TIMEOUT,
+                "transfer_timeout",
+                "upload body timed out",
             ),
             Self::NotFound(message) => (StatusCode::NOT_FOUND, "not_found", message),
             Self::Stale(current_head) => {

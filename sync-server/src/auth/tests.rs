@@ -12,7 +12,7 @@ use super::*;
 
 const JWKS: &[u8] = include_bytes!("test_jwks.json");
 
-fn config() -> OidcConfig {
+pub(super) fn config() -> OidcConfig {
     OidcConfig {
         issuer: "https://identity.invalid/user_management/client_example".into(),
         audience: "https://sync.invalid".into(),
@@ -42,15 +42,15 @@ fn sign(claims: &Value, mut header: Header) -> String {
     encode(&header, claims, &key).unwrap()
 }
 
-fn token(sub: &str, sid: &str) -> String {
+pub(super) fn token(sub: &str, sid: &str) -> String {
     sign(&claims(sub, sid), Header::new(Algorithm::RS256))
 }
 
-fn app(path: &std::path::Path, cfg: &OidcConfig) -> Router {
+pub(super) fn app(path: &std::path::Path, cfg: &OidcConfig) -> Router {
     crate::v2::open_with_oidc(path, &cfg.issuer, Oidc::for_test(cfg, JWKS)).unwrap()
 }
 
-async fn call(
+pub(super) async fn call(
     app: &Router,
     method: &str,
     path: &str,
@@ -272,7 +272,7 @@ async fn vault_creation_replays_per_subject_across_sessions_and_restarts() {
     drop(service);
     // Recreate the prior schema version, retaining the existing account data.
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch("DROP TABLE v2_vault_create_receipts; PRAGMA user_version=1;")
+    conn.execute_batch("DROP TABLE v2_upload_receipts; DROP TABLE v2_uploads; DROP TABLE v2_vault_create_receipts; PRAGMA user_version=1;")
         .unwrap();
     drop(conn);
 

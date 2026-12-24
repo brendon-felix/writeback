@@ -102,10 +102,17 @@ pub(crate) async fn read_json<T: DeserializeOwned>(
     request: reqwest::RequestBuilder,
     limit: usize,
 ) -> Result<T, String> {
-    let mut response = request
+    let response = request
         .send()
         .await
         .map_err(|_| "Could not reach the Writeback Sync service.")?;
+    read_json_response(response, limit).await
+}
+
+pub(crate) async fn read_json_response<T: DeserializeOwned>(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<T, String> {
     if !response.status().is_success() {
         return Err(match response.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => "This account or session does not have access to Writeback Sync. Sign out and check the account before trying again.",
@@ -285,19 +292,31 @@ async fn prepare_copy(
         );
         let run = account.authenticated_run().await?;
         check_principal(&run, expected).await?;
-        let request = run.request(Method::GET, &path)?;
-        let version: Version = read_json(request, MAX_VERSION).await?;
-        if version.document_id != file.document_id
-            || version.revision != file.revision
-            || version.path.as_deref() != Some(file.path.as_str())
-        {
-            return Err("A file revision did not match the remote vault snapshot.".into());
-        }
-        let body = version
-            .content_base64
-            .and_then(|payload| STANDARD.decode(payload).ok())
-            .filter(|data| data.len() <= MAX_FILE)
-            .ok_or("The sync service sent invalid file data.")?;
+        let response = run
+            .request(Method::GET, &path)?
+            .send()
+            .await
+            .map_err(|_| "Could not reach the Writeback Sync service.")?;
+        let body = if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            drop(response);
+            crate::sync_transfer::download(&path, &mut |method, path| {
+                std::future::ready(run.request(method, &path).map_err(str::to_owned))
+            })
+            .await?
+        } else {
+            let version: Version = read_json_response(response, MAX_VERSION).await?;
+            if version.document_id != file.document_id
+                || version.revision != file.revision
+                || version.path.as_deref() != Some(file.path.as_str())
+            {
+                return Err("A file revision did not match the remote vault snapshot.".into());
+            }
+            version
+                .content_base64
+                .and_then(|payload| STANDARD.decode(payload).ok())
+                .filter(|data| data.len() <= MAX_FILE)
+                .ok_or("The sync service sent invalid file data.")?
+        };
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if enroll {
             bases.push(crate::sync_replica::DownloadBase::new(
