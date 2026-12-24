@@ -22,6 +22,7 @@ const MAX_ENCODED: usize = (MAX_ENVELOPE_BYTES * 4).div_ceil(3);
 const MAX_PACKET_JSON: usize = MAX_ENCODED + 1024;
 const MAX_PAGE_JSON: usize = 16 * 1024;
 const MAX_SMALL_JSON: usize = 1024;
+const MAX_LIST_JSON: usize = 1024 * 1024;
 
 type Result<T> = std::result::Result<T, TransportError>;
 
@@ -121,6 +122,13 @@ impl<'a> EncryptedTransport<'a> {
             return Err(TransportError::InvalidResponse);
         }
         Ok(result)
+    }
+
+    /// Set the label the account sees in its vault list. The service can read it.
+    pub(crate) async fn put_name(&self, name: &str) -> Result<()> {
+        let request = self.request(Method::PUT, "/name")?;
+        let response = send(request.json(&PutName { name })).await?;
+        require_status(&response, StatusCode::NO_CONTENT)
     }
 
     /// The caller must compare against its pinned check or authenticate the
@@ -260,6 +268,51 @@ impl<'a> EncryptedTransport<'a> {
         )
         .map_err(|_| TransportError::InvalidResponse)
     }
+}
+
+/// One of the account's vaults. The name is unauthenticated display text:
+/// validate it before using it as a folder name.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ListedVault {
+    pub(crate) vault_id: String,
+    pub(crate) name: Option<String>,
+    pub(crate) created: Option<i64>,
+    pub(crate) revisions: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VaultList {
+    vaults: Vec<ListedVault>,
+}
+
+/// List the vaults owned by the account behind this run.
+pub(crate) async fn list_vaults(run: &AuthenticatedRun) -> Result<Vec<ListedVault>> {
+    let request = run
+        .request(Method::GET, "/v2/encrypted-vaults")
+        .map_err(|_| TransportError::RunUnavailable)?;
+    read_vault_list(request).await
+}
+
+async fn read_vault_list(request: RequestBuilder) -> Result<Vec<ListedVault>> {
+    let response = send(request.header(header::ACCEPT, "application/json")).await?;
+    require_status(&response, StatusCode::OK)?;
+    let list: VaultList = read_json(response, MAX_LIST_JSON).await?;
+    let mut seen = HashSet::new();
+    if list.vaults.iter().any(|vault| {
+        vault.vault_id.parse::<VaultId>().is_err()
+            || vault.revisions < 0
+            || !seen.insert(vault.vault_id.as_str())
+    }) {
+        return Err(TransportError::InvalidResponse);
+    }
+    Ok(list.vaults)
+}
+
+#[derive(Serialize)]
+struct PutName<'a> {
+    name: &'a str,
 }
 
 #[derive(Serialize)]
@@ -650,6 +703,44 @@ mod tests {
             vault.open_next(&received, parent).unwrap().mutation(),
             Mutation::Delete { path: "renamed.md" }
         ));
+        server.done();
+    }
+
+    #[tokio::test]
+    async fn lists_and_names_vaults_and_rejects_malformed_lists() {
+        let item = |id: &str, name: Value| json!({"vault_id": id, "name": name, "created": null, "revisions": 4});
+        let list = |items: Vec<Value>| Exchange {
+            method: Method::GET,
+            uri: "/v2/encrypted-vaults".into(),
+            request: Value::Null,
+            status: StatusCode::OK,
+            response: json!({ "vaults": items }),
+        };
+        let server = Fixture::start([
+            Exchange::new(
+                Method::PUT,
+                "/name",
+                json!({"name": "Arrowhead"}),
+                StatusCode::NO_CONTENT,
+                Value::Null,
+            ),
+            list(vec![
+                item(VAULT, json!("Arrowhead")),
+                item(OTHER_VAULT, Value::Null),
+            ]),
+            list(vec![item(VAULT, Value::Null), item(VAULT, Value::Null)]),
+            list(vec![item("../escape", Value::Null)]),
+        ])
+        .await;
+        let request = |method, path: &str| server.request(method, path);
+        transport(&request).put_name("Arrowhead").await.unwrap();
+        let get = || read_vault_list(server.request(Method::GET, "/v2/encrypted-vaults"));
+        let vaults = get().await.unwrap();
+        assert_eq!(vaults[0].name.as_deref(), Some("Arrowhead"));
+        assert_eq!((&vaults[1].name, vaults[1].revisions), (&None, 4));
+        for _ in 0..2 {
+            assert_eq!(get().await.err(), Some(TransportError::InvalidResponse));
+        }
         server.done();
     }
 
