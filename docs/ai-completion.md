@@ -1,6 +1,6 @@
 # AI completion in Writeback
 
-Open **Settings → AI completion** or run **Configure or Repair AI Completion** from the command palette. Completion is **Off** by default in each workspace. Choose **On request** or **As you type**, select a provider, and click **Apply**. The first time you enable a destination for note completion, approve that destination in the native confirmation dialog. Model and server settings for each provider are remembered separately in each workspace.
+Open **Settings → AI completion** or run **Configure or Repair AI Completion** from the command palette. Completion is **Off** by default in each workspace. Choosing **Off** takes effect at once; other changes wait for **Save**. Choose **On request** or **As you type**, select a provider, and click **Save**. The first time you enable a destination for note completion, approve that destination in the native confirmation dialog. Model and server settings for each provider are remembered separately in each workspace.
 
 - **Request**: `⌘⇧Enter` on macOS, `Ctrl+Shift+Enter` elsewhere, or **Request AI Completion** in the command palette.
 - **Accept**: `Tab` inserts the visible suggestion as plain Markdown. If you type text that matches the suggestion, the untyped part stays visible and Tab inserts only that remainder. One Undo removes the text inserted by Tab. Without a suggestion, Tab keeps its existing editor behavior. Existing wikilink, tag, and highlight pickers have priority.
@@ -19,21 +19,21 @@ npm install -g @github/copilot-language-server
 
 Writeback uses the installed executable; it does not download one or accept a GitHub access token. Make `copilot-language-server` available on Writeback's `PATH` (`copilot-language-server.exe` on Windows). On macOS, Writeback also looks in `/opt/homebrew/bin` and `/usr/local/bin` when launched from the GUI. If your installation is elsewhere, launch Writeback with `WRITEBACK_COPILOT_LANGUAGE_SERVER` set to the absolute path of the official executable.
 
-1. Select **GitHub Copilot** and click **Connect GitHub Copilot**.
-2. Copy the device code, click **Open GitHub to authorize**, and enter the code at `github.com/login/device`. Approve the connection using an account with Copilot access.
+1. Select **GitHub Copilot** and click **Connect…**.
+2. Copy the device code, click **Open GitHub**, and enter the code at `github.com/login/device`. Approve the connection using an account with Copilot access.
 3. Once Writeback shows **Connected**, select a suggestion mode and apply. Writeback attempts to resume your saved Copilot session when an enabled workspace opens. The language server manages that session; Writeback does not store a GitHub token.
 
-Use **Get a new code** if the old code expired, **Reconnect** to restart the language server without signing out, or **Sign out** and connect again to change accounts. **Test with sample text** sends a fixed example instead of your note. If GitHub authorization succeeded but completion still fails, check your Copilot entitlement and server installation before trying again.
+Use **New code** if the old code expired, **Reconnect** to restart the language server without signing out, or **Sign out** and connect again to change accounts. **Test** sends a fixed example instead of your note. If GitHub authorization succeeded but completion still fails, check your Copilot entitlement and server installation before trying again.
 
 ### Ollama and llama.cpp
 
 - **Local Ollama**: leave the URL blank for `http://127.0.0.1:11434`, and enter the exact model tag you've installed, such as `llama3.2`. The server must expose `/api/generate`.
-- **Remote Ollama**: enter your HTTPS base URL (for example `https://ollama.felixb.dev`) and a model available on that server. Add a bearer token if the reverse proxy requires it. Use the final URL; requests do not follow redirects. **Test with sample text** verifies routing and model configuration without sending notes.
+- **Remote Ollama**: enter your HTTPS base URL (for example `https://ollama.felixb.dev`) and a model available on that server. Add a bearer token if the reverse proxy requires it. Use the final URL; requests do not follow redirects. **Test** verifies routing and model configuration without sending notes.
 - **llama.cpp / OpenAI-compatible**: start a server with a chat/instruct model and set its model name or alias. The default is `http://127.0.0.1:8080`; this uses the OpenAI-compatible `/v1/chat/completions` route, not a native fill-in-the-middle route. A bearer token is optional.
 
 ### API-key providers
 
-OpenAI uses Chat Completions, Anthropic uses Messages, and Gemini uses `generateContent`. Use a project API key with access to the selected model. Choose a small, fast model for inline suggestions. Writeback never saves keys in the vault or app preferences. **Remember on this device** uses the OS credential store, scoped to the current workspace, provider, and server URL; on Linux this requires an active Secret Service. If secure storage is unavailable or you prefer not to save the key, uncheck it to use the key just for the current session. Enter a replacement key and apply, or use **Forget key** to remove the credential for the current provider and endpoint. **Test with sample text** also works before turning completion on. If the destination isn’t already approved, Writeback asks to send a fixed sample once; approving this test does not enable note completion.
+OpenAI uses Chat Completions, Anthropic uses Messages, and Gemini uses `generateContent`. Use a project API key with access to the selected model. Choose a small, fast model for inline suggestions. Writeback never saves keys in the vault or app preferences. **Remember on this device** uses the OS credential store, scoped to the current workspace, provider, and server URL; on Linux this requires an active Secret Service. If secure storage is unavailable or you prefer not to save the key, uncheck it to use the key just for the current session. Enter a replacement key and apply, or use **Forget** to remove the credential for the current provider and endpoint. **Test** also works before turning completion on. If the destination isn’t already approved, Writeback asks to send a fixed sample once; approving this test does not enable note completion.
 
 ## What gets sent and when
 

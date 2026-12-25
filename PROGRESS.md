@@ -18,6 +18,7 @@ Goal: live encrypted sync of the real vault (1,856 visible files, 89 MiB, 73 fil
 - Verified full backup, hidden files included: `~/Writeback Backups/Arrowhead-20261224-202620` on turing (same disk). `Arrowhead-20261224-202558-incomplete` beside it lacks 128 `._` files and can be deleted.
 - fermi's second device is a test setup: `~/writeback-device2` with its own home, keyring and virtual display, run by the transient user unit `writeback-device2` (`start.sh`), which does not return after a reboot. Never enroll fermi's `~/Arrowhead`.
 - Known limits: a conflict holds up that device's other changes until it is resolved; incoming deletions leave no trash copy and the app cannot restore them; the app cannot delete or rename account vaults; only the open vault syncs, and only while the app runs. macOS logged 2 GB of disk writes in 20 minutes during the first upload, probably because the whole state file (about 0.8 MB) is rewritten for each file.
+- Settings overhaul in `ac87bcc`: General lists vaults on this device, AI completion shows Save only after a change and turns off at once, and Sync uses a switch to pause. Checked in Chromium with mock data; not yet tried in the installed app.
 - Next: deleted-file recovery, off-host backups, fewer state writes, then Windows file application and key storage.
 - Known: some `sync_replica` tests fail intermittently in parallel with a journal lock error, also before these changes. Use `--test-threads=1`.
 
