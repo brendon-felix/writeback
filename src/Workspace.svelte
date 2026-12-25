@@ -3088,12 +3088,6 @@
     if (!trigger || document.activeElement !== trigger) returnFromFileTree();
   }
 
-  async function fromSettings(action: () => void) {
-    dismissSettings();
-    await tick();
-    action();
-  }
-
   async function refreshCurrent() {
     await refreshCatalog();
     const id = active;
@@ -3767,12 +3761,11 @@
     {imageBackgroundBlending} onImageBackgroundBlending={toggleImageBackgroundBlending}
     {gallerySize} onGallerySize={(size) => { gallerySize = size; persistLayout(); }}
     canResetWidth={editorWidth !== defaultEditorWidth} bind:snippetDraft {snippetMessage}
-    canInsertAttachment={workspaceInfo.kind === 'folder' && !galleryVisible && !activeSource && !activeNote?.attachment && active.startsWith('vault-')}
+    vaults={switchable} onSwitchVault={root => { void openWorkspace(false, undefined, root); }}
     onClose={dismissSettings} onLive={switchLive} onVim={toggleVim} onLineNumbers={toggleLineNumbers} onSpellcheck={toggleSpellcheck}
     onPropertiesMode={setPropertiesMode} onFontSize={setEditorFont} onReadableWidth={toggleReadableWidth} onFocusMode={toggleFocusMode}
     onResetWidth={() => { editorWidth = defaultEditorWidth; persistLayout(); }} onApplySnippet={applySnippet}
-    onOpenVault={() => openWorkspace()} onOpenPreview={() => openWorkspace(true)}
-    onPalette={() => fromSettings(showCommandPalette)} onTags={() => fromSettings(showTags)} onInsertAttachment={() => fromSettings(showAttachments)}>
+    onOpenVault={() => openWorkspace()} onOpenPreview={() => openWorkspace(true)}>
     {#snippet syncPanel()}
       {#if syncStartupError}
         <p role="alert">{syncStartupError}</p>
@@ -3795,9 +3788,9 @@
               onPaused={setAccountPaused} onResolve={resolveSyncIssue}
               onRecovered={root => openWorkspace(false, root)} />
           {/if}
-          <div class="sync-account" class:divided={syncAccountStatus.signedIn}>
+          <div class="row" class:sync-account={syncAccountStatus.signedIn}>
             <div><strong>Writeback account</strong><small role="status">{syncAuthBusy && !syncAccountStatus.signedIn || syncAccountStatus.signInPending ? 'Finish signing in in your browser' : syncAccountStatus.signedIn ? 'Signed in' : 'Sign in to sync your vaults'}</small></div>
-            <button type="button" class="settings-button" disabled={syncAuthBusy || syncAccountStatus.signInPending} onclick={() => toggleSyncAuth(syncAccountStatus?.signedIn === true)}>
+            <button type="button" class="control" class:primary={!syncAccountStatus.signedIn} disabled={syncAuthBusy || syncAccountStatus.signInPending} onclick={() => toggleSyncAuth(syncAccountStatus?.signedIn === true)}>
               {syncAccountStatus.signedIn ? 'Sign out' : 'Sign in…'}
             </button>
           </div>

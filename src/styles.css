@@ -138,11 +138,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .rail-sort { position: absolute; z-index: 1; top: 4px; right: 12px; min-width: 24px; height: 24px; }
 .rail-files-view [data-tree-path=''] { padding-inline-end: 32px; }
 .settings-button { min-height: 30px; margin-bottom: 14px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--rail-control); }
-.sync-account { display: flex; align-items: center; justify-content: space-between; gap: 8px 18px; min-height: 48px; padding: 8px 0; }
-.sync-account.divided { margin-top: 18px; border-top: 1px solid var(--line); }
-.sync-account strong { font-weight: 550; }
-.sync-account small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
-.sync-account .settings-button { flex: none; margin: 0; }
+.workspace-settings .sync-account { border-top: 1px solid var(--line); }
 .settings-button:hover:not(:disabled) { background: var(--teal-wash); }
 .rail-inner { flex: 1; min-height: 0; overflow: auto; padding: 2px 8px 12px; }
 .vertical-tabs { display: grid; grid-template-columns: minmax(0, 1fr); }

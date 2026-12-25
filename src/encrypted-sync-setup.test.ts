@@ -135,20 +135,23 @@ it('blocks other actions during a download and does not open it after Settings c
 });
 
 it.each([
-  [{ phase: 'synced', lastSyncedAt: 1 }, 'Up to date', 'Pause sync'],
-  [{ phase: 'syncing', lastSyncedAt: 1 }, 'Up to date', 'Pause sync'],
-  [{ phase: 'syncing', lastSyncedAt: 1, working: true }, 'Syncing…', 'Pause sync'],
-  [{ phase: 'paused', paused: true }, 'Paused', 'Resume sync'],
-  [{ phase: 'attention', error: 'Both copies changed.' }, 'Both copies changed.', 'Resolve…'],
-] as const)('shows the live state of the open vault: %o', async (sync, label, action) => {
+  [{ phase: 'synced', lastSyncedAt: 1 }, 'Up to date', true],
+  [{ phase: 'syncing', lastSyncedAt: 1 }, 'Up to date', true],
+  [{ phase: 'syncing', lastSyncedAt: 1, working: true }, 'Syncing…', true],
+  [{ phase: 'paused', paused: true }, 'Paused', false],
+  [{ phase: 'attention', error: 'Both copies changed.' }, 'Both copies changed.', true],
+] as const)('shows the live state of the open vault: %o', async (sync, label, on) => {
   replies.encrypted_sync_status = 'enrolled';
   const onPaused = vi.fn();
   const onResolve = vi.fn(async () => {});
   render({ sync, onPaused, onResolve });
   await vi.waitFor(() => expect(document.querySelector('section')!.textContent).toContain(label));
-  button(action).click();
-  if (action === 'Resolve…') expect(onResolve).toHaveBeenCalledOnce();
-  else expect(onPaused).toHaveBeenCalledExactlyOnceWith(action === 'Pause sync');
+  const toggle = document.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  expect(toggle.getAttribute('aria-checked')).toBe(String(on));
+  toggle.click();
+  expect(onPaused).toHaveBeenCalledExactlyOnceWith(on);
+  if (sync.phase === 'attention') { button('Resolve…').click(); expect(onResolve).toHaveBeenCalledOnce(); }
+  else expect(text()).not.toContain('Resolve…');
 });
 
 it('says which part of a download failed', async () => {

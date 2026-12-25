@@ -29,29 +29,31 @@
     editorFontSize: number; defaultFontSize: number; readableWidth: boolean; canResetWidth: boolean; focusMode: boolean;
     imageBackgroundBlending: boolean; onImageBackgroundBlending: () => void;
     gallerySize: GallerySize; onGallerySize: (size: GallerySize) => void;
-    snippetDraft: string; snippetMessage: string; canInsertAttachment: boolean;
+    snippetDraft: string; snippetMessage: string; vaults: readonly { root: string; label: string }[];
     onClose: () => void; onLive: (value: boolean) => void; onVim: () => void; onLineNumbers: () => void;
     onSpellcheck: () => void; onPropertiesMode: (value: PropertyDisplay) => void; onFontSize: (value: number) => void;
     onReadableWidth: () => void; onResetWidth: () => void; onFocusMode: () => void;
-    onOpenVault: () => void; onOpenPreview: () => void; onPalette: () => void; onTags: () => void;
-    onInsertAttachment: () => void; onApplySnippet: () => void; aiPanel: Snippet; syncPanel: Snippet;
+    onOpenVault: () => void; onOpenPreview: () => void; onSwitchVault: (root: string) => void;
+    onApplySnippet: () => void; aiPanel: Snippet; syncPanel: Snippet;
   };
   let {
     dialog = $bindable(), section = $bindable(), mod, workspace, fileLocations, vaultFolders, onFileLocationsChange,
     live, modal, lineNumbers, spellcheck, propertiesMode,
     editorFontSize, defaultFontSize, readableWidth, canResetWidth, focusMode, snippetDraft = $bindable(), snippetMessage,
     imageBackgroundBlending, onImageBackgroundBlending,
-    gallerySize, onGallerySize, canInsertAttachment, onClose, onLive, onVim, onLineNumbers, onSpellcheck, onPropertiesMode, onFontSize,
-    onReadableWidth, onResetWidth, onFocusMode, onOpenVault, onOpenPreview, onPalette, onTags, onInsertAttachment, onApplySnippet, aiPanel, syncPanel,
+    gallerySize, onGallerySize, vaults, onClose, onLive, onVim, onLineNumbers, onSpellcheck, onPropertiesMode, onFontSize,
+    onReadableWidth, onResetWidth, onFocusMode, onOpenVault, onOpenPreview, onSwitchVault, onApplySnippet, aiPanel, syncPanel,
   }: Props = $props();
   let body: HTMLDivElement;
   const heading = $derived(sections.find(item => item.id === section)?.label ?? 'General');
+  const otherVaults = $derived(vaults.filter(vault => workspace.kind !== 'folder' || vault.root !== workspace.root));
   const alt = $derived(mod === '⌘' ? '⌥' : 'Alt');
   const shortcuts = $derived([
     ['Settings', `${mod} ,`], ['Keyboard shortcuts', '?'],
     ['Command palette', `${mod} K`, ...(modal ? [': in Vim'] : [])], ['Search all notes', `${mod} Shift F`],
     ['Find in note', `${mod} F`], ['Find next / previous', `${mod} G`, `${mod} Shift G`],
     ['New note', `${mod} N`], ['Rename vault file', 'F2'], ['Insert wikilink', `${mod} Shift K`],
+    ['Request AI completion', `${mod} Shift Enter`], ['Accept / dismiss AI completion', 'Tab', 'Esc'],
     ['Set heading level', `${mod} 1–6`], ['Remove heading', `${mod} 0`],
     ['Add file property', `${mod} ;`], ['New tab / close tab', `${mod} T`, `${mod} W`],
     ['Next / previous tab', 'Ctrl Tab', 'Ctrl Shift Tab', ...(mod === '⌘' ? ['⌥ Tab', '⌥ Shift Tab'] : [])], ['Quick Open', `${mod} P`], ['Open File', `${mod} O`],
@@ -144,14 +146,21 @@
       <header><h2>{heading}</h2><button type="button" class="icon-button" aria-label="Close settings" title="Close (Esc)" onclick={onClose}><X size={16} /></button></header>
       <div class="body" bind:this={body}>
         {#if section === 'general'}
-          <div class="row"><div><strong>{workspace.kind === 'folder' ? workspace.name : workspace.kind === 'preview' ? 'Preview Workspace' : 'No vault open'}</strong>
-            {#if workspace.kind === 'folder'}<small class="workspace-path">{workspace.root}</small>{/if}</div><button class="control" onclick={onOpenVault}>Open Folder as Vault…</button></div>
-          {#if workspace.kind !== 'preview'}
-            <div class="row"><div><strong>Sample notes</strong></div><button class="control" onclick={onOpenPreview}>Use Preview Workspace</button></div>
+          <section aria-labelledby="settings-open-vault">
+            <h3 id="settings-open-vault">Open vault</h3>
+            <div class="row"><div><strong>{workspace.kind === 'folder' ? workspace.name : workspace.kind === 'preview' ? 'Sample notes' : 'No vault open'}</strong>
+              {#if workspace.kind === 'folder'}<small>{workspace.root}</small>{/if}</div></div>
+          </section>
+          {#if otherVaults.length}
+            <section aria-labelledby="settings-other-vaults">
+              <h3 id="settings-other-vaults">Other vaults on this device</h3>
+              {#each otherVaults as vault (vault.root)}
+                <div class="row"><div><strong>{vault.label}</strong><small>{vault.root}</small></div>
+                  <button type="button" class="control" aria-label={`Open ${vault.label}`} onclick={() => onSwitchVault(vault.root)}>Open</button></div>
+              {/each}
+            </section>
           {/if}
-          <div class="tools general-tools"><button class="control" onclick={onPalette}>Command palette…</button><button class="control" onclick={onTags}>Browse tags</button>
-            {#if canInsertAttachment}<button class="control" onclick={onInsertAttachment}>Insert attachment</button>{/if}
-          </div>
+          <button type="button" class="control" onclick={onOpenVault}>Open Folder as Vault…</button>
         {:else if section === 'files'}
           {#if workspace.kind === 'folder'}
             {@render fileLocation('notes')}
@@ -216,6 +225,9 @@
           <p id="settings-css-help">Styles HTML classes in this workspace’s notes. Unsupported CSS is ignored.</p>
           <textarea id="html-snippet-css" aria-describedby="settings-css-help" rows="6" maxlength={snippetLimit} bind:value={snippetDraft} spellcheck="false" placeholder={'.example { color: teal; }'}></textarea>
           <div class="tools snippet-actions"><button class="control" onclick={onApplySnippet}>Apply HTML styles</button><span role="status">{snippetMessage}</span></div>
+          {#if workspace.kind !== 'preview'}
+            <div class="row sample"><div><strong>Sample notes</strong></div><button type="button" class="control" onclick={onOpenPreview}>Open</button></div>
+          {/if}
         {/if}
       </div>
     </div>
@@ -230,35 +242,42 @@
   .title { padding: 2px 10px 12px; font-size: 15px; font-weight: 650; }
   .tabs { display: grid; gap: 3px; }
   .tabs button { display: flex; align-items: center; gap: 10px; min-height: 35px; padding: 0 10px; border-radius: 8px; text-align: start; color: var(--muted); }
-  .tabs button:hover, .control:hover:not(:disabled) { background: var(--teal-wash); color: var(--ink); }
+  .tabs button:hover, dialog :global(.control:hover:not(:disabled)) { background: var(--teal-wash); color: var(--ink); }
   .tabs button[aria-selected='true'] { background: var(--rail-selected); color: var(--ink); font-weight: 600; }
   .pane { min-height: 0; display: flex; flex-direction: column; }
   header { flex: none; display: flex; align-items: center; padding: 12px 22px; }
   header { justify-content: space-between; padding-bottom: 6px; }
   h2 { margin: 0; font-size: 16px; font-weight: 650; }
   .body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 6px 22px 22px; }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px 18px; min-height: 48px; padding: 8px 0; }
-  .row + .row { border-top: 1px solid var(--line); }
-  .row + .dependent { border-top: 0; padding-inline-start: 14px; }
+  /* Shared with the Sync and AI panels rendered inside this dialog. */
+  dialog :global(section) { margin-bottom: 18px; }
+  dialog :global(h3) { margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  dialog :global(.row) { display: flex; align-items: center; justify-content: space-between; gap: 8px 18px; min-height: 48px; padding: 8px 0; }
+  dialog :global(.row > div:first-child) { min-width: 0; }
+  dialog :global(.row strong) { font-weight: 550; overflow-wrap: anywhere; }
+  dialog :global(.row small) { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  dialog :global(.row + .row) { border-top: 1px solid var(--line); }
+  dialog :global(.row + .dependent) { border-top: 0; padding-inline-start: 14px; }
   strong { font-weight: 550; }
   p, small { color: var(--muted); font-size: 12px; }
   p { margin: 0 0 8px; }
   small { display: block; margin-top: 3px; }
-  .workspace-path { overflow-wrap: anywhere; }
-  .switch { flex: none; position: relative; width: 38px; height: 22px; border-radius: 999px; background: var(--rail-control); border: 1px solid var(--legible-rim); }
-  .switch[aria-checked='true'] { background: var(--teal); border-color: transparent; }
-  .switch span { position: absolute; inset: 2px auto 2px 2px; width: 16px; border-radius: 50%; background: var(--muted); }
-  .switch[aria-checked='true'] span { transform: translateX(16px); background: var(--paper); }
-  .control { flex: none; min-height: 30px; border-radius: 8px; border: 1px solid var(--line); padding: 4px 10px; background: var(--rail-control); color: var(--ink); font: inherit; }
+  dialog :global(.switch) { flex: none; position: relative; width: 38px; height: 22px; border-radius: 999px; background: var(--rail-control); border: 1px solid var(--legible-rim); }
+  dialog :global(.switch[aria-checked='true']) { background: var(--teal); border-color: transparent; }
+  dialog :global(.switch span) { position: absolute; inset: 2px auto 2px 2px; width: 16px; border-radius: 50%; background: var(--muted); }
+  dialog :global(.switch[aria-checked='true'] span) { transform: translateX(16px); background: var(--paper); }
+  dialog :global(.switch:disabled), dialog :global(.control:disabled) { opacity: .6; }
+  dialog :global(.control) { flex: none; min-height: 30px; border-radius: 8px; border: 1px solid var(--line); padding: 4px 10px; background: var(--rail-control); color: var(--ink); font: inherit; }
   .destination { flex-wrap: wrap; }
   .destination > .control { width: min(100%, 235px); }
   .destination > div { flex: 1 1 170px; }
-  .control:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  dialog :global(.control.primary) { color: var(--teal); background: var(--teal-wash); border-color: var(--ring); }
+  dialog :global(.switch:focus-visible), dialog :global(.control:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
   .size-control { flex: none; display: flex; align-items: center; gap: 6px; color: var(--muted); }
   .size-control input { width: 4.1em; font-variant-numeric: tabular-nums; }
   .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .snippet-actions { margin-top: 12px; }
-  .general-tools { margin-top: 14px; }
+  .sample { margin-top: 18px; border-top: 1px solid var(--line); }
   .snippet-actions span { color: var(--muted); font-size: 12px; }
   dl { margin: 0; }
   dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 3px 12px; flex-wrap: wrap; padding: 7px 0; border-bottom: 1px solid var(--line); }
@@ -272,6 +291,6 @@
     .tabs button { justify-content: center; padding: 0; }
     .tabs span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     header, .body { padding-inline: 12px; }
-    .row:has(> .control) { flex-wrap: wrap; }
+    dialog :global(.row:has(> input, > select)) { flex-wrap: wrap; }
   }
 </style>

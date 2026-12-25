@@ -154,81 +154,75 @@
 </script>
 
 {#if active}
-  <div class="vaults">
-    {#if active.root}
-      <section aria-labelledby={`${id}-open`}>
-        <h3 id={`${id}-open`}>This vault</h3>
-        <div class="vault">
-          <div><strong>{current?.name ?? folderName(active.root)}</strong><small title={active.root}>{shortPath(active.root)}</small>
-            <small role="status" class:problem={live?.problem}>{active.statusFailed ? 'Could not check sync' : !active.status ? 'Checking sync…'
-              : active.status === 'pending' ? 'Setup unfinished' : active.status === 'notEnrolled' ? 'Not synced' : live?.label ?? 'Sync is on'}</small></div>
+  {#if active.root}
+    <section aria-labelledby={`${id}-open`}>
+      <h3 id={`${id}-open`}>This vault</h3>
+      <div class="row">
+        <div><strong>{current?.name ?? folderName(active.root)}</strong><small title={active.root}>{shortPath(active.root)}</small>
+          <small role="status" class:problem={active.statusFailed || live?.problem}>{active.statusFailed ? 'Could not check sync' : !active.status ? 'Checking sync…'
+            : active.status === 'pending' ? 'Setup unfinished' : active.status === 'notEnrolled' ? 'Not synced' : live?.label ?? 'Sync is on'}</small></div>
+        <div class="actions">
           {#if active.statusFailed}
-            <button type="button" disabled={!!pending} onclick={() => refresh++}>Check again</button>
+            <button type="button" class="control" disabled={!!pending} onclick={() => refresh++}>Check again</button>
           {:else if active.status === 'enrolled'}
             {#if live?.problem && onResolve}
-              <button type="button" class="primary" disabled={!!pending} onclick={() => perform('resolve')}>Resolve…</button>
-            {:else if sync && onPaused}
-              <button type="button" disabled={!!pending} onclick={() => onPaused(!sync.paused)}>{sync.paused ? 'Resume sync' : 'Pause sync'}</button>
+              <button type="button" class="control primary" disabled={!!pending} onclick={() => perform('resolve')}>Resolve…</button>
+            {/if}
+            {#if sync && onPaused}
+              <button type="button" class="switch" role="switch" aria-label="Sync this vault" aria-checked={!sync.paused} disabled={!!pending} onclick={() => onPaused(!sync.paused)}><span></span></button>
             {/if}
           {:else if active.status}
-            <button type="button" class="primary" disabled={!!pending} onclick={() => perform('create')}>
+            <button type="button" class="control primary" disabled={!!pending} onclick={() => perform('create')}>
               {pending === 'create' ? 'Turning on sync…' : active.status === 'pending' ? 'Finish setup…' : 'Turn on sync…'}</button>
           {/if}
         </div>
-        {#if active.status === 'enrolled'}
-          <div class="vault">
-            <div><strong>Recovery code</strong><small>Save it somewhere safe. New devices need it.</small></div>
-            <button type="button" aria-label="Show recovery code" disabled={!!pending} onclick={() => perform('reveal')}>Show…</button>
-          </div>
-        {/if}
-        <div class="error" role="alert">{failed === 'recover' ? '' : error}</div>
-      </section>
-    {/if}
-    <section aria-labelledby={`${id}-account`}>
-      <h3 id={`${id}-account`}>{active.root ? 'Other synced vaults' : 'Synced vaults'}</h3>
-      {#if listError}
-        <div class="vault"><p role="alert">{listError}</p><button type="button" onclick={() => { const token = scopeToken; void loadVaults(() => token === scopeToken); }}>Try again</button></div>
-      {:else if !vaults}
-        <p role="status">Loading vaults…</p>
-      {:else}
-        <ul>
-          {#each others as { vault, path } (`${vault.id}:${path ?? ''}`)}
-            <li class="vault">
-              <div><strong>{label(vault)}</strong><small title={path}>{location(vault, path)}</small></div>
-              {#if path}
-                <button type="button" aria-label={`Open ${label(vault)}`} disabled={!!pending} onclick={() => onOpen?.(path)}>Open</button>
-              {:else}
-                <button type="button" aria-label={`Download ${label(vault)}`} disabled={!!pending} onclick={() => perform('recover', vault.id)}>{downloading === vault.id ? 'Downloading…' : 'Download…'}</button>
-              {/if}
-            </li>
-          {:else}
-            <li><p>{active.root ? 'No other vaults' : 'No vaults yet'}</p></li>
-          {/each}
-        </ul>
+      </div>
+      {#if active.status === 'enrolled'}
+        <div class="row">
+          <div><strong>Recovery code</strong><small>Needed to add a device. Writeback can’t replace it if lost.</small></div>
+          <button type="button" class="control" aria-label="Show recovery code" disabled={!!pending} onclick={() => perform('reveal')}>Show…</button>
+        </div>
       {/if}
-      <div class="error" role="alert">{failed === 'recover' ? error : ''}</div>
-      {#if onOpenFolder}<button type="button" disabled={!!pending} onclick={onOpenFolder}>Open another folder…</button>{/if}
+      <div class="error" role="alert">{failed === 'recover' ? '' : error}</div>
     </section>
-    <div class="sr-only" role="status">{downloading ? 'Downloading vault…' : ''}</div>
-  </div>
+  {/if}
+  <section aria-labelledby={`${id}-account`}>
+    <h3 id={`${id}-account`}>{active.root ? 'Other synced vaults' : 'Synced vaults'}</h3>
+    {#if listError}
+      <div class="row"><p role="alert">{listError}</p><button type="button" class="control" onclick={() => { const token = scopeToken; void loadVaults(() => token === scopeToken); }}>Try again</button></div>
+    {:else if !vaults}
+      <p role="status">Loading vaults…</p>
+    {:else if others.length}
+      <ul>
+        {#each others as { vault, path } (`${vault.id}:${path ?? ''}`)}
+          <li class="row">
+            <div><strong>{label(vault)}</strong><small title={path}>{location(vault, path)}</small></div>
+            {#if path}
+              <button type="button" class="control" aria-label={`Open ${label(vault)}`} disabled={!!pending} onclick={() => onOpen?.(path)}>Open</button>
+            {:else}
+              <button type="button" class="control" aria-label={`Download ${label(vault)}`} disabled={!!pending} onclick={() => perform('recover', vault.id)}>{downloading === vault.id ? 'Downloading…' : 'Download…'}</button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p>{active.root ? 'No other vaults' : 'No vaults yet'}</p>
+    {/if}
+    <div class="error" role="alert">{failed === 'recover' ? error : ''}</div>
+    {#if onOpenFolder}
+      <div class="row add"><div><strong>Sync another folder</strong><small>Open it, then turn on sync here.</small></div>
+        <button type="button" class="control" disabled={!!pending} onclick={onOpenFolder}>Open folder…</button></div>
+    {/if}
+  </section>
+  <div class="sr-only" role="status">{downloading ? 'Downloading vault…' : ''}</div>
 {/if}
 
 <style>
-  .vaults { display: grid; gap: 18px; color: var(--ink); }
-  h3 { margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
-  ul { margin: 0 0 10px; padding: 0; list-style: none; }
-  p, small { margin: 0; color: var(--muted); font-size: 12px; }
-  small { display: block; margin-top: 2px; overflow-wrap: anywhere; }
-  strong { font-weight: 550; overflow-wrap: anywhere; }
-  .vault { display: flex; align-items: center; justify-content: space-between; gap: 8px 18px; min-height: 48px; padding: 8px 0; }
-  .vault > div { min-width: 0; }
-  .vault + .vault { border-top: 1px solid var(--line); }
-  button { flex: none; min-height: 30px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--rail-control); color: var(--ink); font: inherit; }
-  button.primary { color: var(--teal); background: var(--teal-wash); border-color: var(--ring); }
-  button:hover:not(:disabled) { background: var(--teal-wash); }
-  button:disabled { opacity: .6; }
-  button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-  .error, .problem { color: var(--danger); font-size: 12px; }
+  ul { margin: 0; padding: 0; list-style: none; }
+  p { margin: 0; padding: 8px 0; color: var(--muted); font-size: 12px; }
+  .add { border-top: 1px solid var(--line); }
+  .actions { flex: none; display: flex; align-items: center; gap: 10px; }
+  .row small.problem, .error { color: var(--danger); font-size: 12px; }
   .error { margin-bottom: 8px; }
   .error:empty { display: none; }
 </style>

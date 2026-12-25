@@ -31,6 +31,24 @@
   const destination = $derived(draft.provider !== 'copilot' && draft.endpoint.trim() || provider.label);
   const pending = $derived(account.state === 'pending');
 
+  const locked = $derived(busy || testing);
+  const canTest = $derived(draft.provider === 'copilot' ? account.state === 'authorized' : !provider.keyRequired || !!apiKey.trim() || savedKeyMatches);
+  const changed = $derived(!!apiKey.trim() || draft.mode !== current.mode || draft.provider !== current.provider
+    || draft.endpoint.trim() !== current.endpoint.trim() || draft.model.trim() !== current.model.trim());
+
+  // Off stops sending notes at once. Anything that starts or redirects sending waits for Save.
+  async function selectMode(mode: AiSettings['mode']) {
+    draft.mode = mode;
+    message = '';
+    if (mode !== 'off' || current.mode === 'off') return;
+    busy = true;
+    try { await onApply({ ...current, mode: 'off' }, '', 'session'); message = 'Suggestions are off.'; }
+    catch (reason) { draft.mode = current.mode; message = String(reason); }
+    finally { busy = false; }
+  }
+
+  function discard() { draft = initial(); apiKey = ''; message = ''; }
+
   function updateAccount(value: typeof account) {
     if (disposed) return;
     account = value.state === 'pending' && account.state === 'pending' ? { ...account, ...value } : value;
@@ -79,7 +97,7 @@
       const hasKey = await onApply(settings, apiKey.trim(), remember ? 'remember' : 'session');
       apiKey = '';
       message = settings.mode !== 'off' && provider.keyRequired && !hasKey
-        ? 'Saved for this workspace. Enter an API key to use this provider.' : 'Saved for this workspace.';
+        ? 'Saved for this vault. Add an API key to get suggestions.' : 'Saved for this vault.';
     } catch (reason) {
       message = String(reason);
       if (reason && remember && apiKey.trim() && /credential|secure storage/i.test(message)) message += ' Uncheck “Remember on this device” to use this key for the session.';
@@ -89,7 +107,7 @@
 
   async function forgetKey() {
     busy = true;
-    try { await onApply(current, '', 'forget'); apiKey = ''; message = 'Credential removed.'; }
+    try { await onApply(current, '', 'forget'); apiKey = ''; message = 'Key forgotten.'; }
     catch (reason) { message = String(reason); }
     finally { busy = false; }
   }
@@ -103,7 +121,7 @@
       // This action never reads a note. Even disabled workspaces can test
       // connectivity with an explicitly submitted synthetic sentence.
       const text = await onTest(settings, apiKey.trim());
-      message = text?.trim() ? 'Connected. The provider returned a completion.' : 'Connected, but the provider returned no completion.';
+      message = text?.trim() ? 'Connected.' : 'Connected, but no suggestion came back.';
     } catch (reason) { message = String(reason); }
     finally { testing = false; }
   }
@@ -163,93 +181,94 @@
 </script>
 
 {#snippet endpoint()}
-  <label for="ai-endpoint">Server URL</label>
-  <input id="ai-endpoint" bind:value={draft.endpoint} placeholder={provider.endpoint} disabled={busy || testing} maxlength="1024" spellcheck="false" />
+  <div class="row"><div><label for="ai-endpoint"><strong>Server URL</strong></label></div>
+    <input class="control" id="ai-endpoint" bind:value={draft.endpoint} placeholder={provider.endpoint} disabled={locked} maxlength="1024" spellcheck="false" /></div>
 {/snippet}
 
 {#snippet connection()}
-<div class="fields">
-  <label for="ai-provider">Provider</label>
-  <select id="ai-provider" value={draft.provider} disabled={busy || testing} onchange={event => selectProvider(event.currentTarget.value as AiProvider)}>
-    {#each Object.entries(aiProviders) as [id, info] (id)}<option value={id}>{info.label}</option>{/each}
-  </select>
-  {#if draft.provider !== 'copilot'}
-    <label for="ai-model">Model</label>
-    <input id="ai-model" bind:value={draft.model} placeholder={provider.model} disabled={busy || testing} maxlength="150" spellcheck="false" />
-    {#if !provider.keyRequired}{@render endpoint()}{/if}
-    <label for="ai-key">{provider.keyRequired ? 'API key' : 'Bearer token (optional)'}</label>
-    <input id="ai-key" type="password" bind:value={apiKey} disabled={busy || testing} maxlength="1024" autocomplete="off" placeholder={savedKeyMatches ? savedOnDevice ? 'Saved on this device' : 'Set for this session' : ''} />
-  {/if}
-</div>
-{#if draft.provider === 'copilot'}
-  {#if account.state !== 'authorized'}<p>Requires Copilot access and <code>@github/copilot-language-server</code> installed on this computer.</p>{/if}
-  <div class="actions">
-    {#if account.state === 'authorized'}
-      <span>Connected to GitHub Copilot.</span><button disabled={busy} onclick={() => connect('reconnect')}>Reconnect</button><button disabled={busy} onclick={signOut}>Sign out</button>
-    {:else if pending && account.userCode}
-      <span>Device code: <code>{account.userCode}</code></span>
-      <button disabled={busy} onclick={async () => { try { await desktop.copyText(account.userCode!); message = 'Device code copied.'; } catch { message = 'Copy the displayed code to enter on GitHub.'; } }}>Copy code</button>
-      <button disabled={busy} onclick={continueSignIn}>Open GitHub to authorize</button>
-      <button disabled={busy} onclick={() => connect('newCode')}>Get a new code</button>
-    {:else if pending}
-      <span>Waiting for GitHub authorization…</span><button disabled={busy} onclick={() => connect()}>Show device code</button>
-      <button disabled={busy} onclick={() => connect('newCode')}>Get a new code</button>
-    {:else}
-      <button disabled={busy} onclick={() => connect()}>Connect GitHub Copilot</button>
-      {#if account.state === 'notAuthorized' || account.state === 'stopped'}<button disabled={busy} onclick={signOut}>{account.state === 'stopped' ? 'Sign out of stored session' : 'Sign out to switch accounts'}</button>{/if}
+  <div class="row"><div><label for="ai-provider"><strong>Provider</strong></label></div>
+    <select class="control" id="ai-provider" value={draft.provider} disabled={locked} onchange={event => selectProvider(event.currentTarget.value as AiProvider)}>
+      {#each Object.entries(aiProviders) as [id, info] (id)}<option value={id}>{info.label}</option>{/each}
+    </select></div>
+  {#if draft.provider === 'copilot'}
+    <div class="row account">
+      <div><strong>GitHub account</strong><small role="status">{#if account.state === 'authorized'}Connected{:else if pending && account.userCode}Enter code <code>{account.userCode}</code> on GitHub{:else if pending}Waiting for GitHub{:else if account.state === 'notAuthorized'}This account doesn’t have Copilot access{:else}Requires Copilot access and <code>@github/copilot-language-server</code> on this computer{/if}</small></div>
+      <div class="actions">
+        {#if account.state === 'authorized'}
+          <button type="button" class="control" disabled={busy} onclick={() => connect('reconnect')}>Reconnect</button>
+          <button type="button" class="control" disabled={busy} onclick={signOut}>Sign out</button>
+        {:else if pending}
+          {#if account.userCode}
+            <button type="button" class="control" disabled={busy} onclick={async () => { try { await desktop.copyText(account.userCode!); message = 'Code copied.'; } catch { message = 'Could not copy. Type the code on GitHub instead.'; } }}>Copy code</button>
+            <button type="button" class="control primary" disabled={busy} onclick={continueSignIn}>Open GitHub</button>
+          {:else}
+            <button type="button" class="control" disabled={busy} onclick={() => connect()}>Show code</button>
+          {/if}
+          <button type="button" class="control" disabled={busy} onclick={() => connect('newCode')}>New code</button>
+        {:else}
+          {#if account.state !== 'signedOut'}<button type="button" class="control" disabled={busy} onclick={signOut}>Sign out</button>{/if}
+          <button type="button" class="control primary" disabled={busy} onclick={() => connect()}>Connect…</button>
+        {/if}
+      </div>
+    </div>
+  {:else}
+    <div class="row"><div><label for="ai-key"><strong>{provider.keyRequired ? 'API key' : 'Access token'}</strong></label>{#if !provider.keyRequired}<small>Optional</small>{/if}</div>
+      <div class="key"><input class="control" id="ai-key" type="password" bind:value={apiKey} disabled={locked} maxlength="1024" autocomplete="off" placeholder={savedKeyMatches ? savedOnDevice ? 'Saved on this device' : 'Set for this session' : ''} />
+        {#if savedKeyMatches}<button type="button" class="control" disabled={locked} onclick={forgetKey}>Forget</button>{/if}</div></div>
+    {#if apiKey.trim()}
+      <label class="remember"><input type="checkbox" bind:checked={remember} disabled={locked} /> Remember on this device</label>
     {/if}
-  </div>
-{:else}
-  <label class="remember"><input type="checkbox" bind:checked={remember} disabled={busy || testing} /> Remember on this device</label>
-  {#if provider.keyRequired}
-    {#key draft.provider}
-      <details use:openInitially={!!draft.endpoint}><summary>Custom server</summary><div class="fields">{@render endpoint()}</div></details>
-    {/key}
+    <div class="row"><div><label for="ai-model"><strong>Model</strong></label></div>
+      <input class="control" id="ai-model" bind:value={draft.model} placeholder={provider.model} disabled={locked} maxlength="150" spellcheck="false" /></div>
+    {#if !provider.keyRequired}{@render endpoint()}{:else}
+      {#key draft.provider}
+        <details use:openInitially={!!draft.endpoint}><summary>Custom server</summary>{@render endpoint()}</details>
+      {/key}
+    {/if}
   {/if}
-{/if}
+  {#if canTest}
+    <div class="row"><div><strong>Connection</strong><small>Sends a sample sentence, not your notes</small></div>
+      <button type="button" class="control" onclick={testConnection} disabled={locked}>{testing ? 'Testing…' : 'Test'}</button></div>
+  {/if}
 {/snippet}
 
-{#if issue}<p role="status">{issue}</p>{/if}
-<div class="fields">
-  <label for="ai-mode">Suggestions</label>
-  <select id="ai-mode" bind:value={draft.mode} disabled={busy || testing}>
-    <option value="off">Off</option><option value="manual">On request</option><option value="automatic">As you type</option>
-  </select>
-</div>
-{#if draft.mode === 'off'}
-  <details><summary>Provider settings</summary>{@render connection()}</details>
-{:else}
-  <p>{draft.mode === 'automatic' ? 'When you pause typing, nearby' : 'When you ask, nearby'} note text is sent to <span class="destination">{destination}</span>.</p>
-  {@render connection()}
-{/if}
-<div class="actions">
-  <button class="primary" onclick={apply} disabled={busy || testing}>Apply</button>
-  {#if draft.provider !== 'copilot' || account.state === 'authorized'}
-    <button onclick={testConnection} disabled={busy || testing || (provider.keyRequired && !apiKey.trim() && !savedKeyMatches)}>{testing ? 'Testing…' : 'Test with sample text'}</button>
-    {#if draft.provider !== 'copilot' && savedKeyMatches}<button disabled={busy || testing} onclick={forgetKey}>Forget key</button>{/if}
+<div class="ai">
+  {#if issue}<p class="problem" role="status">{issue}</p>{/if}
+  <div class="row"><div><label for="ai-mode"><strong>Suggestions</strong></label>
+      {#if draft.mode !== 'off'}<small>{draft.mode === 'automatic' ? 'When you pause typing' : `When you press ${mod} Shift Enter`}, nearby note text is sent to <span class="destination">{destination}</span>.</small>{/if}</div>
+    <select class="control" id="ai-mode" value={draft.mode} disabled={locked} onchange={event => selectMode(event.currentTarget.value as AiSettings['mode'])}>
+      <option value="off">Off</option><option value="manual">On request</option><option value="automatic">As you type</option>
+    </select></div>
+  {#if draft.mode === 'off'}
+    <details><summary>Provider settings</summary>{@render connection()}</details>
+  {:else}
+    {@render connection()}
   {/if}
+  <div class="footer">
+    {#if changed}
+      <button type="button" class="control primary" onclick={apply} disabled={locked}>Save</button>
+      <button type="button" class="control" onclick={discard} disabled={locked}>Discard</button>
+    {/if}
+    <span class="status" role="status">{message || (changed ? 'Not saved yet' : '')}</span>
+  </div>
 </div>
-<p class="status" role="status">{message}</p>
-{#if draft.mode !== 'off'}<p class="keys"><span><kbd>{mod} Shift Enter</kbd> Request</span><span><kbd>Tab</kbd> Accept</span><span><kbd>Esc</kbd> Dismiss</span><span>Vim: Insert mode only</span></p>{/if}
 
 <style>
-  p, .actions span { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
-  .fields { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 7px 12px; margin-bottom: 12px; }
-  label { font-size: 12px; font-weight: 620; }
-  details { margin-bottom: 12px; }
+  .row > .control:is(input, select), .key { width: min(100%, 235px); }
+  .row > div:first-child { flex: 1 1 100px; }
+  .key { flex: none; display: flex; gap: 6px; }
+  .key input { flex: 1; min-width: 0; }
+  .account { flex-wrap: wrap; }
+  .account > div:first-child { flex: 1 1 170px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .destination { color: var(--ink); }
+  .problem { margin: 0 0 6px; color: var(--danger); font-size: 12px; }
+  .remember { display: flex; align-items: center; justify-content: flex-end; gap: 7px; padding-bottom: 10px; font-size: 12px; }
+  details { border-top: 1px solid var(--line); padding: 8px 0; }
+  .remember + .row, details + .row { border-top: 1px solid var(--line); }
   summary { width: fit-content; padding: 4px 0; color: var(--muted); font-size: 12px; cursor: pointer; }
   summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-  details[open] > summary { margin-bottom: 7px; }
-  .destination { color: var(--ink); overflow-wrap: anywhere; }
-  .primary { color: var(--teal); background: var(--teal-wash); border-color: var(--ring); }
-  .keys { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-  .remember { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; }
-  .remember input { min-height: 0; }
-  input, select, button { min-width: 0; min-height: 30px; border-radius: 8px; border: 1px solid var(--line); padding: 4px 10px; background: var(--rail-control); color: var(--ink); font: inherit; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 9px; }
-  .actions span { margin: 0; }
-  button:hover:not(:disabled) { background: var(--teal-wash); }
-  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-  kbd, code { font: 11px var(--mono); color: var(--ink); }
-  .status { min-height: 15px; overflow-wrap: anywhere; }
+  code { font: 11px var(--mono); color: var(--ink); }
+  .footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 30px; padding: 10px 0; }
+  .status { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 </style>

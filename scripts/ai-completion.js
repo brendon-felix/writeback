@@ -57,6 +57,8 @@ async (page) => page.evaluate(async () => {
   const app = mount(Workspace, { target: document.getElementById('app') });
   const assert = (condition, reason) => { if (!condition) throw new Error(reason); };
   const wait = async (test, reason) => {
+    // Changing a setting can replace controls; never return one about to be removed.
+    await new Promise(resolve => requestAnimationFrame(resolve));
     for (let i = 0; i < 180; i++) {
       const value = test();
       if (value) return value;
@@ -84,7 +86,7 @@ async (page) => page.evaluate(async () => {
     dialog().querySelector('#settings-tab-ai').click();
     await wait(() => dialog().querySelector('#ai-mode'), 'Missing AI settings section');
   };
-  const apply = async () => { action('Apply').click(); await wait(() => dialog().textContent.includes('Saved for this workspace.'), 'AI settings did not save'); };
+  const apply = async () => { (await wait(() => action('Save'), 'Save did not appear after a change')).click(); await wait(() => dialog().textContent.includes('Saved for this vault.'), 'AI settings did not save'); };
   try {
     await wait(content, 'Editor did not mount');
     await openAi();
@@ -92,8 +94,8 @@ async (page) => page.evaluate(async () => {
     value('mode', 'manual');
     value('endpoint', 'https://ollama.example.invalid');
     value('model', 'test-llama');
-    action('Test with sample text').click();
-    await wait(() => dialog().textContent.includes('provider returned a completion'), 'Sample test failed');
+    (await wait(() => action('Test') && !action('Test').disabled && action('Test'), 'Missing Test action')).click();
+    await wait(() => dialog().textContent.includes('Connected.'), 'Sample test failed');
     const first = invoked('ai_http_complete')[0];
     assert(first.sample && first.request.prefix === '' && first.request.suffix === '' && invoked('ai_allow_test').length === 1,
       'Connection test did not use the protected, native sample route');
@@ -121,27 +123,27 @@ async (page) => page.evaluate(async () => {
     assert(invoked('ai_key_save').at(-1).binding.workspace === `folder:${a.root}`, 'Key was not scoped to the current workspace');
     assert(keys.every(key => !localStorage.getItem(key)?.includes('synthetic-key')), 'Key leaked into app settings storage');
     fail = true;
-    action('Test with sample text').click();
+    (await wait(() => action('Test') && !action('Test').disabled && action('Test'), 'Missing Test action')).click();
     await wait(() => dialog().textContent.includes('denied access'), 'Auth error was not shown in settings');
     value('key', 'synthetic-key-two');
     await apply();
     fail = false;
-    action('Test with sample text').click();
-    await wait(() => dialog().textContent.includes('provider returned a completion'), 'Replacement key could not be tested');
-    action('Forget key').click();
-    await wait(() => dialog().textContent.includes('Credential removed.') && !secrets.size, 'Could not forget the key');
+    (await wait(() => action('Test') && !action('Test').disabled && action('Test'), 'Missing Test action')).click();
+    await wait(() => dialog().textContent.includes('Connected.'), 'Replacement key could not be tested');
+    (await wait(() => action('Forget') && !action('Forget').disabled && action('Forget'), 'Missing Forget action')).click();
+    await wait(() => dialog().textContent.includes('Key forgotten.') && !secrets.size, 'Could not forget the key');
 
     value('provider', 'copilot');
-    await wait(() => action('Connect GitHub Copilot'), 'No connect action');
-    action('Connect GitHub Copilot').click();
+    await wait(() => action('Connect…'), 'No connect action');
+    (await wait(() => action('Connect…') && !action('Connect…').disabled && action('Connect…'), 'Missing Connect… action')).click();
     await wait(() => dialog().textContent.includes('TEST-CODE'), 'Device code not shown');
-    action('Open GitHub to authorize').click();
+    (await wait(() => action('Open GitHub') && !action('Open GitHub').disabled && action('Open GitHub'), 'Missing Open GitHub action')).click();
     await wait(() => action('Reconnect'), 'Copilot authorization did not update');
     assert(invoked('open_web_link').at(-1)?.url === 'https://github.com/login/device', 'Wrong device-code URL');
-    action('Reconnect').click();
+    (await wait(() => action('Reconnect') && !action('Reconnect').disabled && action('Reconnect'), 'Missing Reconnect action')).click();
     await wait(() => dialog().textContent.includes('Reconnected to GitHub Copilot.') && !action('Sign out')?.disabled, 'Could not reconnect');
-    action('Sign out').click();
-    await wait(() => action('Connect GitHub Copilot') && copilot === 'signedOut', 'Could not sign out').catch(reason => {
+    (await wait(() => action('Sign out') && !action('Sign out').disabled && action('Sign out'), 'Missing Sign out action')).click();
+    await wait(() => action('Connect…') && copilot === 'signedOut', 'Could not sign out').catch(reason => {
       throw new Error(`${reason.message}: ${copilot}; ${calls.slice(-6).map(call => call.command).join(', ')}; ${dialog()?.querySelector('.status')?.textContent}`);
     });
     value('provider', 'ollama');
