@@ -57,6 +57,7 @@
   import { defaultEditorWidth, readEditorWidth } from './editor-width';
   import { gotoHeading, lineNumberMode, newEditorState, newSourceState, numberedGutter, previewMode, sourceDisplay, spellcheckMode, spellcheckOff, spellcheckOn, vimEditing, vimMode } from './editor';
   import { insertAtSelection, linkAt, livePreview } from './preview';
+  import { keepLinesInPlace } from './mode-scroll';
   import { focusParkedCaret, parkCaret } from './note-caret';
   import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
   import { missingLinkDestination } from './missing-link';
@@ -1439,12 +1440,18 @@
     else void nativeWindow.close().catch(e => { error = String(e); });
   }
 
-  function switchLive(value: boolean) {
+  function switchLive(value: boolean, keepPlace = true) {
     if (activeSource) return;
+    const changed = live !== value;
     live = value;
-    if (editor) configureView(editor);
+    const view = editor;
+    const change = () => {
+      if (view) configureView(view);
+      if (!settingsOpen) view?.focus();
+    };
+    if (view && changed && keepPlace) keepLinesInPlace(view, change);
+    else change();
     persistLayout();
-    if (!settingsOpen) editor?.focus();
   }
 
   function toggleLineNumbers() {
@@ -1690,7 +1697,7 @@
       error = properties.error ?? 'This aliases property must be edited in Source.';
       return;
     }
-    if (!live) switchLive(true);
+    if (!live) switchLive(true, false);
     startPropertyDraft(editor, 'alias');
   }
 
@@ -3232,7 +3239,7 @@
       case 'new-note': if (!picker) void createNote(); break;
       case 'add-property':
         if (galleryVisible || activeSource || !editor || picker || editor.state.readOnly) return false;
-        if (!live) switchLive(true);
+        if (!live) switchLive(true, false);
         startPropertyDraft(editor);
         break;
     }
@@ -3835,7 +3842,7 @@
     {gallerySize} onGallerySize={(size) => { gallerySize = size; persistLayout(); }}
     canResetWidth={editorWidth !== defaultEditorWidth} bind:snippetDraft {snippetMessage}
     vaults={switchable} onSwitchVault={root => { void openWorkspace(false, undefined, root); }}
-    onClose={dismissSettings} onLive={switchLive} onVim={toggleVim} onLineNumbers={toggleLineNumbers} onSpellcheck={toggleSpellcheck}
+    onClose={dismissSettings} onLive={value => switchLive(value)} onVim={toggleVim} onLineNumbers={toggleLineNumbers} onSpellcheck={toggleSpellcheck}
     onPropertiesMode={setPropertiesMode} onFontSize={setEditorFont} onReadableWidth={toggleReadableWidth} onFocusMode={toggleFocusMode}
     onResetWidth={() => { editorWidth = defaultEditorWidth; persistLayout(); }} onApplySnippet={applySnippet}
     onOpenVault={() => openWorkspace()} onOpenPreview={() => openWorkspace(true)}>

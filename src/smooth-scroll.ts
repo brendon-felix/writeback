@@ -35,7 +35,7 @@ class SmoothScroll {
     queueMicrotask(() => { this.keyboard = false; });
   }
 
-  private cancel = () => {
+  cancel = () => {
     this.win.cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.target = undefined;
@@ -183,4 +183,8 @@ export const smoothScroll = [
 
 export function scrollEditorHeader(view: EditorView, event: WheelEvent) {
   view.plugin(animation)?.wheel(event, true);
+}
+
+export function stopSmoothScroll(view: EditorView) {
+  view.plugin(animation)?.cancel();
 }
