@@ -21,6 +21,7 @@ async (page) => page.evaluate(async () => {
     files: [...files].filter(([, file]) => file.text === undefined).map(([path]) => path),
     attachmentTimes: Object.fromEntries([...files].map(([path, file]) => [path, { modifiedMs: file.time }])),
   });
+  const opened = [];
   const attempts = [], completed = [], reads = [];
   let refuseFirst = true;
   mockWindows('main');
@@ -34,6 +35,7 @@ async (page) => page.evaluate(async () => {
       if (file?.text === undefined) throw new Error('Not a text file');
       return note(path, file);
     }
+    if (command === 'open_file_in_default_app') { opened.push(args.id); return; }
     if (command === 'read_vault_attachment') throw new Error('Generic files must not be read as attachments');
     if (command === 'save_note') {
       const path = args.id.slice('vault-'.length), file = files.get(path);
@@ -97,10 +99,23 @@ async (page) => page.evaluate(async () => {
     await wait(() => title() === 'Z.md' && view()?.state.sliceDoc() === 'Wrap here', 'The last file did not wrap to the first in file-tree sort order');
     assert(tab() === origin && files.get(`${folder}/B.md`).text === 'Edited: Start here', 'Archive did not keep the same tab or saved bytes');
     await archive();
-    await wait(() => title() === 'Package.zst' && $('.attachment-fallback'), 'Quick Archive did not advance to the arbitrary file in the same folder');
-    assert(tab() === origin && !reads.some(key => key.includes('Package.zst')), 'An unsupported file was treated as editable text');
-    await archive();
     await wait(() => $('#vault-gallery:not([inert])') && $('[aria-label="Gallery path"] [aria-current="page"]')?.textContent === 'Inbox', 'Archiving the last file did not return to the original folder');
+    assert(!opened.length, 'Quick Archive launched another app');
+    const packageCard = await wait(() => $('[data-gallery-note="attachment:Inbox/Package.zst"]'), 'Missing unsupported file card');
+    const tabCount = document.querySelectorAll('[data-tab-key]').length;
+    packageCard.click();
+    packageCard.click();
+    await wait(() => opened.length, 'An unsupported file did not open in its default app');
+    for (let i = 0; i < 8; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+    assert(opened.join() === 'attachment:Inbox/Package.zst', 'A double-click opened the file twice');
+    assert($('#vault-gallery:not([inert])') && !$('.attachment-fallback') && document.querySelectorAll('[data-tab-key]').length === tabCount &&
+      !reads.some(key => key.includes('Package.zst')), 'Opening an unsupported file changed the current view');
+    packageCard.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    const packageMenu = await wait(() => $('.note-menu[open]'), 'Missing unsupported file menu');
+    const labels = [...packageMenu.querySelectorAll('button')].map(button => button.textContent.trim());
+    assert(labels.includes('Open in default app') && !labels.includes('Open in new tab'), 'Unsupported file menu offered a tab');
+    [...packageMenu.querySelectorAll('button')].find(button => button.textContent.trim() === 'Quick Archive').click();
+    await wait(() => completed.length === 3 && !packageCard.isConnected, 'The unsupported file was not archived');
     assert(completed.join('|') === 'Inbox/B.md|Inbox/Z.md|Inbox/Package.zst', 'Incorrect source files were archived');
     assert(files.has('Inbox/Nested/Skip.md') && files.has(`${folder}/Package.zst`), 'The binary or nested file landed in the wrong folder');
     (await wait(() => $('[data-gallery-folder="Inbox/Nested"]'), 'Missing nested folder card')).click();
@@ -111,7 +126,7 @@ async (page) => page.evaluate(async () => {
     await wait(() => document.body.textContent.includes(`Archived to ${folder}/Skip.md`), 'Gallery archive did not finish');
     assert($('#vault-gallery:not([inert])') && $('[aria-label="Gallery path"] [aria-current="page"]')?.textContent === 'Nested' &&
       $('[data-gallery-note="vault-Inbox/Nested/Remain.md"]') && !card.isConnected, 'Archiving a Gallery card opened its sibling or left the folder');
-    return { configuration: true, collision: true, saves: true, followsTreeSort: true, staysInTab: true, wraps: true, genericFile: true, sourceFolder: true, staysInGallery: true };
+    return { configuration: true, collision: true, saves: true, followsTreeSort: true, staysInTab: true, wraps: true, genericFile: true, opensExternally: true, sourceFolder: true, staysInGallery: true };
   } finally {
     await unmount(app);
     for (const [key, value] of backup) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);

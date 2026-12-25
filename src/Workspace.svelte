@@ -186,6 +186,7 @@
   let syncRefreshKey = $state(0);
   let vaultRefreshInFlight = false;
   let nextVaultRefresh = 0;
+  let externalOpen: { id: string; at: number } | undefined;
   let watchingVault = false;
   let tabs = $state<string[]>([]);
   const tabActivity = new SvelteMap<string, TabActivity>();
@@ -645,7 +646,7 @@
     if ('searchQuery' in entry) return true;
     return 'galleryPath' in entry
       ? workspaceInfo.kind === 'folder' && (!entry.galleryPath || vaultFolders.includes(entry.galleryPath))
-      : !entry.id || workbooks.has(entry.id) || summaries.some(note => note.id === entry.id);
+      : !entry.id || workbooks.has(entry.id) || summaries.some(note => note.id === entry.id && !note.generic);
   }
   function nearestGalleryPath(path: string) {
     while (path && !vaultFolders.includes(path)) path = parentPath(path);
@@ -938,6 +939,15 @@
   async function openNote(id: string, heading?: string, focus = true, options?: { hit?: NoteHit; offset?: number; reload?: boolean; created?: Note; replaceTab?: boolean; tab?: string; historyIndex?: number; openedFrom?: NoteLocation['openedFrom'] }) {
     if (!id || discarding.has(id)) return;
     noteNavigator = undefined;
+    // Returning to a tab or history entry must not launch another app.
+    if (card(id)?.generic && !workbooks.has(id) && options?.historyIndex === undefined && !options?.reload) {
+      // A double-click or a held key is still one request.
+      const now = performance.now();
+      const repeated = externalOpen?.id === id && now - externalOpen.at < 1000;
+      externalOpen = { id, at: now };
+      if (!repeated) await openManagedFile(id);
+      return;
+    }
     const from = active;
     const sourceTab = activeTab;
     const existing = options?.tab ?? tabWithNote(id);
@@ -1268,6 +1278,8 @@
   }
 
   function openTreeNote(id: string, inNewTab = false, focus = true) {
+    // Peeking while moving through the tree must not launch other apps.
+    if (!focus && card(id)?.generic) return;
     void openNote(id, undefined, focus, { replaceTab: !inNewTab, openedFrom: 'tree' });
   }
 
@@ -2227,8 +2239,8 @@
       notice = `Archived to ${destination}${missed ? ` · ${missed} note(s) could not be updated or refreshed.` : ''}`;
       const byPath = new Map(summaries.filter(note => note.group === 'Workspace').map(note => [note.path, note]));
       for (const candidate of candidates) {
-        next = byPath.get(candidate);
-        if (next) break;
+        const file = byPath.get(candidate);
+        if (file && !file.generic) { next = file; break; }
       }
     } catch (reason) { error = `Could not archive this file. ${reason}`; }
     finally { vaultChanging = false; }
@@ -2474,8 +2486,8 @@
   function showNoteMenu(event: MouseEvent | KeyboardEvent, id: string, heading?: string, tab?: string, open = navigateNote) {
     const file = card(id);
     const items: (MenuAction | null)[] = [
-      { label: file?.generic ? 'Open file' : file?.attachment ? 'Open attachment' : 'Open note', run: () => tab ? void activateTab(tab) : open(id, heading) },
-      { label: 'Open in new tab', run: () => open(id, heading, true) },
+      { label: file?.generic ? 'Open in default app' : file?.attachment ? 'Open attachment' : 'Open note', run: () => tab ? void activateTab(tab) : open(id, heading) },
+      ...(file?.generic ? [] : [{ label: 'Open in new tab', run: () => open(id, heading, true) }]),
     ];
     if (file?.group !== 'Files') items.push({ label: file?.attachment ? 'Copy link' : 'Copy wikilink', run: () => void copyNoteLink(id, heading) });
     if (file?.attachment && file.path) {
@@ -2533,8 +2545,8 @@
       null,
       ...vaultCreationItems(path),
     ] : noteId ? [
-      { label: card(noteId)?.generic ? 'Open file' : card(noteId)?.attachment ? 'Open attachment' : 'Open note', run: () => openNoteItem(noteId) },
-      { label: 'Open in new tab', run: () => openNoteItem(noteId, true) },
+      { label: card(noteId)?.generic ? 'Open in default app' : card(noteId)?.attachment ? 'Open attachment' : 'Open note', run: () => openNoteItem(noteId) },
+      ...(card(noteId)?.generic ? [] : [{ label: 'Open in new tab', run: () => openNoteItem(noteId, true) }]),
       { label: 'Copy wikilink', run: () => void copyNoteLink(noteId) },
     ] : [];
     if (path) items.push(null,
