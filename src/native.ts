@@ -18,7 +18,8 @@ export type VaultChange = { kind: 'new-folder'; parent: string; name: string }
   | { kind: 'remove'; path: string; folder: boolean; destination: TrashDestination }
   | { kind: 'archive'; root: string; path: string; parent: string };
 
-export type FileMatch = { path: string; label: string };
+export type FolderEntry = { name: string; folder: boolean; supported: boolean };
+export type FolderListing = { base: string; entries: FolderEntry[] };
 export type NoteHit = { id: string; title: string; group: NoteSummary['group']; line: number; column: number; snippet: string; ranges?: [number, number][]; titleRanges?: [number, number][] };
 export type AttachmentSelection = { token: string; names: string[] };
 export type AttachmentDrop = AttachmentSelection & { x: number; y: number };
@@ -51,7 +52,7 @@ export const desktop = {
   knownVaults: () => invoke<KnownVault[]>('known_vaults'),
   openKnownWorkspace: (root: string) => invoke<WorkspaceInfo>('open_known_workspace', { root }),
   previewWorkspace: () => invoke<WorkspaceInfo>('use_preview_workspace'),
-  findFiles: (query: string, relativeTo: string | null) => invoke<FileMatch[]>('find_local_files', { query, relativeTo }),
+  listFolder: (path: string, relativeTo: string | null) => invoke<FolderListing>('list_local_folder', { path, relativeTo }),
   openFile: (path: string, relativeTo: string | null) => invoke<Note>('open_local_file', { path, relativeTo }),
   openFileInDefaultApp: (id: string) => invoke<void>('open_file_in_default_app', { id }),
   revealFileInManager: (id: string) => invoke<void>('reveal_file_in_manager', { id }),
@@ -74,7 +75,7 @@ export const desktop = {
   attachments: (root: string) => invoke<string[]>('list_vault_attachments', { root }),
   onAttachmentDrop: (receive: (drop: AttachmentDrop) => void) => listen<AttachmentDrop>('attachment-drop', ({ payload }) => receive(payload)),
   vaultImage: (noteId: string, path: string, wiki: boolean) => invoke<ArrayBuffer>('read_vault_image', { noteId, path, wiki }),
-  browseFile: (folder: boolean, relativeTo: string | null) => invoke<Note | null>('browse_local_file', { folder, relativeTo }),
+  browseFile: (relativeTo: string | null) => invoke<Note | null>('browse_local_file', { relativeTo }),
   pendingFiles: () => invoke<{ notes: Note[]; errors: string[] }>('pending_local_files'),
   onFilesOpened: (receive: () => void) => listen('local-files-opened', receive),
   onVaultFilesChanged: (receive: (root: string) => void) => listen<string>('vault-files-changed', ({ payload }) => receive(payload)),

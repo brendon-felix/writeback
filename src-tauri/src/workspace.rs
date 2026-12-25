@@ -67,7 +67,6 @@ pub struct Workspace {
     pub(crate) vault_other_files: Vec<String>,
     pub(crate) vault_attachment_times: std::sync::Arc<HashMap<String, vault::AttachmentTimes>>,
     external: HashMap<String, PathBuf>,
-    pub search_folder: Option<PathBuf>,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -98,7 +97,6 @@ impl Workspace {
             vault_other_files: Vec::new(),
             vault_attachment_times: Default::default(),
             external: HashMap::new(),
-            search_folder: None,
         }
     }
 
@@ -151,7 +149,6 @@ impl Workspace {
             self.vault_other_files.clear();
             self.vault_attachment_times = Default::default();
             self.external.clear();
-            self.search_folder = None;
         }
         Ok(self.info())
     }

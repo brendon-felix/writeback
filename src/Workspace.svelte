@@ -2657,7 +2657,7 @@
     if (filesVisible) closeFiles();
     if (picker) dismissPicker();
     try {
-      const note = await desktop.browseFile(false, active || null);
+      const note = await desktop.browseFile(active || null);
       if (note) await acceptFile(note);
     } catch (e) { error = String(e); }
     finally { browsing = false; }

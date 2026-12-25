@@ -279,11 +279,9 @@ async fn query_notes(
 ) -> Result<search_query::Results> {
     main_window(&window)?;
     let workspace = with_workspace(&desktop, |workspace| Ok(workspace.clone()))?;
-    tauri::async_runtime::spawn_blocking(move || {
-        workspace.query(&query, &drafts, match_case, sort)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || workspace.query(&query, &drafts, match_case, sort))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -564,14 +562,14 @@ fn file_roots(
         .filter(|id| id.starts_with("file-") || id.starts_with("vault-"))
         .and_then(|id| ws.path(id).ok())
         .and_then(|path| path.parent().map(PathBuf::from));
-    let search = ws
-        .search_folder
-        .clone()
-        .or_else(|| ws.folder().map(PathBuf::from))
+    // Typed paths stay relative to the vault, whichever file is active.
+    let base = ws
+        .folder()
+        .map(PathBuf::from)
         .or_else(|| current.clone())
         .unwrap_or(documents);
-    let base = current.unwrap_or_else(|| search.clone());
-    Ok((base, search, home))
+    let start = current.unwrap_or_else(|| base.clone());
+    Ok((base, start, home))
 }
 
 #[tauri::command]
@@ -592,60 +590,46 @@ async fn open_local_file(
 }
 
 #[tauri::command]
-async fn find_local_files(
+async fn list_local_folder(
     window: tauri::WebviewWindow,
     desktop: State<'_, Desktop>,
-    query: String,
+    path: String,
     relative_to: Option<String>,
-) -> Result<Vec<local_files::Match>> {
+) -> Result<local_files::Listing> {
     main_window(&window)?;
-    let (base, search, home) = file_roots(window.app_handle(), &desktop, relative_to.as_deref())?;
-    let (root, needle) = match query.rsplit_once(if cfg!(windows) {
-        &['/', '\\'][..]
-    } else {
-        &['/'][..]
-    }) {
-        Some((_, name)) => {
-            let prefix = &query[..query.len() - name.len()];
-            let location = local_files::resolve(prefix, &base, &home);
-            if location.is_dir() {
-                (location, name.to_owned())
-            } else {
-                (search, query)
-            }
-        }
-        None => (search, query),
-    };
-    tauri::async_runtime::spawn_blocking(move || local_files::find(&root, &needle))
-        .await
-        .map_err(|e| e.to_string())
+    let (base, _, home) = file_roots(window.app_handle(), &desktop, relative_to.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = local_files::resolve(&path, &base, &home);
+        Ok(local_files::Listing {
+            base: local_files::display(&base, &home),
+            entries: local_files::list(&folder).map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => "This folder does not exist.".to_owned(),
+                _ => format!("Could not read this folder: {error}"),
+            })?,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn browse_local_file(
     window: tauri::WebviewWindow,
     desktop: State<'_, Desktop>,
-    folder: bool,
     relative_to: Option<String>,
 ) -> Result<Option<Note>> {
     main_window(&window)?;
-    let (base, search, _) = file_roots(window.app_handle(), &desktop, relative_to.as_deref())?;
+    let (_, start, _) = file_roots(window.app_handle(), &desktop, relative_to.as_deref())?;
     let dialog = window
         .dialog()
         .file()
         .set_parent(&window)
-        .set_directory(if folder { search } else { base });
+        .set_directory(start);
+    // An extension filter would hide supported names like Dockerfile.
     let choice = tauri::async_runtime::spawn_blocking(move || {
-        if folder {
-            dialog
-                .set_title("Choose Search Folder")
-                .blocking_pick_folder()
-        } else {
-            // An extension filter would hide supported names like Dockerfile.
-            dialog
-                .set_title("Open Text or Source File")
-                .blocking_pick_file()
-        }
+        dialog
+            .set_title("Open Text or Source File")
+            .blocking_pick_file()
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -654,12 +638,7 @@ async fn browse_local_file(
     };
     let path = choice.into_path().map_err(|e| e.to_string())?;
     let mut ws = desktop.workspace.lock().map_err(|e| e.to_string())?;
-    if folder {
-        ws.search_folder = Some(path);
-        Ok(None)
-    } else {
-        ws.open_file(&path).map(Some)
-    }
+    ws.open_file(&path).map(Some)
 }
 
 #[derive(serde::Serialize)]
@@ -1503,7 +1482,7 @@ pub fn run() {
             read_workbook,
             save_workbook,
             list_vault_attachments,
-            find_local_files,
+            list_local_folder,
             browse_local_file,
             pending_local_files,
             workspace_ready,

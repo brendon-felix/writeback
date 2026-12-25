@@ -56,6 +56,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Matched Subthread’s layering: one window backdrop behind the editor and transparent outer dock; the inner panel retains its inset rounding and frost. Checked the actual macOS window. Added right-click note/tab/link actions, direct link activation, new-capture and tab-cycle shortcuts.
 - Six frontend tests and two Rust tests pass on macOS; signed Mac bundle builds. GitHub Actions run `48667138075` passed macOS, Windows, and Ubuntu. Windows/Linux native runtime is a separate open check.
 
+- Open File now browses the typed folder like Zed's path prompt: all direct children with type icons, fuzzy filtering, Tab completion, and paths relative to the vault or `~`. This replaces the recursive search and search-folder override. Checked in Chromium with mock data (`scripts/open-file.js`); not yet tried in the installed app.
+
 - Added Open File for local Markdown and text: folder-scoped fuzzy search, relative and home paths, native chooser, and OS file associations. Files are edited in place with revision checks. The native macOS build was exercised with cold and warm file-open events, fuzzy results, `../` paths, and the OS chooser.
 
 - Matched the companion apps’ shared keyboard shortcuts, including Search All (`⌘⇧F` / `Ctrl+Shift+F`), in-note find, settings, tab cycling, and Focus Mode. Workspace search covers managed notes, captures, opened files, and unsaved buffers; it does not scan arbitrary folders. Verified search-to-line navigation, settings, undo/redo, and native fullscreen, minimize, and close on macOS.

@@ -880,6 +880,11 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .file-picker-actions button { display: flex; align-items: center; gap: 6px; padding: 6px 8px; color: var(--ink); border-radius: 6px; }
 .file-picker-actions button:hover { background: var(--teal-wash); }
 .file-picker-actions span { margin-left: auto; }
+.file-picker .picker-items { max-height: min(400px, 50vh); }
+.file-picker .picker-items button { min-height: 30px; }
+.file-picker .picker-items svg { flex: none; }
+.file-picker .picker-items b { color: var(--teal); font-weight: 650; }
+.file-picker .picker-items .unsupported { color: var(--faint); }
 .file-error { color: var(--danger); padding: 0 12px; overflow-wrap: anywhere; }
 .note-menu { position: fixed; inset: 0 auto auto 0; margin: 0; min-width: 154px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; padding: 4px; color: var(--ink); border-radius: 10px; }
 .note-menu::backdrop { background: transparent; }

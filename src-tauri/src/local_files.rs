@@ -4,7 +4,6 @@ use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
 };
-use walkdir::WalkDir;
 
 #[derive(Deserialize)]
 struct Format {
@@ -65,73 +64,47 @@ pub fn resolve(path: &str, base: &Path, home: &Path) -> PathBuf {
     }
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Entry {
+    name: String,
+    folder: bool,
+    supported: bool,
+}
+
 #[derive(Serialize)]
-pub struct Match {
-    path: String,
-    label: String,
+pub struct Listing {
+    /// The folder unprefixed paths are relative to, for display.
+    pub base: String,
+    pub entries: Vec<Entry>,
 }
 
-fn score(text: &str, query: &str) -> Option<usize> {
-    if text == query {
-        return Some(0);
+/// Shortens paths inside the home folder to `~`.
+pub fn display(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Ok(rest) => Path::new("~").join(rest).display().to_string(),
+        Err(_) => path.display().to_string(),
     }
-    if let Some(at) = text.find(query) {
-        return Some(1 + at + text.len() / 8);
-    }
-    let mut chars = text.char_indices();
-    let mut first = None;
-    let mut last = 0;
-    for wanted in query.chars() {
-        let (at, _) = chars.find(|(_, ch)| *ch == wanted)?;
-        first.get_or_insert(at);
-        last = at;
-    }
-    Some(200 + last - first.unwrap_or(0) + text.len() / 8)
 }
 
-pub fn find(root: &Path, query: &str) -> Vec<Match> {
-    let query = query.to_lowercase().replace('\\', "/");
-    let mut results = Vec::new();
-    for entry in WalkDir::new(root)
-        .max_depth(8)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_entry(|e| {
-            e.depth() == 0
-                || (!e.file_name().to_string_lossy().starts_with('.')
-                    && !matches!(
-                        e.file_name().to_str(),
-                        Some("node_modules" | "target" | "Library")
-                    ))
-        })
-        .take(20_000)
+/// Every direct child, hidden ones included, with folders first.
+pub fn list(folder: &Path) -> std::io::Result<Vec<Entry>> {
+    let mut entries: Vec<_> = std::fs::read_dir(folder)?
         .filter_map(std::result::Result::ok)
-    {
-        if !entry.file_type().is_file() || !supported(entry.path()) {
-            continue;
-        }
-        let Some(path) = entry.path().to_str() else {
-            continue;
-        };
-        let label = entry
-            .path()
-            .strip_prefix(root)
-            .unwrap_or(entry.path())
-            .to_string_lossy();
-        let label_lower = label.to_lowercase().replace('\\', "/");
-        let basename = entry.file_name().to_string_lossy().to_lowercase();
-        if let Some(rank) =
-            score(&basename, &query).or_else(|| score(&label_lower, &query).map(|s| s + 400))
-        {
-            results.push((rank, label.into_owned(), path.to_owned()));
-        }
-    }
-    results.sort_unstable();
-    results
-        .into_iter()
-        .take(40)
-        .map(|(_, label, path)| Match { path, label })
-        .collect()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let kind = entry.file_type().ok()?;
+            let folder = kind.is_dir() || (kind.is_symlink() && entry.path().is_dir());
+            let supported = folder || supported(&entry.path());
+            Some(Entry {
+                name,
+                folder,
+                supported,
+            })
+        })
+        .collect();
+    entries.sort_by_cached_key(|e| (!e.folder, e.name.to_lowercase(), e.name.clone()));
+    Ok(entries)
 }
 
 #[cfg(test)]
@@ -157,20 +130,30 @@ mod tests {
     }
 
     #[test]
-    fn finds_subsequences_and_prefers_filenames() {
+    fn lists_direct_children_with_folders_first() {
         let tmp = tempfile::tempdir().unwrap();
-        fs::create_dir(tmp.path().join("course")).unwrap();
-        for path in [
-            "Design.md",
-            "course/Desk Design.markdown",
-            "Design.pdf",
-            ".Design.md",
-        ] {
-            fs::write(tmp.path().join(path), "").unwrap();
+        for folder in ["zeta", ".hidden", "Alpha"] {
+            fs::create_dir(tmp.path().join(folder)).unwrap();
         }
-        let results = find(tmp.path(), "dsgn");
-        assert_eq!(results.len(), 2);
-        assert_eq!(results[0].label, "Design.md");
-        assert_eq!(find(tmp.path(), "course/desk").len(), 1);
+        for file in ["b.md", "A.pdf", ".env", "zeta/nested.md"] {
+            fs::write(tmp.path().join(file), "").unwrap();
+        }
+        let entries = list(tmp.path()).unwrap();
+        let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, [".hidden", "Alpha", "zeta", ".env", "A.pdf", "b.md"]);
+        assert!(entries[..3].iter().all(|e| e.folder && e.supported));
+        assert!(!entries[4].supported && entries[5].supported);
+        assert!(list(&tmp.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn shortens_only_paths_inside_home() {
+        let home = Path::new("/home/me");
+        assert_eq!(display(home, home), "~");
+        assert_eq!(
+            display(&home.join("Notes"), home),
+            Path::new("~").join("Notes").display().to_string()
+        );
+        assert_eq!(display(Path::new("/home/meg"), home), "/home/meg");
     }
 }

@@ -115,10 +115,10 @@ These are Markdown markers, not scheduling actions. Unknown markers remain plain
 
 ### Open files from disk
 
-- **Open File…** (`⌘O` / `Ctrl+O`, or **Open file** on the New Tab screen) fuzzy-finds names and paths. Search starts in the selected vault, or Documents/the current file’s folder when no vault is open. Use **Choose Search Folder…** to search another folder without indexing the whole machine.
-- Type or paste an absolute path, `~/…`, or a relative path. `./` and `../` are relative to the active external file’s folder, or the search folder when no external file is active. `Shift+Enter` opens the typed path instead of a fuzzy result.
+- **Open File…** (`⌘O` / `Ctrl+O`, or **Open file** on the New Tab screen) lists everything in the typed folder, hidden items included, with folders first. Text after the last `/` fuzzy-filters that folder. `Enter` opens a file or enters a folder; `Tab` completes the selected name. File types Writeback cannot open are dimmed.
+- Paths without a prefix, `./` and `../` are relative to the vault, or to the active external file’s folder or Documents when no vault is open. `~/…` starts at the home folder, and absolute paths also work.
 - **Browse…** or `⌘⇧O` / `Ctrl+Shift+O` opens the OS file chooser. Writeback opens supported UTF-8 source and plain-text files up to 2 MiB in Source mode, with no Markdown formatting. Common languages and configuration formats are listed in `src/source-formats.json`; formats without a parser remain editable as plain text. The macOS **File → Open File…** menu opens the same chooser. Packaged apps register Markdown and plain text for the file manager’s **Open With** action.
-- Supported files open in place. Files outside the vault appear in the sidebar’s **Files** section. Edits save to the original path, and Writeback refuses to save over a changed revision. Tabs for files outside the selected vault and the optional search-folder override are session-only.
+- Supported files open in place. Files outside the vault appear in the sidebar’s **Files** section. Edits save to the original path, and Writeback refuses to save over a changed revision. Tabs for files outside the selected vault are session-only.
 
 ### Desktop smoke test
 
