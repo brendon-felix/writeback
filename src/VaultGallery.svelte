@@ -135,6 +135,15 @@
   function recentFolderFiles({ notes }: VaultFolder) {
     return [...notes].sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, folderPreviewLimit);
   }
+  // Recent files come first; subfolders fill the remaining places in the stack.
+  function previewFolders({ folders, notes }: VaultFolder) {
+    return folders.slice(0, Math.max(0, folderPreviewLimit - notes.length));
+  }
+  function folderContents({ folders, notes }: VaultFolder) {
+    const names = folders.slice(0, 5).map(folder => ({ name: baseName(folder.path), folder: true }));
+    const files = recentFolderFiles({ path: '', folders: [], notes }).map(note => ({ name: isSourceFile(note.path) ? baseName(note.path!) : note.title, folder: false }));
+    return [...names, ...files].slice(0, 5);
+  }
   function captionBelow(path: string) {
     const kind = attachmentTab(path)?.kind;
     return kind === 'image' || kind === 'pdf';
@@ -288,6 +297,8 @@
         {@const target = folderTarget(folder.path)}
         {@const summaryId = `${galleryId}-folder-${index}`}
         {@const recentFiles = recentFolderFiles(folder)}
+        {@const subfolders = previewFolders(folder)}
+        {@const shown = recentFiles.length + subfolders.length}
         <button class="gallery-card folder-card" class:marked={selectedPaths.has(target.path)} type="button" data-gallery-folder={folder.path}
           aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open folder ${baseName(folder.path)}`} aria-describedby={summaryId}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
@@ -299,16 +310,16 @@
             <span class="folder-heading-text"><strong>{baseName(folder.path)}</strong><span class="folder-meta" id={summaryId}>{folderSummary(folder)}</span></span>
             <ChevronRight size={16} aria-hidden="true" />
           </span>
-          {#if recentFiles.length}
-            <span class="folder-preview" class:solo={recentFiles.length === 1} class:pair={recentFiles.length === 2}
-              class:has-more={folder.notes.length > recentFiles.length} style:--stack-width={`${69 - Math.max(0, recentFiles.length - 3) * 3}%`} aria-hidden="true">
+          {#if shown}
+            <span class="folder-preview" class:solo={shown === 1} class:pair={shown === 2}
+              class:has-more={size(folder) > shown} style:--stack-width={`${69 - Math.max(0, shown - 3) * 3}%`} aria-hidden="true">
               {#each recentFiles as note, depth (note.id)}
                 {@const key = `folder-preview:${note.id}`}
                 {@const excerpt = snippets.get(key)}
                 {@const image = excerpt?.lines.find(line => line.kind === 'image')}
                 {@const below = !!(note.attachment && !note.generic && note.path && captionBelow(note.path))}
                 <span class="folder-entry" class:caption-below={below}
-                  style:--depth={depth / Math.max(2, recentFiles.length - 1)} style:z-index={recentFiles.length - depth} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
+                  style:--depth={depth / Math.max(2, shown - 1)} style:z-index={shown - depth} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
                   attachment: note.attachment, format: note.attachment ? undefined : textFormat(note.path), delimiter: tableDelimiter(note.path), previewKey: key }}>
                   {#snippet miniTitle()}
                     <span class="folder-note-title">{isSourceFile(note.path) ? baseName(note.path!) : note.title}</span>
@@ -336,6 +347,19 @@
                     {/if}
                   </span>
                   {#if below}{@render miniTitle()}{/if}
+                </span>
+              {/each}
+              {#each subfolders as child, index (child.path)}
+                {@const depth = recentFiles.length + index}
+                <span class="folder-entry subfolder-entry" style:--depth={depth / Math.max(2, shown - 1)} style:z-index={shown - depth}>
+                  <span class="folder-note-title"><Folder size={11} />{baseName(child.path)}</span>
+                  <span class="folder-entry-body">
+                    {#each folderContents(child) as item}
+                      <span class="mini-line mini-item">{#if item.folder}<Folder size={9} />{:else}<FileText size={9} />{/if}<span>{item.name}</span></span>
+                    {:else}
+                      <span class="mini-placeholder">Empty</span>
+                    {/each}
+                  </span>
                 </span>
               {/each}
             </span>
@@ -483,6 +507,9 @@
   .mini-image img { object-fit: cover; object-position: left top; }
   .mini-source { display: block; white-space: pre; }
   .mini-line { display: block; margin-bottom: 2px; }
+  .subfolder-entry .folder-note-title :global(svg) { margin-inline-end: 4px; vertical-align: -1.5px; }
+  .mini-item { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .mini-item > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .mini-heading { color: var(--ink); font-weight: 650; }
   .mini-placeholder { display: grid; place-items: center; height: 100%; }
   .placeholder { color: var(--faint); font-size: 11px; }

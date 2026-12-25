@@ -140,3 +140,5 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Text files with unknown or missing extensions now have Gallery previews and open in Source mode. `src-tauri/src/text_encoding.rs` checks contents with `encoding_rs` and `chardetng`, accepts a decoding only if it re-encodes to the same bytes, and saves in the original encoding. Results are cached between vault scans by size and modification time. Verify with `cargo test --locked --lib` and `scripts/source-files.js` (mock IPC). Not yet tried in the installed app.
 
 - Files Writeback can't show now open straight in the system's default app, without a tab. Peeking in the file tree, restoring tabs, Back/Forward and Quick Archive never launch another app. Verify with `scripts/quick-archive.js` (mock IPC). Not yet tried in the installed app.
+
+- Gallery folder cards now preview subfolders after recent files, up to six items in total, so folders without direct files are no longer blank. Verify with `scripts/gallery-folders.js`.

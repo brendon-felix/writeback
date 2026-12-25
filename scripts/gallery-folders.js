@@ -14,6 +14,11 @@ async (page) => page.evaluate(async () => {
     { path: 'Empty', folders: [], notes: [] }, projects,
     { path: 'Six', folders: [], notes: Array.from({ length: 6 }, (_, i) => note(`Note ${i + 1}`, i + 1, 'Six')) },
     { path: 'Reference', folders: [{ path: 'Reference/Old', folders: [], notes: [note('Old note', 100, 'Reference/Old')] }], notes: [] },
+    { path: 'Mixed', folders: [
+      { path: 'Mixed/Mixed one', folders: [{ path: 'Mixed/Mixed one/Deep', folders: [], notes: [] }], notes: [note('Inner', 1, 'Mixed/Mixed one')] },
+      { path: 'Mixed/Mixed two', folders: [], notes: [] },
+    ], notes: [note('Loose', 1, 'Mixed')] },
+    { path: 'Many', folders: Array.from({ length: 8 }, (_, i) => ({ path: `Many/Sub ${i + 1}`, folders: [], notes: [] })), notes: [] },
   ] };
   const target = document.getElementById('app');
   let opened;
@@ -54,10 +59,18 @@ async (page) => page.evaluate(async () => {
     assert([surface.paddingLeft, surface.paddingRight, surface.paddingBottom].every(padding => parseFloat(padding) <= 10),
       'Folder preview should sit close to the side and bottom edges');
     assert(meta('Empty') === 'Empty folder' && !titles('Empty'), 'Empty folders should have no note preview');
-    assert(meta('Reference') === '1 subfolder' && !titles('Reference'), 'Subfolder-only cards should not preview nested notes');
+    const contents = path => Array.from(card(path).querySelectorAll('.subfolder-entry .mini-item'), item => item.textContent.trim()).join(',');
+    assert(meta('Reference') === '1 subfolder' && titles('Reference') === 'Old' && contents('Reference') === 'Old note',
+      'Subfolder-only cards should preview the subfolder and its contents');
+    assert(titles('Mixed') === 'Loose,Mixed one,Mixed two' && contents('Mixed') === 'Deep,Inner',
+      'Subfolders should follow files in a mixed preview');
+    assert(getComputedStyle(card('Mixed').querySelector('.folder-preview')).maskImage === 'none', 'A complete mixed stack should not fade');
+    const many = card('Many').querySelector('.folder-preview');
+    assert(many.querySelectorAll('.subfolder-entry').length === 6 && getComputedStyle(many).maskImage.includes('linear-gradient'),
+      'A folder with more than six subfolders should show six and fade');
     assert(projects.notes[0].title === 'Alpha', 'Folder preview sorting should not change the underlying order');
     card('Projects').querySelector('.folder-note-title').click();
     assert(opened === 'Projects', 'The preview should still open the folder as a whole');
-    return { recentNoteOrder: true, stackedExcerpts: true, directCounts: true, opensFolder: true };
+    return { recentNoteOrder: true, subfolders: true, stackedExcerpts: true, directCounts: true, opensFolder: true };
   } finally { await unmount(app); }
 })
