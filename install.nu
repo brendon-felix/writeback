@@ -11,12 +11,32 @@ def require-artifact [artifact: path] {
     }
 }
 
-def install-macos [release: path, destination: path] {
+def install-macos [local_release: path, destination: path, local: bool] {
     if (ps | where name == 'writeback' | is-not-empty) {
         error make {msg: 'Quit Writeback before installing the new build.'}
     }
-    with-env {APPLE_SIGNING_IDENTITY: '-'} {
-        checked npm run tauri -- build --bundles app -- --locked
+    # With fermi-build on PATH, compile on fermi; bundling and signing need macOS.
+    let remote = (not $local and $nu.os-info.arch == 'aarch64' and (which fermi-build | is-not-empty))
+    let release = if $remote {
+        let target = 'aarch64-apple-darwin'
+        let release = ($local_release | path dirname | path join $target release)
+        let npm = if $env.CARGO_NET_OFFLINE? == 'true' { 'npm ci --offline' } else { 'npm ci' }
+        # The app reads its sync settings at compile time.
+        let env_args = ([CARGO_NET_OFFLINE WRITEBACK_SYNC_PILOT WRITEBACK_SYNC_ENCRYPTED_PILOT WRITEBACK_SYNC_API_ORIGIN WRITEBACK_SYNC_OAUTH_CLIENT_ID]
+            | where {|name| $name in $env }
+            | each {|name| [--env $'($name)=($env | get $name)'] } | flatten)
+        (checked fermi-build --mac ...$env_args
+            --get $'($target)/release/writeback=($release | path join writeback)'
+            -- sh -c $'($npm) && npm run tauri -- build --no-bundle --target ($target) --runner cargo-zigbuild -- --locked')
+        with-env {APPLE_SIGNING_IDENTITY: '-'} {
+            checked npm run tauri -- bundle --bundles app --target $target
+        }
+        $release
+    } else {
+        with-env {APPLE_SIGNING_IDENTITY: '-'} {
+            checked npm run tauri -- build --bundles app -- --locked
+        }
+        $local_release
     }
     let app = ($release | path join bundle macos Writeback.app)
     require-artifact $app
@@ -79,6 +99,7 @@ def install-windows [release: path] {
 def main [
     --offline  # Use installed npm dependencies and cached Cargo crates
     --open     # Launch Writeback after installing (macOS only)
+    --local    # Compile here even if fermi-build is available (macOS only)
 ] {
     let os = $nu.os-info.name
     if $os not-in [macos linux windows] {
@@ -110,7 +131,7 @@ def main [
             let home_app = ($nu.home-dir | path join Applications Writeback.app)
             let shared_app = '/Applications/Writeback.app'
             let destination = if ($home_app | path exists) or not ($shared_app | path exists) { $home_app } else { $shared_app }
-            install-macos $release $destination
+            install-macos $release $destination $local
             if $open { checked open $destination }
         }
         'linux' => { install-linux $release }
