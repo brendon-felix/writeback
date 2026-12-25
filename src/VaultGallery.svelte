@@ -16,6 +16,7 @@
   import { fitGalleryPreview } from './gallery-cutoff';
   import { mathElement } from './preview-widgets';
   import { sanitizedSvg } from './svg-preview';
+  import { refreshQueue } from './refresh-queue';
   import { trackImageBackground } from './image-appearance';
   import { taskAppearance } from './tasks';
   import { fileFormat, isSourceFile, formatLabel, type SourceFormat } from './source-formats';
@@ -166,8 +167,15 @@
     } };
   }
 
-  function renderMath(node: HTMLElement, { text, display }: { text: string; display: boolean }) {
-    node.replaceChildren(mathElement(node.ownerDocument, text, display, 'span'));
+  function renderMath(node: HTMLElement, initial: { text: string; display: boolean }) {
+    let shown: string | undefined;
+    function update({ text, display }: { text: string; display: boolean }) {
+      if (text === shown) return;
+      shown = text;
+      node.replaceChildren(mathElement(node.ownerDocument, text, display, 'span'));
+    }
+    update(initial);
+    return { update };
   }
 
   function loadVisible(node: HTMLElement, request: PreviewRequest) {
@@ -177,19 +185,23 @@
     let mounted = true;
     let visibleOnce = false;
     let imageUrl: string | undefined;
+    let shownText: string | undefined;
     function publish(preview: NotePreview, url?: string) {
       if (imageUrl && imageUrl !== url) URL.revokeObjectURL(imageUrl);
       imageUrl = url;
       snippets.set(key, preview);
     }
     async function read() {
-      visibleOnce = true;
       const current = request;
-      const isCurrent = () => mounted && current === request;
+      const isCurrent = () => mounted;
       let lines: GalleryLine[];
       try {
         const text = await readPreview(id);
         if (!isCurrent()) return;
+        // Touching a file without changing it need not redraw the card.
+        const shown = snippets.get(key);
+        if (shown && text === shownText && !shown.lines.some(line => line.kind === 'image')) return;
+        shownText = text;
         if (current.format && current.format !== 'markdown') {
           if (current.delimiter) {
             try {
@@ -217,7 +229,9 @@
         publish({ lines, imageUrl: url }, url);
       } catch { if (isCurrent()) publish({ lines }); }
     }
-    if (typeof IntersectionObserver === 'undefined') void read();
+    const queue = refreshQueue(read);
+    const show = () => { visibleOnce = true; queue.request(); };
+    if (typeof IntersectionObserver === 'undefined') show();
     else {
       observer ??= new IntersectionObserver(entries => {
         for (const entry of entries) if (entry.isIntersecting) {
@@ -227,17 +241,18 @@
           load?.();
         }
       }, { root: node.closest('[data-gallery-scroll]'), rootMargin: '100px 0px' });
-      pending.set(node, () => { void read(); });
+      pending.set(node, show);
       observer.observe(node);
     }
     return {
       update(next: PreviewRequest) {
         if (next.title === request.title && next.modifiedMs === request.modifiedMs) return;
         request = next;
-        if (visibleOnce) void read();
+        if (visibleOnce) queue.request();
       },
       destroy() {
         mounted = false;
+        queue.stop();
         pending.delete(node);
         observer?.unobserve(node);
         if (imageUrl) URL.revokeObjectURL(imageUrl);

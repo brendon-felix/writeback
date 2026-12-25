@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -710,6 +710,10 @@ pub struct Index {
 }
 
 pub fn index(root: &Path, max_bytes: u64) -> Index {
+    index_up_to(root, max_bytes, 40_000)
+}
+
+fn index_up_to(root: &Path, max_bytes: u64, limit: usize) -> Index {
     let mut index = Index {
         notes: HashMap::new(),
         folders: Vec::new(),
@@ -722,22 +726,39 @@ pub fn index(root: &Path, max_bytes: u64) -> Index {
     if directory(root, "").is_err() {
         return index;
     }
-    let entries = WalkDir::new(root)
-        .follow_root_links(false)
-        .max_depth(32)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_entry(|entry| {
-            entry.depth() == 0
-                || entry
+    // Visit shallow folders first. In a tree over the limit, activity in one
+    // deep folder must not push unrelated top-level files out of the index.
+    let mut pending = VecDeque::from([(root.to_owned(), 1)]);
+    let entries = std::iter::from_fn(|| {
+        let (folder, depth) = pending.pop_front()?;
+        let children: Vec<_> = WalkDir::new(folder)
+            .follow_root_links(false)
+            .min_depth(1)
+            .max_depth(1)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
                     .file_name()
                     .to_str()
                     .is_some_and(|name| !name.starts_with('.'))
-        })
-        .take(40_000)
-        .filter_map(Result::ok);
+            })
+            .collect();
+        if depth < 32 {
+            pending.extend(
+                children
+                    .iter()
+                    .filter(|entry| entry.file_type().is_dir())
+                    .map(|entry| (entry.path().to_owned(), depth + 1)),
+            );
+        }
+        Some(children)
+    })
+    .flatten()
+    .take(limit);
     for entry in entries {
-        if entry.file_type().is_dir() && entry.depth() != 0 {
+        if entry.file_type().is_dir() {
             if let Ok(path) = entry.path().strip_prefix(root) {
                 index.folders.push(relative_path(path));
             }
@@ -1074,6 +1095,24 @@ mod tests {
             assert!(trash(&root, "Note.md", false).is_err());
         }
         assert_eq!(fs::read(root.join("Note.md")).unwrap(), b"Inside");
+    }
+
+    #[test]
+    fn a_growing_deep_folder_does_not_displace_shallow_files_at_the_limit() {
+        let vault = tempfile::tempdir().unwrap();
+        let busy = vault.path().join("Busy/Deep");
+        fs::create_dir_all(&busy).unwrap();
+        fs::create_dir(vault.path().join("Quiet")).unwrap();
+        fs::write(vault.path().join("Quiet/Photo.png"), "image").unwrap();
+        fs::write(vault.path().join("Zebra.md"), "note").unwrap();
+        for i in 0..20 {
+            fs::write(busy.join(format!("{i}.md")), "log").unwrap();
+            let index = index_up_to(vault.path(), 1024, 8);
+            assert!(index
+                .notes
+                .contains_key(&id(&vault.path().join("Zebra.md"))));
+            assert_eq!(index.attachments, ["Quiet/Photo.png"]);
+        }
     }
 
     #[test]

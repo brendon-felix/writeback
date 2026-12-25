@@ -33,7 +33,7 @@
   import WorkbookEditor from './WorkbookEditor.svelte';
   import type { WorkbookSession } from './workbook-session.svelte';
   import { tableDelimiter } from './delimited-table';
-  import { attachmentResolver, attachmentTab, catalogFiles, isWorkbook } from './attachment-tab';
+  import { attachmentResolver, attachmentTab, catalogFiles, isWorkbook, reuseFiles, sameLinkTargets } from './attachment-tab';
   import { fileFormat, formatLabel, isSourceFile, sourceFilename } from './source-formats';
   import { loadSourceLanguage } from './source-language';
   import { attachmentNameParts, namedAttachment } from './attachment-names';
@@ -165,8 +165,9 @@
   let editor: EditorView | undefined;
   let openOrdinal = $state(0);
   let openingNote = $state.raw<{ tab: string; ordinal: number }>();
-  let summaries = $state<NoteSummary[]>([]);
-  let vaultFolders = $state<string[]>([]);
+  // Always replaced, never mutated. Deep proxies are slow for large vaults.
+  let summaries = $state.raw<NoteSummary[]>([]);
+  let vaultFolders = $state.raw<string[]>([]);
   let galleryFrame = $state<HTMLDivElement>();
   let galleryCards = $state<{ clearSelection(): boolean }>();
   let galleryCrumb = $state<HTMLElement>();
@@ -184,6 +185,7 @@
   let vaultRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   let syncRefreshKey = $state(0);
   let vaultRefreshInFlight = false;
+  let nextVaultRefresh = 0;
   let watchingVault = false;
   let tabs = $state<string[]>([]);
   const tabActivity = new SvelteMap<string, TabActivity>();
@@ -464,10 +466,16 @@
   let workbookViewer = $state<ReturnType<typeof WorkbookEditor>>();
   const activeWorkbookPath = $derived(!activeNote?.generic && isWorkbook(activePath) ? activePath : workbooks.get(active)?.path);
   let attachmentPage = $state<number>();
-  const resolveAttachment = $derived(attachmentResolver(summaries));
-  const resolveWiki = $derived(wikiResolver(summaries.filter(note => !note.attachment), workspaceInfo.kind === 'folder'));
+  // Saving or touching a file shouldn't invalidate the link index just because its timestamp changed.
+  let indexedFiles: NoteSummary[] = [];
+  const linkFiles = $derived.by(() => {
+    if (!sameLinkTargets(indexedFiles, summaries)) indexedFiles = summaries;
+    return indexedFiles;
+  });
+  const resolveAttachment = $derived(attachmentResolver(linkFiles));
+  const resolveWiki = $derived(wikiResolver(linkFiles.filter(note => !note.attachment), workspaceInfo.kind === 'folder'));
   const previewLinks = $derived.by(() => {
-    const notes = vaultPaths(summaries);
+    const notes = vaultPaths(linkFiles);
     const resolveNotes = resolveWiki;
     const resolveFiles = resolveAttachment;
     return (target: string, source: string) => {
@@ -821,10 +829,7 @@
   function replaceSummary(note: NoteSummary) {
     const previous = card(note.id);
     if (!previous) summaries = [...summaries.slice(0, 4), note, ...summaries.slice(4)];
-    else if (previous.path === note.path && previous.title === note.title && previous.group === note.group) {
-      // Autosaving a note shouldn't invalidate the link index just because its timestamp changed.
-      previous.modifiedMs = note.modifiedMs;
-    } else summaries = summaries.map(n => n.id === note.id ? note : n);
+    else summaries = summaries.map(n => n.id === note.id ? note : n);
   }
 
   function scheduleSave(id: string, session: Session) {
@@ -1924,8 +1929,14 @@
       }
       vaultRefreshInFlight = true;
       syncRefreshKey++;
-      void refreshCatalog(true).finally(() => { vaultRefreshInFlight = false; });
-    }, 75);
+      const started = performance.now();
+      void refreshCatalog(true).finally(() => {
+        vaultRefreshInFlight = false;
+        // Under constant changes, spend at most about a fifth of the time scanning.
+        const finished = performance.now();
+        nextVaultRefresh = finished + Math.min(10_000, (finished - started) * 4);
+      });
+    }, Math.max(75, nextVaultRefresh - performance.now()));
   }
 
   function protectedSyncPaths() {
@@ -1980,8 +1991,9 @@
       }
       if (!switchingWorkspace && ordinal === catalogOrdinal) {
         const previous = summaries;
-        summaries = catalogFiles(catalog);
-        vaultFolders = catalog.folders;
+        summaries = reuseFiles(previous, catalogFiles(catalog));
+        const { folders } = catalog;
+        if (folders.length !== vaultFolders.length || folders.some((folder, i) => folder !== vaultFolders[i])) vaultFolders = folders;
         if (external) reconcileExternalChanges(previous);
         if (activeTab && galleryVisible) {
           const nearest = nearestGalleryPath(galleryPath);

@@ -1,13 +1,20 @@
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
   import { AudioLines, FileImage, FileSpreadsheet, FileText, Network, Video } from 'lucide-svelte';
   import TableExcerpt from './TableExcerpt.svelte';
   import { attachmentTab } from './attachment-tab';
   import { canvasPreview } from './canvas-preview';
   import { videoThumbnail } from './gallery-video';
   import { sanitizedSvg } from './svg-preview';
+  import { refreshQueue } from './refresh-queue';
 
   let { path, modifiedMs, read, compact = false, generic = false }: { path: string; modifiedMs: number; read: (path: string) => Promise<ArrayBuffer>; compact?: boolean; generic?: boolean } = $props();
   const format = $derived(generic ? undefined : attachmentTab(path));
+  // Catalog refreshes replace the note object, so effects depend on these values instead.
+  const file = $derived(path);
+  const kind = $derived(format?.kind);
+  const mime = $derived(format && 'mime' in format ? format.mime : '');
+  const revision = $derived(modifiedMs);
   const icons = { image: FileImage, pdf: FileText, canvas: Network, audio: AudioLines, video: Video, workbook: FileSpreadsheet };
   const labels = { image: 'Image', pdf: 'PDF document', canvas: 'Canvas', audio: 'Audio', video: 'Video', workbook: 'Excel workbook' };
   const Icon = $derived(format ? icons[format.kind] : FileText);
@@ -20,13 +27,13 @@
   let failed = $state(false);
   let thumbnailRatio = $state<number>();
 
-  function thumbnailLoaded(image: HTMLImageElement) {
-    if (image.naturalWidth && image.naturalHeight) {
-      const ratio = image.naturalWidth / image.naturalHeight;
-      // Fit standard portrait pages at any column width, but crop unusually tall pages from the top.
-      thumbnailRatio = format?.kind === 'pdf' ? Math.max(2 / 3, ratio) : ratio;
-    }
-    ready = true;
+  function loadImage(src: string) {
+    return new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('This image could not be displayed.'));
+      image.src = src;
+    });
   }
 
   function observe(node: HTMLElement) {
@@ -38,50 +45,81 @@
     return { destroy: () => observer.disconnect() };
   }
 
+  let queue: ReturnType<typeof refreshQueue> | undefined;
+
   $effect(() => {
-    const file = path, spec = format;
-    // Reload on catalog refresh when the file has changed.
-    void modifiedMs;
+    const source = file, type = kind, mimeType = mime;
     url = '';
     diagram = undefined;
     table = undefined;
     thumbnailRatio = undefined;
     failed = ready = false;
     // An audio tile is a static preview; opening it loads the player.
-    if (!visible || !spec || spec.kind === 'audio') return;
+    if (!visible || !type || type === 'audio') return;
     const lifetime = new AbortController();
     const { signal } = lifetime;
     let objectUrl: string | undefined;
-    void read(file).then(async bytes => {
-      if (signal.aborted) return;
-      if (spec.kind === 'canvas') {
-        diagram = canvasPreview(document, bytes);
-        ready = true;
-        return;
-      }
-      if (spec.kind === 'workbook') {
-        const { readWorkbook } = await import('./xlsx-table');
+
+    // Replace the preview only once its successor is ready to paint.
+    async function load() {
+      let nextUrl: string | undefined;
+      try {
+        const bytes = await read(source);
         if (signal.aborted) return;
-        const book = readWorkbook(bytes);
-        table = { rows: book.grid(0, 6, 5).rows, label: book.sheets[0].name };
+        if (type === 'canvas') {
+          diagram = canvasPreview(document, bytes);
+        } else if (type === 'workbook') {
+          const { readWorkbook } = await import('./xlsx-table');
+          if (signal.aborted) return;
+          const book = readWorkbook(bytes);
+          table = { rows: book.grid(0, 6, 5).rows, label: book.sheets[0].name };
+        } else {
+          let blob: Blob;
+          if (type === 'pdf') {
+            const { pdfThumbnail } = await import('./pdf-preview');
+            blob = await pdfThumbnail(document, bytes, signal);
+          } else if (type === 'video') {
+            blob = await videoThumbnail(document, bytes, mimeType, signal);
+          } else {
+            blob = new Blob([mimeType === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes], { type: mimeType });
+          }
+          if (signal.aborted) return;
+          nextUrl = URL.createObjectURL(blob);
+          const image = await loadImage(nextUrl);
+          if (signal.aborted) return;
+          if (image.naturalWidth && image.naturalHeight) {
+            const ratio = image.naturalWidth / image.naturalHeight;
+            // Fit standard portrait pages at any column width, but crop unusually tall pages from the top.
+            thumbnailRatio = type === 'pdf' ? Math.max(2 / 3, ratio) : ratio;
+          }
+          const previousUrl = objectUrl;
+          url = objectUrl = nextUrl;
+          nextUrl = undefined;
+          await tick();
+          if (previousUrl) URL.revokeObjectURL(previousUrl);
+        }
+        failed = false;
         ready = true;
-        return;
+      } catch {
+        // A file can be unreadable while it is being written. Keep the last good preview.
+        if (!signal.aborted && !untrack(() => ready)) failed = true;
+      } finally {
+        if (nextUrl) URL.revokeObjectURL(nextUrl);
       }
-      let blob: Blob;
-      if (spec.kind === 'pdf') {
-        const { pdfThumbnail } = await import('./pdf-preview');
-        blob = await pdfThumbnail(document, bytes, signal);
-      } else if (spec.kind === 'video') {
-        blob = await videoThumbnail(document, bytes, spec.mime, signal);
-      } else {
-        blob = new Blob([spec.mime === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes], { type: spec.mime });
-      }
-      if (!signal.aborted) url = objectUrl = URL.createObjectURL(blob);
-    }).catch(() => { if (!signal.aborted) { ready = false; failed = true; } });
+    }
+    const loads = queue = refreshQueue(load);
     return () => {
       lifetime.abort();
+      loads.stop();
+      if (queue === loads) queue = undefined;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
+  });
+
+  // Runs after the effect above, for the first load and whenever this file changes.
+  $effect(() => {
+    void [file, kind, mime, visible, revision];
+    queue?.request();
   });
 
   $effect(() => { if (diagram && diagramHost) diagramHost.replaceChildren(diagram); });
@@ -93,10 +131,8 @@
     <span class="attachment-placeholder"><Icon size={compact ? 17 : 27} strokeWidth={1.5} /><span>{format ? labels[format.kind] : 'File'}</span></span>
   {/if}
   {#if !failed && url}
-    {#key url}
-      <img class:ready src={url} alt="" decoding="async" draggable="false"
-        onload={event => thumbnailLoaded(event.currentTarget as HTMLImageElement)} onerror={() => { ready = false; failed = true; }} />
-    {/key}
+    <img class:ready src={url} alt="" decoding={ready ? 'sync' : 'async'} draggable="false"
+      onerror={() => { ready = false; failed = true; }} />
   {:else if diagram}
     <span class="canvas" bind:this={diagramHost}></span>
   {:else if table}

@@ -27,6 +27,27 @@ export function catalogFiles(catalog: VaultCatalog): NoteSummary[] {
   ];
 }
 
+/** Keep the identity of unchanged files, and of the whole list if nothing changed, so views only update what did. */
+export function reuseFiles(previous: NoteSummary[], next: NoteSummary[]): NoteSummary[] {
+  const known = new Map(previous.map(file => [file.id, file]));
+  const files = next.map(file => {
+    const old = known.get(file.id);
+    return old && old.path === file.path && old.title === file.title && old.group === file.group &&
+      old.modifiedMs === file.modifiedMs && old.createdMs === file.createdMs &&
+      old.attachment === file.attachment && old.generic === file.generic ? old : file;
+  });
+  return files.length === previous.length && files.every((file, i) => file === previous[i]) ? previous : files;
+}
+
+/** Whether links resolve the same way in both lists. Timestamps don't matter. */
+export function sameLinkTargets(previous: readonly NoteSummary[], next: readonly NoteSummary[]) {
+  return previous === next || previous.length === next.length && next.every((file, i) => {
+    const old = previous[i];
+    return old === file || old.id === file.id && old.path === file.path && old.title === file.title && old.group === file.group &&
+      old.attachment === file.attachment && old.generic === file.generic;
+  });
+}
+
 export function attachmentResolver(files: readonly NoteSummary[]) {
   const paths = new Map<string, NoteSummary>();
   const names = new Map<string, NoteSummary | null>();

@@ -134,3 +134,5 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 ## Decisions
 - Arrowhead is read-only reference; no personal notes in fixtures. No native glass bridge, migrations, plugins, production sync or mobile client.
 - Companion-inspired UI rather than OS-specific visual identity. Tauri uses the system WebView; CI builds do not stand in for real runtime checks.
+
+- Stopped Gallery previews flickering in large or busy vaults. Catalog refreshes keep unchanged files' identity, changed previews swap in only once ready, and failed reloads keep the last good preview. Repeated reloads and rescans back off. The 40,000-entry index limit now fills shallow folders first, so activity in a deep folder doesn't displace top-level files. Verify with `scripts/gallery-refresh.js` (mock IPC), `npm test`, and `cargo test --locked --lib vault`. Not yet tried in the installed app on a real home directory.
