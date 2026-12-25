@@ -1,3 +1,4 @@
+import type { SearchSort } from './search-options';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { WorkspaceShortcut } from './shortcuts';
@@ -18,7 +19,7 @@ export type VaultChange = { kind: 'new-folder'; parent: string; name: string }
   | { kind: 'archive'; root: string; path: string; parent: string };
 
 export type FileMatch = { path: string; label: string };
-export type NoteHit = { id: string; title: string; group: NoteSummary['group']; line: number; column: number; snippet: string };
+export type NoteHit = { id: string; title: string; group: NoteSummary['group']; line: number; column: number; snippet: string; ranges?: [number, number][]; titleRanges?: [number, number][] };
 export type AttachmentSelection = { token: string; names: string[] };
 export type AttachmentDrop = AttachmentSelection & { x: number; y: number };
 export type ContextMenuChoice = { request: number; index: number };
@@ -38,6 +39,8 @@ async function importAttachment(root: string, name: string, file: File, folder: 
 }
 
 export type TagCount = { name: string; count: number };
+export type SearchHighlight = { kind: 'text' | 'regex' | 'tag'; text: string; matchCase: boolean };
+export type NoteQueryResults = { hits: NoteHit[]; truncated: boolean; highlights: SearchHighlight[] };
 export type NoteSearchResults = { hits: NoteHit[]; truncated: boolean };
 export type AliasEntry = { id: string; aliases: string[] };
 export type AliasMention = { id: string; title: string; line: number; column: number; matched: string; snippet: string; revision: string };
@@ -83,6 +86,7 @@ export const desktop = {
   tags: (drafts: Record<string, string>) => invoke<TagCount[]>('list_tags', { drafts }),
   aliases: () => invoke<AliasEntry[]>('list_aliases'),
   aliasMentions: (id: string, drafts: Record<string, string>) => invoke<AliasMentions>('alias_mentions', { id, drafts }),
+  query: (query: string, drafts: Record<string, string>, matchCase: boolean, sort: SearchSort) => invoke<NoteQueryResults>('query_notes', { query, drafts, matchCase, sort }),
   search: (query: string, drafts: Record<string, string>) => invoke<NoteSearchResults>('search_notes', { query, drafts }),
   read: (id: string) => invoke<Note>('read_note', { id }),
   save: (id: string, text: string, revision: string) => invoke<Note>('save_note', { id, text, revision }),

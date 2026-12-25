@@ -5,7 +5,9 @@
   import TableExcerpt from './TableExcerpt.svelte';
   import { parseDelimited, tableDelimiter, type Delimiter } from './delimited-table';
   import { SvelteMap } from 'svelte/reactivity';
-  import type { NoteSummary } from './native';
+  import type { NoteHit, NoteSummary } from './native';
+  import SearchText from './SearchText.svelte';
+  import { highlightPreviews } from './search-highlight';
   import { baseName, treeRange, type VaultFolder, type VaultTarget } from './vault-tree';
   import { galleryExcerpt, type GalleryInline, type GalleryLine } from './gallery-preview';
   import { highlightGalleryCode } from './gallery-code';
@@ -21,7 +23,7 @@
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string; table?: string[][]; source?: { text: string; format: SourceFormat } };
   type PreviewRequest = { id: string; title: string; modifiedMs: number; attachment?: boolean; format?: SourceFormat; delimiter?: Delimiter; previewKey?: string };
 
-  let { folder: current, cardSize, readPreview, readImage, readAttachment, onFolder, onNote, onMenu, onDrag, tab, busy }: {
+  let { folder: current, cardSize, readPreview, readImage, readAttachment, onFolder, onNote, onMenu, onDrag, tab, busy, search }: {
     folder: VaultFolder;
     cardSize: GallerySize;
     readPreview: (id: string) => Promise<string>;
@@ -33,6 +35,7 @@
     onDrag: (event: DragEvent, items: VaultTarget[]) => void;
     tab: string | undefined;
     busy: boolean;
+    search?: { patterns: RegExp[]; hits: ReadonlyMap<string, NoteHit[]>; choose: (hit: NoteHit, event: MouseEvent) => void };
   } = $props();
   const galleryId = $props.id();
   const folderTarget = (path: string): VaultTarget => ({ path, entry: 'folder' });
@@ -63,6 +66,13 @@
   }
   function activate(event: MouseEvent, target: VaultTarget) {
     if (busy) return;
+    if (search) {
+      const hits = search.hits.get(target.noteId ?? '');
+      const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-hit]') : undefined;
+      const hit = hits?.[Number(row?.dataset.hit ?? 0)];
+      if (hit) search.choose(hit, event);
+      return;
+    }
     if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
       if (event.getModifierState('AltGraph')) return;
       if (event.shiftKey) {
@@ -87,6 +97,7 @@
   }
   function cardKeys(event: KeyboardEvent, target: VaultTarget) {
     if (busy || event.isComposing || event.getModifierState('AltGraph')) return;
+    if (search) { cardMenu(event, target); return; }
     const mac = /Mac/.test(navigator.platform);
     const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (!event.altKey && !event.shiftKey && mod && event.key.toLowerCase() === 'a') {
@@ -252,7 +263,7 @@
   {:else}{text}{/if}
 {/snippet}
 
-<section class="gallery" aria-label="Vault gallery" aria-busy={busy}>
+<section class="gallery" class:search-gallery={search} aria-label={search ? 'Search results' : 'Vault gallery'} aria-busy={busy} use:highlightPreviews={search?.patterns}>
   <span class="sr-only" role="status">{selected.length ? `${selected.length} selected` : ''}</span>
   {#if size(current)}
     <div class="gallery-grid" bind:clientWidth={gridWidth} data-columns={tracks.columns} style:height={`${layout.height}px`}
@@ -324,11 +335,12 @@
         {@const source = format && format !== 'markdown'}
         {@const delimiter = tableDelimiter(note.path)}
         {@const label = source ? baseName(note.path!) : note.title}
+        {@const hits = search?.hits.get(note.id)}
         <button class="gallery-card note-card" class:source-card={source} class:attachment-card={note.attachment} class:marked={selectedPaths.has(target.path)} type="button" data-gallery-note={note.id}
-          aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open ${note.attachment || source ? 'file' : 'note'} ${label}`}
+          aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open ${note.attachment || source ? 'file' : 'note'} ${label}${hits ? `, ${hits.length} ${hits.length === 1 ? 'match' : 'matches'}` : ''}`}
           style:inset-inline-start={`${position.column * (tracks.cardWidth + galleryGap)}px`} style:top={`${position.top}px`}
           use:measureCard={noteKey(note)} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs, attachment: note.attachment, format, delimiter }}
-          draggable={!busy} ondragstart={event => cardDrag(event, target)}
+          draggable={!busy && !search} ondragstart={event => cardDrag(event, target)}
           onclick={event => activate(event, target)}
           oncontextmenu={event => cardMenu(event, target)} onkeydown={event => cardKeys(event, target)}>
           {#if note.attachment && note.path}
@@ -340,7 +352,16 @@
             <GalleryAttachment path={note.path} modifiedMs={note.modifiedMs} generic={note.generic} read={readAttachment} />
             {#if below}{@render attachmentLabel()}{/if}
           {:else}
-          <span class="card-label" title={source ? label : undefined}><strong>{label}</strong>{#if delimiter}<span class="source-format">{delimiter === ',' ? 'CSV' : 'TSV'}</span>{:else if source && format !== 'text'}<span class="source-format">{formatLabel(format)}</span>{/if}</span>
+          <span class="card-label" title={source ? label : undefined}><strong><SearchText text={label} ranges={hits && label === hits[0].title ? hits[0].titleRanges : undefined} /></strong>{#if delimiter}<span class="source-format">{delimiter === ',' ? 'CSV' : 'TSV'}</span>{:else if source && format !== 'text'}<span class="source-format">{formatLabel(format)}</span>{/if}</span>
+          {#if hits?.some(hit => hit.snippet)}
+            {@const rows = hits.map((hit, index) => ({ hit, index })).filter(({ hit }) => hit.snippet)}
+            <span class="card-matches">
+              {#each rows.slice(0, 3) as { hit, index } (index)}
+                <span class="card-match" data-hit={index}><span><SearchText text={hit.snippet} ranges={hit.ranges} /></span><samp>Ln {hit.line}</samp></span>
+              {/each}
+              {#if rows.length > 3}<span class="card-more">+{rows.length - 3} more</span>{/if}
+            </span>
+          {/if}
           <span class="note-preview" aria-hidden="true">
             {#if excerpt?.table}
               <TableExcerpt rows={excerpt.table} />
@@ -407,6 +428,13 @@
   .gallery-card.marked { border-color: var(--teal); box-shadow: inset 0 0 0 1px var(--teal), 0 2px 5px #0001; }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
   .card-label strong { flex: 1; font-size: 15px; font-weight: 650; line-height: 1.3; }
+  .search-gallery .card-label strong { white-space: normal; overflow-wrap: anywhere; }
+  .card-matches { display: grid; gap: 2px; padding: 4px; border-radius: 9px; background: var(--inset); color: var(--ink); font-size: 12px; line-height: 1.45; }
+  .card-match { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 4px 6px; border-radius: 6px; }
+  .card-match:hover { background: var(--teal-wash); }
+  .card-match > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .card-match samp, .card-more { flex: none; color: var(--faint); font: 10px var(--font); }
+  .card-more { padding: 2px 6px 4px; }
   .attachment-card { padding: 0; gap: 0; }
   .attachment-label { padding: 9px 13px 10px; }
   .attachment-label strong { font-size: 13px; }

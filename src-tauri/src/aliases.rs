@@ -224,6 +224,9 @@ mod tests {
                 group: "Workspace",
                 text: text.into(),
                 markdown: true,
+                path: None,
+                modified_ms: 0,
+                created_ms: None,
             }],
         );
         let hits: Vec<_> = result

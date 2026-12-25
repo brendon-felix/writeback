@@ -10,6 +10,9 @@ pub(crate) struct Document {
     pub group: &'static str,
     pub text: String,
     pub markdown: bool,
+    pub path: Option<String>,
+    pub modified_ms: u64,
+    pub created_ms: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -174,6 +177,9 @@ mod tests {
             group: "Workspace",
             text: text.into(),
             markdown: true,
+            path: None,
+            modified_ms: 0,
+            created_ms: None,
         }
     }
 

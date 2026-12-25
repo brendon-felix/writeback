@@ -121,6 +121,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Added the opt-in localhost sync preview for marked synthetic vaults (`docs/sync.md`): separate Rust/SQLite journal, two-way replication, Markdown three-way merge and conflict copies, live status controls, activity, deleted-file restore, checkpoints, usage, and excluded folders. The Rust integration test runs two independent replicas against the HTTP service.
 
+- Moved Search All Notes from a dialog to a main-panel view with per-tab history, list and Gallery layouts, and highlighted matches. Added Obsidian-style operators, property filters, match case, and sort orders in `src-tauri/src/search_query.rs`; embedded `query` blocks keep the simpler matcher. Verify with `cargo test --locked --lib search` and `scripts/search-view.js` (mock IPC).
+
 ## Next
 - Before using sync with real vaults, add authenticated enrollment, end-to-end encryption, durable per-file application/recovery, incremental transfer, and real multi-device acceptance tests.
 - Test real IME compositions and screen-reader workflows on macOS and Windows, exercise Windows/Linux note creation, and benchmark large notes/startup. Check keyboard focus, picker announcements and reduced-transparency behavior.

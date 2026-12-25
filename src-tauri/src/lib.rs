@@ -10,6 +10,7 @@ mod known_vaults;
 mod local_files;
 mod rename_links;
 mod search;
+mod search_query;
 mod sync_account;
 mod sync_desktop;
 mod sync_download;
@@ -265,6 +266,24 @@ async fn search_notes(
     tauri::async_runtime::spawn_blocking(move || workspace.search(&query, &drafts))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn query_notes(
+    query: String,
+    drafts: HashMap<String, String>,
+    match_case: bool,
+    sort: search_query::Sort,
+    window: tauri::WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<search_query::Results> {
+    main_window(&window)?;
+    let workspace = with_workspace(&desktop, |workspace| Ok(workspace.clone()))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        workspace.query(&query, &drafts, match_case, sort)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1460,6 +1479,7 @@ pub fn run() {
             open_known_workspace,
             use_preview_workspace,
             search_notes,
+            query_notes,
             list_tags,
             list_aliases,
             alias_mentions,

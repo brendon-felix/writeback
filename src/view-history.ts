@@ -1,12 +1,13 @@
 export type ViewPosition = { anchor: number; head: number; scroll: number };
 export type NoteLocation = { id: string; heading?: string; position?: { line: number; column: number }; resume?: ViewPosition; openedFrom?: 'gallery' | 'tree' | 'link' };
-export type ViewLocation = NoteLocation | { galleryPath: string; scroll?: number };
+export type ViewLocation = NoteLocation | { galleryPath: string; scroll?: number } | { searchQuery: string; scroll?: number };
 export type ViewHistory = { entries: readonly ViewLocation[]; index: number };
 export const emptyViewHistory: ViewHistory = { entries: [], index: -1 };
 
 function sameLocation(a: ViewLocation | undefined, b: ViewLocation) {
   if (!a) return false;
   if ('galleryPath' in b) return 'galleryPath' in a && a.galleryPath === b.galleryPath;
+  if ('searchQuery' in b) return 'searchQuery' in a && a.searchQuery === b.searchQuery;
   return 'id' in a && a.id === b.id && a.heading === b.heading
     && a.position?.line === b.position?.line && a.position?.column === b.position?.column;
 }

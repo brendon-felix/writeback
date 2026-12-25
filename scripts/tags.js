@@ -13,9 +13,9 @@ async (page) => page.evaluate(async () => {
     if (command === 'read_note') return note;
     if (command === 'pending_local_files') return { notes: [], errors: [] };
     if (command === 'list_tags') return [{ name: 'Inbox', count: 1 }, { name: 'Inbox/To-read', count: 1 }];
-    if (command === 'search_notes') {
+    if (command === 'query_notes') {
       requested = args.query;
-      return { hits: [{ id: 'index', title: 'Index', group: 'Workspace', line: 7, column: 16, snippet: '#Inbox/To-read' }], truncated: false };
+      return { hits: [{ id: 'index', title: 'Index', group: 'Workspace', line: 7, column: 16, snippet: '#Inbox/To-read', ranges: [[0, 14]], titleRanges: [] }], truncated: false, highlights: [] };
     }
   }, { shouldMockEvents: true });
   await import('/src/styles.css');
@@ -31,10 +31,10 @@ async (page) => page.evaluate(async () => {
     throw new Error(message);
   };
   const filteredSearch = (tag) => wait(() => {
-    const input = find('.note-search[open] input');
+    const input = find('.note-search input');
     const query = `tag:#${tag}`;
     return input?.value === query && document.activeElement === input && input.selectionStart === query.length
-      && input.selectionEnd === query.length && requested === query && find('.note-search[open] [role=option]');
+      && input.selectionEnd === query.length && requested === query && find('.note-search [role=option]');
   }, `Search did not focus with the #${tag} filter and a caret after it`);
   try {
     (await wait(() => button('Index.md'), 'Missing note')).click();
@@ -43,23 +43,26 @@ async (page) => page.evaluate(async () => {
     tag.click();
     const childHit = await filteredSearch('Inbox/To-read');
     childHit.click();
-    const view = EditorView.findFromDOM(find('#note-editor > .cm-editor'));
+    let view = await wait(() => find('#note-editor > .cm-editor') && EditorView.findFromDOM(find('#note-editor > .cm-editor')), 'Result did not open');
     await wait(() => view.state.selection.main.head === note.text.indexOf('#Inbox'), 'Result did not navigate to the tag');
     find('[data-tag="Inbox/To-read"]').click();
     await filteredSearch('Inbox/To-read');
-    find('[aria-label="Close search"]').click();
+    find('.note-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     const property = await wait(() => find('.wb-properties [aria-label="Find notes tagged #reading"]'), 'Missing clickable tag property');
     property.click();
     await filteredSearch('reading');
-    find('[aria-label="Close search"]').click();
-    find('.display-toggle[aria-label="Switch to Source"]').click();
+    find('.note-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    (await wait(() => find('.display-toggle[aria-label="Switch to Source"]'), 'Escape did not return to the note')).click();
     const sourceTag = await wait(() => find('.wb-source [data-tag="Inbox/To-read"]'), 'Tag lost its link in Source');
     sourceTag.focus();
     sourceTag.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await filteredSearch('Inbox/To-read');
-    find('[aria-label="Close search"]').click();
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true }));
-    const browse = await wait(() => [...document.querySelectorAll('.workspace-settings[open] button')].find(button => button.textContent.trim() === 'Browse tags'), 'Settings did not offer Browse tags');
+    find('.note-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', [navigator.platform.includes('Mac') ? 'metaKey' : 'ctrlKey']: true, bubbles: true }));
+    const paletteInput = await wait(() => find('dialog[open] input'), 'Command palette did not open');
+    paletteInput.value = 'Browse Tags';
+    paletteInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const browse = await wait(() => [...document.querySelectorAll('dialog[open] [role=option], dialog[open] button')].find(row => row.textContent.includes('Browse Tags')), 'Palette did not offer Browse Tags');
     browse.click();
     (await wait(() => find('.tag-browser[open] button[aria-label="Collapse #Inbox"]'), 'Tag browser did not show a parent')).click();
     await wait(() => !find('button[aria-label="Find #Inbox/To-read"]'), 'Collapsing a parent did not hide its child');

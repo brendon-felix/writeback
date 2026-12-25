@@ -60,3 +60,10 @@ it('caps the history at 100 visits', () => {
   expect(history.entries[0]).toEqual({ id: '50' });
   expect(history.index).toBe(99);
 });
+
+it('keeps searches with different queries as separate history stops', () => {
+  const history = visitView(visitView(visitView(emptyViewHistory, { searchQuery: 'one' }), { id: 'a' }), { searchQuery: 'two' });
+  expect(history.entries).toHaveLength(3);
+  expect(visitView(history, { searchQuery: 'two' })).toBe(history);
+  expect(historyTarget(history, -1, true, entry => 'searchQuery' in entry)).toBe(0);
+});

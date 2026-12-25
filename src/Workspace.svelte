@@ -24,6 +24,7 @@
   import { ChevronsUpDown, FolderOpen } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
+  import { literalQuery, readSearchSort, type SearchSort } from './search-options';
   import TagBrowser from './TagBrowser.svelte';
   import AttachmentPicker from './AttachmentPicker.svelte';
   import AttachmentNames from './AttachmentNames.svelte';
@@ -97,7 +98,7 @@
   type ClosedTab = { history: ViewHistory; pinned: boolean };
   const defaultFontSize = 15;
   const clampFontSize = (size: number) => Number.isFinite(size) ? Math.min(28, Math.max(10, Math.round(size))) : defaultFontSize;
-  type Layout = { fileTreeSort?: VaultSort; gallerySort?: VaultSort; railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; activeTab?: string; tabViews?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number; editorFontSize?: number; spellcheck?: boolean; readableWidth?: boolean; gallerySize?: GallerySize };
+  type Layout = { fileTreeSort?: VaultSort; gallerySort?: VaultSort; railView?: RailView; active: string; tabs: string[]; tabActivity?: unknown; activeTab?: string; tabViews?: unknown; recent: string[]; positions: Record<string, Position>; live: boolean; modal: boolean; lineNumbers: boolean; rail: boolean; railWidth: number; editorWidth: number; editorFontSize?: number; spellcheck?: boolean; readableWidth?: boolean; gallerySize?: GallerySize; searchLayout?: 'list' | 'gallery'; searchSort?: SearchSort; searchMatchCase?: boolean };
   const defaultRailWidth = 242;
   const defaults: Layout = { active: 'welcome', tabs: ['welcome', 'course', 'project'], recent: [], positions: {}, live: true, modal: true, lineNumbers: false, rail: true, railWidth: defaultRailWidth, editorWidth: defaultEditorWidth };
   const key = 'writeback.layout.1';
@@ -149,6 +150,9 @@
   let spellcheck = $state(initial.spellcheck === true);
   let readableWidth = $state(initial.readableWidth !== false);
   let gallerySize = $state<GallerySize>(gallerySizePreset(initial.gallerySize).id);
+  let searchLayout = $state<'list' | 'gallery'>(initial.searchLayout === 'gallery' ? 'gallery' : 'list');
+  let searchSort = $state<SearchSort>(readSearchSort(initial.searchSort));
+  let searchMatchCase = $state(initial.searchMatchCase === true);
   let closedTabs = $state.raw<ClosedTab[]>([]);
   let noteNavigator = $state.raw<{ mode: NavigatorMode; id: string; text: string }>();
   let pickerInput = $state<HTMLInputElement>();
@@ -192,6 +196,8 @@
   const viewHistory = $derived(historyFor(activeTab));
   const activeLocation = $derived(tabView(activeTab));
   const galleryVisible = $derived('galleryPath' in activeLocation);
+  const searchVisible = $derived('searchQuery' in activeLocation);
+  let searchView = $state<{ focus(select?: boolean): void; setQuery(query: string): void; scroll(): number }>();
   const galleryPath = $derived('galleryPath' in activeLocation ? activeLocation.galleryPath : '');
   const backTarget = $derived(historyTarget(viewHistory, -1, true, viewExists));
   const backLocation = $derived(viewHistory.entries[backTarget]);
@@ -221,7 +227,6 @@
   let filesVisible = $state(false);
   let focusMode = $state(false);
   const railDocked = $derived(rail && !focusMode);
-  let searchInitial = $state<string>();
   let aliasMentionTarget = $state.raw<NoteSummary>();
   let aliasMentionDrafts: Record<string, string> = {};
   let catalogAliases = $state.raw<AliasMap>(new Map());
@@ -430,7 +435,7 @@
   let readyForFiles = false;
   let picker = $state<'' | PickerKind>('');
   $effect(() => {
-    if (palette || picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || noteNavigator || attachmentPicker || attachmentNames || aliasMentionTarget || vaultAction || searchInitial !== undefined || switchingWorkspace) stopInlineYouTube();
+    if (palette || picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || noteNavigator || attachmentPicker || attachmentNames || aliasMentionTarget || vaultAction || switchingWorkspace) stopInlineYouTube();
   });
   let query = $state('');
   let choice = $state(0);
@@ -594,6 +599,7 @@
   function tabTitle(tab: string) {
     const view = tabView(tab);
     if ('galleryPath' in view) return baseName(view.galleryPath) || 'Gallery';
+    if ('searchQuery' in view) return view.searchQuery.trim() || 'Search all notes';
     const workbook = workbooks.get(view.id);
     return card(view.id)?.title ?? (workbook ? baseName(workbook.path) : 'New tab');
   }
@@ -611,6 +617,7 @@
   }
   function captureView(location: ViewLocation): ViewLocation {
     if ('galleryPath' in location && galleryFrame) return { ...location, scroll: galleryFrame.scrollTop };
+    if ('searchQuery' in location) return searchView ? { ...location, scroll: searchView.scroll() } : location;
     if ('id' in location && location.id && location.id === active && editor) return { ...location, resume: currentPosition(editor) };
     return location;
   }
@@ -627,6 +634,7 @@
     }
   }
   function viewExists(entry: ViewLocation) {
+    if ('searchQuery' in entry) return true;
     return 'galleryPath' in entry
       ? workspaceInfo.kind === 'folder' && (!entry.galleryPath || vaultFolders.includes(entry.galleryPath))
       : !entry.id || workbooks.has(entry.id) || summaries.some(note => note.id === entry.id);
@@ -738,8 +746,8 @@
     // tabs can show the same note or gallery without sharing their history.
     const tabViews = tabs.map(tab => ({ key: tab, view: tab === activeTab ? captureView(tabView(tab)) : tabView(tab), activity: tabActivity.get(tab) }));
     const ids = tabViews.map(({ view }) => 'id' in view ? view.id : '');
-    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs: ids, tabActivity: Object.fromEntries(tabViews.map(({ activity }, i) => [ids[i], activity])), activeTab, tabViews, recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth, editorFontSize, spellcheck, readableWidth, gallerySize, fileTreeSort, gallerySort })); }
-    catch { /* Layout is optional; it never holds note text. */ }
+    try { localStorage.setItem(layoutKey, JSON.stringify({ active, tabs: ids, tabActivity: Object.fromEntries(tabViews.map(({ activity }, i) => [ids[i], activity])), activeTab, tabViews, recent, positions, live, modal, lineNumbers, rail, railView, railWidth, editorWidth, editorFontSize, spellcheck, readableWidth, gallerySize, searchLayout, searchSort, searchMatchCase, fileTreeSort, gallerySort })); }
+    catch { /* Layout is optional; apart from search queries, it never holds note text. */ }
   }
 
   function markTabUsed(id: string) {
@@ -928,7 +936,7 @@
     const from = active;
     const sourceTab = activeTab;
     const existing = options?.tab ?? tabWithNote(id);
-    const reuse = sourceTab && (!from && !galleryVisible || options?.replaceTab && !tabActivity.get(sourceTab)?.pinned);
+    const reuse = sourceTab && (!from && !galleryVisible && !searchVisible || options?.replaceTab && !tabActivity.get(sourceTab)?.pinned);
     const tab = existing ?? (reuse ? sourceTab : nextTabKey());
     const oldHistory = historyFor(tab);
     const index = options?.historyIndex ?? (existing && !heading && !options?.hit && options?.offset === undefined && tabNote(tab) === id ? oldHistory.index : undefined);
@@ -1063,7 +1071,7 @@
       } else {
         // Opening a note on a fresh launcher fills it; a launcher reached
         // through Gallery history remains a normal Back/Forward stop.
-        const origin = history.entries.length === 1 && tabNote(tab) === newTab && !('galleryPath' in tabView(tab))
+        const origin = history.entries.length === 1 && tabNote(tab) === newTab && 'id' in tabView(tab)
           ? emptyViewHistory : history;
         tabHistories.set(tab, visitView(origin, { id, heading, position: destination && { line: destination.line, column: destination.column }, openedFrom: options?.openedFrom }));
       }
@@ -1197,7 +1205,7 @@
     let index = viewHistory.index - 1;
     for (; index >= 0; index--) {
       const entry = viewHistory.entries[index];
-      if ('id' in entry && viewExists(entry)) break;
+      if (!('galleryPath' in entry) && viewExists(entry)) break;
     }
     if (index >= 0) goInHistory(index);
     else if (activeTab) {
@@ -1270,7 +1278,7 @@
   }
 
   function focusLauncher() {
-    void tick().then(() => { if (!active && !galleryVisible) launcher?.focus(); });
+    void tick().then(() => { if (!active && !galleryVisible && !searchVisible) launcher?.focus(); });
   }
 
   function showNewTab() {
@@ -1287,6 +1295,7 @@
     const index = replayIndex ?? history.index;
     const view = history.entries[index] ?? launcherLocation;
     if ('galleryPath' in view) await showGallery(nearestGalleryPath(view.galleryPath), tab, index, focus);
+    else if ('searchQuery' in view) await openSearch(view.searchQuery, tab, index, focus);
     else if (view.id) await openNote(view.id, undefined, focus, { tab, historyIndex: index });
     else {
       snapshotTab();
@@ -1729,6 +1738,8 @@
         let location: ViewLocation;
         if (typeof view.galleryPath === 'string' && workspaceInfo.kind === 'folder') {
           location = { galleryPath: nearestGalleryPath(view.galleryPath), scroll: Number.isFinite(view.scroll) && view.scroll >= 0 ? view.scroll : undefined };
+        } else if (typeof view.searchQuery === 'string') {
+          location = { searchQuery: view.searchQuery.slice(0, 500), scroll: Number.isFinite(view.scroll) && view.scroll >= 0 ? view.scroll : undefined };
         } else if (typeof view.id === 'string' && viewExists({ id: view.id })) {
           const resume = view.resume;
           location = { id: view.id, heading: typeof view.heading === 'string' ? view.heading : undefined,
@@ -1826,6 +1837,9 @@
     spellcheck = layout.spellcheck === true;
     readableWidth = layout.readableWidth !== false;
     gallerySize = gallerySizePreset(layout.gallerySize).id;
+    searchLayout = layout.searchLayout === 'gallery' ? 'gallery' : 'list';
+    searchSort = readSearchSort(layout.searchSort);
+    searchMatchCase = layout.searchMatchCase === true;
     closedTabs = [];
     noteNavigator = undefined;
     live = layout.live;
@@ -1865,7 +1879,6 @@
     if (filesVisible) closeFiles();
     if (noteMenu) dismissNoteMenu();
     if (settingsOpen && !downloadedRoot) dismissSettings();
-    searchInitial = undefined;
     tagsOpen = false;
     noteNavigator = undefined;
     attachmentPicker = undefined;
@@ -2010,7 +2023,7 @@
 
   function renameActiveNote() {
     const path = vaultPath(card(active));
-    if (!path || vaultAction || picker || settingsOpen || aliasMentionTarget || noteMenu || searchInitial !== undefined || tagsOpen || filesVisible || attachmentPicker) return false;
+    if (!path || vaultAction || picker || settingsOpen || aliasMentionTarget || noteMenu || tagsOpen || filesVisible || attachmentPicker) return false;
     void requestVaultAction({ kind: 'rename', path, entry: 'note' });
     return true;
   }
@@ -2058,7 +2071,7 @@
       }
       const history = historyFor(tab);
       if (history.entries.length) tabHistories.set(tab, remapViewHistory(history, entry => {
-        if ('galleryPath' in entry) return entry;
+        if (!('id' in entry)) return entry;
         const id = map(entry.id);
         return id === undefined ? undefined : id === entry.id ? entry : { ...entry, id };
       }));
@@ -2375,6 +2388,7 @@
 
   function returnFromFileTree() {
     if (galleryVisible) focusGallery();
+    else if (searchVisible) searchView?.focus(false);
     else if (editor) editor.focus();
     else focusLauncher();
   }
@@ -2755,8 +2769,8 @@
   }
 
   function dismissSearch() {
-    searchInitial = undefined;
-    void tick().then(() => editor?.focus());
+    if (backTarget >= 0) goInHistory(backTarget);
+    else searchView?.setQuery('');
   }
 
   function vaultEditor(view: EditorView) {
@@ -2956,7 +2970,6 @@
     if (settingsOpen) dismissSettings();
     if (noteMenu) dismissNoteMenu();
     attachmentPicker = undefined;
-    searchInitial = undefined;
     const current = workspaceInfo;
     await refreshCatalog();
     if (workspaceInfo === current && !switchingWorkspace) tagsOpen = true;
@@ -2964,7 +2977,7 @@
 
   function dismissTags() {
     tagsOpen = false;
-    void tick().then(() => editor?.focus());
+    void tick().then(() => { if (searchVisible) searchView?.focus(false); else editor?.focus(); });
   }
 
   function searchForTag(name: string) {
@@ -2979,10 +2992,6 @@
       await openWorkspace();
       if (workspaceInfo.kind === 'none') return;
     }
-    if (searchInitial !== undefined) {
-      document.querySelector<HTMLInputElement>('.note-search input')?.focus();
-      return;
-    }
     if (browsing) return;
     if (noteMenu) dismissNoteMenu();
     if (picker) dismissPicker();
@@ -2992,13 +3001,43 @@
     const selected = range && !range.empty ? editor?.state.sliceDoc(range.from, Math.min(range.to, range.from + 240)) ?? '' : '';
     const current = workspaceInfo;
     await refreshCatalog();
-    if (workspaceInfo === current && !switchingWorkspace) searchInitial = initial ?? (!selected.includes('\n') ? selected.slice(0, 240) : '');
+    if (workspaceInfo !== current || switchingWorkspace || vaultChanging || quitting) return;
+    if (searchVisible) {
+      if (initial === undefined) searchView?.focus(); else searchView?.setQuery(initial);
+      return;
+    }
+    const query = initial ?? (!selected.includes('\n') ? literalQuery(selected) : '');
+    await openSearch(query, activeTab && !tabActivity.get(activeTab)?.pinned ? activeTab : nextTabKey());
+  }
+
+  async function openSearch(query: string, tab: string, index?: number, focus = true) {
+    if (galleryVisible) galleryCards?.clearSelection();
+    snapshotTab();
+    const ordinal = leaveEditor();
+    const history = historyFor(tab);
+    addTab(tab);
+    tabHistories.set(tab, index !== undefined ? { entries: history.entries, index }
+      : visitView(history.entries.length ? history : visitView(emptyViewHistory, launcherLocation), { searchQuery: query }));
+    activeTab = tab;
+    markTabUsed(tab);
+    drawer = false;
+    await tick();
+    if (ordinal !== openOrdinal) return;
+    persistLayout();
+    if (focus) searchView?.focus();
+  }
+
+  function rememberSearch(query: string) {
+    const { entries, index } = viewHistory;
+    if (!activeTab || !searchVisible) return;
+    tabHistories.set(activeTab, { entries: entries.map((entry, i) => i === index ? { searchQuery: query } : entry), index });
+    clearTimeout(positionTimer);
+    positionTimer = setTimeout(persistLayout, 110);
   }
 
   function chooseSearchHit(hit: NoteHit, event: MouseEvent | KeyboardEvent) {
     const inNewTab = mod === '⌘' ? event.metaKey : event.ctrlKey;
-    searchInitial = undefined;
-    void tick().then(() => openNote(hit.id, undefined, true, { hit, replaceTab: !inNewTab }));
+    void openNote(hit.id, undefined, true, { hit, replaceTab: !inNewTab });
   }
 
   function searchDrafts() {
@@ -3028,7 +3067,6 @@
       if (noteMenu) dismissNoteMenu();
       if (picker) dismissPicker();
       if (filesVisible) closeFiles();
-      searchInitial = undefined;
       const trigger = opener ?? document.activeElement;
       settingsTrigger = trigger instanceof HTMLElement && trigger !== document.body && !trigger.closest('dialog') ? trigger : undefined;
       clearTimeout(drawerTimer);
@@ -3124,7 +3162,6 @@
         if (taskStatus) taskStatus.close();
         else if (settingsOpen) dismissSettings();
         else if (noteMenu) dismissNoteMenu();
-        else if (searchInitial !== undefined) dismissSearch();
         else if (aliasMentionTarget) dismissAliasMentions();
         else if (noteNavigator) dismissNavigator();
         else if (tagsOpen) dismissTags();
@@ -3139,7 +3176,7 @@
       case 'search-all': void showSearch(); return true;
       case 'open-vault': void openWorkspace(); return true;
     }
-    if (noteMenu || settingsOpen || searchInitial !== undefined || aliasMentionTarget || noteNavigator || tagsOpen || attachmentPicker || browsing) return false;
+    if (noteMenu || settingsOpen || aliasMentionTarget || noteNavigator || tagsOpen || attachmentPicker || browsing) return false;
     if (filesVisible && command !== 'open-file' && command !== 'browse-file') return false;
     switch (command) {
       case 'new-tab': if (!picker) showNewTab(); return true;
@@ -3207,7 +3244,7 @@
     }
     const help = !inTable && event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
       && !(event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))
-      && !picker && !filesVisible && !noteMenu && searchInitial === undefined && !tagsOpen;
+      && !picker && !filesVisible && !noteMenu && !tagsOpen;
     if (command) {
       if (!runShortcut(command)) return;
     } else {
@@ -3468,13 +3505,14 @@
             {@const id = 'id' in location ? location.id : undefined}
             {@const note = id ? card(id) : undefined}
             {@const title = tabTitle(tab)}
-            <div class="tab-slot" data-tab-key={tab} data-tab-id={id ?? 'gallery'}>
+            <div class="tab-slot" data-tab-key={tab} data-tab-id={id ?? ('searchQuery' in location ? 'search' : 'gallery')}>
               <div class="tab-row" class:active={activeTab === tab} class:dragging={tabDrag?.id === tab && tabDrag.floating === floating}
                 class:drop-before={tabDrag?.floating === floating && tabDrop?.id === tab && tabDrop.side === 'before'}
                 class:drop-after={tabDrag?.floating === floating && tabDrop?.id === tab && tabDrop.side === 'after'}>
                 <button class="tab-main" draggable="true" ondragstart={(event) => startTabDrag(event, tab, floating)} ondragend={finishTabDrag}
                   aria-keyshortcuts="Alt+Shift+ArrowUp Alt+Shift+ArrowDown" aria-current={activeTab === tab ? 'page' : undefined} data-nav onkeydown={(event) => tabKeys(event, tab)} oncontextmenu={(event) => showTabMenu(event, tab)} onclick={() => activateTab(tab)}>
                   {#if tabActivity.get(tab)?.pinned}<Pin size={15} aria-label="Pinned" role="img" />
+                  {:else if 'searchQuery' in location}<Search size={15} aria-label="Search" role="img" />
                   {:else if id === undefined}<Grid2X2 size={15} aria-label="Gallery" role="img" />
                   {:else if note?.attachment}{#if attachmentTab(note.path ?? '')?.kind === 'image'}<ImageIcon size={15} />{:else}<Paperclip size={15} />{/if}
                   {:else}<FileText size={15} />{/if}<span>{title}</span></button>
@@ -3544,14 +3582,14 @@
 
   <span class="sr-only" role="status">{tabAnnouncement}</span>
   <main class="note-pane" aria-label="Note workspace" style:--wb-editor-width={`${readableWidth ? editorWidth : editorAvailable || editorWidth}px`} style:--wb-editor-font-size={`${editorFontSize}px`}
-    use:watchTitlebarUnderlap={{ active, activeTab, galleryVisible, showTable, activeWorkbookPath, attachment: activeNote?.attachment, loaded }}>
+    use:watchTitlebarUnderlap={{ active, activeTab, galleryVisible, searchVisible, showTable, activeWorkbookPath, attachment: activeNote?.attachment, loaded }}>
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
       <HistoryControls canBack={loaded && !switchingWorkspace && !vaultChanging && backTarget >= 0}
         canForward={loaded && !switchingWorkspace && !vaultChanging && forwardTarget >= 0}
         onBack={() => goInHistory(backTarget)} onForward={() => goInHistory(forwardTarget)} />
-      <nav class="breadcrumbs" aria-label={galleryVisible ? 'Gallery path' : 'Note path'}
+      <nav class="breadcrumbs" aria-label={galleryVisible ? 'Gallery path' : searchVisible ? 'Search path' : 'Note path'}
         ondragover={vaultSurfaceDragOver} ondragleave={vaultSurfaceDragLeave} ondrop={vaultSurfaceDrop}>
         {#if galleryVisible && workspaceInfo.kind === 'folder'}
           {#if galleryPath}
@@ -3579,7 +3617,7 @@
           {#if activePath}
             <button type="button" class="note-title" title={`${activePath} — Rename file (F2)`} aria-label={`Rename ${baseName(activePath)}`} onclick={renameActiveNote}>{baseName(activePath)}</button>
           {:else}
-            <strong title={activeNote?.path}>{activeNote?.title ?? (activeWorkbookPath ? baseName(activeWorkbookPath) : loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
+            <strong title={activeNote?.path}>{searchVisible ? 'Search' : activeNote?.title ?? (activeWorkbookPath ? baseName(activeWorkbookPath) : loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
           {/if}
         {/if}
       </nav>
@@ -3619,6 +3657,21 @@
           onMenu={(event, { path, entry, noteId }, selection) => showVaultMenu(event, path, entry, noteId, selection, openGalleryNote)} onDrag={startGalleryDrag} />
       </div>
     {/if}
+    {#if 'searchQuery' in activeLocation}
+      {#key `${activeTab}:${viewHistory.index}`}
+        <NoteSearch bind:this={searchView} initial={activeLocation.searchQuery} initialScroll={activeLocation.scroll} notes={summaries} drafts={searchDrafts}
+          layout={searchLayout} sort={searchSort} matchCase={searchMatchCase} showMenu={showContextMenu}
+          onOptions={next => {
+            searchLayout = next.layout ?? searchLayout;
+            searchSort = next.sort ?? searchSort;
+            searchMatchCase = next.matchCase ?? searchMatchCase;
+            persistLayout();
+          }} onQuery={rememberSearch}
+          choose={chooseSearchHit} dismiss={dismissSearch} onMenu={(event, id) => showNoteMenu(event, id)}
+          cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage} readAttachment={readGalleryAttachment}
+          busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} />
+      {/key}
+    {/if}
     {#if !galleryVisible && activeWorkbookPath && workspaceInfo.kind === 'folder'}
       {@const id = active}
       {#key id}
@@ -3633,10 +3686,10 @@
         <AttachmentView bind:this={attachmentViewer} root={workspaceInfo.root} path={activePath} modifiedMs={activeNote.modifiedMs} page={attachmentPage}
           generic={activeNote.generic} onrename={renameActiveNote} onopen={() => void openManagedFile(active)} />
       {/key}
-    {:else if !galleryVisible && !active && loaded}
+    {:else if !galleryVisible && !searchVisible && !active && loaded}
       <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
         <NewTab notes={recentNotes} {mod} needsVault={workspaceInfo.kind === 'none'} onOpenVault={() => openWorkspace()} onSync={() => showSettings('sync')} onPreview={() => openWorkspace(true)}
-          onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={showSearch} onNewNote={() => createNote()} />
+          onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={() => showSearch()} onNewNote={() => createNote()} />
       </div>
     {/if}
     {#if active && !activeNote?.attachment && !activeWorkbookPath && !galleryVisible}
@@ -3692,10 +3745,6 @@
 {#if aliasMentionTarget}
   {@const target = aliasMentionTarget}
   <AliasMentions title={target.title} load={() => loadAliasMentions(target.id)} open={openAliasMention} link={linkAliasMention} dismiss={dismissAliasMentions} />
-{/if}
-
-{#if searchInitial !== undefined}
-  <NoteSearch initial={searchInitial} drafts={searchDrafts} choose={chooseSearchHit} dismiss={dismissSearch} />
 {/if}
 
 {#if vaultAction}

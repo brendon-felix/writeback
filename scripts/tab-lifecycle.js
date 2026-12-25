@@ -21,7 +21,7 @@ async (page) => page.evaluate(async () => {
     if (command === 'pending_local_files') return { notes: [], errors: [] };
     if (command === 'popup_context_menu') throw new Error('Use the browser popup');
     if (command === 'save_note' && args.id === 'dirty') return new Promise((_, reject) => { rejectSave = reject; });
-    if (command === 'search_notes') return { hits: notes.has(args.query) ? [{ ...notes.get(args.query).summary, line: 1, column: 3, snippet: args.query }] : [], truncated: false };
+    if (command === 'query_notes') return { hits: notes.has(args.query) ? [{ ...notes.get(args.query).summary, line: 1, column: 3, snippet: args.query, ranges: [], titleRanges: [] }] : [], truncated: false, highlights: [] };
   }, { shouldMockEvents: true });
   // A layout saved before split panes were removed.
   const ids = ['first', 'other', 'stale', 'pinned'];
@@ -62,7 +62,7 @@ async (page) => page.evaluate(async () => {
   };
   const search = async id => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', code: 'KeyF', shiftKey: true, [accel]: true, bubbles: true }));
-    const input = await wait(() => document.querySelector('.note-search[open] input'), 'Search did not appear');
+    const input = await wait(() => document.querySelector('.note-search input'), 'Search did not appear');
     type(input, id);
     const hit = await wait(() => document.querySelector('#note-hit-0'), `No search match for ${id}`);
     hit.click();

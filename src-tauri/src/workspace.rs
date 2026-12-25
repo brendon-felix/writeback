@@ -338,6 +338,16 @@ impl Workspace {
         ))
     }
 
+    pub(crate) fn query(
+        &self,
+        query: &str,
+        drafts: &HashMap<String, String>,
+        match_case: bool,
+        sort: crate::search_query::Sort,
+    ) -> Result<crate::search_query::Results> {
+        crate::search_query::run(query, match_case, sort, self.search_documents(drafts)?)
+    }
+
     fn search_ids(&self) -> Result<Vec<String>> {
         let mut ids: Vec<_> = Vec::new();
         if matches!(self.selection, Selection::Preview) {
@@ -533,10 +543,13 @@ impl Workspace {
                 title,
                 group,
                 path,
+                modified_ms,
+                created_ms,
                 ..
             } = note.summary;
-            let markdown =
-                path.is_none_or(|path| local_files::format(Path::new(&path)) == Some("markdown"));
+            let markdown = path
+                .as_deref()
+                .is_none_or(|path| local_files::format(Path::new(path)) == Some("markdown"));
             let text = drafts
                 .get(&id)
                 .filter(|text| text.len() <= MAX_BYTES)
@@ -548,6 +561,9 @@ impl Workspace {
                 group,
                 text,
                 markdown,
+                path,
+                modified_ms,
+                created_ms,
             })
         }))
     }
