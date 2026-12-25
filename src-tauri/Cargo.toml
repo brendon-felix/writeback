@@ -36,6 +36,8 @@ notify = "8"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
+encoding_rs = "0.8"
+chardetng = "1"
 
 [dev-dependencies]
 axum = "0.8"

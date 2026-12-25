@@ -1,5 +1,5 @@
 use crate::{
-    local_files,
+    local_files, text_encoding,
     vault::{self, Selection},
 };
 use serde::Serialize;
@@ -13,7 +13,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAX_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 2 * 1024 * 1024;
 const FIXTURES: &[(&str, &str)] = &[
     ("welcome", include_str!("../../fixtures/welcome.md")),
     ("course", include_str!("../../fixtures/course.md")),
@@ -67,6 +67,10 @@ pub struct Workspace {
     pub(crate) vault_other_files: Vec<String>,
     pub(crate) vault_attachment_times: std::sync::Arc<HashMap<String, vault::AttachmentTimes>>,
     external: HashMap<String, PathBuf>,
+    text_files: vault::TextFiles,
+    /// Encodings of files as last saved here. An edit can change what detection would guess.
+    saved_formats:
+        std::sync::Arc<std::sync::Mutex<HashMap<PathBuf, (String, text_encoding::Format)>>>,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -97,6 +101,8 @@ impl Workspace {
             vault_other_files: Vec::new(),
             vault_attachment_times: Default::default(),
             external: HashMap::new(),
+            text_files: Default::default(),
+            saved_formats: Default::default(),
         }
     }
 
@@ -182,10 +188,10 @@ impl Workspace {
     }
 
     pub fn refresh_vault(&mut self) -> Vec<String> {
-        let Some(root) = self.folder() else {
+        let Some(root) = self.folder().map(Path::to_owned) else {
             return Vec::new();
         };
-        let index = vault::index(root, MAX_BYTES as u64);
+        let index = vault::index_with(&root, MAX_BYTES as u64, &mut self.text_files);
         self.vault_files = index.notes;
         self.vault_images = index.images.into();
         self.vault_attachments = index.attachment_paths;
@@ -252,7 +258,7 @@ impl Workspace {
         } else {
             return Err("Choose a managed note in the current workspace.".into());
         };
-        if !vault::text_path(&root, &path) || !vault::exact_entry(&path)?.is_file() {
+        if !vault::visible_path(&root, &path) || !vault::exact_entry(&path)?.is_file() {
             return Err("Choose an existing text file in the current workspace.".into());
         }
         Ok(path)
@@ -567,12 +573,14 @@ impl Workspace {
 
     pub fn open_file(&mut self, path: &Path) -> Result<Note> {
         let path = path.canonicalize().map_err(io)?;
-        if !local_files::supported(&path) {
-            return Err("Choose a supported Markdown, plain text, or source file.".into());
+        if vault::previewable(&path) {
+            return Err(
+                "Choose a text file. Open images, documents and media from a vault.".into(),
+            );
         }
         if self
             .folder()
-            .is_some_and(|root| vault::text_path(root, &path))
+            .is_some_and(|root| vault::visible_path(root, &path))
         {
             let id = vault::id(&path);
             self.vault_files.insert(id.clone(), path);
@@ -613,21 +621,34 @@ impl Workspace {
         note
     }
 
+    fn read_text(&self, path: &Path) -> Result<(String, text_encoding::Format)> {
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .map_err(io)?
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(io)?;
+        let saved = self
+            .saved_formats
+            .lock()
+            .map_err(io)?
+            .get(path)
+            .filter(|(hash, _)| *hash == digest(&bytes))
+            .map(|(_, format)| *format);
+        saved
+            .and_then(|format| Some((text_encoding::decode_as(&bytes, format)?, format)))
+            .or_else(|| text_encoding::decode(&bytes))
+            .filter(|(text, _)| bytes.len() <= MAX_BYTES && text.len() <= MAX_BYTES)
+            .ok_or_else(|| "Choose a text file smaller than 2 MiB. This file is binary, too large, or in an unrecognized encoding.".into())
+    }
+
     pub fn read(&self, id: &str) -> Result<Note> {
         let path = self.path(id)?;
         let metadata = fs::symlink_metadata(&path).map_err(io)?;
         if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
             return Err("This is not a regular text file or exceeds 2 MiB.".into());
         }
-        let mut text = String::new();
-        fs::File::open(&path)
-            .map_err(io)?
-            .take(MAX_BYTES as u64 + 1)
-            .read_to_string(&mut text)
-            .map_err(io)?;
-        if text.len() > MAX_BYTES || text.contains('\0') {
-            return Err("Choose a UTF-8 text file smaller than 2 MiB.".into());
-        }
+        let (text, _) = self.read_text(&path)?;
         if let Some(root) = self.folder().filter(|_| self.vault_files.contains_key(id)) {
             return Ok(Note {
                 summary: vault_summary(root, id, &path, &metadata),
@@ -707,7 +728,23 @@ impl Workspace {
                     .open(self.path(id)?)
                     .map_err(io)?;
             }
-            write_file(&self.path(id)?, text, true)?;
+            let path = self.path(id)?;
+            let (previous, format) = self.read_text(&path)?;
+            if previous != current.text {
+                return Err("This note changed on disk. Your edits have not replaced it.".into());
+            }
+            if text.contains('\0') {
+                return Err("A note cannot contain NUL characters.".into());
+            }
+            let bytes = text_encoding::encode(text, format)?;
+            if text.len() > MAX_BYTES || bytes.len() > MAX_BYTES {
+                return Err("A note cannot exceed 2 MiB.".into());
+            }
+            write_bytes(&path, &bytes, true)?;
+            self.saved_formats
+                .lock()
+                .map_err(io)?
+                .insert(path, (digest(&bytes), format));
         }
         self.read(id)
     }
@@ -804,7 +841,11 @@ fn vault_summary(root: &Path, id: &str, path: &Path, metadata: &fs::Metadata) ->
 }
 
 pub(crate) fn revision(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
+    digest(text.as_bytes())
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 fn write_file(path: &Path, text: &str, replace: bool) -> Result<()> {
@@ -1052,7 +1093,7 @@ mod tests {
         fs::write(root.path().join("Target.md"), "# Target").unwrap();
         fs::write(root.path().join("Dockerfile"), "FROM scratch\n").unwrap();
         fs::write(root.path().join("Bad.py"), [0, 159]).unwrap();
-        fs::write(root.path().join("Raw.bin"), "not supported").unwrap();
+        fs::write(root.path().join("Raw.bin"), [0, 1, 2, 255]).unwrap();
         let mut ws = Workspace::load(data.path()).unwrap();
         ws.select(Selection::folder(root.path()).unwrap()).unwrap();
         ws.refresh_vault();
@@ -1074,6 +1115,43 @@ mod tests {
             fs::read(root.path().join("New.ts")).unwrap(),
             changed.as_bytes()
         );
+    }
+
+    #[test]
+    fn edits_unknown_text_files_in_their_original_encoding() {
+        let data = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Menu.custom");
+        let latin = |text: &str| text.chars().map(|c| c as u8).collect::<Vec<_>>();
+        let original = "Le café était fermé, mais la crêperie était ouverte.\r\n";
+        fs::write(&path, latin(original)).unwrap();
+        fs::write(root.path().join("Payload"), "no extension").unwrap();
+        fs::write(root.path().join("Data.custom"), [0, 1, 2, 255]).unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(root.path()).unwrap()).unwrap();
+        for _ in 0..2 {
+            ws.refresh_vault();
+            let titles: Vec<_> = ws.list().unwrap().into_iter().map(|n| n.title).collect();
+            assert_eq!(titles, ["Menu.custom", "Payload"]);
+            assert_eq!(ws.vault_other_files, ["Data.custom"]);
+        }
+        let note = ws.open_file(&path).unwrap();
+        assert_eq!(note.text, original);
+        let id = &note.summary.id;
+        assert!(ws.save(id, "Le café 🎉", &note.revision).is_err());
+        assert_eq!(fs::read(&path).unwrap(), latin(original));
+        // Too little text to detect, then none at all: the encoding must still hold.
+        let mut revision = note.revision.clone();
+        for text in ["é", "e", "Ü é"] {
+            let saved = ws.save(id, text, &revision).unwrap();
+            assert_eq!(saved.text, text);
+            assert_eq!(fs::read(&path).unwrap(), latin(text));
+            revision = saved.revision;
+        }
+        fs::write(&path, [0, 1, 2]).unwrap();
+        ws.refresh_vault();
+        assert_eq!(ws.vault_other_files, ["Data.custom", "Menu.custom"]);
+        assert!(ws.open_file(&root.path().join("Data.custom")).is_err());
     }
 
     #[test]
@@ -1164,7 +1242,7 @@ mod tests {
         let mut ws = Workspace::load(data.path()).unwrap();
         ws.select(Selection::folder(&root).unwrap()).unwrap();
         ws.refresh_vault();
-        assert_eq!(ws.vault_other_files, [source, "Inbox/Payload"]);
+        assert_eq!(ws.vault_other_files, [source]);
         assert!(vault::index(&root, 1)
             .other_files
             .iter()
@@ -1187,7 +1265,7 @@ mod tests {
         }
         let (updates, skipped) = ws.archive_vault_file(&root, source, archive).unwrap();
         assert_eq!((updates.len(), skipped), (1, 0));
-        assert_eq!(ws.vault_other_files, ["Inbox/Payload", target]);
+        assert_eq!(ws.vault_other_files, [target]);
         assert!(!root.join(source).exists());
         assert_eq!(fs::read(root.join(target)).unwrap(), bytes);
         assert_eq!(

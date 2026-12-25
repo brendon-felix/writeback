@@ -11,6 +11,7 @@ async (page) => page.evaluate(async () => {
     ['markdown', 'Home.md', 'Home', '# Markdown heading', 1],
     ['plain', 'Project/Readme.txt', 'Readme.txt', '---\n# Not a heading\n---\n- [ ] **literal**', 2],
     ['go', 'Project/main.go', 'main.go', goSource, 3],
+    ['unknown', 'Other/settings.custom', 'settings.custom', '# Not a heading\nvalue = **literal**', 5],
     ['ts', 'Project/main.ts', 'main.ts', '// [[literal]]\r\nconst name: string = "hello";\r\n', 4],
   ].map(([id, path, title, text, modifiedMs]) => [id, { summary: { id, path, title, modifiedMs, group: 'Workspace' }, text, revision: '1' }]));
   const local = { summary: { id: 'outside', path: '/Synthetic/settings.json', title: 'settings.json', modifiedMs: 1, group: 'Files' }, text: '{"active": true}', revision: '1' };
@@ -18,7 +19,7 @@ async (page) => page.evaluate(async () => {
   mockWindows('main');
   mockIPC((command, args) => {
     if (command === 'get_workspace') return { kind: 'folder', root, name: 'Source files' };
-    if (command === 'vault_catalog') return { notes: Object.values(notes).map(note => note.summary), folders: ['Project'] };
+    if (command === 'vault_catalog') return { notes: Object.values(notes).map(note => note.summary), folders: ['Project', 'Other'] };
     if (command === 'pending_local_files') return { notes: [], errors: [] };
     if (command === 'read_note') return notes[args.id] ?? local;
     if (command === 'browse_local_file') return local;
@@ -76,12 +77,22 @@ async (page) => page.evaluate(async () => {
     (await wait(() => card('plain'), 'Gallery did not return')).click();
     const raw = await wait(sourceEditor, 'Plain text did not open as source');
     assert(EditorView.findFromDOM(raw).state.sliceDoc() === notes.plain.text && !raw.querySelector('.wb-heading, .wb-checkbox, .wb-properties'), 'Plain text was treated as Markdown');
+    find('.rail-gallery').click();
+    await wait(gallery, 'Gallery did not reopen');
+    if (!gallery().querySelector('[data-gallery-folder="Other"]')) document.querySelector('.breadcrumbs button').click();
+    (await wait(() => gallery()?.querySelector('[data-gallery-folder="Other"]'), 'Missing folder of unknown files')).click();
+    await wait(() => card('unknown')?.querySelector('.plain-preview')?.textContent.includes('**literal**'), 'Unknown text file had no literal preview');
+    card('unknown').click();
+    const unknown = await wait(() => sourceEditor()?.textContent.includes('Not a heading') && sourceEditor(), 'Unknown text file did not open as source');
+    const unknownView = EditorView.findFromDOM(unknown);
+    unknownView.dispatch({ changes: { from: unknownView.state.doc.length, insert: '!' } });
+    await wait(() => saved?.id === 'unknown' && saved.text.endsWith('**!'), 'Unknown text file did not save');
     find('[aria-label="Show files"]').click();
     (await wait(() => find('.rail-dock [data-tree-path="Home.md"]'), 'Missing Markdown file tree row')).click();
     await wait(() => find('#note-editor .wb-heading') && find('.display-toggle'), 'Opening source changed Markdown Live Preview preference');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'O', code: 'KeyO', shiftKey: true, [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true }));
     await wait(() => sourceEditor() && find('.source-mode-label')?.textContent === 'JSON', 'Loose source file did not open in Source mode');
-    return { highlightedGallery: true, plainText: true, crlfSave: true, markdownUnaffected: true, looseSource: true };
+    return { highlightedGallery: true, plainText: true, crlfSave: true, markdownUnaffected: true, looseSource: true, unknownExtension: true };
   } finally {
     await unmount(app);
     if (backup === null) localStorage.removeItem(key); else localStorage.setItem(key, backup);

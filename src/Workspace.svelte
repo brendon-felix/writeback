@@ -34,7 +34,7 @@
   import type { WorkbookSession } from './workbook-session.svelte';
   import { tableDelimiter } from './delimited-table';
   import { attachmentResolver, attachmentTab, catalogFiles, isWorkbook, reuseFiles, sameLinkTargets } from './attachment-tab';
-  import { fileFormat, formatLabel, isSourceFile, sourceFilename } from './source-formats';
+  import { fileFormat, textFormat, formatLabel, isSourceFile, sourceFilename } from './source-formats';
   import { loadSourceLanguage } from './source-language';
   import { attachmentNameParts, namedAttachment } from './attachment-names';
   import { stopInlineYouTube } from './youtube-player';
@@ -459,7 +459,7 @@
   let tableText = $state('');
   let tableGrid = $state<ReturnType<typeof DelimitedEditor>>();
   const showTable = $derived(!!activeDelimiter && !tableSource && !galleryVisible);
-  const activeFormat = $derived(fileFormat(activeNote?.path));
+  const activeFormat = $derived((activeNote?.attachment ? fileFormat : textFormat)(activeNote?.path));
   const activeSource = $derived(activeFormat !== undefined && activeFormat !== 'markdown');
   const activePath = $derived(vaultPath(activeNote));
   let attachmentViewer = $state<ReturnType<typeof AttachmentView>>();
@@ -969,7 +969,7 @@
         // Vault IDs are path-derived. Keep callbacks attached to the session
         // when a move changes its ID, so Vim, undo, and the mounted view survive.
         const identity = session?.identity ?? { id };
-        const format = fileFormat(note.summary.path);
+        const format = textFormat(note.summary.path);
         const source = format && format !== 'markdown';
         const language = source ? await loadSourceLanguage(format)?.catch(() => undefined) : undefined;
         if (ordinal !== openOrdinal || options?.reload && session &&

@@ -36,6 +36,7 @@ mod sync_replica;
 mod sync_snapshot;
 mod sync_transfer;
 mod tags;
+mod text_encoding;
 mod vault;
 mod vault_watch;
 mod workspace;

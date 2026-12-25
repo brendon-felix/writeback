@@ -65,8 +65,16 @@ pub fn markdown_path(root: &Path, path: &Path) -> bool {
 }
 
 pub fn text_path(root: &Path, path: &Path) -> bool {
-    crate::local_files::supported(path)
-        && path.strip_prefix(root).is_ok_and(|relative| {
+    crate::local_files::supported(path) && visible_path(root, path)
+}
+
+/// Files shown by an attachment viewer, even if they contain text.
+pub fn previewable(path: &Path) -> bool {
+    image_extension(path).is_some()
+}
+
+pub fn visible_path(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|relative| {
             relative.components().all(|part| matches!(part, std::path::Component::Normal(name) if name.to_str().is_some_and(|name| !name.starts_with('.'))))
         })
 }
@@ -709,11 +717,19 @@ pub struct Index {
     pub(crate) attachment_times: HashMap<String, AttachmentTimes>,
 }
 
+/// Which files with unknown extensions hold text, kept between scans until they change.
+pub type TextFiles = HashMap<PathBuf, (u64, Option<std::time::SystemTime>, bool)>;
+
 pub fn index(root: &Path, max_bytes: u64) -> Index {
-    index_up_to(root, max_bytes, 40_000)
+    index_with(root, max_bytes, &mut TextFiles::new())
 }
 
-fn index_up_to(root: &Path, max_bytes: u64, limit: usize) -> Index {
+pub fn index_with(root: &Path, max_bytes: u64, known: &mut TextFiles) -> Index {
+    index_up_to(root, max_bytes, 40_000, known)
+}
+
+fn index_up_to(root: &Path, max_bytes: u64, limit: usize, known: &mut TextFiles) -> Index {
+    let mut checked = TextFiles::new();
     let mut index = Index {
         notes: HashMap::new(),
         folders: Vec::new(),
@@ -771,11 +787,22 @@ fn index_up_to(root: &Path, max_bytes: u64, limit: usize) -> Index {
                 continue;
             }
             let metadata = entry.metadata().ok();
-            if text_path(root, entry.path())
-                && metadata
-                    .as_ref()
-                    .is_some_and(|meta| meta.len() <= max_bytes)
-            {
+            let text = metadata.as_ref().is_some_and(|meta| {
+                if meta.len() > max_bytes || previewable(entry.path()) {
+                    return false;
+                }
+                if text_path(root, entry.path()) {
+                    return true;
+                }
+                let modified = meta.modified().ok();
+                let text = match known.get(entry.path()) {
+                    Some(&(len, time, text)) if len == meta.len() && time == modified => text,
+                    _ => crate::text_encoding::is_text_file(entry.path(), meta, max_bytes),
+                };
+                checked.insert(entry.path().to_owned(), (meta.len(), modified, text));
+                text
+            });
+            if text {
                 index.notes.insert(id(entry.path()), entry.into_path());
                 continue;
             }
@@ -815,6 +842,7 @@ fn index_up_to(root: &Path, max_bytes: u64, limit: usize) -> Index {
             }
         }
     }
+    *known = checked;
     index
 }
 
@@ -1107,7 +1135,7 @@ mod tests {
         fs::write(vault.path().join("Zebra.md"), "note").unwrap();
         for i in 0..20 {
             fs::write(busy.join(format!("{i}.md")), "log").unwrap();
-            let index = index_up_to(vault.path(), 1024, 8);
+            let index = index_up_to(vault.path(), 1024, 8, &mut TextFiles::new());
             assert!(index
                 .notes
                 .contains_key(&id(&vault.path().join("Zebra.md"))));

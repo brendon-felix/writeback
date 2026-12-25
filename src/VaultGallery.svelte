@@ -19,7 +19,7 @@
   import { refreshQueue } from './refresh-queue';
   import { trackImageBackground } from './image-appearance';
   import { taskAppearance } from './tasks';
-  import { fileFormat, isSourceFile, formatLabel, type SourceFormat } from './source-formats';
+  import { textFormat, isSourceFile, formatLabel, type SourceFormat } from './source-formats';
 
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string; table?: string[][]; source?: { text: string; format: SourceFormat } };
   type PreviewRequest = { id: string; title: string; modifiedMs: number; attachment?: boolean; format?: SourceFormat; delimiter?: Delimiter; previewKey?: string };
@@ -309,7 +309,7 @@
                 {@const below = !!(note.attachment && !note.generic && note.path && captionBelow(note.path))}
                 <span class="folder-entry" class:caption-below={below}
                   style:--depth={depth / Math.max(2, recentFiles.length - 1)} style:z-index={recentFiles.length - depth} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
-                  attachment: note.attachment, format: fileFormat(note.path), delimiter: tableDelimiter(note.path), previewKey: key }}>
+                  attachment: note.attachment, format: note.attachment ? undefined : textFormat(note.path), delimiter: tableDelimiter(note.path), previewKey: key }}>
                   {#snippet miniTitle()}
                     <span class="folder-note-title">{isSourceFile(note.path) ? baseName(note.path!) : note.title}</span>
                   {/snippet}
@@ -346,7 +346,7 @@
         {@const excerpt = snippets.get(note.id)}
         {@const position = layout.positions[current.folders.length + index]}
         {@const target = noteTarget(note)}
-        {@const format = fileFormat(note.path)}
+        {@const format = note.attachment ? undefined : textFormat(note.path)}
         {@const source = format && format !== 'markdown'}
         {@const delimiter = tableDelimiter(note.path)}
         {@const label = source ? baseName(note.path!) : note.title}

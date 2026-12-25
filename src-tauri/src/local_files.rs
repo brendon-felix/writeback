@@ -95,7 +95,17 @@ pub fn list(folder: &Path) -> std::io::Result<Vec<Entry>> {
             let name = entry.file_name().into_string().ok()?;
             let kind = entry.file_type().ok()?;
             let folder = kind.is_dir() || (kind.is_symlink() && entry.path().is_dir());
-            let supported = folder || supported(&entry.path());
+            let path = entry.path();
+            let supported = folder
+                || supported(&path)
+                || !crate::vault::previewable(&path)
+                    && std::fs::metadata(&path).is_ok_and(|metadata| {
+                        crate::text_encoding::is_text_file(
+                            &path,
+                            &metadata,
+                            crate::workspace::MAX_BYTES as u64,
+                        )
+                    });
             Some(Entry {
                 name,
                 folder,
@@ -143,6 +153,11 @@ mod tests {
         assert_eq!(names, [".hidden", "Alpha", "zeta", ".env", "A.pdf", "b.md"]);
         assert!(entries[..3].iter().all(|e| e.folder && e.supported));
         assert!(!entries[4].supported && entries[5].supported);
+        fs::write(tmp.path().join("Notes.custom"), "plain").unwrap();
+        fs::write(tmp.path().join("Data.custom"), [0, 1, 2, 255]).unwrap();
+        let entries = list(tmp.path()).unwrap();
+        let supported = |name| entries.iter().find(|e| e.name == name).unwrap().supported;
+        assert!(supported("Notes.custom") && !supported("Data.custom"));
         assert!(list(&tmp.path().join("missing")).is_err());
     }
 

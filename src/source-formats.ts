@@ -15,8 +15,13 @@ export function fileFormat(path?: string): SourceFormat | undefined {
   return filenames.get(name) ?? (dot > 0 ? extensions.get(name.slice(dot + 1)) : undefined);
 }
 
+/** The format of a file already known to hold text. Unknown extensions are plain text. */
+export function textFormat(path?: string): SourceFormat | undefined {
+  return path ? fileFormat(path) ?? 'text' : undefined;
+}
+
 export function isSourceFile(path?: string) {
-  const format = fileFormat(path);
+  const format = textFormat(path);
   return format !== undefined && format !== 'markdown';
 }
 
