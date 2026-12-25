@@ -69,6 +69,10 @@ async (page) => page.evaluate(async () => {
       await wait(() => catalogs > before, 'Catalog did not refresh');
       for (let i = 0; i < 8; i++) await frame();
     };
+    for (const surface of document.querySelectorAll('.gallery :is(.folder-preview, .gallery-code, .attachment-preview)')) {
+      assert(getComputedStyle(surface).backgroundColor === getComputedStyle(surface.closest('.gallery-card')).backgroundColor,
+        `${surface.className} does not match its card`);
+    }
     const initialReads = { ...reads };
     for (let i = 0; i < 6; i++) { texts['Noise.txt'][1]++; await refresh(); }
     assert(reads['Still.svg'] === initialReads['Still.svg'] && reads['Media/Nested.svg'] === initialReads['Media/Nested.svg'],

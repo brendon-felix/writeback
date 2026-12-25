@@ -20,7 +20,7 @@
   .table-excerpt { display: block; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); font-size: 11px; }
   .table-rows { display: grid; gap: 1px; background: var(--line); }
   .table-rows > span { min-width: 0; padding: 3px 4px; background: var(--raised); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-  .table-rows .column, .sheet-label { background: var(--inset); color: var(--muted); font-weight: 600; }
+  .table-rows .column, .sheet-label { background: var(--raised); color: var(--muted); font-weight: 600; }
   .table-rows .column { text-align: center; }
   .sheet-label { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 3px 6px; border-bottom: 1px solid var(--line); }
 </style>

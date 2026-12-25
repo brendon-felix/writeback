@@ -444,7 +444,7 @@
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
   .card-label strong { flex: 1; font-size: 15px; font-weight: 650; line-height: 1.3; }
   .search-gallery .card-label strong { white-space: normal; overflow-wrap: anywhere; }
-  .card-matches { display: grid; gap: 2px; padding: 4px; border-radius: 9px; background: var(--inset); color: var(--ink); font-size: 12px; line-height: 1.45; }
+  .card-matches { display: grid; gap: 2px; padding: 4px; border-radius: 9px; background: var(--raised); color: var(--ink); font-size: 12px; line-height: 1.45; }
   .card-match { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 4px 6px; border-radius: 6px; }
   .card-match:hover { background: var(--teal-wash); }
   .card-match > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -464,7 +464,7 @@
   .folder-heading strong { color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.3; }
   .folder-meta { color: var(--muted); font-size: 11px; }
   .folder-preview, .note-preview { min-width: 0; overflow: hidden; color: var(--muted); }
-  .folder-preview { position: relative; display: block; isolation: isolate; aspect-ratio: 2 / 1; min-height: 106px; max-height: 158px; border-radius: 10px; background: var(--inset); }
+  .folder-preview { position: relative; display: block; isolation: isolate; aspect-ratio: 2 / 1; min-height: 106px; max-height: 158px; border-radius: 10px; background: var(--raised); }
   .folder-preview.pair { --stack-start: 10.5%; }
   .folder-preview.has-more { mask-image: linear-gradient(to right, #000 82%, transparent 98%); }
   .folder-entry {
@@ -510,7 +510,7 @@
   .table-heading { color: var(--ink); font-weight: 650; }
   .gallery-math :global(.wb-math-display) { display: block; overflow: hidden; padding-inline: 0; }
   .gallery-math :global(.katex-display) { margin: 4px 0; }
-  .gallery-code { overflow: hidden; padding: 5px 8px; border-radius: 6px; background: var(--inset); color: var(--ink); }
+  .gallery-code { overflow: hidden; padding: 5px 8px; border-radius: 6px; background: var(--raised); color: var(--ink); }
   .gallery-code code { display: block; font: 11px/1.45 var(--mono); white-space: pre; }
   .quote { --gallery-quote-padding: 6px; border-inline-start: 2px solid var(--teal); padding-inline-start: var(--gallery-quote-padding); }
   .preview-skeleton i { display: block; width: 75%; height: 3px; margin-block: 9px; border-radius: 2px; background: var(--line); }
