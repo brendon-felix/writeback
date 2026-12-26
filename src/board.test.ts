@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { namedAttachment } from './attachment-names';
-import { boardBounds, isBlank, moveItem, readBoard, readPreviews, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardStroke, type BoardText } from './board';
+import { boardBounds, darkBoard, isBlank, moveItem, readBoard, readPreviews, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardStroke, type BoardText } from './board';
 import { embedTarget, readText } from './board-text';
 import { BoardSession } from './board-session.svelte';
 import { desktop } from './native';
@@ -25,6 +25,13 @@ describe('board files', () => {
     expect(svg).toMatch(/<path [^>]*fill="#c0392f"/);
     expect(svg).toMatch(/<text [^>]*fill="#2563b0"/);
     for (const name of ['pink', 'toString']) expect(readBoard(new TextEncoder().encode(source(file).replace('"color":"red"', `"color":"${name}"`)))).toBeUndefined();
+  });
+  it('has a dark picture that leaves the text itself alone', () => {
+    const file = writeBoard([{ ...stroke(), color: 'red' } as BoardItem, text('fill="#fffdfb" ==h==')]);
+    const svg = darkBoard(sanitizedSvg(file.buffer as ArrayBuffer));
+    for (const color of ['#171719', '#dedcda', '#f08a7e', '#6b5523']) expect(svg).toContain(`fill="${color}"`);
+    expect(svg).not.toContain('#c0392f');
+    expect(new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('text')?.textContent).toContain('#fffdfb');
   });
   it('is a picture that the SVG preview accepts', () => {
     const svg = sanitizedSvg(writeBoard([stroke(), text('Hello')]).buffer as ArrayBuffer);

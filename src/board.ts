@@ -262,3 +262,16 @@ export function readPreviews(bytes: ArrayBuffer | Uint8Array): Map<string, Embed
   } catch { /* Previews are redrawn when the board is shown. */ }
   return previews;
 }
+
+const darkColors = new Map<string, string>([
+  ['#fffdfb', '#171719'], ['#d8cfca', '#3b383d'], ['#e9e2dc', '#2c292e'], ['#f3d98b', '#6b5523'],
+  ...Object.values(boardColors).map(({ light, dark }): [string, string] => [light, dark]),
+]);
+
+/** A saved board's picture in dark colours. Files always hold the light version. */
+export function darkBoard(svg: string): string {
+  return svg.replace(/<[^>]*>/g, tag => tag.replace(/\b(fill|stroke)="(#[\da-f]{6})"/g,
+    (all, name, value) => darkColors.has(value) ? `${name}="${darkColors.get(value)}"` : all))
+    // Diagrams draw in the current colour, which is black in a picture.
+    .replace(/<svg\b/, `<svg color="${boardColors.ink.dark}"`);
+}

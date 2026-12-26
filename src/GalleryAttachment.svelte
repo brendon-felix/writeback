@@ -5,6 +5,8 @@
   import { attachmentTab } from './attachment-tab';
   import { canvasPreview } from './canvas-preview';
   import { videoThumbnail } from './gallery-video';
+  import { darkBoard, isBoard } from './board';
+  import { darkMode } from './theme.svelte';
   import { sanitizedSvg } from './svg-preview';
   import { refreshQueue } from './refresh-queue';
   import { attachmentKey, attachmentPreviews, type AttachmentPreview, type Held } from './preview-cache';
@@ -16,6 +18,7 @@
   const kind = $derived(format?.kind);
   const mime = $derived(format && 'mime' in format ? format.mime : '');
   const revision = $derived(modifiedMs);
+  const dark = $derived(isBoard(path) && darkMode.current);
   const icons = { image: FileImage, pdf: FileText, canvas: Network, audio: AudioLines, video: Video, workbook: FileSpreadsheet };
   const labels = { image: 'Image', pdf: 'PDF document', canvas: 'Canvas', audio: 'Audio', video: 'Video', workbook: 'Excel workbook' };
   const Icon = $derived(format ? icons[format.kind] : FileText);
@@ -70,14 +73,15 @@
     failed = ready = false;
     // An audio tile is a static preview; opening it loads the player.
     if (!type || type === 'audio') return;
-    const known = attachmentPreviews.acquire(attachmentKey(source, untrack(() => revision)));
+    const known = attachmentPreviews.acquire(attachmentKey(source, untrack(() => revision), untrack(() => dark)));
     if (known) show(known);
     const lifetime = new AbortController();
     const { signal } = lifetime;
     // Replace the preview only once its successor is ready to paint.
     async function load() {
       let nextUrl: string | undefined;
-      const key = attachmentKey(source, untrack(() => revision));
+      const darkened = untrack(() => dark);
+      const key = attachmentKey(source, untrack(() => revision), darkened);
       const publish = async (value: AttachmentPreview, size: number, dispose?: () => void) => {
         const previous = held;
         show(attachmentPreviews.put(key, value, size, dispose));
@@ -102,7 +106,7 @@
           } else if (type === 'video') {
             blob = await videoThumbnail(document, bytes, mimeType, signal);
           } else {
-            blob = new Blob([mimeType === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes], { type: mimeType });
+            blob = new Blob([mimeType !== 'image/svg+xml' ? bytes : darkened ? darkBoard(sanitizedSvg(bytes)) : sanitizedSvg(bytes)], { type: mimeType });
           }
           if (signal.aborted) return;
           nextUrl = URL.createObjectURL(blob);
@@ -138,7 +142,7 @@
   // Runs after the effect above, for the first load and whenever this file changes.
   $effect(() => {
     void [kind, mime];
-    const key = attachmentKey(file, revision);
+    const key = attachmentKey(file, revision, dark);
     if (visible && held?.key !== key) queue?.request();
   });
 

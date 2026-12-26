@@ -57,7 +57,8 @@ export class PreviewCache<T> {
 const MB = 1024 * 1024;
 export type AttachmentPreview = { url?: string; ratio?: number; diagram?: HTMLElement; table?: { rows: string[][]; label: string } };
 export const attachmentPreviews = new PreviewCache<AttachmentPreview>(96 * MB);
-export const attachmentKey = (path: string, modifiedMs: number) => `${modifiedMs}\n${path}`;
+/** `dark` is for previews drawn differently in dark mode, such as whiteboards. */
+export const attachmentKey = (path: string, modifiedMs: number, dark = false) => `${modifiedMs}${dark ? ' dark' : ''}\n${path}`;
 
 const files = new PreviewCache<ArrayBuffer>(64 * MB);
 /** Read a file, or reuse its bytes while its modification time stays the same. Each caller gets its own copy. */

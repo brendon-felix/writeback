@@ -5,6 +5,8 @@
   import { baseName } from './vault-tree';
   import { desktop } from './native';
   import { attachmentKey, attachmentPreviews, readFileOnce } from './preview-cache';
+  import { darkBoard, isBoard } from './board';
+  import { darkMode } from './theme.svelte';
   import { sanitizedSvg } from './svg-preview';
   import { canvasPreview } from './canvas-preview';
   import type { PDFDocumentLoadingTask } from 'pdfjs-dist/types/src/display/api';
@@ -33,6 +35,7 @@
   $effect(() => {
     const source = path, vault = root, format = spec;
     const revision = modifiedMs; // Reload if an external editor replaced the attachment.
+    const dark = isBoard(source) && darkMode.current;
     if (!format) return;
     const lifetime = new AbortController();
     const { signal } = lifetime;
@@ -45,7 +48,7 @@
     numPages = 0;
     magnification = null;
     // The gallery may already hold this image, ready to paint.
-    const known = format.kind === 'image' ? attachmentPreviews.acquire(attachmentKey(source, revision)) : undefined;
+    const known = format.kind === 'image' ? attachmentPreviews.acquire(attachmentKey(source, revision, dark)) : undefined;
     if (known?.value.url) {
       url = known.value.url;
       loading = false;
@@ -88,7 +91,7 @@
         if (canvasHost) canvasHost.replaceChildren(canvasPreview(canvasHost.ownerDocument, bytes));
         loading = false;
       } else {
-        const contents = format.mime === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes;
+        const contents = format.mime !== 'image/svg+xml' ? bytes : dark ? darkBoard(sanitizedSvg(bytes)) : sanitizedSvg(bytes);
         objectURL = URL.createObjectURL(new Blob([contents], { type: format.mime }));
         url = objectURL;
         loading = false;
