@@ -221,6 +221,72 @@ it('adds and tracks a missing closer when accepting a highlight color next to te
   } finally { destroy(); }
 });
 
+it.each([[false, false], [true, false], [true, true]])('offers highlight colors when equals wraps a selection (live=%s, backward=%s)', async (live, backward) => {
+  const { view, destroy } = mount(live, false);
+  try {
+    type(view, 'alpha beta gamma');
+    for (const presses of ['=', '==']) {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'alpha beta gamma' }, selection: backward ? { anchor: 10, head: 6 } : { anchor: 6, head: 10 } });
+      type(view, presses);
+      expect(view.state.sliceDoc()).toBe('alpha ==beta== gamma');
+      await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+      expect(press(view, 'ArrowDown')).toBe(true);
+      expect(press(view, 'Enter')).toBe(true);
+      expect(view.state.sliceDoc()).toBe('alpha ==🔴beta== gamma');
+      const { from, to } = view.state.selection.main;
+      expect(view.state.sliceDoc(from, to)).toBe('beta');
+      expect(completionStatus(view.state)).toBeNull();
+    }
+  } finally { destroy(); }
+});
+
+it('keeps a wrapped selection plain with Default, and lets typing replace it', async () => {
+  const { view, destroy } = mount(false, false);
+  try {
+    type(view, 'beta');
+    view.dispatch({ selection: { anchor: 0, head: 4 } });
+    type(view, '=');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    expect(press(view, 'Enter')).toBe(true);
+    expect(view.state.sliceDoc()).toBe('==beta==');
+    expect(startCompletion(view)).toBe(true);
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    type(view, 'x');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBeNull());
+    expect(view.state.sliceDoc()).toBe('==x==');
+  } finally { destroy(); }
+});
+
+it('keeps the picker active through a second equals sign, so Enter never replaces the selection', async () => {
+  const { view, destroy } = mount(false, false);
+  try {
+    type(view, 'beta');
+    view.dispatch({ selection: { anchor: 0, head: 4 } });
+    type(view, '=');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    type(view, '=');
+    expect(completionStatus(view.state)).toBe('active');
+    expect(press(view, 'ArrowDown')).toBe(true);
+    expect(press(view, 'Enter')).toBe(true);
+    expect(view.state.sliceDoc()).toBe('==🔴beta==');
+  } finally { destroy(); }
+});
+
+it('colors an opener typed before existing text without closing it early', async () => {
+  const { view, destroy } = mount(false, false);
+  try {
+    for (const [text, result] of [['word', '==🔴word'], ['word== end', '==🔴word== end']]) {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: 0 } });
+      type(view, '==');
+      await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+      expect(press(view, 'ArrowDown')).toBe(true);
+      expect(press(view, 'Enter')).toBe(true);
+      expect(view.state.sliceDoc()).toBe(result);
+      expect(view.state.selection.main.head).toBe(4);
+    }
+  } finally { destroy(); }
+});
+
 it('does not suggest highlight colors at a closer or in literal Markdown', async () => {
   const { view, destroy } = mount(false, false);
   try {

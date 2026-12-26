@@ -10,7 +10,7 @@ import { attachmentMarkup } from './attachment-input';
 import { trackAutoPair } from './auto-pair';
 import { aliasChoices, linkWithAlias, type AliasMap } from './aliases';
 import { frontmatterEnd } from './frontmatter';
-import { highlightPalette, isTagName } from './markdown-extras';
+import { highlightColor, highlightPalette, isTagName } from './markdown-extras';
 import type { NoteSummary, TagCount } from './native';
 
 export type CaretTrigger = { kind: 'link' | 'embed' | 'tag'; from: number; to: number; query: string };
@@ -88,40 +88,44 @@ export function caretCompletionSource(getChoices: (trigger: CaretTrigger, state:
   };
 }
 
-function highlightTrigger(state: EditorState, pos: number) {
-  if (state.readOnly || state.selection.ranges.length !== 1 || !state.selection.main.empty) return;
-  const line = state.doc.lineAt(pos);
-  const from = pos - 2;
-  if (from < line.from || state.sliceDoc(from, pos) !== '==' || from < frontmatterEnd(state.doc)) return;
+/** An `==` opener just before the caret, or a selection that `==` marks wrap. */
+function highlightTrigger(state: EditorState) {
+  if (state.readOnly || state.selection.ranges.length !== 1) return;
+  const { from: start, to: finish, empty } = state.selection.main;
+  const line = state.doc.lineAt(start);
+  const from = start - 2;
+  if (finish > line.to || from < line.from || state.sliceDoc(from, start) !== '==' || from < frontmatterEnd(state.doc)) return;
   const before = state.sliceDoc(line.from, from);
   if (before.endsWith('=') || (before.match(/\\+$/)?.[0].length ?? 0) % 2) return;
-  const after = state.sliceDoc(pos, Math.min(pos + 3, line.to));
+  const after = state.sliceDoc(finish, line.to);
   const paired = after.startsWith('==');
-  if (after.startsWith('===') || (after.startsWith('=') && !paired)) return;
+  if (after.startsWith('===') || (after.startsWith('=') && !paired) || (!empty && !paired)) return;
+  if (highlightColor(state.sliceDoc(start, line.to)).length) return;
   for (let node = syntaxTree(state).resolveInner(from, 1); node; node = node.parent!) {
-    if (literal.test(node.name) || inWiki.test(node.name) || node.name === 'ObsidianHighlight') return;
+    if (literal.test(node.name) || inWiki.test(node.name) || (node.name === 'ObsidianHighlight' && node.from !== from)) return;
   }
-  return { from, paired };
+  // Text after the caret is what's being highlighted, so its closer comes later.
+  return { from, start, close: !after.trim() };
 }
 
 const highlightChoices = [{ color: 'default', label: 'Default', emoji: '' }, ...highlightPalette];
 const highlightCompletion: CompletionSource = ({ state, pos, view }) => {
   const vim = view && getCM(view)?.state.vim;
-  if (view?.composing || (vim && !vim.insertMode) || !highlightTrigger(state, pos)) return null;
+  if (view?.composing || (vim && !vim.insertMode) || !highlightTrigger(state)) return null;
   return {
     from: pos, to: pos, filter: false,
     options: highlightChoices.map(({ label, emoji, color }) => ({
       label, type: `highlight-${color}`,
       apply(view, completion) {
-        const head = view.state.selection.main.head;
-        const trigger = highlightTrigger(view.state, head);
+        const trigger = highlightTrigger(view.state);
         if (!trigger) return;
-        const close = head + emoji.length;
+        const { from, start, close } = trigger;
+        const { anchor, head } = view.state.selection.main;
         view.dispatch({
           // Inserting between the marks leaves an existing auto-pair intact.
-          changes: { from: head, insert: emoji + (trigger.paired ? '' : '==') },
-          effects: trigger.paired ? undefined : trackAutoPair({ at: trigger.from, text: '==' }, { at: close, text: '==' }),
-          selection: { anchor: close },
+          changes: { from: start, insert: emoji + (close ? '==' : '') },
+          effects: close ? trackAutoPair({ at: from, text: '==' }, { at: start + emoji.length, text: '==' }) : undefined,
+          selection: { anchor: anchor + emoji.length, head: head + emoji.length },
           annotations: [pickedCompletion.of(completion), Transaction.userEvent.of('input.complete')],
           scrollIntoView: true,
         });
@@ -139,7 +143,7 @@ export function caretCompletions(source?: CompletionSource) {
         if (event.isComposing || view.composing || event.altKey || event.metaKey || event.shiftKey) return false;
         if (event.ctrlKey) {
           const head = view.state.selection.main.head;
-          return event.code === 'Space' && !!(highlightTrigger(view.state, head) || source && caretTrigger(view.state, head)) && startCompletion(view);
+          return event.code === 'Space' && !!(highlightTrigger(view.state) || source && caretTrigger(view.state, head)) && startCompletion(view);
         }
         if (event.key === 'ArrowDown') return moveCompletionSelection(true)(view);
         if (event.key === 'ArrowUp') return moveCompletionSelection(false)(view);

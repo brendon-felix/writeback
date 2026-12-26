@@ -66,6 +66,11 @@ export function typeDelimiter(state: EditorState, key: string) {
   if (state.readOnly || !keys.has(key)) return null;
   const open = (bracketClosers[key] || symmetric.has(key)) ? key : '';
   const close = bracketClosers[key] ?? open;
+  // Over a selection, one stroke already adds both characters. Ignore the second
+  // for people used to typing `==`, rather than nesting another pair. An empty
+  // update isn't typing, so an open color picker stays usable throughout.
+  if (doubled.has(key) && state.selection.ranges.every(({ from, to, empty }) => !empty && marked(state, to)
+    && state.sliceDoc(to, to + 2) === key + key && state.sliceDoc(Math.max(0, from - 3), from).replace(/^[^]*[^=~]/, '') === key + key)) return state.update({});
   let handled = false;
   const ranges = state.changeByRange(range => {
     const { from, to } = range;

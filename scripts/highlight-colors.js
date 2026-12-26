@@ -45,7 +45,18 @@ async (page) => page.evaluate(async () => {
       press('Escape');
       await wait(() => !rows().length, 'Escape did not dismiss the color picker');
       await type('plain', colored + '==plain==');
+      // Wrapping a selection offers the same colors, and keeps it selected.
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'alpha beta gamma' }, selection: { anchor: 6, head: 10 } });
+      await type('=', 'alpha ==beta== gamma');
+      await wait(() => rows().length === 7, 'The picker did not open for a wrapped selection');
+      await type('=', 'alpha ==beta== gamma');
+      await wait(() => rows().length === 7, 'A second equals sign closed the picker');
+      assert(view.contentDOM.textContent === 'alpha ==beta== gamma', 'The ignored equals sign was left on screen');
+      rows()[4].dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+      await wait(() => view.state.sliceDoc() === 'alpha ==🟢beta== gamma' && !rows().length, 'Choosing a color did not mark the selection');
+      const { from, to } = view.state.selection.main;
+      assert(view.state.sliceDoc(from, to) === 'beta' && view.hasFocus, 'The wrapped text did not stay selected');
     } finally { view.destroy(); host.remove(); }
   }
-  return { palette: true, keyboard: true, mouse: true, source: true, livePreview: true, defaultAfterEscape: true };
+  return { palette: true, keyboard: true, mouse: true, source: true, livePreview: true, defaultAfterEscape: true, selection: true };
 })
