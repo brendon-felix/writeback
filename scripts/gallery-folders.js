@@ -61,8 +61,26 @@ async (page) => page.evaluate(async () => {
       }), 'Resting items should not be clipped');
     }
     // Keyboard focus spreads a card exactly like hover, which page scripts cannot trigger.
-    projectCard.focus();
-    assert(projectCard.matches(':focus-visible'), 'The folder card did not take visible focus');
+    // An unfocused test window never matches :focus-visible, so let a class stand in for it there.
+    const focused = document.hasFocus();
+    if (!focused) {
+      let patched = 0;
+      for (const sheet of document.styleSheets) for (const rule of sheet.cssRules) {
+        if (!rule.selectorText?.includes('.folder-card') || !rule.selectorText.includes(':focus-visible')) continue;
+        rule.selectorText = rule.selectorText.replaceAll(':focus-visible', ':focus-visible, .test-spread');
+        assert(rule.selectorText.includes('.test-spread'), 'Could not simulate focus');
+        patched++;
+      }
+      assert(patched, 'No folder spread styles were found');
+    }
+    const spread = next => {
+      target.querySelector('.test-spread')?.classList.remove('test-spread');
+      if (!next) { document.activeElement.blur(); return; }
+      next.focus();
+      if (focused) assert(next.matches(':focus-visible'), 'The folder card did not take visible focus');
+      else next.classList.add('test-spread');
+    };
+    spread(projectCard);
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
       await new Promise(resolve => requestAnimationFrame(resolve));
       assert(preview.getAnimations({ subtree: true }).length > 0, 'Spreading should animate');
@@ -78,7 +96,7 @@ async (page) => page.evaluate(async () => {
       assert(a.top >= title.top + title.height * .7, 'Titles behind should stay readable above the item in front');
     }
     for (const path of ['Projects', 'Three', 'Reference', 'Mixed', 'Many']) {
-      card(path).focus();
+      spread(card(path));
       await settle();
       const view = card(path).querySelector('.folder-preview'), box = view.getBoundingClientRect();
       assert([...view.querySelectorAll('.folder-entry, .folder-more')].every(item => {
@@ -88,7 +106,7 @@ async (page) => page.evaluate(async () => {
       assert([...view.querySelectorAll('.nested-item')].every(item => item.getBoundingClientRect().top <
         item.closest('.subfolder-entry').querySelector('.subfolder-face').getBoundingClientRect().top - 5), `${path} should reveal items inside its subfolders`);
     }
-    document.activeElement.blur();
+    spread();
     await settle();
     assert(rises().every((rise, i) => Math.abs(rise - rest[i]) < .5), 'Items should bunch together again');
     assert(preview.querySelector('.folder-more'), 'Folders with additional items should show another sheet behind');
