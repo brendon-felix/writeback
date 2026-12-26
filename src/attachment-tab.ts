@@ -1,7 +1,7 @@
 import { attachmentSpec } from './attachment-preview';
 import { imageSpec } from './image-preview';
 import type { NoteSummary, VaultCatalog } from './native';
-import { baseName, parentPath } from './vault-tree';
+import { baseName, nearestPath, outerFolders, parentPath } from './vault-tree';
 
 export function isWorkbook(path?: string) { return /\.xlsx$/i.test(path ?? ''); }
 
@@ -50,12 +50,13 @@ export function sameLinkTargets(previous: readonly NoteSummary[], next: readonly
 
 export function attachmentResolver(files: readonly NoteSummary[]) {
   const paths = new Map<string, NoteSummary>();
-  const names = new Map<string, NoteSummary | null>();
+  const names = new Map<string, string[]>();
   for (const file of files) {
     if (!file.attachment || !file.path) continue;
     paths.set(file.path, file);
     const name = baseName(file.path);
-    names.set(name, names.has(name) ? null : file);
+    const same = names.get(name);
+    if (same) same.push(file.path); else names.set(name, [file.path]);
   }
   return (target: string, sourcePath: string, wiki: boolean) => {
     if (!target || target.startsWith('//') || /[:\\\p{Cc}]/u.test(target)) return;
@@ -70,7 +71,14 @@ export function attachmentResolver(files: readonly NoteSummary[]) {
       }
       return paths.get(parts.join('/'));
     };
-    return (rooted ? resolve('') : resolve(parentPath(sourcePath)) ?? resolve('')
-      ?? (wiki && !target.includes('/') ? names.get(target) : undefined)) ?? undefined;
+    const direct = (rooted ? undefined : resolve(parentPath(sourcePath))) ?? resolve('');
+    if (direct) return direct;
+    if (!target.split('/').includes('..')) for (const folder of outerFolders(sourcePath)) {
+      const found = resolve(folder);
+      if (found) return found;
+    }
+    const name = rooted ? target.slice(1) : target;
+    const path = wiki && !name.includes('/') ? nearestPath(names.get(name) ?? [], sourcePath) : undefined;
+    return path === undefined ? undefined : paths.get(path);
   };
 }

@@ -64,6 +64,24 @@ export function ancestors(path: string) {
   return result;
 }
 
+/** Of files with the same name, the one sharing the most folders with the source. Undefined if several share as many. */
+export function nearestPath(paths: readonly string[], source: string): string | undefined {
+  if (paths.length < 2) return paths[0];
+  const from = source.split('/').slice(0, -1);
+  let best: string | undefined, most = -1;
+  for (const path of paths) {
+    const folders = path.split('/').slice(0, -1);
+    let shared = 0;
+    while (shared < from.length && folders[shared] === from[shared]) shared++;
+    if (shared > most) { most = shared; best = path; }
+    else if (shared === most) best = undefined;
+  }
+  return best;
+}
+
+/** Folders between the source's own and the root, nearest first. One may be the root of a vault inside this one. */
+export const outerFolders = (source: string) => ancestors(parentPath(source));
+
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const compareNames = (a: string, b: string) => collator.compare(baseName(a), baseName(b)) || (a < b ? -1 : a > b ? 1 : 0);
 

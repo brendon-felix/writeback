@@ -24,10 +24,10 @@ export function attachmentSpec(raw: string, label: string, wiki = true) {
 type Spec = NonNullable<ReturnType<typeof attachmentSpec>>;
 const lifetimes = new WeakMap<HTMLElement, AbortController>();
 export class AttachmentWidget extends WidgetType {
-  constructor(readonly spec: Spec, readonly from: number, readonly block: boolean) { super(); }
+  constructor(readonly spec: Spec, readonly from: number, readonly block: boolean, readonly file?: string) { super(); }
   eq(other: AttachmentWidget) {
     const a = this.spec, b = other.spec;
-    return this.from === other.from && this.block === other.block && a.path === b.path && a.wiki === b.wiki && a.label === b.label && a.page === b.page && a.height === b.height;
+    return this.from === other.from && this.file === other.file && this.block === other.block && a.path === b.path && a.wiki === b.wiki && a.label === b.label && a.page === b.page && a.height === b.height;
   }
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument;

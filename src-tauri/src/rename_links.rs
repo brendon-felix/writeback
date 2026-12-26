@@ -16,7 +16,22 @@ fn parent(path: &str) -> &str {
 pub(crate) struct Catalog<'a> {
     paths: HashMap<&'a str, &'a str>,
     stems: HashMap<&'a str, Option<&'a str>>,
-    names: HashMap<&'a str, Option<&'a str>>,
+    names: HashMap<&'a str, Vec<&'a str>>,
+}
+
+/// Of files with the same name, the one sharing the most folders with the source, unless several tie.
+/// Keep this and `resolve` the same as `nearestPath` and the link resolvers in the frontend.
+fn nearest<'a>(paths: &[&'a str], source: &str) -> Option<&'a str> {
+    let shared = |path: &str| {
+        let folders = |path| parent(path).split('/').filter(|part| !part.is_empty());
+        folders(path)
+            .zip(folders(source))
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    let most = paths.iter().map(|path| shared(path)).max()?;
+    let mut best = paths.iter().filter(|path| shared(path) == most);
+    best.next().copied().filter(|_| best.next().is_none())
 }
 
 impl<'a> Catalog<'a> {
@@ -38,8 +53,11 @@ impl<'a> Catalog<'a> {
         for path in paths {
             result.paths.insert(path, path);
             add(&mut result.stems, stem(path), path);
-            add(&mut result.names, basename(path), path);
-            add(&mut result.names, basename(stem(path)), path);
+            result.names.entry(basename(path)).or_default().push(path);
+            if stem(path) != path {
+                let name = basename(stem(path));
+                result.names.entry(name).or_default().push(path);
+            }
         }
         result
     }
@@ -51,8 +69,24 @@ impl<'a> Catalog<'a> {
                 .map(|p| Some(*p))
                 .or_else(|| self.stems.get(path).copied())
         };
+        let outer = |target: &str| {
+            if target.split('/').any(|part| matches!(part, "." | "..")) {
+                return None;
+            }
+            let mut folder = parent(parent(source));
+            while !folder.is_empty() {
+                if let Some(found) = at(&format!("{folder}/{target}")) {
+                    return Some(found);
+                }
+                folder = parent(folder);
+            }
+            None
+        };
+        let named = |name: &str| nearest(self.names.get(name)?, source);
         if let Some(rooted) = target.strip_prefix('/') {
-            return at(rooted).flatten();
+            return at(rooted)
+                .or_else(|| outer(rooted))
+                .unwrap_or_else(|| named(rooted).filter(|path| wiki && stem(path) == *path));
         }
         let mut parts: Vec<_> = parent(source)
             .split('/')
@@ -71,13 +105,8 @@ impl<'a> Catalog<'a> {
             return found;
         }
         at(target)
-            .or_else(|| {
-                self.names
-                    .get(target)
-                    .copied()
-                    .filter(|entry| wiki || entry.is_some_and(|path| stem(path) != path))
-            })
-            .flatten()
+            .or_else(|| outer(target))
+            .unwrap_or_else(|| named(target).filter(|path| wiki || stem(path) != *path))
     }
 }
 
@@ -369,6 +398,33 @@ pub(crate) fn changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_names_resolve_to_the_nearest_copy() {
+        let paths = [
+            "Main/Files/Soup.png",
+            "Projects/Test/Files/Soup.png",
+            "Main/Files/Deep/Pie.png",
+            "Main/Notes/Tea.md",
+            "Projects/Test/Tea.md",
+        ]
+        .map(String::from);
+        let catalog = Catalog::new(&paths);
+        let get = |target, source, wiki| catalog.resolve(source, target, wiki);
+        let main = "Main/Cook/Soup.md";
+        assert_eq!(get("Soup.png", main, true), Some(paths[0].as_str()));
+        assert_eq!(get("/Soup.png", main, true), Some(paths[0].as_str()));
+        assert_eq!(get("/Files/Soup.png", main, true), Some(paths[0].as_str()));
+        assert_eq!(get("Files/Soup.png", main, false), Some(paths[0].as_str()));
+        assert_eq!(
+            get("Soup.png", "Projects/Test/a.md", true),
+            Some(paths[1].as_str())
+        );
+        assert_eq!(get("Soup.png", "Other/a.md", true), None);
+        assert_eq!(get("Soup.png", main, false), None);
+        assert_eq!(get("Tea", main, true), Some(paths[3].as_str()));
+        assert_eq!(get("/Tea", main, true), None);
+    }
 
     #[test]
     fn rewrites_quoted_property_links_but_not_comments_or_block_strings() {

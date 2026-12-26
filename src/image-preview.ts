@@ -43,10 +43,11 @@ export type LocalImage = { label: string; path: string; mime: string; wiki: bool
 const linkedImages = new WeakMap<HTMLElement, { url?: string; cancelled: boolean; appearance: ReturnType<typeof trackImageBackground> }>();
 
 export class VaultImageWidget extends WidgetType {
-  constructor(readonly spec: LocalImage, readonly from: number) { super(); }
+  /** `file` is what the link resolves to, so the image loads again once a missing file appears. */
+  constructor(readonly spec: LocalImage, readonly from: number, readonly file?: string) { super(); }
   eq(other: VaultImageWidget) {
     const { path, label, width, height, wiki, invert } = other.spec;
-    return this.from === other.from && this.spec.path === path && this.spec.label === label
+    return this.from === other.from && this.file === other.file && this.spec.path === path && this.spec.label === label
       && this.spec.width === width && this.spec.height === height && this.spec.wiki === wiki && this.spec.invert === invert;
   }
   toDOM(view: EditorView) {

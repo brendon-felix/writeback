@@ -274,7 +274,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
         }
         const image = imageSpec(rawPath, info, name === 'WikiEmbed');
         if (image?.path && image.mime && state.facet(loadVaultImage)) {
-          decorations.push(Decoration.replace({ widget: new VaultImageWidget(image, from) }).range(from, to));
+          decorations.push(Decoration.replace({ widget: new VaultImageWidget(image, from, context?.resolve(image.path, context.source)) }).range(from, to));
           return false;
         } else if (image?.remote) {
           const { remote, label } = image;
@@ -283,7 +283,7 @@ export function previewDecorations(state: EditorState): DecorationSet {
           const attachment = attachmentSpec(rawPath, info, name === 'WikiEmbed');
           if (attachment && state.facet(loadVaultImage) && attachments < 4) {
             // Block-styled previews still need an editable line in the height map.
-            decorations.push(Decoration.replace({ widget: new AttachmentWidget(attachment, from, standalone) }).range(from, to));
+            decorations.push(Decoration.replace({ widget: new AttachmentWidget(attachment, from, standalone, context?.resolve(attachment.path, context.source)) }).range(from, to));
             attachments++;
             return false;
           }

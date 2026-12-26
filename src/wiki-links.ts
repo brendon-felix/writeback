@@ -1,5 +1,6 @@
 import { Compartment, Facet } from '@codemirror/state';
 import type { NoteSummary } from './native';
+import { nearestPath, outerFolders } from './vault-tree';
 
 const withoutExtension = (path: string) => path.replace(/\.(?:md|markdown)$/i, '');
 
@@ -8,7 +9,7 @@ export function wikiResolver(notes: NoteSummary[], isVault: boolean) {
   const paths = new Map<string, string>();
   const sourcePaths = new Map<string, string>();
   const stems = new Map<string, string | null>();
-  const names = new Map<string, string | null>();
+  const names = new Map<string, string[]>();
   function add(index: Map<string, string | null>, key: string, id: string) {
     const existing = index.get(key);
     index.set(key, existing === undefined || existing === id ? id : null);
@@ -19,8 +20,10 @@ export function wikiResolver(notes: NoteSummary[], isVault: boolean) {
     sourcePaths.set(id, path);
     add(stems, withoutExtension(path), id);
     const basename = path.slice(path.lastIndexOf('/') + 1);
-    add(names, basename, id);
-    add(names, withoutExtension(basename), id);
+    for (const name of new Set([basename, withoutExtension(basename)])) {
+      const same = names.get(name);
+      if (same) same.push(path); else names.set(name, [path]);
+    }
   }
   const atPath = (path: string) => paths.get(path) ?? stems.get(path);
   return (target: string, sourceId: string): string | undefined => {
@@ -39,7 +42,15 @@ export function wikiResolver(notes: NoteSummary[], isVault: boolean) {
       const match = atPath(parts.join('/'));
       if (match !== undefined) return match ?? undefined;
     }
-    return atPath(path) ?? (!target.startsWith('/') && !path.includes('/') ? names.get(path) ?? undefined : undefined);
+    const direct = atPath(path);
+    if (direct !== undefined) return direct ?? undefined;
+    if (sourcePath && !path.split('/').some(part => part === '..' || part === '.')) for (const folder of outerFolders(sourcePath)) {
+      const match = atPath(`${folder}/${path}`);
+      if (match !== undefined) return match ?? undefined;
+    }
+    if (target.startsWith('/') || path.includes('/')) return undefined;
+    const nearest = nearestPath(names.get(path) ?? [], sourcePath ?? '');
+    return nearest === undefined ? undefined : paths.get(nearest);
   };
 }
 

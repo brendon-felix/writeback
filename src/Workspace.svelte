@@ -1318,8 +1318,11 @@
     const read = () => desktop.vaultImage(id, path, wiki);
     const source = vaultPath(card(id));
     const file = source && workspaceInfo.kind === 'folder' ? resolveAttachment(path, source, wiki) : undefined;
+    if (!file?.path || workspaceInfo.kind !== 'folder') return read();
+    const { root } = workspaceInfo, { path: found } = file;
+    // Read exactly the file the link resolves to; native lookup only covers files newer than the catalog.
     // Link targets keep old timestamps, so look up the current one.
-    return file?.path && workspaceInfo.kind === 'folder' ? readFileOnce(workspaceInfo.root, file.path, card(file.id)?.modifiedMs, read) : read();
+    return readFileOnce(root, found, card(file.id)?.modifiedMs, () => desktop.readAttachment(root, found).catch(reason => read().catch(() => { throw reason; })));
   }
 
   async function readGalleryPreview(id: string) {

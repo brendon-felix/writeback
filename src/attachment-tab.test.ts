@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { namedAttachment } from './attachment-names';
+import { wikiResolver } from './wiki-links';
 import { attachmentResolver, attachmentTab, catalogFiles } from './attachment-tab';
 
 describe('attachment names', () => {
@@ -26,6 +27,21 @@ describe('attachment navigation', () => {
     expect(get('Unique.gif', 'Index.md', true)?.path).toBe('Assets/Unique.gif');
     expect(get('Unique.gif', 'Index.md', false)).toBeUndefined();
     expect(get('../../Private.png', 'Assets/Index.md', false)).toBeUndefined();
+  });
+  it('prefers the copy nearest the note when names repeat, as in a vault inside another', () => {
+    const paths = ['Main/Files/Soup.png', 'Projects/Test/Files/Soup.png'];
+    const find = attachmentResolver(catalogFiles({ folders: [], notes: [], attachments: paths }));
+    const main = 'Main/Cook/Soup.md';
+    for (const target of ['Soup.png', '/Soup.png', 'Files/Soup.png', '/Files/Soup.png']) expect(find(target, main, true)?.path).toBe(paths[0]);
+    expect(find('Files/Soup.png', main, false)?.path).toBe(paths[0]);
+    expect(find('Soup.png', 'Projects/Test/a.md', true)?.path).toBe(paths[1]);
+    expect(find('Soup.png', 'Other/a.md', true)).toBeUndefined();
+    expect(find('Soup.png', main, false)).toBeUndefined();
+    const notes = ['Main/Notes/Tea.md', 'Projects/Test/Tea.md', main].map(path => ({ id: path, path, title: path, group: 'Workspace' as const, modifiedMs: 0 }));
+    const wiki = wikiResolver(notes, true);
+    expect(wiki('Tea', main)).toBe('Main/Notes/Tea.md');
+    expect(wiki('Notes/Tea', main)).toBe('Main/Notes/Tea.md');
+    expect(wiki('/Tea', main)).toBeUndefined();
   });
   it('lists arbitrary files and oversized attachments once without advertising previews', () => {
     const files = catalogFiles({ folders: [], notes: [], attachments: ['Big.pdf', 'Small.pdf'], files: ['Big.pdf', 'Data.bin'],
