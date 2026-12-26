@@ -26,13 +26,13 @@ async (page) => page.evaluate(async () => {
       return note;
     }
     if (command === 'read_vault_attachment') return book.slice(0);
-    if (command === 'read_workbook') {
+    if (command === 'read_editable_file') {
       const response = new Uint8Array(64 + book.byteLength);
       response.set(new TextEncoder().encode(diskRevision));
       response.set(new Uint8Array(book), 64);
       return response.buffer;
     }
-    if (command === 'save_workbook') {
+    if (command === 'save_editable_file') {
       const payload = new Uint8Array(args);
       const size = new DataView(payload.buffer).getUint32(0, true);
       const header = JSON.parse(new TextDecoder().decode(payload.subarray(4, 4 + size)));

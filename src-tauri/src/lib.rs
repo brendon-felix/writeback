@@ -780,6 +780,7 @@ fn workspace_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry
             file.remove(close)?;
         }
         file.append(&action("new-note", "New Note", "CmdOrCtrl+N")?)?;
+        file.append(&action("new-board", "New Whiteboard", "CmdOrCtrl+Shift+N")?)?;
         file.append(&action("new-tab", "New Tab", "CmdOrCtrl+T")?)?;
         let open = MenuItem::with_id(
             app,
@@ -914,14 +915,14 @@ fn unpack_file<T: serde::de::DeserializeOwned>(
 }
 
 #[derive(serde::Deserialize)]
-struct WorkbookPayload {
+struct EditablePayload {
     root: PathBuf,
     path: String,
     revision: String,
 }
 
 #[tauri::command]
-async fn read_workbook(
+async fn read_editable_file(
     window: tauri::WebviewWindow,
     root: PathBuf,
     path: String,
@@ -932,8 +933,8 @@ async fn read_workbook(
         let root = with_workspace(&app.state::<Desktop>(), |workspace| {
             Ok(attachment_root(workspace, &root)?.to_owned())
         })?;
-        let (bytes, revision) = vault::read_workbook(&root, &path)?;
-        // Binary envelope: 64 ASCII hex characters followed by the workbook.
+        let (bytes, revision) = vault::read_editable_file(&root, &path)?;
+        // Binary envelope: 64 ASCII hex characters followed by the file.
         let mut response = revision.into_bytes();
         response.extend_from_slice(&bytes);
         Ok(tauri::ipc::Response::new(response))
@@ -943,18 +944,18 @@ async fn read_workbook(
 }
 
 #[tauri::command]
-async fn save_workbook(
+async fn save_editable_file(
     window: tauri::WebviewWindow,
     request: tauri::ipc::Request<'_>,
 ) -> Result<String> {
     main_window(&window)?;
-    let (details, bytes) = unpack_file::<WorkbookPayload>(request, 8 * 1024 * 1024)?;
+    let (details, bytes) = unpack_file::<EditablePayload>(request, 8 * 1024 * 1024)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let desktop = app.state::<Desktop>();
         let _writer = desktop.vault_writes.blocking_read();
         with_workspace(&desktop, |workspace| {
-            vault::save_workbook(
+            vault::save_editable_file(
                 attachment_root(workspace, &details.root)?,
                 &details.path,
                 &details.revision,
@@ -1511,8 +1512,8 @@ pub fn run() {
             import_dropped_attachments,
             prepare_clipboard_attachments,
             read_vault_attachment,
-            read_workbook,
-            save_workbook,
+            read_editable_file,
+            save_editable_file,
             list_vault_attachments,
             list_local_folder,
             browse_local_file,

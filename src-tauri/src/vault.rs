@@ -246,26 +246,41 @@ fn validate_attachment(extension: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn read_workbook(root: &Path, relative: &str) -> Result<(Vec<u8>, String), String> {
-    if image_extension(Path::new(relative)).as_deref() != Some("xlsx") {
-        return Err("Choose an XLSX workbook inside the vault.".into());
+const BOARD_SUFFIX: &str = ".board.svg";
+
+fn is_board(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(BOARD_SUFFIX)
+}
+
+/// Attachments with an editor of their own. Other SVGs are pictures and stay read-only.
+fn editable_extension(relative: &str) -> Result<&'static str, String> {
+    if is_board(relative) {
+        Ok("svg")
+    } else if image_extension(Path::new(relative)).as_deref() == Some("xlsx") {
+        Ok("xlsx")
+    } else {
+        Err("Choose a workbook or whiteboard inside the vault.".into())
     }
+}
+
+pub(crate) fn read_editable_file(root: &Path, relative: &str) -> Result<(Vec<u8>, String), String> {
+    editable_extension(relative)?;
     attachment_file(root, relative)?;
     let bytes = read_image(root, root, &format!("/{relative}"), None)?;
     let revision = format!("{:x}", Sha256::digest(&bytes));
     Ok((bytes, revision))
 }
 
-pub(crate) fn save_workbook(
+pub(crate) fn save_editable_file(
     root: &Path,
     relative: &str,
     expected: &str,
     bytes: &[u8],
 ) -> Result<String, String> {
-    validate_attachment("xlsx", bytes)?;
-    let (_, revision) = read_workbook(root, relative)?;
+    validate_attachment(editable_extension(relative)?, bytes)?;
+    let (_, revision) = read_editable_file(root, relative)?;
     if revision != expected {
-        return Err("The workbook changed on disk. Your edits have not been saved.".into());
+        return Err("The file changed on disk. Your edits have not been saved.".into());
     }
     let path = attachment_file(root, relative)?;
     crate::workspace::write_bytes(&path, bytes, true)?;
@@ -283,10 +298,17 @@ pub(crate) fn import_attachment(
         image_extension(Path::new(filename)).ok_or("This file type cannot be embedded.")?;
     validate_attachment(&extension, bytes)?;
     let destination = ensure_directory(root, folder)?;
-    let stem = Path::new(filename)
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("Attachment");
+    // Number whiteboards before the whole suffix: "Plan 2.board.svg".
+    let (stem, extension) = if is_board(filename) {
+        let at = filename.len() - BOARD_SUFFIX.len();
+        (&filename[..at], BOARD_SUFFIX[1..].to_owned())
+    } else {
+        let stem = Path::new(filename)
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("Attachment");
+        (stem, extension)
+    };
     // Leave room for a numeric suffix on filesystems with 255-byte names.
     let stem: String = stem
         .char_indices()
@@ -902,18 +924,18 @@ mod tests {
         let index = index(&root, 0);
         assert_eq!(index.attachments, ["Budget.xlsx"]);
         assert_eq!(
-            read_workbook(&root, "Budget.xlsx").unwrap(),
+            read_editable_file(&root, "Budget.xlsx").unwrap(),
             (old.to_vec(), revision.clone())
         );
-        assert!(save_workbook(&root, "Budget.xlsx", "wrong revision", next).is_err());
-        assert!(save_workbook(&root, "Budget.xlsx", &revision, b"not an xlsx").is_err());
-        assert!(save_workbook(&root, "../Budget.xlsx", &revision, next).is_err());
+        assert!(save_editable_file(&root, "Budget.xlsx", "wrong revision", next).is_err());
+        assert!(save_editable_file(&root, "Budget.xlsx", &revision, b"not an xlsx").is_err());
+        assert!(save_editable_file(&root, "../Budget.xlsx", &revision, next).is_err());
         assert_eq!(fs::read(&path).unwrap(), old);
         assert_eq!(
-            save_workbook(&root, "Budget.xlsx", &revision, next).unwrap(),
+            save_editable_file(&root, "Budget.xlsx", &revision, next).unwrap(),
             format!("{:x}", Sha256::digest(next))
         );
-        assert!(save_workbook(&root, "Budget.xlsx", &revision, old).is_err());
+        assert!(save_editable_file(&root, "Budget.xlsx", &revision, old).is_err());
         assert_eq!(fs::read(&path).unwrap(), next);
     }
 
@@ -950,6 +972,26 @@ mod tests {
             assert!(import_attachment(&root, "image.png", png, "Redirect/Outside").is_err());
             assert!(!parent.path().join("Outside").exists());
         }
+    }
+
+    #[test]
+    fn whiteboards_keep_their_suffix_when_numbered_and_save_like_workbooks() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let (old, next) = (b"<svg>old</svg>", b"<svg>next</svg>");
+        let name = "Untitled whiteboard.board.svg";
+        assert_eq!(import_attachment(&root, name, old, "").unwrap(), name);
+        assert_eq!(
+            import_attachment(&root, name, old, "").unwrap(),
+            "Untitled whiteboard 2.board.svg"
+        );
+        let (_, revision) = read_editable_file(&root, name).unwrap();
+        assert!(save_editable_file(&root, name, "wrong revision", next).is_err());
+        assert!(save_editable_file(&root, name, &revision, b"not an svg").is_err());
+        save_editable_file(&root, name, &revision, next).unwrap();
+        assert_eq!(fs::read(root.join(name)).unwrap(), next);
+        fs::write(root.join("Chart.svg"), old).unwrap();
+        assert!(read_editable_file(&root, "Chart.svg").is_err());
     }
 
     #[test]

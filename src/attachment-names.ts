@@ -2,7 +2,7 @@ const known = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp|3gp|flac|m4a|mp3|ogg|wav|mkv
 const reserved = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])$/i;
 
 export function attachmentNameParts(name: string) {
-  const suffix = /\.[a-z0-9]+$/i.exec(name)?.[0] ?? '';
+  const suffix = /(?:\.board\.svg|\.[a-z0-9]+)$/i.exec(name)?.[0] ?? '';
   return { stem: suffix ? name.slice(0, -suffix.length) : name, suffix };
 }
 

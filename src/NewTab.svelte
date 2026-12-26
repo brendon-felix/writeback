@@ -1,14 +1,15 @@
 <script lang="ts">
-  import { ChevronDown, Clock3, FileText, FolderOpen, Search, SquarePen } from 'lucide-svelte';
+  import { ChevronDown, Clock3, FileText, FolderOpen, PenLine, Search, SquarePen } from 'lucide-svelte';
   import type { NoteSummary } from './native';
 
-  let { notes, mod, needsVault, onOpenVault, onSync, onPreview, onOpenNote, onQuickOpen, onOpenFile, onSearch, onNewNote }: {
+  let { notes, mod, needsVault, onOpenVault, onSync, onPreview, onOpenNote, onQuickOpen, onOpenFile, onSearch, onNewNote, onNewBoard }: {
     notes: NoteSummary[]; mod: string; needsVault: boolean;
     onOpenVault: () => void; onSync?: () => void; onPreview: () => void; onOpenNote: (id: string) => void;
-    onQuickOpen: () => void; onOpenFile: () => void; onSearch: () => void; onNewNote: () => void;
+    onQuickOpen: () => void; onOpenFile: () => void; onSearch: () => void; onNewNote: () => void; onNewBoard?: () => void;
   } = $props();
   const actions = $derived([
     { label: 'New note', shortcut: 'N', icon: SquarePen, run: onNewNote },
+    ...(onNewBoard ? [{ label: 'New whiteboard', shortcut: 'Shift N', icon: PenLine, run: onNewBoard }] : []),
     { label: 'Quick open', shortcut: 'P', icon: FileText, run: onQuickOpen },
     { label: 'Open file', shortcut: 'O', icon: FolderOpen, run: onOpenFile },
     { label: 'Search all notes', shortcut: 'Shift F', icon: Search, run: onSearch },

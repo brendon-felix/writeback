@@ -64,14 +64,14 @@ export const desktop = {
     invoke<ImportedAttachments>('import_dropped_attachments', { root, token, names, ...(folder ? { folder } : {}) }),
   prepareClipboard: () => invoke<AttachmentSelection | null>('prepare_clipboard_attachments'),
   readAttachment: (root: string, path: string) => invoke<ArrayBuffer>('read_vault_attachment', { root, path }),
-  readWorkbook: async (root: string, path: string) => {
-    const result = await invoke<ArrayBuffer>('read_workbook', { root, path });
+  readEditable: async (root: string, path: string) => {
+    const result = await invoke<ArrayBuffer>('read_editable_file', { root, path });
     const revision = new TextDecoder().decode(result.slice(0, 64));
-    if (!/^[0-9a-f]{64}$/.test(revision) || result.byteLength <= 64) throw Error('Invalid workbook response.');
+    if (!/^[0-9a-f]{64}$/.test(revision) || result.byteLength <= 64) throw Error('Invalid file response.');
     return { revision, bytes: result.slice(64) };
   },
-  saveWorkbook: (root: string, path: string, revision: string, bytes: Uint8Array) =>
-    invoke<string>('save_workbook', filePayload({ root, path, revision }, bytes)),
+  saveEditable: (root: string, path: string, revision: string, bytes: Uint8Array) =>
+    invoke<string>('save_editable_file', filePayload({ root, path, revision }, bytes)),
   attachments: (root: string) => invoke<string[]>('list_vault_attachments', { root }),
   onAttachmentDrop: (receive: (drop: AttachmentDrop) => void) => listen<AttachmentDrop>('attachment-drop', ({ payload }) => receive(payload)),
   vaultImage: (noteId: string, path: string, wiki: boolean) => invoke<ArrayBuffer>('read_vault_image', { noteId, path, wiki }),

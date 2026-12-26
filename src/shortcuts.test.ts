@@ -63,6 +63,7 @@ it('supports platform window chords and keeps native OS shortcuts unclaimed', ()
     expect(workspaceShortcut(key({ ...mod, key: 'w' }), mac)).toBe('close-tab');
     expect(workspaceShortcut(key({ ...mod, key: 't' }), mac)).toBe('new-tab');
     expect(workspaceShortcut(key({ ...mod, key: 'n' }), mac)).toBe('new-note');
+    expect(workspaceShortcut(key({ ...mod, key: 'N', shiftKey: true }), mac)).toBe('new-board');
     expect(workspaceShortcut(key({ ...mod, key: ' ', code: 'Space', shiftKey: true }), mac)).toBeUndefined();
   }
   expect(workspaceShortcut(key({ key: 'q', ctrlKey: true }), false)).toBe('quit');

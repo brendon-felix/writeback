@@ -315,6 +315,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .status-banner.error { color: var(--danger); }
 .editor-frame { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; --wb-editor-edge: min(calc(50% - 14px), calc(var(--wb-editor-width, 798px) / 2)); }
 .editor-frame[hidden] { display: none; }
+.board-pane { position: absolute; inset: var(--workspace-top-edge) 0 0; min-width: 0; overflow: hidden; }
 .spreadsheet-pane { position: absolute; inset: var(--workspace-top-edge) 0 52px; min-width: 0; overflow: hidden; }
 [data-main-scroll] { scroll-padding-block-start: var(--workspace-top-edge); }
 .gallery-frame { position: relative; flex: 1; min-height: 0; contain: strict; overflow: auto; overscroll-behavior: contain; background: var(--paper); }

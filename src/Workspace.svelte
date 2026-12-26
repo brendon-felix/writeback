@@ -4,7 +4,7 @@
   import { restoreTabActivity, tabsToKeep, type TabActivity } from './tab-lifecycle';
   import { reorderTabs } from './tab-order';
   import type { DropSide } from './tab-order';
-  import { ArrowDownUp, BookOpen, Braces, Check, ChevronRight, CornerDownRight, FileText, Grid2X2, Image as ImageIcon, Inbox, Paperclip, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, Settings2, X } from 'lucide-svelte';
+  import { ArrowDownUp, BookOpen, Braces, Check, ChevronRight, CornerDownRight, FileText, Grid2X2, Image as ImageIcon, Inbox, Paperclip, PenLine, Layers2, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search, Settings2, X } from 'lucide-svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { isTauri } from '@tauri-apps/api/core';
   import WindowControls from './WindowControls.svelte';
@@ -31,7 +31,10 @@
   import AttachmentView from './AttachmentView.svelte';
   import DelimitedEditor from './DelimitedEditor.svelte';
   import WorkbookEditor from './WorkbookEditor.svelte';
-  import type { WorkbookSession } from './workbook-session.svelte';
+  import { WorkbookSession } from './workbook-session.svelte';
+  import BoardEditor from './BoardEditor.svelte';
+  import { boardName, isBoard } from './board';
+  import { BoardSession, openBoard } from './board-session.svelte';
   import { tableDelimiter } from './delimited-table';
   import { attachmentResolver, attachmentTab, catalogFiles, isWorkbook, reuseFiles, sameLinkTargets } from './attachment-tab';
   import { fileFormat, textFormat, formatLabel, isSourceFile, sourceFilename } from './source-formats';
@@ -131,8 +134,8 @@
   const nativeWindow = getCurrentWindow();
   const clampRail = (width: number) => Number.isFinite(width) ? Math.min(310, Math.max(190, width)) : defaultRailWidth;
   const sessions = new Map<string, Session>();
-  const workbooks = new SvelteMap<string, WorkbookSession>();
-  const bufferIds = () => [...sessions.keys(), ...workbooks.keys()];
+  const fileSessions = new SvelteMap<string, WorkbookSession | BoardSession>();
+  const bufferIds = () => [...sessions.keys(), ...fileSessions.keys()];
   const vaultDrag = createVaultDrag();
   const tabDragType = 'application/x-writeback-tab';
   let galleryDragToken: string | undefined;
@@ -469,7 +472,12 @@
   const activePath = $derived(vaultPath(activeNote));
   let attachmentViewer = $state<ReturnType<typeof AttachmentView>>();
   let workbookViewer = $state<ReturnType<typeof WorkbookEditor>>();
-  const activeWorkbookPath = $derived(!activeNote?.generic && isWorkbook(activePath) ? activePath : workbooks.get(active)?.path);
+  const activeSession = $derived(fileSessions.get(active));
+  const activeWorkbook = $derived(activeSession instanceof WorkbookSession ? activeSession : undefined);
+  const activeWorkbookPath = $derived(!activeNote?.generic && isWorkbook(activePath) ? activePath : activeWorkbook?.path);
+  const activeBoard = $derived(activeSession instanceof BoardSession ? activeSession : undefined);
+  let boardViewer = $state<ReturnType<typeof BoardEditor>>();
+  let boardSerial = 0;
   let attachmentPage = $state<number>();
   // Saving or touching a file shouldn't invalidate the link index just because its timestamp changed.
   let indexedFiles: NoteSummary[] = [];
@@ -613,8 +621,8 @@
     const view = tabView(tab);
     if ('galleryPath' in view) return baseName(view.galleryPath) || 'Gallery';
     if ('searchQuery' in view) return view.searchQuery.trim() || 'Search all notes';
-    const workbook = workbooks.get(view.id);
-    return card(view.id)?.title ?? (workbook ? baseName(workbook.path) : 'New tab');
+    const workbook = fileSessions.get(view.id);
+    return card(view.id)?.title ?? (workbook ? baseName(workbook.path) || boardName : 'New tab');
   }
   function nextTabKey() {
     let key: string;
@@ -650,7 +658,7 @@
     if ('searchQuery' in entry) return true;
     return 'galleryPath' in entry
       ? workspaceInfo.kind === 'folder' && (!entry.galleryPath || vaultFolders.includes(entry.galleryPath))
-      : !entry.id || workbooks.has(entry.id) || summaries.some(note => note.id === entry.id && !note.generic);
+      : !entry.id || fileSessions.has(entry.id) || summaries.some(note => note.id === entry.id && !note.generic);
   }
   function nearestGalleryPath(path: string) {
     while (path && !vaultFolders.includes(path)) path = parentPath(path);
@@ -674,10 +682,11 @@
     if (event.key !== 'Escape' || event.repeat || event.isComposing || event.defaultPrevented ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || document.fullscreenElement ||
         !(target instanceof Element) || !canReturnToGallery()) return;
-    const pane = document.querySelector('.attachment-pane, .spreadsheet-pane');
+    const pane = document.querySelector('.attachment-pane, .spreadsheet-pane, .board-pane');
     if (!pane || target !== document.body && !pane.contains(target)) return;
     event.preventDefault();
-    if (!target.matches('input, textarea, select')) goInHistory(backTarget);
+    // The board keeps its text input focused, and handles Escape itself while it is in use.
+    if (activeBoard || !target.matches('input, textarea, select')) goInHistory(backTarget);
     else if (activeWorkbookPath) workbookViewer?.focus(false);
     else if (showTable) tableGrid?.focus(false);
     else void attachmentViewer?.focus();
@@ -796,7 +805,7 @@
     const kept = tabsToKeep(tabs, tabActivity, Date.now(), id => {
       const note = tabNote(id);
       const session = sessions.get(note);
-      const workbook = workbooks.get(note);
+      const workbook = fileSessions.get(note);
       return protectedTabs.has(id) || closingTabs.has(id) || workbook?.dirty === true || workbook?.saving === true || (!!session &&
         (session.text !== session.saved || !!session.pending || !!session.error));
     });
@@ -865,7 +874,7 @@
 
   async function flush(id: string): Promise<boolean> {
     if (discarding.has(id)) return true;
-    const workbook = workbooks.get(id);
+    const workbook = fileSessions.get(id);
     if (workbook) return workbook.flush();
     const session = sessions.get(id);
     if (!session) return true;
@@ -917,7 +926,7 @@
           clearTimeout(session.timer);
         }
         await Promise.all([...sessions.values()].map(session => session.pending));
-        await Promise.all([...workbooks.values()].map(workbook => workbook.settle()));
+        await Promise.all([...fileSessions.values()].map(workbook => workbook.settle()));
       }
       const saved = discard ? [] : await Promise.all(ids.map(flush));
       const failed = ids[saved.indexOf(false)];
@@ -964,7 +973,7 @@
     if (!id || discarding.has(id)) return;
     noteNavigator = undefined;
     // Returning to a tab or history entry must not launch another app.
-    if (card(id)?.generic && !workbooks.has(id) && options?.historyIndex === undefined && !options?.reload) {
+    if (card(id)?.generic && !fileSessions.has(id) && options?.historyIndex === undefined && !options?.reload) {
       // A double-click or a held key is still one request.
       const now = performance.now();
       const repeated = externalOpen?.id === id && now - externalOpen.at < 1000;
@@ -989,8 +998,15 @@
     heading ??= replay?.heading;
     const ordinal = ++openOrdinal;
     openingNote = { tab, ordinal };
-    const attachment = card(id)?.attachment || workbooks.has(id);
+    const attachment = card(id)?.attachment || fileSessions.has(id);
     try {
+      const boardPath = vaultPath(card(id));
+      if (attachment && boardPath && isBoard(boardPath) && !card(id)?.generic && !fileSessions.has(id) && workspaceInfo.kind === 'folder') {
+        const board = await openBoard(workspaceInfo.root, boardPath, card(id)!.modifiedMs);
+        if (ordinal !== openOrdinal) return;
+        // Without readable board data, this is shown as an ordinary picture.
+        if (board) fileSessions.set(id, board);
+      }
       let session = sessions.get(id);
       if (!attachment && (!session || options?.reload)) {
         const previousText = session?.text;
@@ -1073,10 +1089,10 @@
         replaceSummary(note.summary);
       }
       if (tab === sourceTab && from && from !== id) {
-        if (workbooks.has(from)) {
+        if (fileSessions.has(from)) {
           const saved = await flush(from);
           if (ordinal !== openOrdinal) return;
-          if (!saved) { error = workbooks.get(from)?.problem ?? 'Could not save the workbook.'; return; }
+          if (!saved) { error = fileSessions.get(from)?.problem ?? 'Could not save the file.'; return; }
         }
         const previous = sessions.get(from);
         while (previous && (previous.text !== previous.saved || previous.pending)) {
@@ -1135,7 +1151,8 @@
         message = '';
         persistLayout();
         if (focus) {
-          if (activeWorkbookPath) workbookViewer?.focus(!startParked);
+          if (activeBoard) boardViewer?.focus();
+          else if (activeWorkbookPath) workbookViewer?.focus(!startParked);
           else void attachmentViewer?.focus();
         }
         return;
@@ -1194,7 +1211,7 @@
   }
 
   function discardWorkbook(id: string) {
-    workbooks.delete(id);
+    fileSessions.delete(id);
     if (closeProblem?.id === id) closeProblem = undefined;
     if (!card(id)) remapVaultEntries(new Map([[id, undefined]]));
     if (active === id || !active) error = '';
@@ -1396,16 +1413,19 @@
   async function closeTab(tab: string, discard = false) {
     if (quitting || closingTabs.has(tab) || !tabs.includes(tab)) return;
     const workbookId = tabNote(tab);
-    const workbook = workbooks.get(workbookId);
+    const workbook = fileSessions.get(workbookId);
     if (workbook && !tabs.some(other => other !== tab && tabNote(other) === workbookId)) {
       closingTabs.add(tab);
       try {
         if (discard) await workbook.settle();
         else if (!await flush(workbookId)) {
-          closeProblem = { id: workbookId, text: `Could not save the workbook. The tab is still available. ${workbook.problem}` };
+          closeProblem = { id: workbookId, text: `Could not save the file. The tab is still available. ${workbook.problem}` };
           return;
         }
-        workbooks.delete(workbookId);
+        // Saving a new whiteboard gives it a file, and so another ID.
+        const id = tabNote(tab);
+        fileSessions.delete(id);
+        if (!card(id)) recent = recent.filter(other => other !== id);
       } finally { closingTabs.delete(tab); }
     }
     const index = tabs.indexOf(tab);
@@ -1607,6 +1627,7 @@
       { id: 'quick-open-new-tab', label: 'Quick Open in New Tab', keywords: 'switcher open file', run: () => { void showPicker('open-new'); } },
       { id: 'search-all', label: 'Search All Notes', icon: Search, shortcut: `${mod} Shift F`, keywords: 'text vault workspace', run: showSearch },
       { id: 'new-note', label: 'New Note', icon: Plus, shortcut: `${mod} N`, run: () => { void createNote(); } },
+      { id: 'new-board', label: 'New Whiteboard', icon: PenLine, shortcut: `${mod} Shift N`, keywords: 'board canvas draw sketch handwrite', run: () => { void createBoard(); } },
       ...(tab ? [{ id: 'new-note-current-tab', label: 'New Note in Current Tab', run: () => { void createNote(true); } }] : []),
       ...noteCommands,
       ...table.map(command => ({ ...command, run: withView(command.run) })),
@@ -1771,6 +1792,31 @@
     finally { creatingNote = false; }
   }
 
+  /** Open a blank whiteboard. Its file is created by the first stroke or character. */
+  async function createBoard() {
+    if (!loaded || quitting || switchingWorkspace || vaultChanging) return;
+    if (workspaceInfo.kind === 'none') await openWorkspace();
+    if (workspaceInfo.kind !== 'folder') {
+      if (workspaceInfo.kind === 'preview') message = 'Open a folder as a vault to use whiteboards.';
+      return;
+    }
+    const { root } = workspaceInfo;
+    const draft = `board-draft:${++boardSerial}`;
+    const session: BoardSession = new BoardSession(root, '', 0, '', [], {
+      folder: defaultNoteFolder(galleryVisible ? undefined : activePath) ?? '',
+      created: path => {
+        if (workspaceInfo.kind !== 'folder' || workspaceInfo.root !== root || fileSessions.get(draft) !== session) return;
+        const id = `attachment:${path}`, now = Date.now();
+        ++catalogOrdinal; // A scan already under way may have missed this file.
+        replaceSummary({ id, title: baseName(path), path, group: 'Workspace', attachment: true, modifiedMs: now, createdMs: now });
+        remapVaultEntries(new Map([[draft, id]]));
+        persistLayout();
+      },
+    });
+    fileSessions.set(draft, session);
+    await openNote(draft);
+  }
+
   async function duplicateCurrentNote(view: EditorView, path: string) {
     if (editor !== view || activePath !== path || creatingNote || vaultChanging || switchingWorkspace || quitting) return;
     const parent = parentPath(path);
@@ -1837,7 +1883,7 @@
     destroyEditor();
     clearTimeout(positionTimer);
     sessions.clear();
-    workbooks.clear();
+    fileSessions.clear();
     notePreviews.clear();
     attachmentPreviews.clear();
     workspaceInfo = info;
@@ -2001,7 +2047,7 @@
       const path = vaultPath(file);
       if (!path) return [];
       const note = sessions.get(file.id);
-      const book = workbooks.get(file.id);
+      const book = fileSessions.get(file.id);
       return note && (note.pending || note.text !== note.saved) || book?.dirty || book?.saving ? [path] : [];
     });
   }
@@ -2017,11 +2063,12 @@
       const session = sessions.get(file.id);
       // A revision check still protects dirty buffers on save. Never replace
       // or close one just because its file changed or went away on disk.
-      const workbook = workbooks.get(file.id);
+      const workbook = fileSessions.get(file.id);
       if (workbook?.dirty || workbook?.saving || session && (session.pending || session.text !== session.saved)) {
         if (!next && active === file.id) error = 'This file moved or was deleted outside Writeback. Your unsaved edits are still open.';
         continue;
       }
+      if (next && file.modifiedMs !== next.modifiedMs && workbook instanceof BoardSession) void workbook.refresh();
       if (!next) removed.set(file.id, undefined);
       else if (session && file.modifiedMs !== next.modifiedMs) {
         if (active === file.id) reload = true;
@@ -2165,11 +2212,11 @@
           sessions.set(next, session);
         }
       }
-      const workbook = workbooks.get(old);
+      const workbook = fileSessions.get(old);
       if (workbook) {
-        workbooks.delete(old);
+        fileSessions.delete(old);
         const path = next && vaultPath(card(next));
-        if (next && path) { workbook.path = path; workbooks.set(next, workbook); }
+        if (next && path) { workbook.path = path; fileSessions.set(next, workbook); }
       }
       if (next !== undefined && positions[old]) positions[next] = positions[old];
       delete positions[old];
@@ -2184,14 +2231,14 @@
     const affected = vaultPaths(summaries);
     // Keep stale buffers in the preflight even if their disk paths have vanished.
     for (const [id, session] of sessions) if (session.path) affected.set(id, session.path);
-    for (const [id, workbook] of workbooks) affected.set(id, workbook.path);
+    for (const [id, workbook] of fileSessions) if (workbook.path) affected.set(id, workbook.path);
     return affected;
   }
 
   async function saveBeforeVaultChange(affected: Map<string, string>, paths: string[], updateLinks = false) {
     for (const [id, previous] of affected) {
       if (!updateLinks && !paths.some(path => containsPath(path, previous))) continue;
-      if (workbooks.has(id) && !await flush(id)) throw new Error(`Save pending edits in “${previous}” before changing the vault.`);
+      if (fileSessions.has(id) && !await flush(id)) throw new Error(`Save pending edits in “${previous}” before changing the vault.`);
       while (sessions.has(id)) {
         if (!await flush(id)) throw new Error(`Save pending edits in “${previous}” before changing the vault.`);
         const session = sessions.get(id);
@@ -3275,6 +3322,7 @@
         break;
       case 'focus-mode': toggleFocusMode(); break;
       case 'new-note': if (!picker) void createNote(); break;
+      case 'new-board': if (!picker) void createBoard(); break;
       case 'add-property':
         if (galleryVisible || activeSource || !editor || picker || editor.state.readOnly) return false;
         if (!live) switchLive(true, false);
@@ -3306,7 +3354,7 @@
       return;
     }
     const command = workspaceShortcut(event, mod === '⌘');
-    if (event.repeat && (command === 'close-tab' || command === 'new-tab' || command === 'new-note' || command === 'file-tree' || command === 'command-palette')) {
+    if (event.repeat && (command === 'close-tab' || command === 'new-tab' || command === 'new-note' || command === 'new-board' || command === 'file-tree' || command === 'command-palette')) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -3585,6 +3633,7 @@
                   {#if tabActivity.get(tab)?.pinned}<Pin size={15} aria-label="Pinned" role="img" />
                   {:else if 'searchQuery' in location}<Search size={15} aria-label="Search" role="img" />
                   {:else if id === undefined}<Grid2X2 size={15} aria-label="Gallery" role="img" />
+                  {:else if isBoard(note?.path) || fileSessions.get(id) instanceof BoardSession}<PenLine size={15} />
                   {:else if note?.attachment}{#if attachmentTab(note.path ?? '')?.kind === 'image'}<ImageIcon size={15} />{:else}<Paperclip size={15} />{/if}
                   {:else}<FileText size={15} />{/if}<span>{title}</span></button>
                 <button class="tab-close" title="Close tab" aria-label={`Close ${id === '' ? 'new tab' : title}`} onclick={() => closeTab(tab)}><X size={13} /></button>
@@ -3653,7 +3702,7 @@
 
   <span class="sr-only" role="status">{tabAnnouncement}</span>
   <main class="note-pane" aria-label="Note workspace" style:--wb-editor-width={`${readableWidth ? editorWidth : editorAvailable || editorWidth}px`} style:--wb-editor-font-size={`${editorFontSize}px`}
-    use:watchTitlebarUnderlap={{ active, activeTab, galleryVisible, searchVisible, showTable, activeWorkbookPath, attachment: activeNote?.attachment, loaded }}>
+    use:watchTitlebarUnderlap={{ active, activeTab, galleryVisible, searchVisible, showTable, activeWorkbookPath, activeBoard, attachment: activeNote?.attachment, loaded }}>
     <div class="top-edge" aria-hidden="true"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header class="window-bar" onmousedown={dragHeader} onwheel={scrollUnderHeader}>
@@ -3688,7 +3737,7 @@
           {#if activePath}
             <button type="button" class="note-title" title={`${activePath} — Rename file (F2)`} aria-label={`Rename ${baseName(activePath)}`} onclick={renameActiveNote}>{baseName(activePath)}</button>
           {:else}
-            <strong title={activeNote?.path}>{searchVisible ? 'Search' : activeNote?.title ?? (activeWorkbookPath ? baseName(activeWorkbookPath) : loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
+            <strong title={activeNote?.path}>{searchVisible ? 'Search' : activeNote?.title ?? (activeBoard ? boardName : activeWorkbookPath ? baseName(activeWorkbookPath) : loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
           {/if}
         {/if}
       </nav>
@@ -3705,9 +3754,9 @@
     {/if}
     {#if message}<div class="status-banner" role="status"><span>{message}</span><button aria-label="Dismiss message" onclick={() => message = ''}><X size={14} /></button></div>{/if}
     {#if aiIssue && aiSettings.mode !== 'off'}<div class="status-banner" role="status"><span>{aiIssue}</span><button onclick={() => showSettings('ai')}>AI settings</button><button aria-label="Dismiss AI message" onclick={() => aiIssue = ''}><X size={14} /></button></div>{/if}
-    <div class="editor-frame" hidden={!active || !!activeNote?.attachment || !!activeWorkbookPath || showTable} bind:this={editorFrame}>
+    <div class="editor-frame" hidden={!active || !!activeNote?.attachment || !!activeWorkbookPath || !!activeBoard || showTable} bind:this={editorFrame}>
       <div id="note-editor" class="editor-host" bind:this={editorHost} bind:clientWidth={editorAvailable}></div>
-      {#if active && !activeNote?.attachment && readableWidth && editorAvailable && editorFrame}
+      {#if active && !activeNote?.attachment && !activeBoard && readableWidth && editorAvailable && editorFrame}
         <EditorWidthHandle bind:width={editorWidth} available={editorAvailable} frame={editorFrame} oncommit={persistLayout} />
       {/if}
     </div>
@@ -3743,13 +3792,18 @@
           busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} />
       {/key}
     {/if}
-    {#if !galleryVisible && activeWorkbookPath && workspaceInfo.kind === 'folder'}
+    {#if !galleryVisible && activeBoard}
+      <!-- Keyed by session: a new board's ID changes when its file is created. -->
+      {#key activeBoard}
+        <section class="board-pane" aria-label="Whiteboard"><BoardEditor bind:this={boardViewer} session={activeBoard} {mod} /></section>
+      {/key}
+    {:else if !galleryVisible && activeWorkbookPath && workspaceInfo.kind === 'folder'}
       {@const id = active}
       {#key id}
         <section class="spreadsheet-pane" aria-label="Workbook editor">
           <WorkbookEditor bind:this={workbookViewer} root={workspaceInfo.root} path={activeWorkbookPath}
-            modifiedMs={activeNote?.modifiedMs ?? workbooks.get(id)?.modifiedMs ?? 0}
-            session={workbooks.get(id)} onloaded={book => workbooks.set(id, book)} ondiscard={() => discardWorkbook(id)} />
+            modifiedMs={activeNote?.modifiedMs ?? activeWorkbook?.modifiedMs ?? 0}
+            session={activeWorkbook} onloaded={book => fileSessions.set(id, book)} ondiscard={() => discardWorkbook(id)} />
         </section>
       {/key}
     {:else if !galleryVisible && activeNote?.attachment && activePath && workspaceInfo.kind === 'folder'}
@@ -3760,10 +3814,10 @@
     {:else if !galleryVisible && !searchVisible && !active && loaded}
       <div class="launcher-frame" tabindex="-1" bind:this={launcher}>
         <NewTab notes={recentNotes} {mod} needsVault={workspaceInfo.kind === 'none'} onOpenVault={() => openWorkspace()} onSync={() => showSettings('sync')} onPreview={() => openWorkspace(true)}
-          onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={() => showSearch()} onNewNote={() => createNote()} />
+          onOpenNote={openNote} onQuickOpen={() => showPicker('open')} onOpenFile={workspaceInfo.kind === 'none' ? browseDirect : showFiles} onSearch={() => showSearch()} onNewNote={() => createNote()} onNewBoard={workspaceInfo.kind === 'folder' ? () => createBoard() : undefined} />
       </div>
     {/if}
-    {#if active && !activeNote?.attachment && !activeWorkbookPath && !galleryVisible}
+    {#if active && !activeNote?.attachment && !activeWorkbookPath && !activeBoard && !galleryVisible}
       {#if activeDelimiter}
         <button type="button" class="display-toggle glass" aria-label={showTable ? 'Show Source' : 'Show Table'} title={showTable ? 'Show Source' : 'Show Table'} onclick={toggleTableSource}>
           {#if showTable}<Braces size={17} aria-hidden="true" />{:else}<Grid2X2 size={17} aria-hidden="true" />{/if}

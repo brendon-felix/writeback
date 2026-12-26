@@ -25,7 +25,7 @@ async (page) => page.evaluate(async () => {
     if (command === 'vault_catalog') return { notes: Object.keys(notes).map(summary), folders: [], attachments: Object.keys(files), attachmentTimes: {} };
     if (command === 'read_note') { const path = args.id.slice(6); return { summary: summary(path), revision: '1', text: notes[path] }; }
     if (command === 'read_vault_attachment') return files[args.path].slice(0);
-    if (command === 'read_workbook') { const out = new Uint8Array(64 + files[args.path].byteLength); out.fill(97, 0, 64); out.set(new Uint8Array(files[args.path]), 64); return out.buffer; }
+    if (command === 'read_editable_file') { const out = new Uint8Array(64 + files[args.path].byteLength); out.fill(97, 0, 64); out.set(new Uint8Array(files[args.path]), 64); return out.buffer; }
     if (command === 'pending_local_files') return { notes: [], errors: [] };
   }, { shouldMockEvents: true });
   const key = `writeback.layout.1.vault:${root}`;

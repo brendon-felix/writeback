@@ -1,16 +1,9 @@
+import { FileSession } from './file-session.svelte';
 import { desktop } from './native';
 import type { Workbook } from './xlsx-table';
 
-export class WorkbookSession {
-  version = $state(0);
-  saved = $state(0);
-  saving = $state(false);
-  problem = $state('');
-  private pending?: Promise<boolean>;
-
-  constructor(readonly root: string, public path: string, readonly modifiedMs: number, private revision: string, readonly book: Workbook) {}
-
-  get dirty() { return this.version !== this.saved; }
+export class WorkbookSession extends FileSession {
+  constructor(root: string, path: string, modifiedMs: number, revision: string, readonly book: Workbook) { super(root, path, modifiedMs, revision); }
 
   edit(sheet: number, row: number, column: number, value: string) {
     try {
@@ -20,32 +13,12 @@ export class WorkbookSession {
     } catch (reason) { this.problem = reason instanceof Error ? reason.message : String(reason); }
   }
 
-  async flush(): Promise<boolean> {
-    if (this.pending && !await this.pending) return false;
-    if (!this.dirty) return true;
-    // Another caller may have started a save when an earlier write settled.
-    if (this.pending) return this.flush();
-    const version = this.version;
-    this.saving = true;
-    this.pending = (async () => {
-      try {
-        this.revision = await desktop.saveWorkbook(this.root, this.path, this.revision, this.book.save());
-        this.saved = version;
-        this.problem = '';
-        return true;
-      } catch (reason) {
-        this.problem = reason instanceof Error ? reason.message : String(reason);
-        return false;
-      }
-    })().finally(() => { this.pending = undefined; this.saving = false; });
-    if (!await this.pending) return false;
-    return this.dirty ? this.flush() : true;
+  protected async write() {
+    this.revision = await desktop.saveEditable(this.root, this.path, this.revision, this.book.save());
   }
-
-  async settle() { if (this.pending) await this.pending; }
 }
 
 export async function openWorkbook(root: string, path: string, modifiedMs: number) {
-  const [{ bytes, revision }, { readWorkbook }] = await Promise.all([desktop.readWorkbook(root, path), import('./xlsx-table')]);
+  const [{ bytes, revision }, { readWorkbook }] = await Promise.all([desktop.readEditable(root, path), import('./xlsx-table')]);
   return new WorkbookSession(root, path, modifiedMs, revision, readWorkbook(bytes));
 }

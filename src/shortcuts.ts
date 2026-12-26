@@ -1,6 +1,6 @@
 export type WorkspaceShortcut = 'search-all' | 'find' | 'find-next' | 'find-previous' | 'settings' | 'focus-mode'
   | 'new-tab' | 'next-tab' | 'previous-tab' | 'open-file' | 'browse-file' | 'open-vault' | 'quick-open' | 'link' | 'save' | 'refresh'
-  | 'command-palette' | 'sidebar' | 'file-tree' | 'new-note' | 'add-property' | 'fullscreen' | 'minimize' | 'close-tab' | 'quit';
+  | 'command-palette' | 'sidebar' | 'file-tree' | 'new-note' | 'new-board' | 'add-property' | 'fullscreen' | 'minimize' | 'close-tab' | 'quit';
 
 type Key = Pick<KeyboardEvent, 'key' | 'code' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'isComposing'>
   & Partial<Pick<KeyboardEvent, 'getModifierState'>>;
@@ -25,6 +25,7 @@ export function workspaceShortcut(event: Key, mac: boolean): WorkspaceShortcut |
   if (letter === 'o') return shift ? 'browse-file' : 'open-file';
   if (shift && letter === 'e') return 'file-tree';
   if (shift && letter === 'p') return 'command-palette';
+  if (shift && letter === 'n') return 'new-board';
   if (letter === 'k') return shift ? 'link' : 'command-palette';
   if (shift) return;
   switch (letter) {

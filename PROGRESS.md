@@ -144,6 +144,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Gallery folder cards now preview subfolders after recent files, up to six items in total, so folders without direct files are no longer blank. Verify with `scripts/gallery-folders.js`.
 - Gallery folder previews are an open folder in front-on, top-down CSS perspective, with up to three files and tabbed subfolders filed front to back. A blank rear sheet marks additional items. Verify with `scripts/gallery-folders.js`.
 
+- Whiteboards, step 1: file-backed `.board.svg` boards with mouse/pen drawing, type-anywhere text, undo/redo, panning and autosave (`src/board.ts`, `src/board-session.svelte.ts`, `src/BoardEditor.svelte`). Workbooks and boards share `FileSession` and the `read_editable_file`/`save_editable_file` commands. Next: select/move, eraser, colours and zoom; then Gallery/embed polish; then pen and touch tuning on real hardware.
+
 - Switching between Source and Live Preview keeps the caret's line, or the middle visible line when the caret is off screen, at the same height (`src/mode-scroll.ts`). Switching straight back restores the original position. Verify with `scripts/mode-scroll.js`.
 
 - Gallery previews render callouts with Live Preview's parser, icons and colors, including nested and collapsed ones, and render sanitized, non-interactive HTML. Verify with `scripts/gallery-callouts.js` and `src/gallery-preview.test.ts`.
