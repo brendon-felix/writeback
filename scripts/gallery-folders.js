@@ -23,6 +23,8 @@ async (page) => page.evaluate(async () => {
     { path: 'Many', folders: Array.from({ length: 8 }, (_, i) => ({ path: `Many/Sub ${i + 1}`, folders: [], notes: [] })), notes: [] },
   ] };
   const target = document.getElementById('app');
+  // A real pointer resting over the test window would spread a card mid-check.
+  target.style.pointerEvents = 'none';
   let opened;
   const app = mount(VaultGallery, { target, props: {
     folder, cardSize: 'medium', onFolder: path => { opened = path; }, busy: false,
