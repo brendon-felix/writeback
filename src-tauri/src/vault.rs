@@ -772,8 +772,59 @@ fn index_up_to(root: &Path, max_bytes: u64, limit: usize, known: &mut TextFiles)
         Some(children)
     })
     .flatten()
-    .take(limit);
-    for entry in entries {
+    .take(limit)
+    .map(|entry| {
+        let metadata = entry
+            .file_type()
+            .is_file()
+            .then(|| entry.metadata().ok())
+            .flatten();
+        (entry, metadata)
+    })
+    .collect::<Vec<_>>();
+    // Reading unknown files is the slow part of a first scan, so share it between threads.
+    let unknown: Vec<_> = entries
+        .iter()
+        .filter_map(|(entry, metadata)| {
+            let meta = metadata.as_ref()?;
+            let path = entry.path();
+            if meta.len() > max_bytes || previewable(path) || text_path(root, path) {
+                return None;
+            }
+            let modified = meta.modified().ok();
+            match known.get(path) {
+                Some(&(len, time, text)) if len == meta.len() && time == modified => {
+                    checked.insert(path.to_owned(), (len, time, text));
+                    None
+                }
+                _ => Some((path, meta, modified)),
+            }
+        })
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let check = || {
+        let mut found = Vec::new();
+        while let Some(&(path, meta, modified)) =
+            unknown.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        {
+            let text = crate::text_encoding::is_text_file(path, meta, max_bytes);
+            found.push((path.to_owned(), (meta.len(), modified, text)));
+        }
+        found
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    if unknown.len() < 32 || threads == 1 {
+        checked.extend(check());
+    } else {
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..threads).map(|_| scope.spawn(check)).collect();
+            for worker in workers {
+                checked.extend(worker.join().unwrap_or_default());
+            }
+        });
+    }
+    drop(unknown);
+    for (entry, metadata) in entries {
         if entry.file_type().is_dir() {
             if let Ok(path) = entry.path().strip_prefix(root) {
                 index.folders.push(relative_path(path));
@@ -786,22 +837,11 @@ fn index_up_to(root: &Path, max_bytes: u64, limit: usize, known: &mut TextFiles)
             if !path.split('/').all(|segment| part(segment).is_ok()) {
                 continue;
             }
-            let metadata = entry.metadata().ok();
-            let text = metadata.as_ref().is_some_and(|meta| {
-                if meta.len() > max_bytes || previewable(entry.path()) {
-                    return false;
-                }
-                if text_path(root, entry.path()) {
-                    return true;
-                }
-                let modified = meta.modified().ok();
-                let text = match known.get(entry.path()) {
-                    Some(&(len, time, text)) if len == meta.len() && time == modified => text,
-                    _ => crate::text_encoding::is_text_file(entry.path(), meta, max_bytes),
-                };
-                checked.insert(entry.path().to_owned(), (meta.len(), modified, text));
-                text
-            });
+            let text = metadata
+                .as_ref()
+                .is_some_and(|meta| meta.len() <= max_bytes && !previewable(entry.path()))
+                && (text_path(root, entry.path())
+                    || checked.get(entry.path()).is_some_and(|&(_, _, text)| text));
             if text {
                 index.notes.insert(id(entry.path()), entry.into_path());
                 continue;

@@ -12,7 +12,7 @@ async (page) => page.evaluate(async () => {
   };
   const folder = { path: '', notes: [], folders: [
     { path: 'Empty', folders: [], notes: [] }, projects,
-    { path: 'Six', folders: [], notes: Array.from({ length: 6 }, (_, i) => note(`Note ${i + 1}`, i + 1, 'Six')) },
+    { path: 'Three', folders: [], notes: Array.from({ length: 3 }, (_, i) => note(`Note ${i + 1}`, i + 1, 'Three')) },
     { path: 'Reference', folders: [{ path: 'Reference/Old', folders: [], notes: [note('Old note', 100, 'Reference/Old')] }], notes: [] },
     { path: 'Mixed', folders: [
       { path: 'Mixed/Mixed one', folders: [{ path: 'Mixed/Mixed one/Deep', folders: [], notes: [] }], notes: [note('Inner', 1, 'Mixed/Mixed one')] },
@@ -32,7 +32,7 @@ async (page) => page.evaluate(async () => {
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   try {
     assert(meta('Projects') === '7 notes · 1 subfolder', 'Folder counts should cover its immediate children');
-    assert(titles('Projects') === 'Launch,Brief,Draft,Roadmap,Notes,Budget', 'Preview should show only the six newest direct notes, newest first');
+    assert(titles('Projects') === 'Launch,Brief,Draft', 'Preview should show only the three newest direct notes, newest first');
     const projectCard = card('Projects');
     const preview = projectCard.querySelector('.folder-preview');
     const surface = getComputedStyle(projectCard);
@@ -52,22 +52,21 @@ async (page) => page.evaluate(async () => {
     }
     assert(entries.every(entry => getComputedStyle(entry).rotate === 'none'), 'The stack should have straight cards');
     assert(getComputedStyle(preview).maskImage.includes('linear-gradient'), 'Folders with additional files should fade at the end of the stack');
-    const exact = card('Six').querySelector('.folder-preview');
-    assert(exact.querySelectorAll('.folder-entry').length === 6 && getComputedStyle(exact).maskImage === 'none',
-      'Six files should fill the stack without a fade');
+    const exact = card('Three').querySelector('.folder-preview');
+    assert(exact.querySelectorAll('.folder-entry').length === 3 && getComputedStyle(exact).maskImage === 'none',
+      'Three files should fill the stack without a fade');
     assert(preview.getAttribute('aria-hidden') === 'true' && !preview.querySelector('button, a, [tabindex]'), 'Miniatures should be decorative, not separate controls');
     assert([surface.paddingLeft, surface.paddingRight, surface.paddingBottom].every(padding => parseFloat(padding) <= 10),
       'Folder preview should sit close to the side and bottom edges');
     assert(meta('Empty') === 'Empty folder' && !titles('Empty'), 'Empty folders should have no note preview');
-    const contents = path => Array.from(card(path).querySelectorAll('.subfolder-entry .mini-item'), item => item.textContent.trim()).join(',');
-    assert(meta('Reference') === '1 subfolder' && titles('Reference') === 'Old' && contents('Reference') === 'Old note',
-      'Subfolder-only cards should preview the subfolder and its contents');
-    assert(titles('Mixed') === 'Loose,Mixed one,Mixed two' && contents('Mixed') === 'Deep,Inner',
+    assert(meta('Reference') === '1 subfolder' && titles('Reference') === 'Old' && card('Reference').querySelector('.subfolder-entry svg'),
+      'Subfolder-only cards should show the subfolder');
+    assert(titles('Mixed') === 'Loose,Mixed one,Mixed two',
       'Subfolders should follow files in a mixed preview');
     assert(getComputedStyle(card('Mixed').querySelector('.folder-preview')).maskImage === 'none', 'A complete mixed stack should not fade');
     const many = card('Many').querySelector('.folder-preview');
-    assert(many.querySelectorAll('.subfolder-entry').length === 6 && getComputedStyle(many).maskImage.includes('linear-gradient'),
-      'A folder with more than six subfolders should show six and fade');
+    assert(many.querySelectorAll('.subfolder-entry').length === 3 && getComputedStyle(many).maskImage.includes('linear-gradient'),
+      'A folder with more than three subfolders should show three and fade');
     assert(projects.notes[0].title === 'Alpha', 'Folder preview sorting should not change the underlying order');
     card('Projects').querySelector('.folder-note-title').click();
     assert(opened === 'Projects', 'The preview should still open the folder as a whole');

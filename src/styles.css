@@ -317,7 +317,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-frame[hidden] { display: none; }
 .spreadsheet-pane { position: absolute; inset: var(--workspace-top-edge) 0 52px; min-width: 0; overflow: hidden; }
 [data-main-scroll] { scroll-padding-block-start: var(--workspace-top-edge); }
-.gallery-frame { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--paper); }
+.gallery-frame { position: relative; flex: 1; min-height: 0; contain: strict; overflow: auto; overscroll-behavior: contain; background: var(--paper); }
 .gallery-frame.retained { position: absolute; inset: 0; visibility: hidden; }
 .gallery-frame[data-vault-drop-active] { box-shadow: inset 0 0 0 2px var(--teal); }
 .gallery-frame .folder-card[data-vault-drop-active], .breadcrumbs [data-vault-drop-active] {

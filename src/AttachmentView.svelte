@@ -4,6 +4,7 @@
   import { attachmentTab } from './attachment-tab';
   import { baseName } from './vault-tree';
   import { desktop } from './native';
+  import { attachmentKey, attachmentPreviews, readFileOnce } from './preview-cache';
   import { sanitizedSvg } from './svg-preview';
   import { canvasPreview } from './canvas-preview';
   import type { PDFDocumentLoadingTask } from 'pdfjs-dist/types/src/display/api';
@@ -31,7 +32,7 @@
 
   $effect(() => {
     const source = path, vault = root, format = spec;
-    void modifiedMs; // Reload if an external editor replaced the attachment.
+    const revision = modifiedMs; // Reload if an external editor replaced the attachment.
     if (!format) return;
     const lifetime = new AbortController();
     const { signal } = lifetime;
@@ -43,7 +44,14 @@
     url = '';
     numPages = 0;
     magnification = null;
-    void desktop.readAttachment(vault, source).then(async bytes => {
+    // The gallery may already hold this image, ready to paint.
+    const known = format.kind === 'image' ? attachmentPreviews.acquire(attachmentKey(source, revision)) : undefined;
+    if (known?.value.url) {
+      url = known.value.url;
+      loading = false;
+      return () => attachmentPreviews.release(known);
+    }
+    void readFileOnce(vault, source, revision, () => desktop.readAttachment(vault, source)).then(async bytes => {
       if (signal.aborted) return;
       if (format.kind === 'pdf') {
         // The viewer uses the matching PDF.js API installed on globalThis by this import.

@@ -58,6 +58,8 @@
   import { gotoHeading, lineNumberMode, newEditorState, newSourceState, numberedGutter, previewMode, sourceDisplay, spellcheckMode, spellcheckOff, spellcheckOn, vimEditing, vimMode } from './editor';
   import { insertAtSelection, linkAt, livePreview } from './preview';
   import { keepLinesInPlace } from './mode-scroll';
+  import { attachmentPreviews, readFileOnce } from './preview-cache';
+  import { notePreviews } from './note-previews';
   import { focusParkedCaret, parkCaret } from './note-caret';
   import { wikiCatalog, wikiContext, wikiResolver } from './wiki-links';
   import { missingLinkDestination } from './missing-link';
@@ -454,7 +456,8 @@
   let removeVimPrompt: (() => void) | undefined;
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const card = (id: string) => summaries.find(note => note.id === id);
+  const filesById = $derived(new Map(summaries.map(note => [note.id, note])));
+  const card = (id: string) => filesById.get(id);
   const activeNote = $derived(card(active));
   const activeDelimiter = $derived(tableDelimiter(activeNote?.path));
   let tableSource = $state(false);
@@ -831,7 +834,8 @@
   function replaceSummary(note: NoteSummary) {
     const previous = card(note.id);
     if (!previous) summaries = [...summaries.slice(0, 4), note, ...summaries.slice(4)];
-    else summaries = summaries.map(n => n.id === note.id ? note : n);
+    // Opening an unchanged note must not rebuild the file tree and gallery.
+    else if (reuseFiles([previous], [{ ...previous, ...note }])[0] !== previous) summaries = summaries.map(n => n.id === note.id ? note : n);
   }
 
   function scheduleSave(id: string, session: Session) {
@@ -1030,11 +1034,11 @@
               return draft && draft.text !== draft.saved ? draft.text : (await desktop.read(target)).text;
             },
             follow: (source, target, heading, inNewTab, relative) => followLink(target, heading, source, inNewTab, relative),
-            image: desktop.vaultImage,
+            image: readVaultImage,
           },
           searchTag: searchForTag,
           openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
-          loadImage: id.startsWith('vault-') ? (path, wiki) => desktop.vaultImage(identity.id, path, wiki) : undefined,
+          loadImage: id.startsWith('vault-') ? (path, wiki) => readVaultImage(identity.id, path, wiki) : undefined,
           linkMenu: (event, target, section, relative, source) => {
             const from = source ?? identity.id;
             const resolved = fileLink(target, from, relative);
@@ -1286,7 +1290,17 @@
 
   async function readGalleryAttachment(path: string) {
     if (workspaceInfo.kind !== 'folder') throw new Error('Open a vault folder first.');
-    return desktop.readAttachment(workspaceInfo.root, path);
+    const { root } = workspaceInfo;
+    return readFileOnce(root, path, card(`attachment:${path}`)?.modifiedMs, () => desktop.readAttachment(root, path));
+  }
+
+  /** An image or attachment embedded in a note. */
+  async function readVaultImage(id: string, path: string, wiki: boolean) {
+    const read = () => desktop.vaultImage(id, path, wiki);
+    const source = vaultPath(card(id));
+    const file = source && workspaceInfo.kind === 'folder' ? resolveAttachment(path, source, wiki) : undefined;
+    // Link targets keep old timestamps, so look up the current one.
+    return file?.path && workspaceInfo.kind === 'folder' ? readFileOnce(workspaceInfo.root, file.path, card(file.id)?.modifiedMs, read) : read();
   }
 
   async function readGalleryPreview(id: string) {
@@ -1802,6 +1816,8 @@
     clearTimeout(positionTimer);
     sessions.clear();
     workbooks.clear();
+    notePreviews.clear();
+    attachmentPreviews.clear();
     workspaceInfo = info;
     tabHistories.clear();
     activeTab = undefined;
@@ -3559,7 +3575,7 @@
           <button type="button" class="icon-button rail-sort" aria-label="Sort file tree" aria-haspopup="menu" title="Sort file tree" disabled={!loaded || vaultChanging}
             onclick={event => showVaultSort(event, 'files')}><ArrowDownUp size={14} aria-hidden="true" /></button>
           {#key workspaceInfo.root}
-            <VaultTree folders={vaultFolders} notes={summaries} sort={fileTreeSort} name={workspaceInfo.name} {active} {vaultDrag} expanded={vaultExpanded}
+            <VaultTree folders={vaultFolders} notes={/^(modified|created)/.test(fileTreeSort) ? summaries : linkFiles} sort={fileTreeSort} name={workspaceInfo.name} {active} {vaultDrag} expanded={vaultExpanded}
               busy={!loaded || vaultChanging || creatingNote} onToggle={toggleVaultFolder} onOpen={openTreeNote}
               onAction={requestVaultAction} vim={modal} onExit={returnFromFileTree} onMenu={showVaultMenu} />
           {/key}
@@ -3683,7 +3699,7 @@
       <div class="gallery-frame" id="vault-gallery" role="group" data-gallery-scroll data-main-scroll={galleryVisible ? '' : undefined}
         class:retained={!galleryVisible} inert={!galleryVisible} bind:this={galleryFrame} oncontextmenu={galleryBackgroundMenu} onclick={galleryBackgroundClick}
         ondragover={vaultSurfaceDragOver} ondragleave={vaultSurfaceDragLeave} ondrop={vaultSurfaceDrop}>
-        <VaultGallery bind:this={galleryCards} tab={activeTab} folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage} readAttachment={readGalleryAttachment}
+        <VaultGallery bind:this={galleryCards} tab={activeTab} folder={galleryFolder} cardSize={gallerySize} readPreview={readGalleryPreview} readImage={readVaultImage} readAttachment={readGalleryAttachment}
           busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} onFolder={showGallery} onNote={openGalleryNote}
           onMenu={(event, { path, entry, noteId }, selection) => showVaultMenu(event, path, entry, noteId, selection, openGalleryNote)} onDrag={startGalleryDrag} />
       </div>
@@ -3699,7 +3715,7 @@
             persistLayout();
           }} onQuery={rememberSearch}
           choose={chooseSearchHit} dismiss={dismissSearch} onMenu={(event, id) => showNoteMenu(event, id)}
-          cardSize={gallerySize} readPreview={readGalleryPreview} readImage={desktop.vaultImage} readAttachment={readGalleryAttachment}
+          cardSize={gallerySize} readPreview={readGalleryPreview} readImage={readVaultImage} readAttachment={readGalleryAttachment}
           busy={openingNote?.tab === activeTab && openingNote?.ordinal === openOrdinal} />
       {/key}
     {/if}

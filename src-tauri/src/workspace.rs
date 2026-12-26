@@ -68,6 +68,8 @@ pub struct Workspace {
     pub(crate) vault_attachment_times: std::sync::Arc<HashMap<String, vault::AttachmentTimes>>,
     external: HashMap<String, PathBuf>,
     text_files: vault::TextFiles,
+    /// Changes whenever the index might, so a scan made without the lock knows if it is out of date.
+    generation: u64,
     /// Encodings of files as last saved here. An edit can change what detection would guess.
     saved_formats:
         std::sync::Arc<std::sync::Mutex<HashMap<PathBuf, (String, text_encoding::Format)>>>,
@@ -102,6 +104,7 @@ impl Workspace {
             vault_attachment_times: Default::default(),
             external: HashMap::new(),
             text_files: Default::default(),
+            generation: 0,
             saved_formats: Default::default(),
         }
     }
@@ -149,6 +152,7 @@ impl Workspace {
                 }
             }
             self.selection = selection;
+            self.index_changed();
             self.vault_files.clear();
             self.vault_images = Default::default();
             self.vault_attachments.clear();
@@ -187,7 +191,32 @@ impl Workspace {
         self.selection.root()
     }
 
+    /// Call after changing files in the vault, or the index itself.
+    pub fn index_changed(&mut self) {
+        self.generation += 1;
+    }
+
+    /// Take the index a copy of this workspace scanned, unless something changed meanwhile.
+    pub fn adopt_index(&mut self, scanned: Self, since: u64) -> bool {
+        if self.generation != since {
+            return false;
+        }
+        self.vault_files = scanned.vault_files;
+        self.vault_images = scanned.vault_images;
+        self.vault_attachments = scanned.vault_attachments;
+        self.vault_other_files = scanned.vault_other_files;
+        self.vault_attachment_times = scanned.vault_attachment_times;
+        self.text_files = scanned.text_files;
+        self.index_changed();
+        true
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn refresh_vault(&mut self) -> Vec<String> {
+        self.index_changed();
         let Some(root) = self.folder().map(Path::to_owned) else {
             return Vec::new();
         };
@@ -572,6 +601,7 @@ impl Workspace {
     }
 
     pub fn open_file(&mut self, path: &Path) -> Result<Note> {
+        self.index_changed();
         let path = path.canonicalize().map_err(io)?;
         if vault::previewable(&path) {
             return Err(
@@ -1115,6 +1145,33 @@ mod tests {
             fs::read(root.path().join("New.ts")).unwrap(),
             changed.as_bytes()
         );
+    }
+
+    #[test]
+    fn a_scan_made_without_the_lock_cannot_undo_later_changes() {
+        let data = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("Old.md"), "old").unwrap();
+        for i in 0..100 {
+            fs::write(root.path().join(format!("{i}.custom")), "text").unwrap();
+            fs::write(root.path().join(format!("{i}.blob")), [0, 1, 255]).unwrap();
+        }
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(root.path()).unwrap()).unwrap();
+        let mut scan = ws.clone();
+        let since = ws.generation();
+        scan.refresh_vault();
+        let created = ws
+            .create_note_in("new", None, Some("New.md"), None)
+            .unwrap();
+        assert!(!ws.adopt_index(scan, since));
+        assert!(ws.read(&created.summary.id).is_ok());
+        let mut scan = ws.clone();
+        let since = ws.generation();
+        scan.refresh_vault();
+        assert!(ws.adopt_index(scan, since));
+        assert_eq!(ws.list().unwrap().len(), 102);
+        assert_eq!(ws.vault_other_files.len(), 100);
     }
 
     #[test]

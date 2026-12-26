@@ -20,11 +20,12 @@
   import { mathElement } from './preview-widgets';
   import { sanitizedSvg } from './svg-preview';
   import { refreshQueue } from './refresh-queue';
+  import { sameBytes, type Held } from './preview-cache';
+  import { notePreviews, type CachedNote, type NotePreview } from './note-previews';
   import { trackImageBackground } from './image-appearance';
   import { taskAppearance } from './tasks';
   import { textFormat, isSourceFile, formatLabel, type SourceFormat } from './source-formats';
 
-  type NotePreview = { lines: GalleryLine[]; imageUrl?: string; table?: string[][]; source?: { text: string; format: SourceFormat } };
   // Cards are buttons, so nothing inside them may take focus or clicks.
   function galleryHtml(node: HTMLElement, html: string) {
     const update = (source: string) => {
@@ -153,18 +154,13 @@
       .filter(Boolean).join(' · ') || 'Empty folder';
   }
 
-  const folderPreviewLimit = 6;
+  const folderPreviewLimit = 3;
   function recentFolderFiles({ notes }: VaultFolder) {
     return [...notes].sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, folderPreviewLimit);
   }
   // Recent files come first; subfolders fill the remaining places in the stack.
   function previewFolders({ folders, notes }: VaultFolder) {
     return folders.slice(0, Math.max(0, folderPreviewLimit - notes.length));
-  }
-  function folderContents({ folders, notes }: VaultFolder) {
-    const names = folders.slice(0, 5).map(folder => ({ name: baseName(folder.path), folder: true }));
-    const files = recentFolderFiles({ path: '', folders: [], notes }).map(note => ({ name: isSourceFile(note.path) ? baseName(note.path!) : note.title, folder: false }));
-    return [...names, ...files].slice(0, 5);
   }
   function captionBelow(path: string) {
     const kind = attachmentTab(path)?.kind;
@@ -215,24 +211,29 @@
     const key = request.previewKey ?? id;
     let mounted = true;
     let visibleOnce = false;
-    let imageUrl: string | undefined;
-    let shownText: string | undefined;
-    function publish(preview: NotePreview, url?: string) {
-      if (imageUrl && imageUrl !== url) URL.revokeObjectURL(imageUrl);
-      imageUrl = url;
+    let text = '';
+    const cacheKey = () => `${id}\n${request.title}`;
+    // Show what an earlier visit left, then check it when the card is in view.
+    let held: Held<CachedNote> | undefined = notePreviews.acquire(cacheKey());
+    if (held) snippets.set(key, held.value.preview);
+    function publish(preview: NotePreview, image?: ArrayBuffer) {
+      const previous = held;
+      const { imageUrl } = preview;
+      held = notePreviews.put(cacheKey(), { text, preview, image }, text.length * 2 + (image?.byteLength ?? 0) * 2 + 2048,
+        imageUrl ? () => URL.revokeObjectURL(imageUrl) : undefined);
       snippets.set(key, preview);
+      notePreviews.release(previous);
     }
     async function read() {
       const current = request;
       const isCurrent = () => mounted;
       let lines: GalleryLine[];
       try {
-        const text = await readPreview(id);
+        text = await readPreview(id);
         if (!isCurrent()) return;
         // Touching a file without changing it need not redraw the card.
         const shown = snippets.get(key);
-        if (shown && text === shownText && !shown.lines.some(line => line.kind === 'image')) return;
-        shownText = text;
+        if (shown && text === held?.value.text && !shown.lines.some(line => line.kind === 'image')) return;
         if (current.format && current.format !== 'markdown') {
           if (current.delimiter) {
             try {
@@ -252,12 +253,13 @@
       const image = lines.find(line => line.kind === 'image')?.image;
       if (!image) { publish({ lines }); return; }
       // Keep the existing preview and its measured height during a refresh.
-      if (!snippets.get(key)) publish({ lines });
+      if (!snippets.get(key)) snippets.set(key, { lines });
       try {
         const bytes = await readImage(id, image.path, image.wiki);
         if (!isCurrent()) return;
+        if (snippets.get(key)?.imageUrl && text === held?.value.text && sameBytes(held.value.image, bytes)) return;
         const url = URL.createObjectURL(new Blob([image.mime === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes], { type: image.mime }));
-        publish({ lines, imageUrl: url }, url);
+        publish({ lines, imageUrl: url }, bytes);
       } catch { if (isCurrent()) publish({ lines }); }
     }
     const queue = refreshQueue(read);
@@ -286,7 +288,7 @@
         queue.stop();
         pending.delete(node);
         observer?.unobserve(node);
-        if (imageUrl) URL.revokeObjectURL(imageUrl);
+        notePreviews.release(held);
         snippets.delete(key);
       },
     };
@@ -372,7 +374,7 @@
           </span>
           {#if shown}
             <span class="folder-preview" class:solo={shown === 1} class:pair={shown === 2}
-              class:has-more={size(folder) > shown} style:--stack-width={`${69 - Math.max(0, shown - 3) * 3}%`} aria-hidden="true">
+              class:has-more={size(folder) > shown} style:--stack-width="69%" aria-hidden="true">
               {#each recentFiles as note, depth (note.id)}
                 {@const key = `folder-preview:${note.id}`}
                 {@const excerpt = snippets.get(key)}
@@ -413,14 +415,8 @@
               {#each subfolders as child, index (child.path)}
                 {@const depth = recentFiles.length + index}
                 <span class="folder-entry subfolder-entry" style:--depth={depth / Math.max(2, shown - 1)} style:z-index={shown - depth}>
-                  <span class="folder-note-title"><Folder size={11} />{baseName(child.path)}</span>
-                  <span class="folder-entry-body">
-                    {#each folderContents(child) as item}
-                      <span class="mini-line mini-item">{#if item.folder}<Folder size={9} />{:else}<FileText size={9} />{/if}<span>{item.name}</span></span>
-                    {:else}
-                      <span class="mini-placeholder">Empty</span>
-                    {/each}
-                  </span>
+                  <span class="folder-note-title">{baseName(child.path)}</span>
+                  <span class="folder-entry-body"><span class="mini-placeholder"><Folder size={20} strokeWidth={1.5} /></span></span>
                 </span>
               {/each}
             </span>
@@ -546,9 +542,6 @@
   .mini-image img { object-fit: cover; object-position: left top; }
   .mini-source { display: block; font-family: var(--mono); white-space: pre; }
   .mini-line { display: block; margin-bottom: 2px; }
-  .subfolder-entry .folder-note-title :global(svg) { margin-inline-end: 4px; vertical-align: -1.5px; }
-  .mini-item { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .mini-item > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .mini-callout { margin-bottom: 0; padding: 1px 4px; background: color-mix(in srgb, var(--wb-callout-color) 10%, transparent); }
   .mini-callout-head { border-start-start-radius: 4px; border-start-end-radius: 4px; color: var(--wb-callout-color); font-weight: 650; }
   .mini-callout-end { margin-bottom: 2px; border-end-start-radius: 4px; border-end-end-radius: 4px; }

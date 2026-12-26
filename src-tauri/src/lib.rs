@@ -53,6 +53,8 @@ use workspace::{Note, Summary, Workspace};
 
 struct Desktop {
     workspace: Mutex<Workspace>,
+    // One vault scan at a time. Never wait for it while holding the workspace.
+    vault_scan: Mutex<()>,
     // Account replication takes the exclusive side; local writers take the
     // shared side before obtaining the workspace mutex.
     vault_writes: tokio::sync::RwLock<()>,
@@ -77,6 +79,30 @@ fn with_workspace<T>(desktop: &Desktop, f: impl FnOnce(&Workspace) -> Result<T>)
         .lock()
         .map_err(|_| "The workspace is busy.".to_string())?;
     f(&workspace)
+}
+
+/// Scan the vault without holding the workspace, so notes and attachments still open meanwhile.
+fn scan_vault<T>(
+    desktop: &Desktop,
+    describe: impl Fn(&Workspace, Vec<String>) -> Result<T>,
+) -> Result<T> {
+    let _scan = desktop
+        .vault_scan
+        .lock()
+        .map_err(|error| error.to_string())?;
+    let lock = || desktop.workspace.lock().map_err(|error| error.to_string());
+    for _ in 0..3 {
+        let mut copy = lock()?.clone();
+        let since = copy.generation();
+        let folders = copy.refresh_vault();
+        let result = describe(&copy, folders)?;
+        if lock()?.adopt_index(copy, since) {
+            return Ok(result);
+        }
+    }
+    let mut workspace = lock()?;
+    let folders = workspace.refresh_vault();
+    describe(&workspace, folders)
 }
 
 fn start_vault_watch(
@@ -132,13 +158,7 @@ fn verify_ai_credential_scope(window: &tauri::WebviewWindow, expected: &str) -> 
 #[tauri::command]
 async fn list_notes(app: AppHandle) -> Result<Vec<Summary>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let desktop = app.state::<Desktop>();
-        let mut workspace = desktop
-            .workspace
-            .lock()
-            .map_err(|error| error.to_string())?;
-        workspace.refresh_vault();
-        workspace.list()
+        scan_vault(&app.state::<Desktop>(), |workspace, _| workspace.list())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1239,6 +1259,7 @@ async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Res
             .ok_or("Open a vault folder first.")?
             .to_owned();
         vault::directory(&root, "")?;
+        workspace.index_changed();
         let mut link_updates = Vec::new();
         let mut link_warnings = None;
         let recovery = match action {
@@ -1291,17 +1312,26 @@ async fn vault_catalog_after(app: AppHandle, action: Option<VaultAction>) -> Res
             },
             None => None,
         };
-        let folders = workspace.refresh_vault();
-        Ok(VaultCatalog {
-            notes: workspace.list()?,
-            folders,
-            attachments: workspace.vault_attachments.clone(),
-            files: workspace.vault_other_files.clone(),
-            attachment_times: (*workspace.vault_attachment_times).clone(),
-            recovery,
-            link_updates,
-            link_warnings,
-        })
+        drop(workspace);
+        let mut catalog = scan_vault(&desktop, |workspace, folders| {
+            if workspace.folder() != Some(root.as_path()) {
+                return Err("The active vault changed.".into());
+            }
+            Ok(VaultCatalog {
+                notes: workspace.list()?,
+                folders,
+                attachments: workspace.vault_attachments.clone(),
+                files: workspace.vault_other_files.clone(),
+                attachment_times: (*workspace.vault_attachment_times).clone(),
+                recovery: None,
+                link_updates: Vec::new(),
+                link_warnings: None,
+            })
+        })?;
+        catalog.recovery = recovery;
+        catalog.link_updates = link_updates;
+        catalog.link_warnings = link_warnings;
+        Ok(catalog)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1359,6 +1389,7 @@ pub fn run() {
             app.manage(Desktop {
                 vault_writes: tokio::sync::RwLock::new(()),
                 workspace: Mutex::new(workspace),
+                vault_scan: Mutex::new(()),
                 vault_watcher: Mutex::new(vault_watcher),
                 workspace_ready: AtomicBool::new(false),
                 attachment_drop: Mutex::new(None),

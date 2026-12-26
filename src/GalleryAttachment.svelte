@@ -7,6 +7,7 @@
   import { videoThumbnail } from './gallery-video';
   import { sanitizedSvg } from './svg-preview';
   import { refreshQueue } from './refresh-queue';
+  import { attachmentKey, attachmentPreviews, type AttachmentPreview, type Held } from './preview-cache';
 
   let { path, modifiedMs, read, compact = false, generic = false }: { path: string; modifiedMs: number; read: (path: string) => Promise<ArrayBuffer>; compact?: boolean; generic?: boolean } = $props();
   const format = $derived(generic ? undefined : attachmentTab(path));
@@ -46,6 +47,19 @@
   }
 
   let queue: ReturnType<typeof refreshQueue> | undefined;
+  let held: Held<AttachmentPreview> | undefined;
+
+  function show(next: Held<AttachmentPreview>) {
+    held = next;
+    const { value } = next;
+    url = value.url ?? '';
+    thumbnailRatio = value.ratio;
+    table = value.table;
+    // An element can only be in one place, and other cards may show this file too.
+    diagram = value.diagram?.cloneNode(true) as HTMLElement | undefined;
+    failed = false;
+    ready = true;
+  }
 
   $effect(() => {
     const source = file, type = kind, mimeType = mime;
@@ -55,24 +69,31 @@
     thumbnailRatio = undefined;
     failed = ready = false;
     // An audio tile is a static preview; opening it loads the player.
-    if (!visible || !type || type === 'audio') return;
+    if (!type || type === 'audio') return;
+    const known = attachmentPreviews.acquire(attachmentKey(source, untrack(() => revision)));
+    if (known) show(known);
     const lifetime = new AbortController();
     const { signal } = lifetime;
-    let objectUrl: string | undefined;
-
     // Replace the preview only once its successor is ready to paint.
     async function load() {
       let nextUrl: string | undefined;
+      const key = attachmentKey(source, untrack(() => revision));
+      const publish = async (value: AttachmentPreview, size: number, dispose?: () => void) => {
+        const previous = held;
+        show(attachmentPreviews.put(key, value, size, dispose));
+        await tick();
+        attachmentPreviews.release(previous);
+      };
       try {
         const bytes = await read(source);
         if (signal.aborted) return;
         if (type === 'canvas') {
-          diagram = canvasPreview(document, bytes);
+          await publish({ diagram: canvasPreview(document, bytes) }, bytes.byteLength);
         } else if (type === 'workbook') {
           const { readWorkbook } = await import('./xlsx-table');
           if (signal.aborted) return;
           const book = readWorkbook(bytes);
-          table = { rows: book.grid(0, 6, 5).rows, label: book.sheets[0].name };
+          await publish({ table: { rows: book.grid(0, 6, 5).rows, label: book.sheets[0].name } }, 4096);
         } else {
           let blob: Blob;
           if (type === 'pdf') {
@@ -87,19 +108,16 @@
           nextUrl = URL.createObjectURL(blob);
           const image = await loadImage(nextUrl);
           if (signal.aborted) return;
+          let shape: number | undefined;
           if (image.naturalWidth && image.naturalHeight) {
             const ratio = image.naturalWidth / image.naturalHeight;
             // Fit standard portrait pages at any column width, but crop unusually tall pages from the top.
-            thumbnailRatio = type === 'pdf' ? Math.max(2 / 3, ratio) : ratio;
+            shape = type === 'pdf' ? Math.max(2 / 3, ratio) : ratio;
           }
-          const previousUrl = objectUrl;
-          url = objectUrl = nextUrl;
+          const shared = nextUrl;
           nextUrl = undefined;
-          await tick();
-          if (previousUrl) URL.revokeObjectURL(previousUrl);
+          await publish({ url: shared, ratio: shape }, blob.size, () => URL.revokeObjectURL(shared));
         }
-        failed = false;
-        ready = true;
       } catch {
         // A file can be unreadable while it is being written. Keep the last good preview.
         if (!signal.aborted && !untrack(() => ready)) failed = true;
@@ -112,14 +130,16 @@
       lifetime.abort();
       loads.stop();
       if (queue === loads) queue = undefined;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      attachmentPreviews.release(held);
+      held = undefined;
     };
   });
 
   // Runs after the effect above, for the first load and whenever this file changes.
   $effect(() => {
-    void [file, kind, mime, visible, revision];
-    queue?.request();
+    void [kind, mime];
+    const key = attachmentKey(file, revision);
+    if (visible && held?.key !== key) queue?.request();
   });
 
   $effect(() => { if (diagram && diagramHost) diagramHost.replaceChildren(diagram); });
