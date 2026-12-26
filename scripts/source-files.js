@@ -60,6 +60,8 @@ async (page) => page.evaluate(async () => {
     await wait(() => card('ts')?.querySelector('.wb-code-keyword') && card('go')?.querySelector('.wb-code-keyword'), 'Source cards did not highlight TypeScript and Go');
     assert(card('plain').querySelector('.plain-preview')?.textContent.includes('**literal**'), 'Plain text did not stay literal in Gallery');
     for (const id of ['plain', 'go', 'ts']) assert(getComputedStyle(card(id)).padding === folderPadding, `${id} preview should use folder card padding`);
+    const font = id => getComputedStyle(card(id).querySelector('.source-preview code')).font;
+    assert(font('plain') === font('go') && font('plain').includes('monospace'), 'Plain text preview should use the source file font');
     const goPreview = card('go').querySelector('.source-preview code');
     assert(goPreview.textContent === goSource.split('\n').slice(0, 11).join('\n'), 'Source preview should preserve up to 11 lines');
     card('ts').click();

@@ -336,7 +336,7 @@
                     {:else if excerpt?.table}
                       <TableExcerpt rows={excerpt.table.slice(0, 3)} />
                     {:else if excerpt?.source?.text}
-                      {#if excerpt.source.format === 'text'}<span class="mini-source">{excerpt.source.text}</span>
+                      {#if excerpt.source.format === 'text'}<code class="mini-source">{excerpt.source.text}</code>
                       {:else}<code class="mini-source" use:highlightGalleryCode={excerpt.source}></code>{/if}
                     {:else if excerpt?.lines.length}
                       {#each excerpt.lines.filter(line => line.kind !== 'image').slice(0, 4) as line}
@@ -405,7 +405,7 @@
             {#if excerpt?.table}
               <TableExcerpt rows={excerpt.table} />
             {:else if excerpt?.source?.text}
-              {#if excerpt.source.format === 'text'}<span class="plain-preview">{excerpt.source.text}</span>
+              {#if excerpt.source.format === 'text'}<span class="gallery-code source-preview"><code class="plain-preview">{excerpt.source.text}</code></span>
               {:else}<span class="gallery-code source-preview"><code use:highlightGalleryCode={excerpt.source}></code></span>{/if}
             {:else if excerpt?.lines.length}
               <span class="note-preview-content" use:fitGalleryPreview>
@@ -479,7 +479,6 @@
   .attachment-label strong { font-size: 13px; }
   .source-format { flex: none; color: var(--faint); font-size: 10px; }
   .source-preview { display: block; }
-  .plain-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
   .folder-card, .source-card { gap: 8px; padding: 12px 8px 8px; }
   .source-card .card-label { padding-inline: 7px; }
   .folder-heading { display: flex; align-items: center; gap: 10px; min-width: 0; padding-inline: 7px; }
@@ -505,7 +504,7 @@
   .mini-image, .mini-image img { display: block; width: 100%; height: 100%; }
   .wb-image-appearance { --wb-image-surface: var(--raised); }
   .mini-image img { object-fit: cover; object-position: left top; }
-  .mini-source { display: block; white-space: pre; }
+  .mini-source { display: block; font-family: var(--mono); white-space: pre; }
   .mini-line { display: block; margin-bottom: 2px; }
   .subfolder-entry .folder-note-title :global(svg) { margin-inline-end: 4px; vertical-align: -1.5px; }
   .mini-item { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -539,6 +538,8 @@
   .gallery-math :global(.katex-display) { margin: 4px 0; }
   .gallery-code { overflow: hidden; padding: 5px 8px; border-radius: 6px; background: var(--raised); color: var(--ink); }
   .gallery-code code { display: block; font: 11px/1.45 var(--mono); white-space: pre; }
+  /* Plain text is often prose, so wrap long lines instead of cutting them off. */
+  .gallery-code .plain-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 11; line-clamp: 11; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
   .quote { --gallery-quote-padding: 6px; border-inline-start: 2px solid var(--teal); padding-inline-start: var(--gallery-quote-padding); }
   .preview-skeleton i { display: block; width: 75%; height: 3px; margin-block: 9px; border-radius: 2px; background: var(--line); }
   .preview-skeleton i:last-child { width: 48%; }
