@@ -39,7 +39,7 @@
     extent++;
   }
 
-  export function focus() { grid?.focus(); }
+  export function focus(cell = true) { grid?.focus(cell); }
 </script>
 
 <div class="workbook">

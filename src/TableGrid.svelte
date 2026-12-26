@@ -15,8 +15,16 @@
   const start = $derived(Math.min(page, last) * pageSize);
   const shown = $derived(rows.slice(start, start + pageSize));
 
-  export function focus() {
-    (frame?.querySelector<HTMLTextAreaElement>('textarea') ?? frame)?.focus({ preventScroll: true });
+  /** Without `cell`, the table has focus but no cell is being edited, like a note without a caret. */
+  export function focus(cell = true) {
+    ((cell && frame?.querySelector<HTMLTextAreaElement>('textarea')) || frame)?.focus({ preventScroll: true });
+  }
+
+  function enter(event: KeyboardEvent) {
+    if (event.target !== frame || !['Enter', 'ArrowDown', 'ArrowRight'].includes(event.key) || event.isComposing ||
+        event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+    event.preventDefault();
+    focus();
   }
 
   async function addRow() {
@@ -37,7 +45,8 @@
   }
 </script>
 
-<div class="table-grid" bind:this={frame} role="group" aria-label="Spreadsheet" tabindex="-1">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (Enter or an arrow starts editing the first cell) -->
+<div class="table-grid" bind:this={frame} role="group" aria-label="Spreadsheet" tabindex="-1" onkeydown={enter}>
   <div class="table-tools">
     {#if onaddrow}<button type="button" onclick={addRow}>Add row</button>{/if}
     {#if onaddcolumn}<button type="button" onclick={onaddcolumn}>Add column</button>{/if}
@@ -70,6 +79,7 @@
 
 <style>
   .table-grid { display: grid; align-content: start; gap: 8px; min-height: 0; min-width: 0; height: 100%; padding: 8px 12px 12px; grid-template-rows: auto minmax(0, 1fr); }
+  .table-grid:focus { outline: none; }
   .table-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 12px; }
   .table-tools button { padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; }
   .table-tools button:enabled:hover { background: var(--inset); }

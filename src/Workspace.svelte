@@ -663,9 +663,28 @@
     if (entry && viewExists(entry)) void activateTab(activeTab, true, index);
   }
 
+  function canReturnToGallery() {
+    return !!galleryReturn && loaded && !quitting && !switchingWorkspace && !vaultChanging &&
+      !openingNote && !nativeMenuOpen && !document.querySelector('dialog[open]');
+  }
+
+  /** Escape for files shown outside the note editor. Like a note, leave the field being edited first. */
+  function escapeViewer(event: KeyboardEvent) {
+    const { target } = event;
+    if (event.key !== 'Escape' || event.repeat || event.isComposing || event.defaultPrevented ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || document.fullscreenElement ||
+        !(target instanceof Element) || !canReturnToGallery()) return;
+    const pane = document.querySelector('.attachment-pane, .spreadsheet-pane');
+    if (!pane || target !== document.body && !pane.contains(target)) return;
+    event.preventDefault();
+    if (!target.matches('input, textarea, select')) goInHistory(backTarget);
+    else if (activeWorkbookPath) workbookViewer?.focus(false);
+    else if (showTable) tableGrid?.focus(false);
+    else void attachmentViewer?.focus();
+  }
+
   function returnToGallery(view: EditorView) {
-    if (editor !== view || !galleryReturn || !loaded || quitting || switchingWorkspace || vaultChanging ||
-        openingNote || nativeMenuOpen || document.querySelector('dialog[open]')) return false;
+    if (editor !== view || !canReturnToGallery()) return false;
     const index = backTarget;
     const ordinal = openOrdinal;
     // Let CodeMirror finish handling the keystroke before Back destroys this view.
@@ -1116,7 +1135,7 @@
         message = '';
         persistLayout();
         if (focus) {
-          if (activeWorkbookPath) workbookViewer?.focus();
+          if (activeWorkbookPath) workbookViewer?.focus(!startParked);
           else void attachmentViewer?.focus();
         }
         return;
@@ -1163,7 +1182,7 @@
       if (focus) {
         await tick();
         if (ordinal === openOrdinal && active === id) {
-          if (showTable) tableGrid?.focus();
+          if (showTable) tableGrid?.focus(!startParked);
           else if (startParked) focusParkedCaret(view);
           else view.focus();
           const cm = options?.created && modal ? getCM(view) : null;
@@ -3469,6 +3488,7 @@
     watchingVault = true;
     const listeners: (() => void)[] = [];
     window.addEventListener('keydown', bridgeKeys, true);
+    window.addEventListener('keydown', escapeViewer);
     window.addEventListener('paste', pasteAttachment, true);
     window.addEventListener('dragover', dragAttachment, true);
     window.addEventListener('drop', dragAttachment, true);
@@ -3509,6 +3529,7 @@
       readyForFiles = false;
       listeners.forEach(unlisten => unlisten());
       window.removeEventListener('keydown', bridgeKeys, true);
+      window.removeEventListener('keydown', escapeViewer);
       window.removeEventListener('paste', pasteAttachment, true);
       window.removeEventListener('dragover', dragAttachment, true);
       window.removeEventListener('drop', dragAttachment, true);

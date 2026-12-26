@@ -12,7 +12,7 @@
     } catch (reason) { return { problem: String(reason instanceof Error ? reason.message : reason) }; }
   });
 
-  export function focus() { grid?.focus(); }
+  export function focus(cell = true) { grid?.focus(cell); }
 </script>
 
 {#if parsed.table && parsed.values}
