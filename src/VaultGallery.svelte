@@ -162,6 +162,13 @@
   function previewFolders({ folders, notes }: VaultFolder) {
     return folders.slice(0, Math.max(0, folderPreviewLimit - notes.length));
   }
+  // A couple of items peek out of each subfolder, in the same order as its own preview.
+  function nestedItems(folder: VaultFolder) {
+    return [
+      ...recentFolderFiles(folder).map(note => ({ name: isSourceFile(note.path) ? baseName(note.path!) : note.title, folder: false })),
+      ...previewFolders(folder).map(child => ({ name: baseName(child.path), folder: true })),
+    ].slice(0, 2);
+  }
   function captionBelow(path: string) {
     const kind = attachmentTab(path)?.kind;
     return kind === 'image' || kind === 'pdf';
@@ -376,7 +383,6 @@
             {@const more = size(folder) > shown}
             <span class="folder-preview" class:has-more={more} style:--slots={shown + (more ? 1 : 0)} aria-hidden="true">
               <span class="folder-scene">
-              <span class="cabinet-back"></span>
               {#if more}<span class="folder-more" style:--slot={shown}></span>{/if}
               {#each recentFiles as note, depth (note.id)}
                 {@const key = `folder-preview:${note.id}`}
@@ -418,11 +424,15 @@
               {#each subfolders as child, index (child.path)}
                 {@const depth = recentFiles.length + index}
                 <span class="folder-entry subfolder-entry" style:--slot={depth}>
-                  <span class="folder-note-title">{baseName(child.path)}</span>
+                  <span class="subfolder-top">
+                    <span class="folder-note-title">{baseName(child.path)}</span>
+                    {#each nestedItems(child) as item}
+                      <span class="nested-item" class:nested-folder={item.folder}>{item.name}</span>
+                    {/each}
+                  </span>
                   <span class="subfolder-face"></span>
                 </span>
               {/each}
-              <span class="cabinet-front"></span>
               </span>
             </span>
           {/if}
@@ -528,24 +538,25 @@
   .folder-heading strong { color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.3; }
   .folder-meta { color: var(--muted); font-size: 11px; }
   .folder-preview, .note-preview { min-width: 0; overflow: hidden; color: var(--muted); }
-  /* An open folder seen from the front, looking down, with its contents filed front to back. */
-  .folder-preview { position: relative; display: block; isolation: isolate; container-type: inline-size; aspect-ratio: 100 / calc(39 + 8 * var(--slots)); min-height: calc(82px + 18px * var(--slots)); border-radius: 10px; background: var(--raised); }
+  /* Folder contents filed front to back, seen from the front, looking down. */
+  .folder-preview { position: relative; display: block; isolation: isolate; container-type: inline-size; aspect-ratio: 100 / calc(30 + 8 * var(--slots)); min-height: calc(62px + 18px * var(--slots)); border-radius: 10px; background: var(--raised); }
   .folder-scene {
     --step: max(20cqw, 54px); --folder-tone: color-mix(in srgb, var(--accent) 16%, var(--raised)); --folder-edge: color-mix(in srgb, var(--accent) 34%, var(--raised));
-    position: absolute; left: 12cqw; bottom: 6cqw; width: 76cqw; height: 34cqw;
+    position: absolute; left: 10cqw; bottom: 3cqw; width: 80cqw; height: 34cqw;
     transform-style: preserve-3d; transform-origin: bottom; transform: perspective(240cqw) rotateX(-28deg);
   }
   .folder-scene > * { position: absolute; }
-  .cabinet-back, .cabinet-front { inset-inline: -2cqw; bottom: -1cqw; border: 1px solid var(--folder-edge); border-radius: 6px; background: var(--folder-tone); }
-  .cabinet-back { height: 37cqw; transform: translateZ(calc(var(--step) * (.4 - var(--slots)))); }
-  .cabinet-front { height: 15cqw; transform-origin: bottom; transform: translateZ(calc(var(--step) * .35)) rotateX(-10deg); background: linear-gradient(color-mix(in srgb, var(--accent) 26%, var(--raised)), var(--folder-tone)); box-shadow: 0 -2px 6px #0003; }
   .folder-entry, .folder-more { inset: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); box-shadow: 0 -1px 5px #0003; transform: translateZ(calc(var(--step) * -1 * var(--slot))); }
   .folder-entry { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
   .folder-note-title { display: block; flex: none; padding: 4px 6px; border-bottom: 1px solid var(--line); color: var(--ink); font: 650 10px/13px var(--font); }
   /* Subfolders are tabbed file folders, labelled on the tab. */
   .folder-entry.subfolder-entry { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
-  .subfolder-entry .folder-note-title { align-self: flex-start; max-width: 82%; min-width: 45%; margin-bottom: -1px; z-index: 1; border: 1px solid var(--folder-edge); border-bottom: 0; border-radius: 5px 8px 0 0; background: var(--folder-tone); }
-  .subfolder-face { flex: 1; border: 1px solid var(--folder-edge); border-radius: 0 5px 5px; background: var(--folder-tone); box-shadow: 0 -1px 5px #0003; }
+  .subfolder-top { display: flex; align-items: flex-end; flex: none; min-width: 0; margin-bottom: -1px; padding-inline-end: 8px; }
+  .nested-item { flex: 0 1 30%; min-width: 0; height: 15px; margin-inline-start: 4px; padding: 2px 5px 0; overflow: hidden; border: 1px solid var(--line); border-bottom: 0; border-radius: 3px 3px 0 0; background: var(--raised); color: var(--muted); font: 8px/11px var(--font); white-space: nowrap; text-overflow: ellipsis; }
+  .nested-item + .nested-item { height: 18px; }
+  .nested-item.nested-folder { border-color: var(--folder-edge); border-radius: 3px 5px 0 0; background: var(--folder-tone); }
+  .subfolder-entry .folder-note-title { position: relative; flex: none; max-width: 70%; min-width: 45%; z-index: 1; border: 1px solid var(--folder-edge); border-bottom: 0; border-radius: 5px 8px 0 0; background: var(--folder-tone); }
+  .subfolder-face { position: relative; flex: 1; border: 1px solid var(--folder-edge); border-radius: 0 5px 5px; background: var(--folder-tone); box-shadow: 0 -1px 5px #0003; }
   .caption-below .folder-note-title { border-bottom: 0; border-top: 1px solid var(--line); }
   .folder-entry-body { display: block; flex: 1; min-height: 0; overflow: hidden; padding: 4px 6px; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
   .folder-entry-body.media { padding: 0; }

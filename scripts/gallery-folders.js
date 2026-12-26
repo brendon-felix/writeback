@@ -51,8 +51,13 @@ async (page) => page.evaluate(async () => {
       const title = far.querySelector('.folder-note-title').getBoundingClientRect();
       assert(a.top >= title.top + title.height * .7, 'Titles behind should stay readable above the item in front');
     }
-    const front3d = preview.querySelector('.cabinet-front').getBoundingClientRect(), box = preview.getBoundingClientRect();
-    assert(front3d.bottom <= box.bottom && preview.querySelector('.cabinet-back').getBoundingClientRect().top >= box.top, 'The whole open folder should fit its preview');
+    for (const path of ['Projects', 'Three', 'Reference', 'Mixed', 'Many']) {
+      const view = card(path).querySelector('.folder-preview'), box = view.getBoundingClientRect();
+      assert([...view.querySelectorAll('.folder-entry, .folder-more')].every(item => {
+        const rect = item.getBoundingClientRect();
+        return rect.top >= box.top && rect.bottom <= box.bottom && rect.left >= box.left && rect.right <= box.right;
+      }), `${path} items should fit inside the preview`);
+    }
     assert(preview.querySelector('.folder-more'), 'Folders with additional items should show another sheet behind');
     const exact = card('Three').querySelector('.folder-preview');
     assert(exact.querySelectorAll('.folder-entry').length === 3 && !exact.querySelector('.folder-more'),
@@ -63,6 +68,12 @@ async (page) => page.evaluate(async () => {
     assert(meta('Empty') === 'Empty folder' && !titles('Empty'), 'Empty folders should have no note preview');
     assert(meta('Reference') === '1 subfolder' && titles('Reference') === 'Old' && card('Reference').querySelector('.subfolder-entry .subfolder-face'),
       'Subfolder-only cards should show the subfolder as a folder');
+    const nested = path => [...card(path).querySelectorAll('.subfolder-entry')].map(entry => [...entry.querySelectorAll('.nested-item')].map(item => item.textContent).join(','));
+    assert(nested('Reference')[0] === 'Old note' && nested('Mixed').join('|') === 'Inner,Deep|' && nested('Many').every(names => !names),
+      'Subfolders should show their own files and folders, and nothing when empty');
+    assert([...target.querySelectorAll('.nested-item')].every(item => item.getBoundingClientRect().right <=
+      item.closest('.subfolder-entry').querySelector('.subfolder-face').getBoundingClientRect().right), 'Nested items should stay within their subfolder');
+    assert(card('Mixed').querySelectorAll('.nested-folder').length === 1, 'Nested folders should look different from nested files');
     assert(titles('Mixed') === 'Loose,Mixed one,Mixed two',
       'Subfolders should follow files in a mixed preview');
     assert(!card('Mixed').querySelector('.folder-more'), 'A complete mixed folder should not show an extra sheet');
