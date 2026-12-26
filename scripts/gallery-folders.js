@@ -46,32 +46,29 @@ async (page) => page.evaluate(async () => {
     for (let i = 1; i < entries.length; i++) {
       const [near, far] = [entries[i - 1], entries[i]];
       const a = near.getBoundingClientRect(), b = far.getBoundingClientRect();
-      assert(a.left < b.left && b.left < a.right && a.right < b.right && a.width > b.width && a.height > b.height &&
-        Number(getComputedStyle(near).zIndex) > Number(getComputedStyle(far).zIndex),
-        'Each preview should be smaller and sit behind and to the right of the previous one');
+      assert(b.top < a.top && b.width < a.width && Math.abs((a.left + a.right) - (b.left + b.right)) < 2,
+        'Each item should recede straight behind the previous one and rise above it');
+      const title = far.querySelector('.folder-note-title').getBoundingClientRect();
+      assert(a.top >= title.top + title.height * .7, 'Titles behind should stay readable above the item in front');
     }
-    const boxes = entries.map(entry => entry.getBoundingClientRect());
-    assert(boxes.every(box => box.height > box.width), 'File previews should be portrait');
-    assert(boxes.slice(1).every((box, i) => box.right - boxes[i].right > box.width / 2), 'More than half of each item behind should stay visible');
-    assert(card('Many').querySelectorAll('.folder-paper').length === 0 && card('Reference').querySelectorAll('.folder-paper').length === 1 &&
-      card('Mixed').querySelectorAll('.folder-paper').length === 2, 'Only subfolders with contents should hold papers');
-    assert(entries.every(entry => getComputedStyle(entry).rotate === 'none'), 'The stack should have straight cards');
-    assert(getComputedStyle(preview).maskImage.includes('linear-gradient'), 'Folders with additional files should fade at the end of the stack');
+    const front3d = preview.querySelector('.cabinet-front').getBoundingClientRect(), box = preview.getBoundingClientRect();
+    assert(front3d.bottom <= box.bottom && preview.querySelector('.cabinet-back').getBoundingClientRect().top >= box.top, 'The whole open folder should fit its preview');
+    assert(preview.querySelector('.folder-more'), 'Folders with additional items should show another sheet behind');
     const exact = card('Three').querySelector('.folder-preview');
-    assert(exact.querySelectorAll('.folder-entry').length === 3 && getComputedStyle(exact).maskImage === 'none',
-      'Three files should fill the stack without a fade');
+    assert(exact.querySelectorAll('.folder-entry').length === 3 && !exact.querySelector('.folder-more'),
+      'Three files should fill the folder without an extra sheet');
     assert(preview.getAttribute('aria-hidden') === 'true' && !preview.querySelector('button, a, [tabindex]'), 'Miniatures should be decorative, not separate controls');
     assert([surface.paddingLeft, surface.paddingRight, surface.paddingBottom].every(padding => parseFloat(padding) <= 10),
       'Folder preview should sit close to the side and bottom edges');
     assert(meta('Empty') === 'Empty folder' && !titles('Empty'), 'Empty folders should have no note preview');
-    assert(meta('Reference') === '1 subfolder' && titles('Reference') === 'Old' && card('Reference').querySelector('.subfolder-entry .folder-front'),
+    assert(meta('Reference') === '1 subfolder' && titles('Reference') === 'Old' && card('Reference').querySelector('.subfolder-entry .subfolder-face'),
       'Subfolder-only cards should show the subfolder as a folder');
     assert(titles('Mixed') === 'Loose,Mixed one,Mixed two',
       'Subfolders should follow files in a mixed preview');
-    assert(getComputedStyle(card('Mixed').querySelector('.folder-preview')).maskImage === 'none', 'A complete mixed stack should not fade');
+    assert(!card('Mixed').querySelector('.folder-more'), 'A complete mixed folder should not show an extra sheet');
     const many = card('Many').querySelector('.folder-preview');
-    assert(many.querySelectorAll('.subfolder-entry').length === 3 && getComputedStyle(many).maskImage.includes('linear-gradient'),
-      'A folder with more than three subfolders should show three and fade');
+    assert(many.querySelectorAll('.subfolder-entry').length === 3 && many.querySelector('.folder-more'),
+      'A folder with more than three subfolders should show three and an extra sheet');
     assert(projects.notes[0].title === 'Alpha', 'Folder preview sorting should not change the underlying order');
     card('Projects').querySelector('.folder-note-title').click();
     assert(opened === 'Projects', 'The preview should still open the folder as a whole');

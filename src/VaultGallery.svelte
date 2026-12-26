@@ -373,15 +373,18 @@
             <ChevronRight size={16} aria-hidden="true" />
           </span>
           {#if shown}
-            <span class="folder-preview" class:solo={shown === 1} class:pair={shown === 2} class:folders-only={!recentFiles.length}
-              class:has-more={size(folder) > shown} aria-hidden="true">
+            {@const more = size(folder) > shown}
+            <span class="folder-preview" class:has-more={more} style:--slots={shown + (more ? 1 : 0)} aria-hidden="true">
+              <span class="folder-scene">
+              <span class="cabinet-back"></span>
+              {#if more}<span class="folder-more" style:--slot={shown}></span>{/if}
               {#each recentFiles as note, depth (note.id)}
                 {@const key = `folder-preview:${note.id}`}
                 {@const excerpt = snippets.get(key)}
                 {@const image = excerpt?.lines.find(line => line.kind === 'image')}
                 {@const below = !!(note.attachment && !note.generic && note.path && captionBelow(note.path))}
                 <span class="folder-entry" class:caption-below={below}
-                  style:--depth={depth / Math.max(2, shown - 1)} style:z-index={shown - depth} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
+                  style:--slot={depth} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
                   attachment: note.attachment, format: note.attachment ? undefined : textFormat(note.path), delimiter: tableDelimiter(note.path), previewKey: key }}>
                   {#snippet miniTitle()}
                     <span class="folder-note-title">{isSourceFile(note.path) ? baseName(note.path!) : note.title}</span>
@@ -414,14 +417,13 @@
               {/each}
               {#each subfolders as child, index (child.path)}
                 {@const depth = recentFiles.length + index}
-                <span class="folder-entry subfolder-entry" style:--depth={depth / Math.max(2, shown - 1)} style:z-index={shown - depth}>
-                  <span class="folder-back"></span>
-                  {#if size(child)}<span class="folder-paper"></span>{/if}
-                  {#if size(child) > 1}<span class="folder-paper front"></span>{/if}
-                  <span class="folder-front"></span>
+                <span class="folder-entry subfolder-entry" style:--slot={depth}>
                   <span class="folder-note-title">{baseName(child.path)}</span>
+                  <span class="subfolder-face"></span>
                 </span>
               {/each}
+              <span class="cabinet-front"></span>
+              </span>
             </span>
           {/if}
         </button>
@@ -526,38 +528,24 @@
   .folder-heading strong { color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.3; }
   .folder-meta { color: var(--muted); font-size: 11px; }
   .folder-preview, .note-preview { min-width: 0; overflow: hidden; color: var(--muted); }
-  .folder-preview { position: relative; display: block; isolation: isolate; aspect-ratio: 8 / 5; min-height: 132px; max-height: 230px; border-radius: 10px; background: var(--raised); }
-  .folder-preview.folders-only { aspect-ratio: 9 / 4; min-height: 0; }
-  .folder-preview.pair { --stack-start: 16.5%; }
-  .folder-preview.has-more { mask-image: linear-gradient(to right, #000 80%, transparent 99%); }
-  .folder-entry {
-    position: absolute; display: flex; flex-direction: column; min-width: 0;
-    left: calc(var(--stack-start, 4%) + 56% * var(--depth));
-    width: calc(42% - 6% * var(--depth)); inset-block: calc(4% + 10% * var(--depth));
-    border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 6px #0003;
+  /* An open folder seen from the front, looking down, with its contents filed front to back. */
+  .folder-preview { position: relative; display: block; isolation: isolate; container-type: inline-size; aspect-ratio: 100 / calc(39 + 8 * var(--slots)); min-height: calc(82px + 18px * var(--slots)); border-radius: 10px; background: var(--raised); }
+  .folder-scene {
+    --step: max(20cqw, 54px); --folder-tone: color-mix(in srgb, var(--accent) 16%, var(--raised)); --folder-edge: color-mix(in srgb, var(--accent) 34%, var(--raised));
+    position: absolute; left: 12cqw; bottom: 6cqw; width: 76cqw; height: 34cqw;
+    transform-style: preserve-3d; transform-origin: bottom; transform: perspective(240cqw) rotateX(-28deg);
   }
-  .folder-preview.solo .folder-entry { left: 27%; width: 46%; }
+  .folder-scene > * { position: absolute; }
+  .cabinet-back, .cabinet-front { inset-inline: -2cqw; bottom: -1cqw; border: 1px solid var(--folder-edge); border-radius: 6px; background: var(--folder-tone); }
+  .cabinet-back { height: 37cqw; transform: translateZ(calc(var(--step) * (.4 - var(--slots)))); }
+  .cabinet-front { height: 15cqw; transform-origin: bottom; transform: translateZ(calc(var(--step) * .35)) rotateX(-10deg); background: linear-gradient(color-mix(in srgb, var(--accent) 26%, var(--raised)), var(--folder-tone)); box-shadow: 0 -2px 6px #0003; }
+  .folder-entry, .folder-more { inset: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); box-shadow: 0 -1px 5px #0003; transform: translateZ(calc(var(--step) * -1 * var(--slot))); }
+  .folder-entry { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
   .folder-note-title { display: block; flex: none; padding: 4px 6px; border-bottom: 1px solid var(--line); color: var(--ink); font: 650 10px/13px var(--font); }
-  /* Subfolders are open folders: a tabbed back, papers, and a front flap leaning toward the viewer. */
-  .folder-entry.subfolder-entry {
-    --folder-face: color-mix(in srgb, var(--teal) 34%, var(--raised));
-    --folder-back: color-mix(in srgb, var(--teal) 20%, var(--raised));
-    --folder-edge: color-mix(in srgb, var(--teal) 58%, var(--raised));
-    top: auto; aspect-ratio: 6 / 5; border: 0; border-radius: 0; overflow: visible; background: none; box-shadow: none;
-  }
-  .folder-back, .folder-back::before, .folder-paper, .folder-front { position: absolute; border: 1px solid var(--folder-edge); }
-  .folder-back { inset: 11% 3% 0; border-radius: 0 6px 6px; background: var(--folder-back); box-shadow: 0 3px 7px #0004; }
-  .folder-back::before { content: ''; left: -1px; bottom: 100%; width: 42%; height: 12%; border-bottom: 0; border-radius: 5px 7px 0 0; background: inherit; }
-  .folder-paper { inset: 17% 10% 12% 8%; border-color: var(--line); border-radius: 3px; background: color-mix(in srgb, var(--ink) 14%, var(--raised)); }
-  .folder-paper.front { inset: 22% 7% 10% 12%; background: color-mix(in srgb, var(--ink) 22%, var(--raised)); }
-  .folder-front {
-    inset: 31% 3% 0; border-radius: 5px 5px 6px 6px; transform: perspective(260px) rotateX(-18deg); transform-origin: bottom;
-    background: linear-gradient(color-mix(in srgb, var(--folder-face) 88%, var(--teal)), var(--folder-face)); box-shadow: 0 -2px 5px #0003;
-  }
-  .subfolder-entry .folder-note-title { position: absolute; inset: auto 6% 5%; border: 0; }
-  /* Items behind show their right side, so their names sit there. */
-  .folder-entry + .folder-entry .folder-note-title { padding-left: 38%; text-align: right; }
-  .folder-entry + .subfolder-entry .folder-note-title { padding-left: 29%; padding-right: 2px; }
+  /* Subfolders are tabbed file folders, labelled on the tab. */
+  .folder-entry.subfolder-entry { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+  .subfolder-entry .folder-note-title { align-self: flex-start; max-width: 82%; min-width: 45%; margin-bottom: -1px; z-index: 1; border: 1px solid var(--folder-edge); border-bottom: 0; border-radius: 5px 8px 0 0; background: var(--folder-tone); }
+  .subfolder-face { flex: 1; border: 1px solid var(--folder-edge); border-radius: 0 5px 5px; background: var(--folder-tone); box-shadow: 0 -1px 5px #0003; }
   .caption-below .folder-note-title { border-bottom: 0; border-top: 1px solid var(--line); }
   .folder-entry-body { display: block; flex: 1; min-height: 0; overflow: hidden; padding: 4px 6px; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
   .folder-entry-body.media { padding: 0; }
