@@ -72,6 +72,41 @@ class CalloutDisclosure extends WidgetType {
   }
 }
 
+/** Read `> [!type]- ` at the start of a block quote; the title is whatever follows. */
+export function calloutHeader(source: string) {
+  const header = /^>[\t ]*\[!([a-z\d_-]+)\]([+-])?([\t ]*)/i.exec(source);
+  if (!header) return;
+  const type = header[1].toLowerCase();
+  const kind: CalloutKind = isCalloutKind(type) ? type : Object.hasOwn(aliases, type) ? aliases[type] : 'note';
+  const label = type.replace(/(^|[-_])([a-z])/g, (_, boundary, letter: string) => `${boundary ? ' ' : ''}${letter.toUpperCase()}`);
+  return { kind, label, fold: header[2] as '+' | '-' | undefined, length: header[0].length };
+}
+
+const skins = new Map<string, string>();
+/** Classes and colors for one slice of a callout, shared by Live Preview and Gallery. */
+export function calloutAttributes({ kind, parents, head, end }: CalloutLine) {
+  const key = `${kind}:${parents.join(',')}`;
+  let style = skins.get(key);
+  if (!style) {
+    style = `--wb-callout-depth:${parents.length};--wb-callout-color:var(--wb-callout-${kind}-tone)`;
+    if (parents.length) {
+      const gutters = parents.flatMap((parent, i) => {
+        const tint = `color-mix(in srgb, var(--wb-callout-${parent}-tone) var(--wb-callout-tint), transparent)`;
+        const offset = `${i} * var(--wb-callout-step)`;
+        return [`calc(${offset})`, `calc(100% - ${offset})`].map(x =>
+          `linear-gradient(${tint}, ${tint}) ${x} 0 / var(--wb-callout-step) 100% no-repeat`);
+      });
+      style += `;--wb-callout-gutters:${gutters.join(',')}`;
+    }
+    skins.set(key, style);
+  }
+  return {
+    class: `wb-callout wb-callout-${kind}${parents.length ? ' wb-callout-nested' : ''}${head ? ' wb-callout-head' : ''}${end ? ' wb-callout-end' : ''}`,
+    'data-callout': kind,
+    style,
+  };
+}
+
 export type CalloutLine = { kind: CalloutKind; parents: readonly CalloutKind[]; head: boolean; end: boolean };
 
 export function decorateCallout(
@@ -79,15 +114,14 @@ export function decorateCallout(
   touched: (from: number, to: number) => boolean,
 ) {
   const first = state.doc.lineAt(node.from);
-  const header = /^>[\t ]*\[!([a-z\d_-]+)\]([+-])?([\t ]*)/i.exec(state.sliceDoc(node.from, first.to));
+  const header = calloutHeader(state.sliceDoc(node.from, first.to));
   if (!header) return;
-  const type = header[1].toLowerCase();
-  const kind: CalloutKind = isCalloutKind(type) ? type : Object.hasOwn(aliases, type) ? aliases[type] : 'note';
-  const titleEnd = node.from + header[0].length;
+  const { kind } = header;
+  const titleEnd = node.from + header.length;
   const last = state.doc.lineAt(node.to);
   const bodyFrom = first.number < last.number ? state.doc.line(first.number + 1).from : node.to;
-  const foldable = !!header[2] && bodyFrom < node.to;
-  const preferred = state.field(calloutState, false)?.get(node.from) ?? header[2] !== '-';
+  const foldable = !!header.fold && bodyFrom < node.to;
+  const preferred = state.field(calloutState, false)?.get(node.from) ?? header.fold !== '-';
   const hidden = foldable && !preferred && !touched(bodyFrom, node.to);
   // Keep the whole nested prefix editable when the caret is on the title line.
   const editing = touched(first.from, first.to);
@@ -98,7 +132,7 @@ export function decorateCallout(
   for (let n = first.number; n <= end; n++) lines.set(n, { kind, parents, head: n === first.number, end: n === end });
   if (!editing) {
     const custom = titleEnd < first.to;
-    const label = custom ? state.sliceDoc(titleEnd, first.to) : type.replace(/(^|[-_])([a-z])/g, (_, boundary, letter: string) => `${boundary ? ' ' : ''}${letter.toUpperCase()}`);
+    const label = custom ? state.sliceDoc(titleEnd, first.to) : header.label;
     decorations.push(Decoration.replace({ widget: new CalloutTitle(kind, custom ? '' : label) }).range(node.from, titleEnd));
     // Leave custom Markdown in the line so links and formatting retain their
     // own decorations. The disclosure belongs after the full rendered title.

@@ -144,3 +144,5 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Gallery folder cards now preview subfolders after recent files, up to six items in total, so folders without direct files are no longer blank. Verify with `scripts/gallery-folders.js`.
 
 - Switching between Source and Live Preview keeps the caret's line, or the middle visible line when the caret is off screen, at the same height (`src/mode-scroll.ts`). Switching straight back restores the original position. Verify with `scripts/mode-scroll.js`.
+
+- Gallery previews render callouts with Live Preview's parser, icons and colors, including nested and collapsed ones, and render sanitized, non-interactive HTML. Verify with `scripts/gallery-callouts.js` and `src/gallery-preview.test.ts`.

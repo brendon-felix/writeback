@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { expect, test } from 'vitest';
 import { galleryExcerpt } from './gallery-preview';
 
@@ -215,6 +216,46 @@ test('keeps whole lists through the six-block excerpt limit', () => {
   expect(separate[0].list).toBeDefined();
   expect(separate[0].list).toBe(separate[1].list);
   expect(separate[2].list).not.toBe(separate[0].list);
+});
+
+test('reads callouts as Live Preview does', () => {
+  const lines = galleryExcerpt([
+    'Intro', '', '> [!faq]+ Custom **title**', '> First line', '>', '> - [x] Done', '>', '> > [!done]', '> > Inner', '>',
+    '> ```js', '> const a = 1;', '> const b = 2;', '> ```', '>', '> | A | B |', '> | - | - |', '> | 1 | 2 |', '', 'After',
+  ].join('\n'));
+  expect(lines.map(line => [line.kind, line.text, line.callout?.kind, line.callout?.parents.join(), line.callout?.head, line.callout?.end])).toEqual([
+    ['text', 'Intro', undefined, undefined, undefined, undefined],
+    ['text', 'Custom title', 'question', '', true, false],
+    ['text', 'First line', 'question', '', false, false],
+    ['text', 'Done', 'question', '', false, false],
+    ['text', 'Done', 'success', 'question', true, false],
+    ['text', 'Inner', 'success', 'question', false, true],
+    ['code', 'const a = 1;\nconst b = 2;', 'question', '', false, false],
+    ['table', 'A B\n1 2', 'question', '', false, true],
+    ['text', 'After', undefined, undefined, undefined, undefined],
+  ]);
+  expect(lines[1].callout?.fold).toBe('open');
+  expect(lines[3]).toMatchObject({ task: 'x', gapBefore: true, callout: { gapAfter: true } });
+  expect(new Set(lines.slice(1, 8).map(line => line.list)).size).toBe(1);
+});
+
+test('hides the body of collapsed callouts, including images', () => {
+  const lines = galleryExcerpt('> [!tip]-\n> Secret\n> ![[Hidden.png]]\n> > [!bug] Nested\n\n![[Shown.png]]\n\n> [!custom-type]\n\n> Plain quote');
+  expect(lines.map(line => [line.kind, line.text])).toEqual([['text', 'Tip'], ['image', 'Shown.png'], ['text', 'Custom Type'], ['quote', 'Plain quote']]);
+  expect(lines[0].callout).toMatchObject({ fold: 'closed', head: true, end: true });
+  expect(lines[2].callout).toMatchObject({ kind: 'note', head: true, end: true });
+});
+
+test('keeps HTML for rendering and drops tags that show nothing', () => {
+  const lines = galleryExcerpt([
+    '<div align="center">', '', '# Heading', '', '</div>', '', 'A <u>line</u> one<br>two, `<b>code</b>` and Vec<String>.', '',
+    '<table><tr><td>One</td><td>Two</td></tr></table>', '', '<script>alert(1)</script>', '', '> [!tip]', '> <p>Quoted', '> &amp; safe</p>',
+  ].join('\n'));
+  expect(lines.map(line => [line.kind, line.text])).toEqual([
+    ['heading', 'Heading'], ['text', 'A line one two, <b>code</b> and Vec<String>.'], ['html', 'One Two'], ['text', 'Tip'], ['html', 'Quoted & safe'],
+  ]);
+  expect(lines[1]).toMatchObject({ inline: [{ kind: 'text' }, { kind: 'html', html: '<u>line</u>' }, { kind: 'text' }, { kind: 'html', html: '<br>' }, { kind: 'text' }, { kind: 'code' }, { kind: 'text' }] });
+  expect(lines[4]).toMatchObject({ html: '<p>Quoted\n&amp; safe</p>', callout: { kind: 'tip', end: true } });
 });
 
 test('marks a bounded list as incomplete instead of claiming the last row is the end', () => {

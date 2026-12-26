@@ -10,10 +10,13 @@
   import { highlightPreviews } from './search-highlight';
   import { baseName, treeRange, type VaultFolder, type VaultTarget } from './vault-tree';
   import { galleryExcerpt, type GalleryInline, type GalleryLine } from './gallery-preview';
+  import { calloutIcon, type CalloutKind } from './callout-icons';
+  import { calloutAttributes } from './callouts';
   import { highlightGalleryCode } from './gallery-code';
   import { gallerySizePreset, type GallerySize } from './gallery-size';
   import { galleryGap, galleryTracks, packGallery } from './gallery-masonry';
   import { fitGalleryPreview } from './gallery-cutoff';
+  import { renderSafeHtml } from './html-preview';
   import { mathElement } from './preview-widgets';
   import { sanitizedSvg } from './svg-preview';
   import { refreshQueue } from './refresh-queue';
@@ -22,6 +25,25 @@
   import { textFormat, isSourceFile, formatLabel, type SourceFormat } from './source-formats';
 
   type NotePreview = { lines: GalleryLine[]; imageUrl?: string; table?: string[][]; source?: { text: string; format: SourceFormat } };
+  // Cards are buttons, so nothing inside them may take focus or clicks.
+  function galleryHtml(node: HTMLElement, html: string) {
+    const update = (source: string) => {
+      const content = renderSafeHtml(node.ownerDocument, source, { noteFormatting: true });
+      for (const link of content.querySelectorAll('[data-web-link]')) {
+        for (const name of ['data-web-link', 'role', 'tabindex']) link.removeAttribute(name);
+        link.classList.add('wb-web-link');
+      }
+      node.replaceChildren(content);
+    };
+    node.inert = true;
+    update(html);
+    return { update };
+  }
+  function calloutGlyph(node: HTMLElement, kind: CalloutKind | 'disclosure') {
+    const update = (next: CalloutKind | 'disclosure') => node.replaceChildren(calloutIcon(node.ownerDocument, next));
+    update(kind);
+    return { update };
+  }
   type PreviewRequest = { id: string; title: string; modifiedMs: number; attachment?: boolean; format?: SourceFormat; delimiter?: Delimiter; previewKey?: string };
 
   let { folder: current, cardSize, readPreview, readImage, readAttachment, onFolder, onNote, onMenu, onDrag, tab, busy, search }: {
@@ -275,6 +297,7 @@
   {#if inline}
     {#each inline as part}
       {#if part.kind === 'math'}<span use:renderMath={{ text: part.text, display: false }}></span>
+      {:else if part.kind === 'html'}<span class="wb-rendered-html" use:galleryHtml={part.html}></span>
       {:else if part.kind === 'code'}<code class="wb-inline-code">{part.text}</code>
       {:else if part.kind === 'external-link'}<span class="wb-web-link">{@render inlineContent(part)}</span>
       {:else if part.kind === 'markdown-link' || part.kind === 'wiki-link'}<span class="wb-wiki" class:gallery-wiki-link={part.kind === 'wiki-link'}>{@render inlineContent(part)}</span>
@@ -285,6 +308,43 @@
       {:else}{part.text}{/if}
     {/each}
   {:else}{text}{/if}
+{/snippet}
+
+{#snippet previewBlock(line: GalleryLine, excerpt: NotePreview, id: string)}
+    {@const list = line.list}
+    {@const incomplete = line.listIncomplete ? '' : undefined}
+    {#if line.kind === 'image' && excerpt.imageUrl}
+      <span class="wb-image-appearance" class:wb-image-invert={line.image.invert} class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}>
+        <img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async" draggable="false" use:trackImageBackground
+          onerror={() => { if (snippets.get(id) === excerpt) snippets.set(id, { lines: excerpt.lines }); }} />
+      </span>
+    {:else if line.kind === 'table'}
+      <span class="gallery-table" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}>
+        {#each line.rows as row, i}
+          <span class="gallery-row" class:table-heading={i === 0}>
+            {#each row as cell, j}
+              <span class="gallery-cell" style:text-align={line.alignments[j] || 'start'}>{@render inlineContent(cell)}</span>
+            {/each}
+          </span>
+        {/each}
+      </span>
+    {:else if line.kind === 'html'}
+      <span class="gallery-html wb-rendered-html" class:gallery-paragraph-gap={line.gapBefore} data-preview-prose data-preview-list={list} data-preview-list-incomplete={incomplete} use:galleryHtml={line.html}></span>
+    {:else if line.kind === 'math'}
+      <span class="gallery-math" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete} use:renderMath={{ text: line.text, display: true }}></span>
+    {:else if line.kind === 'code'}
+      <span class="gallery-code" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}><code use:highlightGalleryCode={line}></code></span>
+    {:else}
+      {@const task = 'task' in line && line.task !== undefined ? taskAppearance(line.task) : undefined}
+      <span data-preview-prose data-preview-list={list} data-preview-list-incomplete={incomplete} class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'} class:gallery-paragraph-gap={line.gapBefore} class:gallery-task={task}>
+        {#if task}
+          <span class="wb-task-box" data-tone={task.tone} data-filled={task.filled ? '' : undefined}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={task.path} /></svg>
+          </span>
+        {/if}
+        {@render inlineContent(line)}
+      </span>
+    {/if}
 {/snippet}
 
 <section class="gallery" class:search-gallery={search} aria-label={search ? 'Search results' : 'Vault gallery'} aria-busy={busy} use:highlightPreviews={search?.patterns}>
@@ -340,7 +400,8 @@
                       {:else}<code class="mini-source" use:highlightGalleryCode={excerpt.source}></code>{/if}
                     {:else if excerpt?.lines.length}
                       {#each excerpt.lines.filter(line => line.kind !== 'image').slice(0, 4) as line}
-                        <span class="mini-line" class:mini-heading={line.kind === 'heading'}>{line.text}</span>
+                        <span class="mini-line" class:mini-heading={line.kind === 'heading'} class:mini-callout={line.callout} class:mini-callout-head={line.callout?.head} class:mini-callout-end={line.callout?.end}
+                          style:--wb-callout-color={line.callout && `var(--wb-callout-${line.callout.kind}-tone)`}>{line.text}</span>
                       {/each}
                     {:else}
                       <span class="mini-placeholder"><FileText size={15} /></span>
@@ -410,38 +471,17 @@
             {:else if excerpt?.lines.length}
               <span class="note-preview-content" use:fitGalleryPreview>
                 {#each excerpt.lines as line}
-                  {@const list = line.list}
-                  {@const incomplete = line.listIncomplete ? '' : undefined}
-                  {#if line.kind === 'image' && excerpt.imageUrl}
-                    <span class="wb-image-appearance" class:wb-image-invert={line.image.invert} class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}>
-                      <img class="gallery-image" src={excerpt.imageUrl} alt={line.text} decoding="async" draggable="false" use:trackImageBackground
-                        onerror={() => { if (snippets.get(note.id) === excerpt) snippets.set(note.id, { lines: excerpt.lines }); }} />
+                  {#if line.callout}
+                    {@const { callout } = line}
+                    {@const skin = calloutAttributes(callout)}
+                    <span class={`gallery-callout ${skin.class}`} class:callout-start={callout.head && !callout.parents.length} class:gallery-paragraph-gap={line.gapBefore} class:gap-after={callout.gapAfter}
+                      style={skin.style} data-callout={callout.kind} data-preview-list={line.list} data-preview-list-incomplete={line.listIncomplete ? '' : undefined}
+                      data-preview-prose={line.kind === 'text' || line.kind === 'html' ? '' : undefined}>
+                      {#if callout.head}
+                        <span class="callout-title"><span class="callout-glyph" use:calloutGlyph={callout.kind}></span>{@render inlineContent(line)}{#if callout.fold}<span class="callout-glyph callout-fold" class:closed={callout.fold === 'closed'} use:calloutGlyph={'disclosure'}></span>{/if}</span>
+                      {:else}{@render previewBlock(line, excerpt, note.id)}{/if}
                     </span>
-                  {:else if line.kind === 'table'}
-                    <span class="gallery-table" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}>
-                      {#each line.rows as row, i}
-                        <span class="gallery-row" class:table-heading={i === 0}>
-                          {#each row as cell, j}
-                            <span class="gallery-cell" style:text-align={line.alignments[j] || 'start'}>{@render inlineContent(cell)}</span>
-                          {/each}
-                        </span>
-                      {/each}
-                    </span>
-                  {:else if line.kind === 'math'}
-                    <span class="gallery-math" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete} use:renderMath={{ text: line.text, display: true }}></span>
-                  {:else if line.kind === 'code'}
-                    <span class="gallery-code" class:gallery-paragraph-gap={line.gapBefore} data-preview-list={list} data-preview-list-incomplete={incomplete}><code use:highlightGalleryCode={line}></code></span>
-                  {:else}
-                    {@const task = 'task' in line && line.task !== undefined ? taskAppearance(line.task) : undefined}
-                    <span data-preview-prose data-preview-list={list} data-preview-list-incomplete={incomplete} class:heading={line.kind === 'heading'} class:quote={line.kind === 'quote'} class:gallery-paragraph-gap={line.gapBefore} class:gallery-task={task}>
-                      {#if task}
-                        <span class="wb-task-box" data-tone={task.tone} data-filled={task.filled ? '' : undefined}>
-                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={task.path} /></svg>
-                        </span>
-                      {/if}
-                      {@render inlineContent(line)}
-                    </span>
-                  {/if}
+                  {:else}{@render previewBlock(line, excerpt, note.id)}{/if}
                 {/each}
               </span>
             {:else if excerpt === null}<span class="placeholder">Preview unavailable</span>
@@ -509,6 +549,9 @@
   .subfolder-entry .folder-note-title :global(svg) { margin-inline-end: 4px; vertical-align: -1.5px; }
   .mini-item { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .mini-item > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mini-callout { margin-bottom: 0; padding: 1px 4px; background: color-mix(in srgb, var(--wb-callout-color) 10%, transparent); }
+  .mini-callout-head { border-start-start-radius: 4px; border-start-end-radius: 4px; color: var(--wb-callout-color); font-weight: 650; }
+  .mini-callout-end { margin-bottom: 2px; border-end-start-radius: 4px; border-end-end-radius: 4px; }
   .mini-heading { color: var(--ink); font-weight: 650; }
   .mini-placeholder { display: grid; place-items: center; height: 100%; }
   .placeholder { color: var(--faint); font-size: 11px; }
@@ -518,8 +561,8 @@
     mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
   }
   .note-preview-content { display: flow-root; overflow-wrap: anywhere; }
-  .note-preview-content > span { display: block; }
-  .note-preview-content > .gallery-task {
+  .note-preview-content > span, .gallery-callout > :global(span) { display: block; }
+  .note-preview-content .gallery-task {
     /* Match the 20px Live Preview widget on its default 24.75px line. */
     --task-box-size: .808lh;
     position: relative; min-height: 1lh; padding-inline-start: calc(var(--gallery-quote-padding, 0px) + var(--task-box-size) + 4px);
@@ -528,12 +571,29 @@
     position: absolute; inset-block-start: calc((1lh - var(--task-box-size)) / 2); inset-inline-start: var(--gallery-quote-padding, 0px);
   }
   .note-preview-content > span + span { margin-block-start: var(--gallery-block-gap, 4px); }
+  /* Slices of one callout touch, so their spacing is padding inside the tint. */
+  .note-preview-content > .gallery-callout { --wb-callout-inset: 10px; --wb-callout-step: 8px; padding-block-start: var(--gallery-block-gap, 3px); }
+  .note-preview-content > .gallery-callout:not(.callout-start) { margin-block-start: 0; }
+  .note-preview-content > .gallery-callout:global(.wb-callout-head) { padding-block: 6px 2px; }
+  .note-preview-content > .gallery-callout.gap-after { padding-block-end: 9px; }
+  .note-preview-content > .gallery-callout:global(.wb-callout-end) { padding-block-end: 7px; }
+  .callout-glyph :global(svg) { width: 14px; height: 14px; }
+  .callout-fold { margin-inline-start: 4px; }
+  .callout-fold :global(svg) { vertical-align: middle; }
+  .callout-fold.closed :global(svg) { transform: rotate(-90deg); }
+  .callout-fold.closed:dir(rtl) :global(svg) { transform: rotate(90deg); }
+  .gallery-callout .gallery-code { background: var(--inset); }
   .note-preview .heading { color: var(--ink); font-weight: 650; }
   .gallery-image { display: block; width: 100%; height: auto; max-height: 160px; object-fit: contain; object-position: left center; border-radius: 4px; }
-  .note-preview-content > .gallery-table { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
+  .note-preview-content .gallery-table { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 11px; }
   .gallery-row { display: table-row; }
   .gallery-cell { display: table-cell; padding: 3px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-block-end: 1px solid var(--line); }
   .table-heading { color: var(--ink); font-weight: 650; }
+  .gallery-html { overflow: hidden; }
+  .gallery-html :global(:is(h1, h2, h3, h4, h5, h6)) { margin: .35em 0; color: var(--ink); font-size: inherit; font-weight: 650; }
+  .gallery-html > :global(:first-child) { margin-block-start: 0; }
+  .gallery-html > :global(:last-child) { margin-block-end: 0; }
+  .gallery-html :global(table) { font-size: 11px; }
   .gallery-math :global(.wb-math-display) { display: block; overflow: hidden; padding-inline: 0; }
   .gallery-math :global(.katex-display) { margin: 4px 0; }
   .gallery-code { overflow: hidden; padding: 5px 8px; border-radius: 6px; background: var(--raised); color: var(--ink); }

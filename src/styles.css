@@ -723,7 +723,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .wb-footnote-definition { color: var(--muted); }
 .wb-inline-footnote-toggle { color: var(--teal); font-size: .75em; vertical-align: super; }
 .wb-inline-footnote-body { margin-inline: .35em; padding: .12em .4em; border-radius: 4px; background: var(--teal-wash); }
-.editor-host {
+:root {
   --wb-callout-note-tone: light-dark(#245ca4, #81b5ff);
   --wb-callout-abstract-tone: light-dark(#1a647b, #70ccdf);
   --wb-callout-info-tone: light-dark(#185e93, #78c4f8);
@@ -738,7 +738,7 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
   --wb-callout-example-tone: light-dark(#674395, #c8a9ff);
   --wb-callout-quote-tone: light-dark(#4e5968, #b2becd);
 }
-.editor-host .wb-callout {
+:is(.editor-host, .note-preview) .wb-callout {
   --wb-callout-inset: 14px;
   --wb-callout-step: 12px;
   --wb-callout-tint: 10%;
@@ -750,15 +750,15 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .editor-host .wb-callout.wb-code-line { padding-inline: calc(var(--wb-callout-inset) + 10px); }
 .editor-host .wb-callout.wb-code-line::before { inset-inline: var(--wb-callout-inset); }
 .wb-callout .wb-code-copy button { inset-inline-end: calc(var(--wb-callout-inset) + 5px); }
-.editor-host .wb-callout-nested { position: relative; }
+:is(.editor-host, .note-preview) .wb-callout-nested { position: relative; }
 .wb-callout-nested::after {
   content: ''; pointer-events: none; position: absolute; inset-block: 0;
   inset-inline: calc(-1 * var(--wb-callout-depth) * var(--wb-callout-step));
   background: var(--wb-callout-gutters);
 }
 .editor-host .wb-callout.wb-list-line { padding-inline-start: calc(var(--wb-callout-inset) + var(--wb-list-padding)); }
-.editor-host .wb-callout-head { border-start-start-radius: 9px; border-start-end-radius: 9px; font-weight: 650; color: var(--wb-callout-color); padding-block: 9px 3px; }
-.editor-host .wb-callout-end { border-end-start-radius: 9px; border-end-end-radius: 9px; padding-block-end: 9px; }
+:is(.editor-host, .note-preview) .wb-callout-head { border-start-start-radius: 9px; border-start-end-radius: 9px; font-weight: 650; color: var(--wb-callout-color); padding-block: 9px 3px; }
+:is(.editor-host, .note-preview) .wb-callout-end { border-end-start-radius: 9px; border-end-end-radius: 9px; padding-block-end: 9px; }
 .wb-callout-icon { vertical-align: middle; margin-inline-end: .42em; }
 .wb-callout-disclosure {
   display: inline-grid; place-items: center; inline-size: 24px; block-size: 24px;

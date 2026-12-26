@@ -4,7 +4,7 @@ import { TaskCheckbox } from './tasks';
 import { codeHover, codeHoverEvents, decorateCode } from './code-preview';
 import { frontmatterBlockEnd, frontmatterEnd, frontmatterPreview, frontmatterReplacement, hiddenFrontmatter } from './frontmatter';
 import { PropertiesWidget, propertyControls, propertyDisplay, propertyDraft, propertyTypes } from './property-preview';
-import { calloutState, decorateCallout, type CalloutLine } from './callouts';
+import { calloutAttributes, calloutState, decorateCallout, type CalloutLine } from './callouts';
 import { completeHtmlBlock, decodeEntity, renderSafeHtml, webLink } from './html-preview';
 import { displayMathSource, highlightColor } from './markdown-extras';
 import { externalImageLink, imageSpec, loadVaultImage, VaultImageWidget } from './image-preview';
@@ -183,29 +183,6 @@ export function previewDecorations(state: EditorState): DecorationSet {
   const lineStyle = (at: number, cls: string) => decorations.push(Decoration.line({ class: cls }).range(state.doc.lineAt(at).from));
   const text = (from: number, to: number) => state.doc.sliceString(from, to);
   const calloutLines = new Map<number, CalloutLine>();
-  const calloutSkins = new Map<string, string>();
-  const calloutAttributes = ({ kind, parents, head, end }: CalloutLine) => {
-    const key = `${kind}:${parents.join(',')}`;
-    let style = calloutSkins.get(key);
-    if (!style) {
-      style = `--wb-callout-depth:${parents.length};--wb-callout-color:var(--wb-callout-${kind}-tone)`;
-      if (parents.length) {
-        const gutters = parents.flatMap((parent, i) => {
-          const tint = `color-mix(in srgb, var(--wb-callout-${parent}-tone) var(--wb-callout-tint), transparent)`;
-          const offset = `${i} * var(--wb-callout-step)`;
-          return [`calc(${offset})`, `calc(100% - ${offset})`].map(x =>
-            `linear-gradient(${tint}, ${tint}) ${x} 0 / var(--wb-callout-step) 100% no-repeat`);
-        });
-        style += `;--wb-callout-gutters:${gutters.join(',')}`;
-      }
-      calloutSkins.set(key, style);
-    }
-    return {
-      class: `wb-callout wb-callout-${kind}${parents.length ? ' wb-callout-nested' : ''}${head ? ' wb-callout-head' : ''}${end ? ' wb-callout-end' : ''}`,
-      'data-callout': kind,
-      style,
-    };
-  };
   const calloutBlock = (from: number, to: number) => {
     const first = state.doc.lineAt(from), last = state.doc.lineAt(to);
     const skin = calloutLines.get(first.number);
