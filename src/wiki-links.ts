@@ -26,11 +26,12 @@ export function wikiResolver(notes: NoteSummary[], isVault: boolean) {
     }
   }
   const atPath = (path: string) => paths.get(path) ?? stems.get(path);
-  return (target: string, sourceId: string): string | undefined => {
+  /** `from` is the path of a source that isn't a note itself, such as a whiteboard. */
+  return (target: string, sourceId: string, from?: string): string | undefined => {
     if (!target) return ids.has(sourceId) ? sourceId : undefined;
     if (ids.has(target)) return target;
     const path = target.replace(/^\//, '');
-    const sourcePath = sourcePaths.get(sourceId);
+    const sourcePath = sourcePaths.get(sourceId) ?? from;
     if (sourcePath && !target.startsWith('/')) {
       const parts = sourcePath.split('/').slice(0, -1);
       for (const part of target.split('/')) {
@@ -54,7 +55,7 @@ export function wikiResolver(notes: NoteSummary[], isVault: boolean) {
   };
 }
 
-export type WikiContext = { resolve: ReturnType<typeof wikiResolver>; source: string };
+export type WikiContext = { resolve: (target: string, source: string) => string | undefined; source: string };
 export const wikiContext = Facet.define<WikiContext, WikiContext | undefined>({ combine: values => values[0] });
 export const wikiCatalog = new Compartment();
 

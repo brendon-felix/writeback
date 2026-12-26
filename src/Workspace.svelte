@@ -34,6 +34,8 @@
   import { WorkbookSession } from './workbook-session.svelte';
   import BoardEditor from './BoardEditor.svelte';
   import { boardName, isBoard } from './board';
+  import type { BoardEmbeds } from './board-embeds';
+  import { embedTarget } from './board-text';
   import { BoardSession, openBoard } from './board-session.svelte';
   import { tableDelimiter } from './delimited-table';
   import { attachmentResolver, attachmentTab, catalogFiles, isWorkbook, reuseFiles, sameLinkTargets } from './attachment-tab';
@@ -1629,6 +1631,7 @@
       { id: 'new-note', label: 'New Note', icon: Plus, shortcut: `${mod} N`, run: () => { void createNote(); } },
       { id: 'new-board', label: 'New Whiteboard', icon: PenLine, shortcut: `${mod} Shift N`, keywords: 'board canvas draw sketch handwrite', run: () => { void createBoard(); } },
       ...(tab ? [{ id: 'new-note-current-tab', label: 'New Note in Current Tab', run: () => { void createNote(true); } }] : []),
+      ...(activeBoard && !galleryVisible ? [{ id: 'insert-embed', label: 'Insert Embed', keywords: 'attachment image pdf note file', run: () => { void showPicker('embed'); } }] : []),
       ...noteCommands,
       ...table.map(command => ({ ...command, run: withView(command.run) })),
       ...editorCommands.map(command => ({ ...command, run: withView(command.run) })),
@@ -1790,6 +1793,113 @@
       }
     } catch (e) { error = `Could not create a note: ${e}`; }
     finally { creatingNote = false; }
+  }
+
+  // Boards aren't notes, so their links resolve from a path rather than an ID.
+  const boardSource = 'whiteboard';
+
+  function boardFile(board: BoardSession, target: string, wiki = true) {
+    return resolveAttachment(target, board.location, wiki)?.id ?? resolveWiki(target, boardSource, board.location);
+  }
+
+  function boardEmbeds(board: BoardSession): BoardEmbeds {
+    const resolve = (target: string, source: string) => source === boardSource ? boardFile(board, target) : previewLinks(target, source);
+    const embedded = (source: string) => {
+      const link = embedTarget(source);
+      return { link, file: link && !link.remote ? card(boardFile(board, link.target, link.wiki) ?? '') : undefined };
+    };
+    const follow = (target: string, heading?: string, relative?: boolean, inNewTab?: boolean) => {
+      const id = boardFile(board, target, !relative);
+      if (id) navigateLinkedNote(id, heading, inNewTab);
+      else message = `No unique vault file found for “${target}”.`;
+    };
+    return {
+      stamp: source => {
+        const { file } = embedded(source);
+        return file ? `${file.id}:${file.modifiedMs}` : '';
+      },
+      open: source => {
+        const { link } = embedded(source);
+        if (link?.remote) void desktop.openWeb(link.target).catch(reason => { error = String(reason); });
+        else if (link) follow(link.target, link.part, !link.wiki, true);
+      },
+      state: source => {
+        const { link, file } = embedded(source);
+        let doc = source;
+        // Files without a preview become a link. Notes embed with Markdown syntax too.
+        if (link && file?.attachment && (file.generic || isWorkbook(file.path))) doc = wikiText(file.id);
+        else if (link && file && !file.attachment && !link.wiki) {
+          doc = `![[${file.id}${link.part ? `#${link.part}` : ''}|${link.label.replace(/[\[\]|]/g, '') || file.title.replace(/[\[\]|]/g, '')}]]`;
+        }
+        return newEditorState(doc, { anchor: 0, head: 0 }, true, false, {
+          readOnly: true, onUpdate() {}, follow, searchTag: searchForTag,
+          openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
+          wiki: { resolve, source: boardSource },
+          loadImage: async (path, wiki) => {
+            const file = resolveAttachment(path, board.location, wiki);
+            if (!file?.path) throw new Error('This attachment was not found inside the vault.');
+            return readGalleryAttachment(file.path);
+          },
+          embeds: {
+            read: async id => {
+              const text = await readGalleryPreview(id);
+              const path = card(id)?.path ?? '';
+              const format = textFormat(path);
+              if (!format || format === 'markdown') return text;
+              // Show other text files as they are, in a fence longer than any inside.
+              const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+              return `${fence}${/\.([a-z\d]+)$/i.exec(path)?.[1] ?? ''}\n${text.replace(/\r?\n$/, '')}\n${fence}`;
+            },
+            follow: (source, target, heading, inNewTab, relative) => source === boardSource ? follow(target, heading, relative, inNewTab)
+              : followLink(target, heading, source, inNewTab, relative),
+            image: readVaultImage,
+          },
+        });
+      },
+    };
+  }
+
+  function boardCompletion(board: BoardSession) {
+    return caretCompletionSource(async ({ kind, query }) => {
+      if (kind === 'tag') return [];
+      const workspace = workspaceInfo;
+      await loadAliasCatalog();
+      if (workspaceInfo !== workspace) return [];
+      return caretNoteChoices(kind, query, {
+        notes: summaries.filter(note => note.id !== active), recent, aliases: knownAliases, source: boardSource,
+        vaultPath, resolve: target => boardFile(board, target), fallback: note => wikiText(note.id),
+      });
+    });
+  }
+
+  function embedMarkup(note: NoteSummary) {
+    const path = vaultPath(note);
+    return note.attachment && path && !note.generic ? attachmentMarkup(path) : `!${wikiText(note.id)}`;
+  }
+
+  function addToBoard(board: BoardSession, at: { x: number; y: number }, markup: string[]) {
+    if (markup.length) board.add({ id: crypto.randomUUID(), type: 'text', color: 'ink', size: 20, ...at, text: markup.join('\n') });
+  }
+
+  /** The whiteboard under an event, ready to receive files. */
+  function boardAt(target: EventTarget | null) {
+    return activeBoard && boardViewer && !galleryVisible && !switchingWorkspace && !vaultChanging && !quitting &&
+      target instanceof Element && target.closest('.board') ? activeBoard : undefined;
+  }
+
+  async function addBoardAttachments(board: BoardSession, client: { clientX: number; clientY: number } | undefined, load: (root: string, folder: string) => Promise<ImportedAttachments>) {
+    if (workspaceInfo.kind !== 'folder' || !boardViewer) return;
+    const { root } = workspaceInfo;
+    const at = boardViewer.insertionPoint(client);
+    try {
+      const { paths, errors } = await load(root, destinationFolder(fileLocations.attachments, board.location));
+      if (paths.length) {
+        await refreshCatalog();
+        addToBoard(board, at, [...new Set(paths)].map(attachmentMarkup));
+      }
+      if (errors.length) error = errors.join(' ');
+    } catch (reason) { error = String(reason); }
+    if (activeBoard === board) boardViewer?.focus();
   }
 
   /** Open a blank whiteboard. Its file is created by the first stroke or character. */
@@ -2271,6 +2381,11 @@
     remapVaultEntries(mapping);
   }
 
+  /** Renaming a file also rewrites links on boards. Pick up their new contents before anything is typed. */
+  async function refreshBoards() {
+    await Promise.all([...fileSessions.values()].map(session => session instanceof BoardSession ? session.refresh() : undefined));
+  }
+
   function applyVaultLinkUpdates(catalog: VaultCatalog) {
     let stale = 0;
     for (const update of catalog.linkUpdates ?? []) {
@@ -2327,6 +2442,7 @@
       const catalog = await desktop.changeVault({ kind: 'archive', root, path, parent });
       reconcileVaultChange(catalog, affected, { path, entry: 'note' }, destination);
       const missed = applyVaultLinkUpdates(catalog);
+        await refreshBoards();
       persistLayout();
       notice = `Archived to ${destination}${missed ? ` · ${missed} note(s) could not be updated or refreshed.` : ''}`;
       const byPath = new Map(summaries.filter(note => note.group === 'Workspace').map(note => [note.path, note]));
@@ -2437,6 +2553,7 @@
           : { kind: 'relocate', path, parent, name: filename, folder: entry === 'folder', ...(updateLinks ? { updateLinks } : {}) });
         reconcileVaultChange(catalog, affected, { path, entry }, destination);
         const missed = applyVaultLinkUpdates(catalog);
+        await refreshBoards();
         message = action.kind === 'remove' ? `Moved to ${trash === 'vault' ? catalog.recovery ?? '.trash' : 'system trash'}`
           : action.kind === 'rename' ? `Renamed to ${filename}` : `Moved to ${destination}`;
         if (catalog.linkUpdates?.length) message += ` · Updated links in ${catalog.linkUpdates.length} note(s)`;
@@ -2792,8 +2909,11 @@
     } catch (e) { error = String(e); }
   }
 
+  let boardInsertion: { x: number; y: number } | undefined;
+
   async function showPicker(kind: PickerKind) {
-    if (!loaded || switchingWorkspace || ((kind === 'link' || kind === 'embed') && !editor)) return;
+    if (!loaded || switchingWorkspace || ((kind === 'link' || kind === 'embed') && !editor && !(kind === 'embed' && activeBoard))) return;
+    boardInsertion = kind === 'embed' && activeBoard ? boardViewer?.insertionPoint() : undefined;
     if ((kind === 'open' || kind === 'open-new') && workspaceInfo.kind === 'none' && !summaries.length) {
       await openWorkspace();
       if (workspaceInfo.kind === 'none') return;
@@ -2810,7 +2930,8 @@
   function dismissPicker() {
     pickerDialog?.close();
     picker = '';
-    editor?.focus();
+    if (activeBoard && !galleryVisible) boardViewer?.focus();
+    else editor?.focus();
   }
 
   function choose(choice: AliasChoice | undefined, inNewTab = false) {
@@ -2818,7 +2939,9 @@
     const { note, alias } = choice;
     const kind = picker;
     dismissPicker();
-    if (kind === 'link' || kind === 'embed') {
+    if (kind === 'embed' && activeBoard) {
+      if (boardInsertion) addToBoard(activeBoard, boardInsertion, [alias ? `!${linkWithAlias(note, alias, active, resolveWiki)}` : embedMarkup(note)]);
+    } else if (kind === 'link' || kind === 'embed') {
       if (!editor || editor.state.readOnly) return;
       const link = alias ? linkWithAlias(note, alias, active, resolveWiki) : wikiText(note.id);
       const path = vaultPath(note);
@@ -2970,8 +3093,13 @@
 
   function pasteAttachment(event: ClipboardEvent) {
     if (event.target instanceof Element && event.target.closest('.wb-table-editor')) return;
+    const board = boardAt(event.target);
     const view = editorAt(event.target);
-    if (!view || !vaultEditor(view) || switchingWorkspace) return;
+    if (!board && (!view || !vaultEditor(view) || switchingWorkspace)) return;
+    const add = (load: (root: string, folder: string) => Promise<ImportedAttachments>) => {
+      if (board) void addBoardAttachments(board, undefined, load);
+      else if (view) void addAttachments(view, view.state.selection.main, load);
+    };
     const data = event.clipboardData;
     const files = Array.from(data?.files ?? []);
     if (!files.length) for (const item of Array.from(data?.items ?? [])) {
@@ -2981,7 +3109,7 @@
     if (files.length) {
       event.preventDefault();
       event.stopPropagation();
-      void addAttachments(view, view.state.selection.main, (root, folder) => loadFiles(root, folder, files, true));
+      add((root, folder) => loadFiles(root, folder, files, true));
     } else {
       const plain = data?.getData('text/plain');
       const fileUri = data?.getData('text/uri-list').split(/\r?\n/).some(line => /^file:\/\//i.test(line));
@@ -2990,14 +3118,31 @@
       if (fileUri && (!plain || /^file:\/\//i.test(plain))) {
         event.preventDefault();
         event.stopPropagation();
-        void addAttachments(view, view.state.selection.main, importNativeClipboard);
+        add(importNativeClipboard);
       } else if (!plain && !data?.getData('text/html')) {
-        void addAttachments(view, view.state.selection.main, importNativeClipboard);
+        add(importNativeClipboard);
       }
     }
   }
 
   function dropVaultFiles(event: DragEvent, transfer: DataTransfer) {
+    const board = boardAt(event.target);
+    if (board) {
+      const usable = (items: readonly VaultTarget[] | undefined) => (items ?? []).flatMap(item => {
+        const file = item.noteId && item.noteId !== active ? card(item.noteId) : undefined;
+        return file && vaultPath(file) === item.path ? [file] : [];
+      });
+      if (!usable(vaultDrag.peek(transfer)?.items).length) return;
+      event.preventDefault();
+      transfer.dropEffect = 'copy';
+      if (event.type !== 'drop') return;
+      event.stopPropagation();
+      const files = usable(vaultDrag.take(transfer)?.items);
+      const at = boardViewer!.insertionPoint(event);
+      addToBoard(board, at, files.map(embedMarkup));
+      boardViewer!.focus();
+      return;
+    }
     const view = editorAt(event.target);
     // Let folder rows handle moves; only intercept drops over this note.
     if (!view || !vaultEditor(view)) return;
@@ -3038,6 +3183,15 @@
     }
     if (!containsFiles(transfer)) return;
     event.preventDefault();
+    const board = boardAt(event.target);
+    if (board) {
+      if (transfer) transfer.dropEffect = 'copy';
+      if (event.type !== 'drop') return;
+      event.stopPropagation();
+      const files = Array.from(transfer?.files ?? []);
+      if (files.length) void addBoardAttachments(board, event, (root, folder) => loadFiles(root, folder, files, false));
+      return;
+    }
     const view = editorAt(event.target);
     if (event.dataTransfer) event.dataTransfer.dropEffect = view && vaultEditor(view) ? 'copy' : 'none';
     if (event.type !== 'drop') return;
@@ -3052,7 +3206,13 @@
   }
 
   function nativeAttachmentDrop({ token, names, x, y }: AttachmentDrop) {
-    const view = editorAt(document.elementFromPoint(x, y));
+    const under = document.elementFromPoint(x, y);
+    const board = boardAt(under);
+    if (board) {
+      void addBoardAttachments(board, { clientX: x, clientY: y }, (root, folder) => importNativeSelection(root, folder, token, names));
+      return;
+    }
+    const view = editorAt(under);
     if (!view || !vaultEditor(view)) return;
     const at = view.posAtCoords({ x, y }, false);
     if (at !== null) {
@@ -3795,7 +3955,8 @@
     {#if !galleryVisible && activeBoard}
       <!-- Keyed by session: a new board's ID changes when its file is created. -->
       {#key activeBoard}
-        <section class="board-pane" aria-label="Whiteboard"><BoardEditor bind:this={boardViewer} session={activeBoard} {mod} /></section>
+        <section class="board-pane" aria-label="Whiteboard"><BoardEditor bind:this={boardViewer} session={activeBoard} {mod}
+          embeds={boardEmbeds(activeBoard)} completion={boardCompletion(activeBoard)} /></section>
       {/key}
     {:else if !galleryVisible && activeWorkbookPath && workspaceInfo.kind === 'folder'}
       {@const id = active}

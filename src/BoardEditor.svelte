@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { closeCompletion, completionStatus, type CompletionSource } from '@codemirror/autocomplete';
+  import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, untrack } from 'svelte';
-  import { Redo2, Undo2 } from 'lucide-svelte';
-  import { isBlank, lineHeight, strokePath, textBounds, textOffset, type BoardPoint, type BoardStroke, type BoardText } from './board';
+  import { Eraser, MousePointer2, Pencil, Redo2, Undo2 } from 'lucide-svelte';
+  import { boardBounds, isBlank, lineHeight, moveItem, strokeInside, strokePath, strokeTouches, textBounds, textOffset, type BoardItem, type BoardPoint, type BoardStroke, type BoardText } from './board';
+  import { embedHost, type BoardEmbeds } from './board-embeds';
   import { boardInput } from './board-input';
   import { shownRuns, styleClass, textLines } from './board-text';
   import { measureText, type BoardSession } from './board-session.svelte';
 
-  let { session, mod }: { session: BoardSession; mod: string } = $props();
+  let { session, mod, embeds, completion }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource } = $props();
   const textSize = 20, strokeSize = 4, dragDistance = 3;
   let pane: HTMLDivElement;
   let input: ReturnType<typeof boardInput> | undefined;
@@ -16,7 +19,19 @@
   let placed = $state(false);
   let spot = $state.raw<{ x: number; y: number }>();
   let live = $state.raw<BoardStroke>();
-  let press: { id: number; x: number; y: number; text?: string; moved?: boolean } | undefined;
+  let press: { id: number; x: number; y: number; text?: string; embed?: { id: string; at: number }; mode?: 'move' | 'marquee' | 'erase'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean } | undefined;
+
+  const tools = [
+    { id: 'draw', label: 'Draw', hint: 'Draw', icon: Pencil },
+    { id: 'select', label: 'Select', hint: 'Select and move (Shift-drag with any tool)', icon: MousePointer2 },
+    { id: 'erase', label: 'Erase', hint: 'Erase drawing', icon: Eraser },
+  ] as const;
+  let tool = $state<(typeof tools)[number]['id']>('draw');
+  let chosen = $state.raw<ReadonlySet<string>>(new Set());
+  let erased = $state.raw<ReadonlySet<string>>(new Set());
+  let marquee = $state.raw<{ x: number; y: number; width: number; height: number }>();
+  let shift = $state.raw({ x: 0, y: 0 });
+  const selected = $derived(session.items.filter(item => chosen.has(item.id)));
 
   const edited = $derived(session.items.find((item): item is BoardText => item.id === editing && item.type === 'text'));
   const caret = $derived(edited ?? { x: spot?.x ?? session.view.x + 80, y: (spot?.y ?? session.view.y + 80) - textSize * lineHeight / 2 });
@@ -34,23 +49,24 @@
     placed = false;
     input?.load('');
     // Typing again without moving the pointer continues on the next line.
-    if (item && !isBlank(item)) spot = { x: item.x, y: item.y + textBounds(item).height + textSize * lineHeight / 2 };
+    if (item && !isBlank(item)) spot = { x: item.x, y: item.y + textBounds(item, measureText, session.previews).height + textSize * lineHeight / 2 };
     session.stopTyping();
   }
 
   function typed(text: string) {
     if (edited) session.type({ ...edited, text });
     else if (text) {
+      chosen = new Set();
       editing = crypto.randomUUID();
       session.type({ id: editing, type: 'text', color: 'ink', size: textSize, x: caret.x, y: caret.y, text });
     }
   }
 
-  function editText(id: string, at: { x: number; y: number }) {
+  function editText(id: string, at: { x: number; y: number }, offset?: number) {
     const item = session.items.find(item => item.id === id);
     if (item?.type !== 'text') return;
     // Set the anchor on the formatted text, before its syntax appears and shifts it.
-    input?.load(item.text, textOffset(item, at.x, at.y, measureText));
+    input?.load(item.text, offset ?? textOffset(item, at.x, at.y, measureText, session.previews));
     editing = id;
     flushSync();
     focus();
@@ -61,18 +77,108 @@
     if (document.hasFocus() || !edited || isBlank(edited)) finish();
   }
 
+  /** The topmost item at a point. Ink lies over text. */
+  function itemAt(at: { x: number; y: number }, target?: Element) {
+    return session.items.filter(item => item.type === 'stroke' && strokeTouches(item, at, at, 6)).at(-1)?.id
+      ?? target?.closest<HTMLElement>('[data-board-text]')?.dataset.boardText;
+  }
+
+  function surround(a: { x: number; y: number }, b: { x: number; y: number }) {
+    const box = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
+    marquee = box;
+    // Text is measured on screen, since embeds size themselves.
+    const texts = new Set([...pane.querySelectorAll<HTMLElement>('[data-board-text]')].filter(node => {
+      const rect = node.getBoundingClientRect(), start = boardPoint({ clientX: rect.left, clientY: rect.top });
+      return start.x <= box.x + box.width && start.x + rect.width >= box.x && start.y <= box.y + box.height && start.y + rect.height >= box.y;
+    }).map(node => node.dataset.boardText));
+    chosen = new Set([...press?.before ?? [], ...session.items.filter(item => item.type === 'stroke' ? strokeInside(item, box) : texts.has(item.id)).map(item => item.id)]);
+  }
+
+  function erase(from: { x: number; y: number }, to: { x: number; y: number }) {
+    const hit = session.items.filter(item => item.type === 'stroke' && !erased.has(item.id) && strokeTouches(item, from, to, 8));
+    if (hit.length) erased = new Set([...erased, ...hit.map(item => item.id)]);
+  }
+
+  function chooseTool(next: typeof tool) {
+    finish();
+    tool = next;
+    if (next !== 'select') chosen = new Set();
+    focus();
+  }
+
+  function change(edit: (item: BoardItem) => BoardItem) {
+    session.replace(session.items.map(item => chosen.has(item.id) ? edit(item) : item));
+  }
+
+  /** Keys that act on the selection. */
+  function selectionKey(event: KeyboardEvent, primary: boolean) {
+    const key = event.key.toLowerCase();
+    if (primary && !event.altKey && !event.shiftKey && key === 'a') {
+      tool = 'select';
+      chosen = new Set(session.items.map(item => item.id));
+      return true;
+    }
+    if (key === 'escape' && !primary && (selected.length || tool !== 'draw')) {
+      if (selected.length) chosen = new Set(); else tool = 'draw';
+      return true;
+    }
+    if (!selected.length) return false;
+    if (primary && !event.altKey && !event.shiftKey && key === 'd') {
+      const copies = selected.map(item => ({ ...moveItem(item, 24, 24), id: crypto.randomUUID() }));
+      session.replace([...session.items, ...copies]);
+      chosen = new Set(copies.map(item => item.id));
+      return true;
+    }
+    if (primary || event.altKey) return false;
+    if (key === 'backspace' || key === 'delete') {
+      session.replace(session.items.filter(item => !chosen.has(item.id)));
+      chosen = new Set();
+      return true;
+    }
+    const step = event.shiftKey ? 10 : 1;
+    const by = ({ arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] } as Record<string, [number, number]>)[key];
+    if (by) change(item => moveItem(item, ...by));
+    return !!by;
+  }
+
+  let clicked: { hit?: string; time: number } = { time: 0 };
+
   function down(event: PointerEvent) {
-    if (press || event.button !== 0 || editing && event.target instanceof Node && input?.view.dom.contains(event.target)) return;
+    const rubber = event.button === 5; // The other end of some pens.
+    if (press || event.button !== 0 && !rubber || editing && event.target instanceof Node && input?.view.dom.contains(event.target)) return;
+    const pen = event.pointerType === 'pen';
+    const target = event.target instanceof Element ? event.target : undefined;
+    const erasing = rubber || tool === 'erase';
+    const embed = pen && tool !== 'select' || erasing ? undefined : target?.closest<HTMLElement>('[data-board-embed]');
+    if (embed && target?.closest(controls)) return;
     event.preventDefault();
+    if (embed && (mod === '⌘' ? event.metaKey : event.ctrlKey)) { embeds.open(embed.dataset.boardEmbed!); return; }
     finish();
     focus();
     const at = boardPoint(event);
-    const text = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-board-text]')?.dataset.boardText : undefined;
-    // A pen writes over text; a mouse or finger selects it.
-    press = { id: event.pointerId, ...at, text: event.pointerType === 'pen' ? undefined : text };
-    if (press.text) editText(press.text, at);
     if (event.isTrusted) pane.setPointerCapture(event.pointerId);
-    if (event.pointerType === 'pen') begin(event, at);
+    const hit = erasing ? undefined : itemAt(at, target);
+    const held = !!hit && chosen.has(hit);
+    if (erasing) {
+      chosen = new Set();
+      press = { id: event.pointerId, ...at, mode: 'erase' };
+      erase(at, at);
+      return;
+    }
+    if (tool === 'select' || event.shiftKey || held) {
+      const add = event.shiftKey;
+      const mode = hit && (held || !add) ? 'move' : 'marquee';
+      if (!add && !held) chosen = new Set(hit ? [hit] : []);
+      press = { id: event.pointerId, ...at, mode, hit, add, before: chosen };
+      return;
+    }
+    chosen = new Set();
+    const text = target?.closest<HTMLElement>('[data-board-text]')?.dataset.boardText;
+    // A pen writes over text; a mouse or finger selects it.
+    press = { id: event.pointerId, ...at, text: pen || embed ? undefined : text,
+      embed: embed && text ? { id: text, at: Number(embed.dataset.end) } : undefined };
+    if (press.text) editText(press.text, at);
+    if (pen) begin(event, at);
   }
 
   function begin(event: PointerEvent, at: { x: number; y: number }) {
@@ -87,6 +193,19 @@
     }
     if (event.pointerId !== press.id) return;
     const at = boardPoint(event);
+    if (press.mode === 'erase') {
+      erase(press, at);
+      press.x = at.x;
+      press.y = at.y;
+      return;
+    }
+    if (press.mode) {
+      if (!press.moved && Math.hypot(at.x - press.x, at.y - press.y) < dragDistance) return;
+      press.moved = true;
+      if (press.mode === 'move') shift = { x: at.x - press.x, y: at.y - press.y };
+      else surround(press, at);
+      return;
+    }
     if (!live) {
       if (!press.moved && Math.hypot(at.x - press.x, at.y - press.y) < dragDistance) return;
       press.moved = true;
@@ -108,13 +227,37 @@
 
   function up(event: PointerEvent) {
     if (!press || event.pointerId !== press.id) return;
-    const { x, y, text } = press;
+    const { x, y, text, embed, mode, hit, add, moved } = press;
     press = undefined;
+    if (mode) {
+      const by = shift, gone = erased;
+      shift = { x: 0, y: 0 };
+      marquee = undefined;
+      erased = new Set();
+      spot = boardPoint(event);
+      if (event.type === 'pointercancel') return;
+      if (mode === 'erase') { if (gone.size) session.replace(session.items.filter(item => !gone.has(item.id))); }
+      else if (moved) { if (mode === 'move') change(item => moveItem(item, by.x, by.y)); }
+      else if (add && hit) {
+        const next = new Set(chosen);
+        if (!next.delete(hit)) next.add(hit);
+        chosen = next;
+      } else if (hit && event.timeStamp - clicked.time < 400 && clicked.hit === hit) {
+        const item = session.items.find(item => item.id === hit);
+        if (item?.type === 'text') {
+          chosen = new Set();
+          editText(hit, { x, y });
+        }
+      }
+      clicked = { hit, time: event.timeStamp };
+      return;
+    }
     if (live) {
       session.add(live);
       live = undefined;
       spot = boardPoint(event);
     } else if (event.type === 'pointercancel') return;
+    else if (embed) editText(embed.id, { x, y }, embed.at);
     else if (!text) { spot = { x, y }; placed = true; }
   }
 
@@ -126,6 +269,12 @@
 
   function keydown(event: KeyboardEvent) {
     if (event.isComposing) return;
+    if (event.key === 'Escape' && input && completionStatus(input.view.state) === 'active') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeCompletion(input.view);
+      return;
+    }
     if (event.key === 'Escape' && (editing || placed)) {
       event.preventDefault();
       event.stopPropagation();
@@ -135,7 +284,10 @@
     if (editing) return;
     const primary = mod === '⌘' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     const key = event.key.toLowerCase();
-    if (primary && !event.altKey && (key === 'z' || key === 'y' && mod !== '⌘')) {
+    if (!press && selectionKey(event, primary)) {
+      event.preventDefault();
+      event.stopPropagation();
+    } else if (primary && !event.altKey && (key === 'z' || key === 'y' && mod !== '⌘')) {
       event.preventDefault();
       history(key === 'y' || event.shiftKey);
     } else if (event.key === ' ' || event.key === 'Enter') event.preventDefault();
@@ -161,8 +313,31 @@
   }
 
   function textInput(node: HTMLElement) {
-    const created = input = boardInput(node, typed, reveal);
+    const created = input = boardInput(node, typed, reveal, completion);
     return { destroy: () => { input = undefined; created.view.destroy(); } };
+  }
+
+  // Links, players and page buttons inside an embed work as they do in a note.
+  const controls = 'button, audio, video, summary, iframe, [data-note]:not(.wb-image), [data-web-link], [data-tag]';
+  function embedClick(event: MouseEvent) {
+    if (event.target instanceof Element && event.target.closest(controls)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  const embedded = embedHost(untrack(() => embeds), (source, preview) => opened.embedShown(source, preview));
+  const sized = (source: string) => /\|\s*\d+(?:x\d+)?\s*\]/i.test(source);
+
+  // Embeds draw only what is in view, and can't tell that the board moved.
+  $effect(() => {
+    void session.view;
+    for (const dom of pane.querySelectorAll<HTMLElement>('.board-embed .cm-editor')) EditorView.findFromDOM(dom)?.requestMeasure();
+  });
+
+  /** Where to put new content: a point on screen, or wherever typing would go. */
+  export function insertionPoint(client?: { clientX: number; clientY: number }) {
+    finish();
+    return client ? boardPoint(client) : { x: caret.x, y: caret.y };
   }
 
   // Svelte's wheel handlers are passive; panning must stop the page's own scrolling.
@@ -177,29 +352,44 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the text input inside is the keyboard target) -->
-<div class="board" bind:this={pane} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+<div class="board" class:selecting={tool === 'select'} class:erasing={tool === 'erase'} bind:this={pane} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
   <div class="board-items" style:transform={`translate(${-session.view.x}px, ${-session.view.y}px)`}>
-    <svg aria-hidden="true">
-      {#each session.items as item (item.id)}{#if item.type === 'stroke'}<path d={strokePath(item)} />{/if}{/each}
-      {#if live}<path d={strokePath(live, false)} />{/if}
-    </svg>
     {#each session.items as item (item.id)}
       {#if item.type === 'text' && item.id !== editing}
-        <div class="board-text" data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`}>
+        <div class="board-text" class:chosen={chosen.has(item.id)} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`}>
           {#each textLines(item) as line (line.from)}
+            {#if line.embed}
+              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (only filters clicks meant for the board) -->
+              <div class="board-embed editor-host" class:sized={sized(line.embed)} data-board-embed={line.embed} data-end={line.to}
+                onclickcapture={embedClick} use:embedded={{ source: line.embed, stamp: embeds.stamp(line.embed) }}></div>
+            {:else}
             <div style:font-size={`${line.scale}em`} style:height={`${lineHeight}em`}>{#each shownRuns(line) as run (run.from)}<span class={styleClass(run.style)}>{run.text}</span>{/each}</div>
+            {/if}
           {/each}
         </div>
       {/if}
     {/each}
+    <svg aria-hidden="true">
+      {#each session.items as item (item.id)}{#if item.type === 'stroke'}<path d={strokePath(item)} class:erased={erased.has(item.id)}
+        transform={chosen.has(item.id) ? `translate(${shift.x} ${shift.y})` : undefined} />{/if}{/each}
+      {#if live}<path d={strokePath(live, false)} />{/if}
+      {#each selected as item (item.id)}
+        {#if item.type === 'stroke'}{@const box = boardBounds([item])!}<rect class="outline" x={box.x + shift.x} y={box.y + shift.y} width={box.width} height={box.height} rx="4" />{/if}
+      {/each}
+      {#if marquee}<rect class="marquee" {...marquee} />{/if}
+    </svg>
     <div class="board-input" class:idle={!editing && !placed} class:editing={!!editing} use:textInput onkeydowncapture={keydown} onfocusout={blurred}
       style:left={`${caret.x}px`} style:top={`${caret.y}px`} style:font-size={`${edited?.size ?? textSize}px`}></div>
   </div>
   {#if !session.items.length && !live && !placed}
-    <p class="board-hint">Drag to draw. Start typing to add text.</p>
+    <p class="board-hint">Drag to draw. Start typing to add text, or drop in a file.</p>
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions (keeps toolbar clicks off the canvas and the text focused) -->
   <div class="board-tools glass" onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()}>
+    {#each tools as option (option.id)}
+      <button type="button" aria-label={option.label} title={option.hint} aria-pressed={tool === option.id} onclick={() => chooseTool(option.id)}><option.icon size={16} /></button>
+    {/each}
+    <span class="divider"></span>
     <button type="button" aria-label="Undo" title={`Undo (${mod} Z)`} disabled={!session.canUndo} onclick={() => history(false)}><Undo2 size={16} /></button>
     <button type="button" aria-label="Redo" title={`Redo (${mod} Shift Z)`} disabled={!session.canRedo} onclick={() => history(true)}><Redo2 size={16} /></button>
   </div>
@@ -219,6 +409,21 @@
   svg { position: absolute; width: 1px; height: 1px; overflow: visible; fill: var(--ink); pointer-events: none; }
   .board-text, .board-input { position: absolute; margin: 0; padding: 0; border: 0; color: var(--ink); font-family: var(--font); line-height: 1.35; letter-spacing: normal; white-space: pre; }
   .board-text { cursor: text; }
+  .board.selecting, .board.selecting .board-text { cursor: default; }
+  .board.erasing, .board.erasing :global(*) { cursor: cell; }
+  .board-text.chosen { outline: 1.5px solid var(--ring); outline-offset: 4px; border-radius: 3px; cursor: move; }
+  path.erased { opacity: .25; }
+  .outline { fill: none; stroke: var(--ring); stroke-width: 1.5; }
+  .marquee { fill: var(--teal-wash); stroke: var(--ring); }
+  .board-tools button[aria-pressed='true'] { background: var(--teal-wash); color: var(--teal); }
+  .divider { width: 1px; margin: 4px; background: var(--line); }
+  .board-embed { --wb-editor-font-size: 16px; width: max-content; max-width: 640px; padding-block: 4px; white-space: normal; cursor: default; }
+  .board-embed.sized { max-width: none; }
+  .board-embed :global(.cm-editor > .cm-scroller > .cm-content) { min-height: 0; max-width: none; padding: 0; }
+  .board-embed :global(.cm-scroller) { max-height: none !important; overflow: visible !important; }
+  .board-embed :global(:is(.wb-note-embed, .wb-attachment)) { margin-block: 0; background: var(--paper); }
+  .board-embed.sized :global(.wb-image img) { max-width: none; max-height: none; }
+  .board-embed :global(.wb-pdf-scroll) { width: 480px; max-height: none !important; }
   .board-input { width: max-content; }
   .board-input :global(::selection) { background: var(--selection-fill); }
   .board :global(.bt-bold) { font-weight: 700; }

@@ -54,10 +54,13 @@ export class NoteEmbedWidget extends WidgetType {
       content.classList.add('wb-note-embed-unavailable');
     } else {
       content.textContent = 'Loading note…';
+      content.setAttribute('aria-busy', 'true');
       void view.state.facet(renderNoteEmbed)?.(view, content, this.spec, lifetime.signal).then(() => {
+        content.removeAttribute('aria-busy');
         if (!lifetime.signal.aborted) view.requestMeasure();
       }).catch(error => {
         if (lifetime.signal.aborted) return;
+        content.removeAttribute('aria-busy');
         content.textContent = String(error instanceof Error ? error.message : error);
         content.classList.add('wb-note-embed-unavailable');
         view.requestMeasure();

@@ -395,6 +395,52 @@ pub(crate) fn changes(
     result
 }
 
+/// Rewrite the links in a whiteboard's text, which its SVG holds as JSON metadata.
+/// The drawing itself is left alone; Writeback redraws it on the next save.
+pub(crate) fn board_changes(
+    svg: &str,
+    source: &str,
+    before: &Catalog<'_>,
+    after: &Catalog<'_>,
+    old: &str,
+    new: &str,
+) -> Option<String> {
+    const OPEN: &str = "<metadata id=\"writeback-board\">";
+    let from = svg.find(OPEN)? + OPEN.len();
+    let to = from + svg[from..].find("</metadata>")?;
+    let json = svg[from..to]
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    let mut data: serde_json::Value = serde_json::from_str(&json).ok()?;
+    let mut changed = false;
+    for (list, field) in [("items", "text"), ("embeds", "source")] {
+        let Some(entries) = data.get_mut(list).and_then(|value| value.as_array_mut()) else {
+            continue;
+        };
+        for entry in entries {
+            let Some(serde_json::Value::String(text)) = entry.get_mut(field) else {
+                continue;
+            };
+            for (range, insert) in changes(text, source, before, after, old, new)
+                .into_iter()
+                .rev()
+            {
+                text.replace_range(range, &insert);
+                changed = true;
+            }
+        }
+    }
+    changed.then(|| {
+        let json = data
+            .to_string()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        format!("{}{json}{}", &svg[..from], &svg[to..])
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

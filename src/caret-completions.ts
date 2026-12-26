@@ -134,16 +134,16 @@ const highlightCompletion: CompletionSource = ({ state, pos, view }) => {
   };
 };
 
-export function caretCompletions(source?: CompletionSource) {
+export function caretCompletions(source?: CompletionSource, highlights = true) {
   return [
-    autocompletion({ override: source ? [highlightCompletion, source] : [highlightCompletion], defaultKeymap: false, activateOnTypingDelay: 40,
+    autocompletion({ override: [...(highlights ? [highlightCompletion] : []), ...(source ? [source] : [])], defaultKeymap: false, activateOnTypingDelay: 40,
       interactionDelay: 0, maxRenderedOptions: 8, tooltipClass: () => 'wb-caret-completions' }),
     Prec.highest(EditorView.domEventHandlers({
       keydown(event, view) {
         if (event.isComposing || view.composing || event.altKey || event.metaKey || event.shiftKey) return false;
         if (event.ctrlKey) {
           const head = view.state.selection.main.head;
-          return event.code === 'Space' && !!(highlightTrigger(view.state) || source && caretTrigger(view.state, head)) && startCompletion(view);
+          return event.code === 'Space' && !!(highlights && highlightTrigger(view.state) || source && caretTrigger(view.state, head)) && startCompletion(view);
         }
         if (event.key === 'ArrowDown') return moveCompletionSelection(true)(view);
         if (event.key === 'ArrowUp') return moveCompletionSelection(false)(view);

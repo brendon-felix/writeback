@@ -1,6 +1,8 @@
-import { boardBounds, boardName, boardSuffix, codeScale, isBlank, readBoard, writeBoard, type BoardItem, type BoardText, type MeasureText } from './board';
+import { boardBounds, boardName, boardSuffix, codeScale, isBlank, readBoard, readPreviews, writeBoard, type BoardItem, type BoardText, type EmbedPreview, type MeasureText } from './board';
 import { FileSession } from './file-session.svelte';
+import { textLines } from './board-text';
 import { desktop } from './native';
+import { joinPath } from './vault-tree';
 
 let canvas: CanvasRenderingContext2D | null | undefined;
 export const measureText: MeasureText = (text, size, { bold, italic, code }) => {
@@ -17,18 +19,22 @@ export class BoardSession extends FileSession {
   view = $state.raw({ x: 0, y: 0 });
   private past = $state.raw<(readonly BoardItem[])[]>([]);
   private future = $state.raw<(readonly BoardItem[])[]>([]);
+  previews: Map<string, EmbedPreview>;
   private typing?: string;
   private timer?: ReturnType<typeof setTimeout>;
 
   constructor(root: string, path: string, modifiedMs: number, revision: string, items: readonly BoardItem[],
-    private readonly draft?: { folder: string; created: (path: string) => void }) {
+    private readonly draft?: { folder: string; created: (path: string) => void }, previews = new Map<string, EmbedPreview>()) {
     super(root, path, modifiedMs, revision);
     this.items = items;
-    const bounds = boardBounds(items, measureText);
+    this.previews = previews;
+    const bounds = boardBounds(items, measureText, previews);
     if (bounds) this.view = { x: Math.min(0, bounds.x - 40), y: Math.min(0, bounds.y - 40) };
   }
 
   override get dirty() { return super.dirty && (!!this.path || !this.items.every(isBlank)); }
+  /** Where links on this board are resolved from, even before it has a file. */
+  get location() { return this.path || joinPath(this.draft?.folder ?? '', boardName + boardSuffix); }
   get canUndo() { return this.past.length > 0; }
   get canRedo() { return this.future.length > 0; }
 
@@ -47,6 +53,20 @@ export class BoardSession extends FileSession {
     this.remember();
     this.items = [...this.items, item];
     this.changed();
+  }
+
+  /** Change several items as one undo step. */
+  replace(items: readonly BoardItem[]) {
+    this.remember();
+    this.items = items;
+    this.changed();
+  }
+
+  /** Remember how an embed looks. Only one never drawn before is worth a save; merely opening a board shouldn't change its file. */
+  embedShown(source: string, preview: EmbedPreview) {
+    const first = !this.previews.has(source);
+    this.previews.set(source, preview);
+    if (first && this.items.some(item => item.type === 'text' && textLines(item).some(line => line.embed === source))) this.changed();
   }
 
   /** Typing in one text box is a single undo step. */
@@ -89,7 +109,7 @@ export class BoardSession extends FileSession {
   }
 
   protected async write() {
-    const bytes = writeBoard(this.items, measureText);
+    const bytes = writeBoard(this.items, measureText, this.previews);
     if (this.path) {
       // Reading back a new file may have failed after it was created.
       if (!this.revision) this.revision = (await desktop.readEditable(this.root, this.path)).revision;
@@ -120,6 +140,7 @@ export class BoardSession extends FileSession {
       if (!items) { this.problem = 'The file on disk is no longer an editable whiteboard.'; return; }
       clearTimeout(this.timer);
       this.items = items;
+      this.previews = readPreviews(bytes);
       this.revision = revision;
       this.past = this.future = [];
       this.typing = undefined;
@@ -133,5 +154,5 @@ export class BoardSession extends FileSession {
 export async function openBoard(root: string, path: string, modifiedMs: number) {
   const { bytes, revision } = await desktop.readEditable(root, path);
   const items = readBoard(bytes);
-  return items && new BoardSession(root, path, modifiedMs, revision, items);
+  return items && new BoardSession(root, path, modifiedMs, revision, items, undefined, readPreviews(bytes));
 }

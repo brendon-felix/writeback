@@ -5,7 +5,7 @@ const xmlNS = 'http://www.w3.org/XML/1998/namespace';
 // Static drawing elements only. The sanitized result is still rendered as an
 // <img>, never imported into the editor document or used as a navigable page.
 const elements = new Set(`svg g defs desc title symbol use a style path rect circle ellipse line polyline polygon text tspan textPath
-  linearGradient radialGradient stop pattern marker mask clipPath filter feBlend feColorMatrix feComponentTransfer feComposite
+  image linearGradient radialGradient stop pattern marker mask clipPath filter feBlend feColorMatrix feComponentTransfer feComposite
   feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR
   feGaussianBlur feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence`.split(/\s+/));
 const presentation = new Set(`alignment-baseline baseline-shift clip-path clip-rule color color-interpolation color-interpolation-filters
@@ -19,6 +19,8 @@ const geometry = new Set(`id class width height viewBox preserveAspectRatio x y 
   filterUnits primitiveUnits result in in2 mode type values operator k1 k2 k3 k4 tableValues slope intercept amplitude exponent
   stdDeviation edgeMode kernelMatrix divisor bias order targetX targetY radius scale xChannelSelector yChannelSelector numOctaves
   baseFrequency seed stitchTiles surfaceScale diffuseConstant specularConstant specularExponent azimuth elevation limitingConeAngle`.split(/\s+/));
+// Whiteboards carry small previews of their embeds. Raster data can't load or run anything else.
+const rasterData = /^data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=\s]+$/i;
 const fragment = /^#[\w.:-]+$/u;
 const localUrl = /url\(\s*(?:"#[\w.:-]+"|'#[\w.:-]+'|#[\w.:-]+)\s*\)/giu;
 
@@ -68,13 +70,15 @@ export function sanitizedSvg(bytes: ArrayBuffer): string {
   while (pending.length) {
     const element = pending.pop()!;
     if (++visited > 20_000) throw new Error('This SVG is too complex to preview.');
-    if (element.namespaceURI !== svgNS || !elements.has(element.localName)) { element.remove(); continue; }
+    if (element.namespaceURI !== svgNS || !elements.has(element.localName) ||
+        element.localName === 'image' && !rasterData.test(element.getAttribute('href') ?? '')) { element.remove(); continue; }
     if (element.localName === 'style') element.textContent = stylesheet(element.textContent ?? '');
     for (const attr of Array.from(element.attributes)) {
       const { name, localName, value, namespaceURI } = attr;
       if (namespaceURI === 'http://www.w3.org/2000/xmlns/') continue;
       if (namespaceURI === xmlNS && (localName === 'space' || localName === 'lang')) continue;
       if ((namespaceURI === null || namespaceURI === xlinkNS) && localName === 'href' && fragment.test(value.trim())) continue;
+      if (element.localName === 'image' && namespaceURI === null && name === 'href') continue; // Checked above.
       if (namespaceURI === null && name === 'style') {
         const style = declarations(value);
         if (style) { attr.value = style; continue; }

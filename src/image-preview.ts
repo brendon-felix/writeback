@@ -64,6 +64,7 @@ export class VaultImageWidget extends WidgetType {
       preview.style.aspectRatio = `${this.spec.width} / ${this.spec.height}`;
     }
     span.textContent = this.spec.label;
+    span.setAttribute('aria-busy', 'true');
     span.addEventListener('dblclick', () => {
       view.dispatch({ selection: { anchor: this.from } });
       view.focus();
@@ -74,12 +75,13 @@ export class VaultImageWidget extends WidgetType {
     linkedImages.set(span, pending);
     const error = (reason: unknown) => {
       if (pending.cancelled) return;
+      span.removeAttribute('aria-busy');
       span.classList.add('wb-image-missing', 'wb-wiki-unresolved');
       span.textContent = this.spec.label;
       span.title = `Could not preview image: ${String(reason)}`;
       view.requestMeasure();
     };
-    preview.addEventListener('load', () => view.requestMeasure());
+    preview.addEventListener('load', () => { span.removeAttribute('aria-busy'); view.requestMeasure(); });
     preview.addEventListener('error', () => error('This is not a readable image.'));
     const load = view.state.facet(loadVaultImage);
     void load?.(this.spec.path, this.spec.wiki).then(bytes => {

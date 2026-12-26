@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { namedAttachment } from './attachment-names';
-import { boardBounds, isBlank, readBoard, textOffset, writeBoard, type BoardItem, type BoardText } from './board';
+import { boardBounds, isBlank, moveItem, readBoard, readPreviews, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardStroke, type BoardText } from './board';
+import { embedTarget, readText } from './board-text';
 import { BoardSession } from './board-session.svelte';
 import { desktop } from './native';
 import { sanitizedSvg } from './svg-preview';
@@ -63,6 +64,50 @@ describe('Markdown text', () => {
     expect(textOffset(item, 5 + 20, 55, measure)).toBe(3);
     expect(textOffset(item, 5 + 20, 50 + 54 + 5, measure)).toBe(6 + 4);
     expect(textOffset(item, 900, 900, measure)).toBe(item.text.length);
+  });
+});
+
+describe('embeds', () => {
+  it('reads wiki and Markdown embeds that have a line to themselves', () => {
+    expect(embedTarget('![[Files/A b.png#invert|300x200]]')).toEqual({ target: 'Files/A b.png', part: 'invert', label: '300x200', wiki: true, remote: false });
+    expect(embedTarget('![Plan|300](Files/A%20b.pdf#page=2 "Title")')).toEqual({ target: 'Files/A b.pdf', part: 'page=2', label: 'Plan|300', wiki: false, remote: false });
+    expect(embedTarget('![](<My file (1).png>)')?.target).toBe('My file (1).png');
+    expect(embedTarget('![](https://example.test/a.png)')?.remote).toBe(true);
+    expect(readText('![[A]]\n  ![x](b.png) \nsee ![[A]]\n[[A]]\n![[A').map(line => line.embed)).toEqual(['![[A]]', '![x](b.png)', undefined, undefined, undefined]);
+  });
+  it('saves each preview once, shows it as a picture and reads it back', () => {
+    const image = '<image x="0" y="0" width="300" height="200" href="data:image/jpeg;base64,AAAA"/>';
+    const previews = new Map([['![[A.png]]', { width: 300, height: 200, svg: image }]]);
+    const items = [text('Top\n![[A.png]]\n![[A.png]]\nlast'), text('![[Unknown]]', 'u')];
+    const file = writeBoard(items, undefined, previews);
+    expect(readBoard(file)).toEqual(items);
+    expect(source(file).match(/<image/g)).toHaveLength(1);
+    expect(source(file)).toContain('>![[Unknown]]<');
+    expect(readPreviews(file).get('![[A.png]]')).toMatchObject({ width: 300, height: 200 });
+    expect(readPreviews(writeBoard(items, undefined, readPreviews(file))).size).toBe(1);
+    expect(textBounds(items[0] as BoardText, undefined, previews).height).toBe(2 * 27 + 400);
+    const svg = sanitizedSvg(file.buffer as ArrayBuffer);
+    expect(svg).toContain('data:image/jpeg');
+    expect(svg.match(/<use/g)).toHaveLength(2);
+  });
+  it('rejects pictures that are not raster data', () => {
+    const svg = (href: string) => sanitizedSvg(new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg"><image href="${href}"/></svg>`).buffer);
+    for (const href of ['https://example.test/a.png', 'data:image/svg+xml;base64,AAAA', 'data:text/html;base64,AAAA']) expect(svg(href)).not.toContain('<image');
+  });
+});
+
+describe('selection', () => {
+  const ink = stroke() as BoardStroke;
+  it('finds ink along the line between points', () => {
+    expect(strokeTouches(ink, { x: 25, y: 20 }, { x: 25, y: 20 }, 2)).toBe(true);
+    expect(strokeTouches(ink, { x: 25, y: 40 }, { x: 25, y: 40 }, 2)).toBe(false);
+    expect(strokeTouches(ink, { x: 25, y: 60 }, { x: 25, y: 0 }, 2)).toBe(true);
+    expect(strokeInside(ink, { x: 20, y: 0, width: 5, height: 60 })).toBe(true);
+    expect(strokeInside(ink, { x: 10, y: 40, width: 50, height: 10 })).toBe(false);
+  });
+  it('moves strokes and text', () => {
+    expect((moveItem(ink, 5, -5)).points[0]).toEqual([15, 5, .5]);
+    expect(moveItem(text('a'), 5, -5)).toMatchObject({ x: 10, y: 45 });
   });
 });
 

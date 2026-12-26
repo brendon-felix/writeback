@@ -40,6 +40,7 @@ export class AttachmentWidget extends WidgetType {
     const body = doc.createElement(this.block ? 'div' : 'span');
     const fallback = (text: string) => {
       body.textContent = text;
+      body.removeAttribute('aria-busy');
       caption.classList.add('wb-wiki-unresolved');
       view.requestMeasure();
     };
@@ -54,6 +55,7 @@ export class AttachmentWidget extends WidgetType {
     host.append(body);
     body.className = 'wb-attachment-body';
     body.textContent = 'Loading attachment…';
+    body.setAttribute('aria-busy', 'true');
     const lifetime = new AbortController();
     const { signal } = lifetime;
     lifetimes.set(host, lifetime);
@@ -76,6 +78,7 @@ export class AttachmentWidget extends WidgetType {
         media.src = url;
         body.replaceChildren(media);
       }
+      body.removeAttribute('aria-busy');
       if (!signal.aborted) view.requestMeasure();
     }).catch(error => { if (!signal.aborted) fallback(String(error instanceof Error ? error.message : error)); });
     return host;

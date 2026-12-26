@@ -58,7 +58,8 @@ describe('scanBacklinks', () => {
     const notes = [note('target', 'One/Target.md'), note('other', 'Two/Target.md'), note('source', 'One/Source.md'),
       { ...note('attachment'), attachment: true }, { ...note('outside'), group: 'Files' as const }];
     const read = vi.fn(async (id: string) => id === 'source' ? '# Header\r\n[[Target#Heading]] and [linked](./Target.md)' : '[[Target]]');
-    const resolve = vi.fn(wikiResolver(notes, true));
+    const links = wikiResolver(notes, true);
+    const resolve = vi.fn((target: string, source: string) => links(target, source));
     const result = await scanBacklinks('target', notes, read, resolve, new AbortController().signal);
     expect(result).toEqual({
       matches: [

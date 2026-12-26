@@ -6,7 +6,26 @@ import { markdownExtras } from './markdown-extras';
 export type TextStyle = { bold?: boolean; italic?: boolean; strike?: boolean; code?: boolean; highlight?: boolean };
 /** `mark` runs are syntax: shown while editing, hidden otherwise. */
 export type TextRun = { from: number; to: number; text: string; style: TextStyle; mark?: boolean };
-export type TextLine = { from: number; to: number; scale: number; runs: TextRun[] };
+export type TextLine = { from: number; to: number; scale: number; runs: TextRun[]; embed?: string };
+
+const wikiEmbed = /^!\[\[([^\[\]]+)\]\]$/;
+const markdownEmbed = /^!\[((?:\\.|[^\]\\])*)\]\((?:<([^<>]+)>|((?:[^\s()\\]|\([^\s()]*\))+))(?:\s+"[^"]*")?\)$/;
+
+/** What `![[file#part|label]]` or `![label](file)` points at, or nothing if this isn't an embed. */
+export function embedTarget(source: string): { target: string; part?: string; label: string; wiki: boolean; remote: boolean } | undefined {
+  const wiki = wikiEmbed.exec(source);
+  const markdown = wiki ? null : markdownEmbed.exec(source);
+  if (!wiki && !markdown) return;
+  const [address, label = ''] = wiki ? wiki[1].replace(/\\\|/g, '|').split(/\|(.*)/s) : [markdown![2] ?? markdown![3], markdown![1]];
+  const hash = address.indexOf('#');
+  let target = (hash < 0 ? address : address.slice(0, hash)).trim();
+  let part = hash < 0 ? undefined : address.slice(hash + 1).trim() || undefined;
+  const remote = !wiki && /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target);
+  if (!wiki && !remote) {
+    try { target = decodeURIComponent(target); part = part && decodeURIComponent(part); } catch { return; }
+  }
+  return target ? { target, part, label: label.trim(), wiki: !!wiki, remote } : undefined;
+}
 
 const headingScale = [2, 1.5, 1.25, 1.1, 1, 1];
 const inline = parser.configure([Strikethrough, markdownExtras]);
@@ -17,6 +36,10 @@ const styles: Record<string, TextStyle> = {
 const marks = new Set(['EmphasisMark', 'StrikethroughMark', 'CodeMark', 'HighlightMark']);
 
 function readLine(source: string, start: number): TextLine {
+  const embed = source.trim();
+  if (embed.startsWith('![') && embedTarget(embed)) {
+    return { from: start, to: start + source.length, scale: 1, embed, runs: [{ from: start, to: start + source.length, text: source, style: {} }] };
+  }
   const runs: TextRun[] = [];
   const end = start + source.length;
   const push = (from: number, to: number, style: TextStyle, mark?: boolean) => {

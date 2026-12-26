@@ -7,6 +7,9 @@ export type BoardPoint = [x: number, y: number, pressure: number];
 export type BoardStroke = { id: string; type: 'stroke'; color: 'ink'; size: number; pressure: boolean; points: BoardPoint[] };
 export type BoardText = { id: string; type: 'text'; color: 'ink'; size: number; x: number; y: number; text: string };
 export type BoardItem = BoardStroke | BoardText;
+/** How an embed last looked, by its source. It gives the saved picture something to show and is redrawn while the board is open. */
+export type EmbedPreview = { width: number; height: number; svg: string };
+export type Previews = ReadonlyMap<string, EmbedPreview>;
 export type Bounds = { x: number; y: number; width: number; height: number };
 
 export const boardSuffix = '.board.svg';
@@ -43,21 +46,27 @@ export function strokePath(stroke: BoardStroke, last = true): string {
 export type MeasureText = (text: string, size: number, style: TextStyle) => number;
 const estimate: MeasureText = (text, size) => [...text].reduce((width, char) => width + (char.codePointAt(0)! > 0x2e7f ? 1 : .62), 0) * size;
 
-function lineWidth(line: TextLine, size: number, measure: MeasureText) {
+const noPreviews: Previews = new Map();
+const preview = (line: TextLine, previews: Previews) => line.embed === undefined ? undefined : previews.get(line.embed);
+const lineTall = (line: TextLine, size: number, previews: Previews) => preview(line, previews)?.height ?? line.scale * size * lineHeight;
+
+function lineWidth(line: TextLine, size: number, measure: MeasureText, previews: Previews) {
+  const embed = preview(line, previews);
+  if (embed) return embed.width;
   return shownRuns(line).reduce((width, run) => width + measure(run.text, size * line.scale, run.style), 0);
 }
 
-export function textBounds(item: BoardText, measure: MeasureText = estimate): Bounds {
+export function textBounds(item: BoardText, measure: MeasureText = estimate, previews = noPreviews): Bounds {
   const lines = textLines(item);
-  return { x: item.x, y: item.y, width: Math.max(...lines.map(line => lineWidth(line, item.size, measure))),
-    height: lines.reduce((height, line) => height + line.scale * item.size * lineHeight, 0) };
+  return { x: item.x, y: item.y, width: Math.max(...lines.map(line => lineWidth(line, item.size, measure, previews))),
+    height: lines.reduce((height, line) => height + lineTall(line, item.size, previews), 0) };
 }
 
 /** The place in the source nearest a point on the formatted text. */
-export function textOffset(item: BoardText, x: number, y: number, measure: MeasureText = estimate): number {
+export function textOffset(item: BoardText, x: number, y: number, measure: MeasureText = estimate, previews = noPreviews): number {
   const lines = textLines(item);
   let bottom = item.y;
-  const line = lines.find(line => y < (bottom += line.scale * item.size * lineHeight)) ?? lines[lines.length - 1];
+  const line = lines.find(line => y < (bottom += lineTall(line, item.size, previews))) ?? lines[lines.length - 1];
   const runs = shownRuns(line);
   let left = item.x;
   for (const run of runs) {
@@ -72,7 +81,7 @@ export function textOffset(item: BoardText, x: number, y: number, measure: Measu
   return line.to;
 }
 
-export function boardBounds(items: readonly BoardItem[], measure?: MeasureText): Bounds | undefined {
+export function boardBounds(items: readonly BoardItem[], measure?: MeasureText, previews?: Previews): Bounds | undefined {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   const add = (x: number, y: number) => {
     left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y);
@@ -82,23 +91,66 @@ export function boardBounds(items: readonly BoardItem[], measure?: MeasureText):
     if (item.type === 'stroke') {
       for (const [x, y] of item.points) { add(x - item.size, y - item.size); add(x + item.size, y + item.size); }
     } else {
-      const { x, y, width, height } = textBounds(item, measure);
+      const { x, y, width, height } = textBounds(item, measure, previews);
       add(x, y); add(x + width, y + height);
     }
   }
   return left === Infinity ? undefined : { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-function xml(text: string) {
+/** Whether a stroke's ink comes within `reach` of the line from a to b. */
+export function strokeTouches(stroke: BoardStroke, a: { x: number; y: number }, b: { x: number; y: number }, reach: number): boolean {
+  const limit = reach + stroke.size / 2;
+  const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / Math.max(1, reach)));
+  const { points } = stroke;
+  for (let step = 0; step <= steps; step++) {
+    const x = a.x + (b.x - a.x) * step / steps, y = a.y + (b.y - a.y) * step / steps;
+    for (let i = 0; i < points.length; i++) {
+      const [px, py] = points[i], [qx, qy] = points[Math.min(i + 1, points.length - 1)];
+      const dx = qx - px, dy = qy - py;
+      const t = Math.max(0, Math.min(1, ((x - px) * dx + (y - py) * dy) / (dx * dx + dy * dy || 1)));
+      if (Math.hypot(x - px - t * dx, y - py - t * dy) <= limit) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether any of a stroke's ink is inside a rectangle, including a segment that only crosses it. */
+export function strokeInside({ points }: BoardStroke, box: Bounds): boolean {
+  return points.some(([px, py], i) => {
+    const [qx, qy] = points[Math.min(i + 1, points.length - 1)];
+    let from = 0, to = 1;
+    for (const [start, delta, low, high] of [[px, qx - px, box.x, box.x + box.width], [py, qy - py, box.y, box.y + box.height]]) {
+      if (!delta) { if (start < low || start > high) return false; continue; }
+      const a = (low - start) / delta, b = (high - start) / delta;
+      from = Math.max(from, Math.min(a, b));
+      to = Math.min(to, Math.max(a, b));
+    }
+    return from <= to;
+  });
+}
+
+export function moveItem<T extends BoardItem>(item: T, dx: number, dy: number): T {
+  return item.type === 'stroke' ? { ...item, points: item.points.map(([x, y, p]): BoardPoint => [x + dx, y + dy, p]) }
+    : { ...item, x: item.x + dx, y: item.y + dy };
+}
+
+export function xml(text: string) {
   // Pasted text can hold characters that XML cannot represent, even escaped.
   return text.replace(/[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function writeText(item: BoardText, measure: MeasureText = estimate) {
+function writeText(item: BoardText, measure: MeasureText = estimate, previews: Previews, ids: ReadonlyMap<string, number>) {
   let top = item.y;
   const behind: string[] = [], spans: string[] = [];
   for (const line of textLines(item)) {
+    const embed = preview(line, previews);
+    if (embed) {
+      behind.push(`<use href="#embed-${ids.get(line.embed!)}" x="${round(item.x)}" y="${round(top)}"/>`);
+      top += embed.height;
+      continue;
+    }
     const size = item.size * line.scale;
     let x = item.x, first = true;
     for (const { text, style } of shownRuns(line)) {
@@ -119,25 +171,37 @@ function writeText(item: BoardText, measure: MeasureText = estimate) {
   return `${behind.join('')}<text xml:space="preserve">${spans.join('')}</text>`;
 }
 
-export function writeBoard(all: readonly BoardItem[], measure?: MeasureText): Uint8Array {
+export function writeBoard(all: readonly BoardItem[], measure?: MeasureText, previews = noPreviews): Uint8Array {
   const items = all.filter(item => !isBlank(item));
-  const bounds = boardBounds(items, measure) ?? { x: 0, y: 0, width: 640, height: 400 };
+  const bounds = boardBounds(items, measure, previews) ?? { x: 0, y: 0, width: 640, height: 400 };
   const x = Math.floor(bounds.x - margin), y = Math.floor(bounds.y - margin);
   const width = Math.ceil(bounds.width + margin * 2), height = Math.ceil(bounds.height + margin * 2);
+  const used = [...new Set(items.flatMap(item => item.type === 'text' ? textLines(item).flatMap(line => preview(line, previews) ? [line.embed!] : []) : []))];
+  const ids = new Map(used.map((source, i) => [source, i]));
+  // Leave plenty of room under the file limit for ink; past this, previews keep only their text.
+  let room = 5_000_000;
+  const embeds = used.map((source, i) => {
+    const { svg } = previews.get(source)!;
+    const shown = svg.length <= room ? svg : svg.replace(/<image\b[^>]*\/>/g, '');
+    room -= shown.length;
+    return `<g id="embed-${i}">${shown}</g>`;
+  });
   const data = {
     version: formatVersion,
     // Points are flat [x, y, pressure, …] lists; pressure is left out unless a pen supplied it.
     items: items.map(item => item.type === 'text' ? { ...item, x: round(item.x), y: round(item.y) } : {
       ...item, points: item.points.flatMap(([x, y, p]) => item.pressure ? [round(x), round(y), Math.round(p * 100) / 100] : [round(x), round(y)]),
     }),
+    ...(used.length ? { embeds: used.map(source => ({ source, width: previews.get(source)!.width, height: previews.get(source)!.height })) } : {}),
   };
   const strokes = items.flatMap(item => item.type === 'stroke' ? [`<path d="${strokePath(item)}"/>`] : []);
-  const texts = items.flatMap(item => item.type === 'text' ? [writeText(item, measure)] : []);
+  const texts = items.flatMap(item => item.type === 'text' ? [writeText(item, measure, previews, ids)] : []);
   return new TextEncoder().encode([
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${width} ${height}" width="${width}" height="${height}">`,
     `<metadata id="${metadataId}">${xml(JSON.stringify(data))}</metadata>`,
+    ...(embeds.length ? [`<defs fill="#322b2c">${embeds.join('')}</defs>`] : []),
     `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="#fffdfb"/>`,
-    `<g fill="#322b2c" font-family="system-ui, sans-serif">`, ...strokes, ...texts, '</g>', '</svg>', '',
+    `<g fill="#322b2c" font-family="system-ui, sans-serif">`, ...texts, ...strokes, '</g>', '</svg>', '',
   ].join('\n'));
 }
 
@@ -170,4 +234,18 @@ export function readBoard(bytes: ArrayBuffer | Uint8Array): BoardItem[] | undefi
     if (items.some(item => !item) || new Set(items.map(item => item!.id)).size !== items.length) return;
     return items as BoardItem[];
   } catch { return; }
+}
+
+export function readPreviews(bytes: ArrayBuffer | Uint8Array): Map<string, EmbedPreview> {
+  const previews = new Map<string, EmbedPreview>();
+  try {
+    const parsed = new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'image/svg+xml');
+    const { embeds } = JSON.parse(parsed.getElementById(metadataId)?.textContent ?? '{}');
+    if (Array.isArray(embeds)) embeds.forEach((value, i) => {
+      const drawing = parsed.getElementById(`embed-${i}`);
+      if (!drawing || typeof value?.source !== 'string' || !finite(value.width, value.height) || !(value.width > 0) || !(value.height > 0)) return;
+      previews.set(value.source, { width: value.width, height: value.height, svg: drawing.innerHTML });
+    });
+  } catch { /* Previews are redrawn when the board is shown. */ }
+  return previews;
 }

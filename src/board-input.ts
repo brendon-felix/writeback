@@ -1,4 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import type { CompletionSource } from '@codemirror/autocomplete';
+import { caretCompletions } from './caret-completions';
 import { EditorState, RangeSetBuilder } from '@codemirror/state';
 import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { readText, styleClass } from './board-text';
@@ -29,9 +31,9 @@ const theme = EditorView.theme({
 });
 
 export function boardInput(parent: HTMLElement, typed: (text: string) => void,
-  reveal: (caret: { left: number; top: number; bottom: number }) => void) {
+  reveal: (caret: { left: number; top: number; bottom: number }) => void, completion?: CompletionSource) {
   const extensions = [
-    history(), keymap.of([...defaultKeymap, ...historyKeymap]), styling, theme,
+    caretCompletions(completion, false), history(), keymap.of([...defaultKeymap, ...historyKeymap]), styling, theme,
     EditorState.lineSeparator.of('\n'),
     EditorView.contentAttributes.of({ 'aria-label': 'Whiteboard text' }),
     EditorView.updateListener.of(update => {

@@ -516,6 +516,39 @@ impl Workspace {
                 Err(_) => skipped += 1,
             }
         }
+        for path in self
+            .vault_attachments
+            .iter()
+            .filter(|path| vault::is_board(path))
+        {
+            let Ok((bytes, previous)) = vault::read_editable_file(root, path) else {
+                skipped += 1;
+                continue;
+            };
+            let source = if *path == destination { old } else { path };
+            let Some(updated) = std::str::from_utf8(&bytes).ok().and_then(|svg| {
+                crate::rename_links::board_changes(
+                    svg,
+                    source,
+                    &original,
+                    &renamed,
+                    old,
+                    &destination,
+                )
+            }) else {
+                continue;
+            };
+            match vault::save_editable_file(root, path, &previous, updated.as_bytes()) {
+                // Open whiteboards reload themselves, so there are no editor offsets to report.
+                Ok(revision) => updates.push(LinkUpdate {
+                    id: format!("attachment:{path}"),
+                    previous,
+                    revision,
+                    changes: Vec::new(),
+                }),
+                Err(_) => skipped += 1,
+            }
+        }
         Ok((updates, skipped))
     }
 
@@ -1390,6 +1423,29 @@ mod tests {
         assert_eq!(
             fs::read_to_string(root.join("Assets/Index.md")).unwrap(),
             "![[Final Report.pdf#page=3]]\n[Report](Final%20Report.pdf)\n"
+        );
+    }
+
+    #[test]
+    fn renaming_a_file_updates_embeds_on_whiteboards() {
+        let data = tempfile::tempdir().unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let root = vault.path().canonicalize().unwrap();
+        fs::write(root.join("Old.png"), b"\x89PNG\r\n\x1a\nfixture").unwrap();
+        let board = |name: &str, link: &str| {
+            format!("<svg><metadata id=\"writeback-board\">{{\"embeds\":[{{\"source\":\"![[{name}|300]]\"}}],\"items\":[{{\"size\":4.5,\"text\":\"a &lt; b &amp; c\\n![[{name}|300]]\\n![x]({link})\"}}],\"version\":1}}</metadata><text>Old.png</text></svg>")
+        };
+        fs::write(root.join("Plan.board.svg"), board("Old.png", "Old.png")).unwrap();
+        fs::write(root.join("Other.board.svg"), "<svg>Old.png</svg>").unwrap();
+        let mut ws = Workspace::load(data.path()).unwrap();
+        ws.select(Selection::folder(&root).unwrap()).unwrap();
+        let (updates, skipped) = ws
+            .relocate_vault_entry(&root, "Old.png", "", "New one.png", false, false)
+            .unwrap();
+        assert_eq!((updates.len(), skipped), (1, 0));
+        assert_eq!(
+            fs::read_to_string(root.join("Plan.board.svg")).unwrap(),
+            board("New one.png", "New%20one.png")
         );
     }
 

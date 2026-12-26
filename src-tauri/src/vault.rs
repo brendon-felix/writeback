@@ -248,7 +248,7 @@ fn validate_attachment(extension: &str, bytes: &[u8]) -> Result<(), String> {
 
 const BOARD_SUFFIX: &str = ".board.svg";
 
-fn is_board(name: &str) -> bool {
+pub(crate) fn is_board(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(BOARD_SUFFIX)
 }
 
