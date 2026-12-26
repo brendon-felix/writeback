@@ -33,22 +33,26 @@ export function capturePreview(node: HTMLElement): EmbedPreview | undefined {
   const box = node.getBoundingClientRect();
   if (!box.width || !box.height) return;
   const parts: string[] = [];
+  // Screen measurements include the board's zoom; the saved picture must not.
+  const items = node.closest('.board-items');
+  const zoom = items ? new DOMMatrix(getComputedStyle(items).transform).a || 1 : 1;
   const n = (value: number) => Math.round(value * 10) / 10;
-  const place = (rect: DOMRect) => `x="${n(rect.left - box.left)}" y="${n(rect.top - box.top)}" width="${n(rect.width)}" height="${n(rect.height)}"`;
+  const d = (value: number) => n(value / zoom);
+  const place = (rect: DOMRect) => `x="${d(rect.left - box.left)}" y="${d(rect.top - box.top)}" width="${d(rect.width)}" height="${d(rect.height)}"`;
   for (const card of node.querySelectorAll('.wb-note-embed')) {
     parts.push(`<rect ${place(card.getBoundingClientRect())} rx="7" fill="none" stroke="#d8cfca"/>`);
   }
   for (const picture of [...node.querySelectorAll<HTMLImageElement | HTMLCanvasElement | HTMLVideoElement>('img, canvas, video')].slice(0, 12)) {
     const rect = picture.getBoundingClientRect();
     if (!rect.width || !rect.height) continue;
-    const url = raster(picture, rect.width);
+    const url = raster(picture, rect.width / zoom);
     parts.push(url ? `<image ${place(rect)} href="${url}"/>` : `<rect ${place(rect)} rx="6" fill="#e9e2dc"/>`);
   }
   for (const diagram of node.querySelectorAll<SVGSVGElement>('.wb-canvas-diagram')) {
     const rect = diagram.getBoundingClientRect();
     const copy = diagram.cloneNode(true) as SVGSVGElement;
     copy.removeAttribute('class');
-    for (const [name, value] of [['x', rect.left - box.left], ['y', rect.top - box.top], ['width', rect.width], ['height', rect.height]] as const) copy.setAttribute(name, String(n(value)));
+    for (const [name, value] of [['x', rect.left - box.left], ['y', rect.top - box.top], ['width', rect.width], ['height', rect.height]] as const) copy.setAttribute(name, String(d(value)));
     parts.push(new XMLSerializer().serializeToString(copy));
   }
   for (const cell of [...node.querySelectorAll('th, td')].slice(0, 400)) {
@@ -68,7 +72,7 @@ export function capturePreview(node: HTMLElement): EmbedPreview | undefined {
     let line: { left: number; top: number; height: number; text: string } | undefined;
     const emit = () => {
       if (!line) return;
-      parts.push(`<text xml:space="preserve" x="${n(line.left - box.left)}" y="${n(line.top - box.top + line.height / 2 + size * .35)}" ${look}>${xml(line.text)}</text>`);
+      parts.push(`<text xml:space="preserve" x="${d(line.left - box.left)}" y="${n((line.top - box.top + line.height / 2) / zoom + size * .35)}" ${look}>${xml(line.text)}</text>`);
       runs++;
     };
     // Follow the browser's own wrapping, a word at a time.
@@ -78,12 +82,12 @@ export function capturePreview(node: HTMLElement): EmbedPreview | undefined {
       range.setEnd(text, start + 1);
       const rect = range.getClientRects()[0];
       if (!rect?.width) continue;
-      if (line && Math.abs(line.top - rect.top) < 3) line.text += word[0].slice(start - word.index);
+      if (line && Math.abs(line.top - rect.top) < 3 * zoom) line.text += word[0].slice(start - word.index);
       else { emit(); line = { left: rect.left, top: rect.top, height: rect.height, text: word[0].trimStart() }; }
     }
     emit();
   }
-  return { width: Math.ceil(box.width), height: Math.ceil(box.height), svg: parts.join('') };
+  return { width: Math.ceil(d(box.width)), height: Math.ceil(d(box.height)), svg: parts.join('') };
 }
 
 export type BoardEmbeds = {

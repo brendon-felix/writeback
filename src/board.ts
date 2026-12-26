@@ -4,8 +4,19 @@ import { shownRuns, textLines, type TextLine, type TextStyle } from './board-tex
 // A board is an ordinary SVG picture. Its <metadata> holds the editable
 // strokes and text; the drawing around it is regenerated on every save.
 export type BoardPoint = [x: number, y: number, pressure: number];
-export type BoardStroke = { id: string; type: 'stroke'; color: 'ink'; size: number; pressure: boolean; points: BoardPoint[] };
-export type BoardText = { id: string; type: 'text'; color: 'ink'; size: number; x: number; y: number; text: string };
+/** The saved picture always has light paper, so it uses the light colours. The board picks by theme. */
+export const boardColors = {
+  ink: { label: 'Black', light: '#322b2c', dark: '#dedcda' },
+  red: { label: 'Red', light: '#c0392f', dark: '#f08a7e' },
+  orange: { label: 'Orange', light: '#b8600f', dark: '#eea45c' },
+  green: { label: 'Green', light: '#2f7a45', dark: '#86cf98' },
+  blue: { label: 'Blue', light: '#2563b0', dark: '#85b4f5' },
+  purple: { label: 'Purple', light: '#7a47a8', dark: '#c4a1ec' },
+} as const;
+export type BoardColor = keyof typeof boardColors;
+export const colorStyle = (color: BoardColor) => `light-dark(${boardColors[color].light}, ${boardColors[color].dark})`;
+export type BoardStroke = { id: string; type: 'stroke'; color: BoardColor; size: number; pressure: boolean; points: BoardPoint[] };
+export type BoardText = { id: string; type: 'text'; color: BoardColor; size: number; x: number; y: number; text: string };
 export type BoardItem = BoardStroke | BoardText;
 /** How an embed last looked, by its source. It gives the saved picture something to show and is redrawn while the board is open. */
 export type EmbedPreview = { width: number; height: number; svg: string };
@@ -141,6 +152,8 @@ export function xml(text: string) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+const fillOf = ({ color }: BoardItem) => color === 'ink' ? '' : ` fill="${boardColors[color].light}"`;
+
 function writeText(item: BoardText, measure: MeasureText = estimate, previews: Previews, ids: ReadonlyMap<string, number>) {
   let top = item.y;
   const behind: string[] = [], spans: string[] = [];
@@ -168,7 +181,7 @@ function writeText(item: BoardText, measure: MeasureText = estimate, previews: P
     }
     top += size * lineHeight;
   }
-  return `${behind.join('')}<text xml:space="preserve">${spans.join('')}</text>`;
+  return `${behind.join('')}<text xml:space="preserve"${fillOf(item)}>${spans.join('')}</text>`;
 }
 
 export function writeBoard(all: readonly BoardItem[], measure?: MeasureText, previews = noPreviews): Uint8Array {
@@ -194,7 +207,7 @@ export function writeBoard(all: readonly BoardItem[], measure?: MeasureText, pre
     }),
     ...(used.length ? { embeds: used.map(source => ({ source, width: previews.get(source)!.width, height: previews.get(source)!.height })) } : {}),
   };
-  const strokes = items.flatMap(item => item.type === 'stroke' ? [`<path d="${strokePath(item)}"/>`] : []);
+  const strokes = items.flatMap(item => item.type === 'stroke' ? [`<path d="${strokePath(item)}"${fillOf(item)}/>`] : []);
   const texts = items.flatMap(item => item.type === 'text' ? [writeText(item, measure, previews, ids)] : []);
   return new TextEncoder().encode([
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${width} ${height}" width="${width}" height="${height}">`,
@@ -208,7 +221,7 @@ export function writeBoard(all: readonly BoardItem[], measure?: MeasureText, pre
 const finite = (...values: unknown[]) => values.every(value => typeof value === 'number' && Number.isFinite(value));
 
 function readItem(value: any): BoardItem | undefined {
-  if (!value || typeof value.id !== 'string' || value.color !== 'ink' || !finite(value.size) || value.size <= 0) return;
+  if (!value || typeof value.id !== 'string' || typeof value.color !== 'string' || !Object.hasOwn(boardColors, value.color) || !finite(value.size) || value.size <= 0) return;
   const { id, color, size } = value;
   if (value.type === 'text') {
     const { x, y, text } = value;

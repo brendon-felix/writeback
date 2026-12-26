@@ -17,6 +17,15 @@ describe('board files', () => {
     const items = [stroke(), pen, text('a < b & "c"\n  ]]> </metadata> 日本 🎉')];
     expect(readBoard(writeBoard(items))).toEqual(items);
   });
+  it('keeps colours, and leaves unknown ones uneditable', () => {
+    const items = [{ ...stroke(), color: 'red' }, { ...text('Hi'), color: 'blue' }] as BoardItem[];
+    const file = writeBoard(items);
+    expect(readBoard(file)).toEqual(items);
+    const svg = sanitizedSvg(file.buffer as ArrayBuffer);
+    expect(svg).toMatch(/<path [^>]*fill="#c0392f"/);
+    expect(svg).toMatch(/<text [^>]*fill="#2563b0"/);
+    for (const name of ['pink', 'toString']) expect(readBoard(new TextEncoder().encode(source(file).replace('"color":"red"', `"color":"${name}"`)))).toBeUndefined();
+  });
   it('is a picture that the SVG preview accepts', () => {
     const svg = sanitizedSvg(writeBoard([stroke(), text('Hello')]).buffer as ArrayBuffer);
     expect(svg).toContain('Hello');

@@ -16,7 +16,8 @@ export const measureText: MeasureText = (text, size, { bold, italic, code }) => 
 /** A board has no file until something is drawn or typed on it. */
 export class BoardSession extends FileSession {
   items = $state.raw<readonly BoardItem[]>([]);
-  view = $state.raw({ x: 0, y: 0 });
+  /** The board point at the top left of the pane, and the magnification. */
+  view = $state.raw({ x: 0, y: 0, zoom: 1 });
   private past = $state.raw<(readonly BoardItem[])[]>([]);
   private future = $state.raw<(readonly BoardItem[])[]>([]);
   previews: Map<string, EmbedPreview>;
@@ -29,7 +30,7 @@ export class BoardSession extends FileSession {
     this.items = items;
     this.previews = previews;
     const bounds = boardBounds(items, measureText, previews);
-    if (bounds) this.view = { x: Math.min(0, bounds.x - 40), y: Math.min(0, bounds.y - 40) };
+    if (bounds) this.view = { x: Math.min(0, bounds.x - 40), y: Math.min(0, bounds.y - 40), zoom: 1 };
   }
 
   override get dirty() { return super.dirty && (!!this.path || !this.items.every(isBlank)); }
