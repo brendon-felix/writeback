@@ -142,7 +142,7 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Files Writeback can't show now open straight in the system's default app, without a tab. Peeking in the file tree, restoring tabs, Back/Forward and Quick Archive never launch another app. Verify with `scripts/quick-archive.js` (mock IPC). Not yet tried in the installed app.
 
 - Gallery folder cards now preview subfolders after recent files, up to six items in total, so folders without direct files are no longer blank. Verify with `scripts/gallery-folders.js`.
-- Gallery folder previews file up to three files and tabbed subfolders front to back in front-on, top-down CSS perspective, with no surrounding drawer or folder panels. Up to two nested items peek out of each subfolder. A blank rear sheet marks additional items. Verify with `scripts/gallery-folders.js`.
+- Gallery folder previews file up to three files and tabbed subfolders front to back in front-on, top-down CSS perspective, with no surrounding drawer or folder panels. Items rest bunched and spread on hover or keyboard focus, revealing names and up to two nested items per subfolder; the card height stays fixed and reduced motion skips the animation. A blank rear sheet marks additional items. Verify with `scripts/gallery-folders.js`.
 
 - Whiteboards, step 1: file-backed `.board.svg` boards with mouse/pen drawing, type-anywhere text, undo/redo, panning and autosave (`src/board.ts`, `src/board-session.svelte.ts`, `src/BoardEditor.svelte`). Workbooks and boards share `FileSession` and the `read_editable_file`/`save_editable_file` commands. Next: select/move, eraser, colours and zoom; then Gallery/embed polish; then pen and touch tuning on real hardware.
 

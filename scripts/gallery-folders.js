@@ -43,6 +43,32 @@ async (page) => page.evaluate(async () => {
     const [front] = entries;
     for (let i = 0; i < 120 && !front.querySelector('.mini-line'); i++) await new Promise(resolve => requestAnimationFrame(resolve));
     assert(front.querySelector('.mini-line')?.textContent === 'Opening excerpt for Launch.', 'Newest file should show a real note excerpt');
+    const settle = async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await Promise.all(target.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {})));
+    };
+    const rises = () => entries.slice(1).map((far, i) => entries[i].getBoundingClientRect().top - far.getBoundingClientRect().top);
+    await settle();
+    const restHeight = projectCard.offsetHeight, rest = rises();
+    assert(rest.every(rise => rise > 1 && rise < 10), 'Resting items should be bunched, with names behind covered');
+    assert([...target.querySelectorAll('.nested-item')].every(item => item.getBoundingClientRect().top >=
+      item.closest('.subfolder-entry').querySelector('.subfolder-face').getBoundingClientRect().top - 1), 'Resting subfolders should hide their contents');
+    for (const view of target.querySelectorAll('.folder-preview')) {
+      const box = view.getBoundingClientRect();
+      assert([...view.querySelectorAll('.folder-entry, .folder-more')].every(item => {
+        const rect = item.getBoundingClientRect();
+        return rect.top >= box.top && rect.bottom <= box.bottom;
+      }), 'Resting items should not be clipped');
+    }
+    // Keyboard focus spreads a card exactly like hover, which page scripts cannot trigger.
+    projectCard.focus();
+    assert(projectCard.matches(':focus-visible'), 'The folder card did not take visible focus');
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      assert(preview.getAnimations({ subtree: true }).length > 0, 'Spreading should animate');
+    }
+    await settle();
+    assert(projectCard.offsetHeight === restHeight && rises().every((rise, i) => rise > rest[i] * 2), 'Items should spread without resizing the card');
     for (let i = 1; i < entries.length; i++) {
       const [near, far] = [entries[i - 1], entries[i]];
       const a = near.getBoundingClientRect(), b = far.getBoundingClientRect();
@@ -52,12 +78,19 @@ async (page) => page.evaluate(async () => {
       assert(a.top >= title.top + title.height * .7, 'Titles behind should stay readable above the item in front');
     }
     for (const path of ['Projects', 'Three', 'Reference', 'Mixed', 'Many']) {
+      card(path).focus();
+      await settle();
       const view = card(path).querySelector('.folder-preview'), box = view.getBoundingClientRect();
       assert([...view.querySelectorAll('.folder-entry, .folder-more')].every(item => {
         const rect = item.getBoundingClientRect();
         return rect.top >= box.top && rect.bottom <= box.bottom && rect.left >= box.left && rect.right <= box.right;
       }), `${path} items should fit inside the preview`);
+      assert([...view.querySelectorAll('.nested-item')].every(item => item.getBoundingClientRect().top <
+        item.closest('.subfolder-entry').querySelector('.subfolder-face').getBoundingClientRect().top - 5), `${path} should reveal items inside its subfolders`);
     }
+    document.activeElement.blur();
+    await settle();
+    assert(rises().every((rise, i) => Math.abs(rise - rest[i]) < .5), 'Items should bunch together again');
     assert(preview.querySelector('.folder-more'), 'Folders with additional items should show another sheet behind');
     const exact = card('Three').querySelector('.folder-preview');
     assert(exact.querySelectorAll('.folder-entry').length === 3 && !exact.querySelector('.folder-more'),

@@ -538,21 +538,30 @@
   .folder-heading strong { color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.3; }
   .folder-meta { color: var(--muted); font-size: 11px; }
   .folder-preview, .note-preview { min-width: 0; overflow: hidden; color: var(--muted); }
-  /* Folder contents filed front to back, seen from the front, looking down. */
+  /* Folder contents filed front to back. They rest bunched together, then tip down and spread on hover or keyboard focus.
+     The preview reserves the spread height, so the grid never moves. */
   .folder-preview { position: relative; display: block; isolation: isolate; container-type: inline-size; aspect-ratio: 100 / calc(30 + 8 * var(--slots)); min-height: calc(62px + 18px * var(--slots)); border-radius: 10px; background: var(--raised); }
   .folder-scene {
-    --step: max(20cqw, 54px); --folder-tone: color-mix(in srgb, var(--accent) 16%, var(--raised)); --folder-edge: color-mix(in srgb, var(--accent) 34%, var(--raised));
+    --step: 14cqw; --folder-tone: color-mix(in srgb, var(--accent) 16%, var(--raised)); --folder-edge: color-mix(in srgb, var(--accent) 34%, var(--raised));
     position: absolute; left: 10cqw; bottom: 3cqw; width: 80cqw; height: 34cqw;
-    transform-style: preserve-3d; transform-origin: bottom; transform: perspective(240cqw) rotateX(-28deg);
+    transform-style: preserve-3d; transform-origin: bottom; transform: translateY(calc(-3cqw * (var(--slots) - 1))) perspective(600cqw) rotateX(-12deg);
   }
   .folder-scene > * { position: absolute; }
+  .folder-card:is(:hover, :focus-visible) .folder-scene { --step: max(20cqw, 54px); transform: translateY(0) perspective(240cqw) rotateX(-28deg); }
+  .folder-card:is(:hover, :focus-visible) .nested-item { transform: none; }
+  /* Longer names behind would otherwise show stray letters beside the front tab. */
+  .folder-card:not(:hover, :focus-visible) .folder-entry + .folder-entry .folder-note-title { color: transparent; }
+  @media (prefers-reduced-motion: no-preference) {
+    .folder-scene, .folder-entry, .folder-more, .nested-item { transition: transform 260ms var(--ease-out); }
+    .folder-note-title { transition: color 160ms; }
+  }
   .folder-entry, .folder-more { inset: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); box-shadow: 0 -1px 5px #0003; transform: translateZ(calc(var(--step) * -1 * var(--slot))); }
   .folder-entry { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
   .folder-note-title { display: block; flex: none; padding: 4px 6px; border-bottom: 1px solid var(--line); color: var(--ink); font: 650 10px/13px var(--font); }
   /* Subfolders are tabbed file folders, labelled on the tab. */
   .folder-entry.subfolder-entry { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
   .subfolder-top { display: flex; align-items: flex-end; flex: none; min-width: 0; margin-bottom: -1px; padding-inline-end: 8px; }
-  .nested-item { flex: 0 1 30%; min-width: 0; height: 15px; margin-inline-start: 4px; padding: 2px 5px 0; overflow: hidden; border: 1px solid var(--line); border-bottom: 0; border-radius: 3px 3px 0 0; background: var(--raised); color: var(--muted); font: 8px/11px var(--font); white-space: nowrap; text-overflow: ellipsis; }
+  .nested-item { transform: translateY(110%); flex: 0 1 30%; min-width: 0; height: 15px; margin-inline-start: 4px; padding: 2px 5px 0; overflow: hidden; border: 1px solid var(--line); border-bottom: 0; border-radius: 3px 3px 0 0; background: var(--raised); color: var(--muted); font: 8px/11px var(--font); white-space: nowrap; text-overflow: ellipsis; }
   .nested-item + .nested-item { height: 18px; }
   .nested-item.nested-folder { border-color: var(--folder-edge); border-radius: 3px 5px 0 0; background: var(--folder-tone); }
   .subfolder-entry .folder-note-title { position: relative; flex: none; max-width: 70%; min-width: 45%; z-index: 1; border: 1px solid var(--folder-edge); border-bottom: 0; border-radius: 5px 8px 0 0; background: var(--folder-tone); }

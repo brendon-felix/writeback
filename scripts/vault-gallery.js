@@ -98,7 +98,8 @@ async (page) => page.evaluate(async () => {
   };
   const checkNoMotion = () => {
     assert(!pane().querySelector('.gallery-motion'), 'Gallery created a transition overlay');
-    assert(!gallery()?.getAnimations({ subtree: true }).length, 'Gallery content animated');
+    // Folder stacks may spread on hover or focus; navigation itself must not animate.
+    assert(!gallery()?.getAnimations({ subtree: true }).some(({ effect }) => !effect.target.closest('.folder-preview')), 'Gallery content animated');
   };
 
   try {
