@@ -1,4 +1,5 @@
 import { getStroke } from 'perfect-freehand';
+import { shownRuns, textLines, type TextLine, type TextStyle } from './board-text';
 
 // A board is an ordinary SVG picture. Its <metadata> holds the editable
 // strokes and text; the drawing around it is regenerated on every save.
@@ -11,12 +12,13 @@ export type Bounds = { x: number; y: number; width: number; height: number };
 export const boardSuffix = '.board.svg';
 export const boardName = 'Untitled whiteboard';
 export const lineHeight = 1.35;
+export const codeScale = .9;
 const metadataId = 'writeback-board';
 const formatVersion = 1;
 const margin = 32;
 
 export function isBoard(path?: string) { return /\.board\.svg$/i.test(path ?? ''); }
-export const isBlank = (item: BoardItem) => item.type === 'text' && !item.text.trim();
+export const isBlank = (item: BoardItem) => item.type === 'text' && textLines(item).every(line => !shownRuns(line).some(run => run.text.trim()));
 
 const round = (value: number) => Math.round(value * 10) / 10;
 
@@ -38,15 +40,39 @@ export function strokePath(stroke: BoardStroke, last = true): string {
   return path;
 }
 
-export type MeasureLine = (line: string, size: number) => number;
-const estimate: MeasureLine = (line, size) => [...line].reduce((width, char) => width + (char.codePointAt(0)! > 0x2e7f ? 1 : .62), 0) * size;
+export type MeasureText = (text: string, size: number, style: TextStyle) => number;
+const estimate: MeasureText = (text, size) => [...text].reduce((width, char) => width + (char.codePointAt(0)! > 0x2e7f ? 1 : .62), 0) * size;
 
-export function textBounds(item: BoardText, measure: MeasureLine = estimate): Bounds {
-  const lines = item.text.split('\n');
-  return { x: item.x, y: item.y, width: Math.max(...lines.map(line => measure(line, item.size))), height: lines.length * item.size * lineHeight };
+function lineWidth(line: TextLine, size: number, measure: MeasureText) {
+  return shownRuns(line).reduce((width, run) => width + measure(run.text, size * line.scale, run.style), 0);
 }
 
-export function boardBounds(items: readonly BoardItem[], measure?: MeasureLine): Bounds | undefined {
+export function textBounds(item: BoardText, measure: MeasureText = estimate): Bounds {
+  const lines = textLines(item);
+  return { x: item.x, y: item.y, width: Math.max(...lines.map(line => lineWidth(line, item.size, measure))),
+    height: lines.reduce((height, line) => height + line.scale * item.size * lineHeight, 0) };
+}
+
+/** The place in the source nearest a point on the formatted text. */
+export function textOffset(item: BoardText, x: number, y: number, measure: MeasureText = estimate): number {
+  const lines = textLines(item);
+  let bottom = item.y;
+  const line = lines.find(line => y < (bottom += line.scale * item.size * lineHeight)) ?? lines[lines.length - 1];
+  const runs = shownRuns(line);
+  let left = item.x;
+  for (const run of runs) {
+    const width = (length: number) => measure(run.text.slice(0, length), item.size * line.scale, run.style);
+    if (x < left + width(run.text.length)) {
+      let column = 0;
+      while (column < run.text.length && left + (width(column) + width(column + 1)) / 2 < x) column++;
+      return column === run.text.length ? run.to : Math.min(run.to, run.from + column);
+    }
+    left += width(run.text.length);
+  }
+  return line.to;
+}
+
+export function boardBounds(items: readonly BoardItem[], measure?: MeasureText): Bounds | undefined {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   const add = (x: number, y: number) => {
     left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y);
@@ -69,7 +95,31 @@ function xml(text: string) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-export function writeBoard(all: readonly BoardItem[], measure?: MeasureLine): Uint8Array {
+function writeText(item: BoardText, measure: MeasureText = estimate) {
+  let top = item.y;
+  const behind: string[] = [], spans: string[] = [];
+  for (const line of textLines(item)) {
+    const size = item.size * line.scale;
+    let x = item.x, first = true;
+    for (const { text, style } of shownRuns(line)) {
+      const width = measure(text, size, style);
+      if (style.highlight) behind.push(`<rect x="${round(x)}" y="${round(top + size * .1)}" width="${round(width)}" height="${round(size * 1.15)}" rx="3" fill="#f3d98b"/>`);
+      const attributes = [
+        first && `x="${round(x)}" y="${round(top + size * 1.03)}"`,
+        `font-size="${round(style.code ? size * codeScale : size)}"`,
+        style.bold && 'font-weight="700"', style.italic && 'font-style="italic"', style.strike && 'text-decoration="line-through"',
+        style.code && 'font-family="ui-monospace, Menlo, Consolas, monospace"',
+      ].filter(Boolean).join(' ');
+      spans.push(`<tspan ${attributes}>${xml(text)}</tspan>`);
+      x += width;
+      first = false;
+    }
+    top += size * lineHeight;
+  }
+  return `${behind.join('')}<text xml:space="preserve">${spans.join('')}</text>`;
+}
+
+export function writeBoard(all: readonly BoardItem[], measure?: MeasureText): Uint8Array {
   const items = all.filter(item => !isBlank(item));
   const bounds = boardBounds(items, measure) ?? { x: 0, y: 0, width: 640, height: 400 };
   const x = Math.floor(bounds.x - margin), y = Math.floor(bounds.y - margin);
@@ -82,10 +132,7 @@ export function writeBoard(all: readonly BoardItem[], measure?: MeasureLine): Ui
     }),
   };
   const strokes = items.flatMap(item => item.type === 'stroke' ? [`<path d="${strokePath(item)}"/>`] : []);
-  const texts = items.flatMap(item => item.type === 'text' ? [
-    `<text xml:space="preserve" font-size="${item.size}">${item.text.split('\n').map((line, i) =>
-      `<tspan x="${round(item.x)}" y="${round(item.y + (i * lineHeight + 1.03) * item.size)}">${xml(line)}</tspan>`).join('')}</text>`,
-  ] : []);
+  const texts = items.flatMap(item => item.type === 'text' ? [writeText(item, measure)] : []);
   return new TextEncoder().encode([
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${width} ${height}" width="${width}" height="${height}">`,
     `<metadata id="${metadataId}">${xml(JSON.stringify(data))}</metadata>`,

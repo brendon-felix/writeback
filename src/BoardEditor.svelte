@@ -1,26 +1,27 @@
 <script lang="ts">
-  import { onDestroy, tick, untrack } from 'svelte';
+  import { flushSync, onDestroy, untrack } from 'svelte';
   import { Redo2, Undo2 } from 'lucide-svelte';
-  import { lineHeight, strokePath, textBounds, type BoardPoint, type BoardStroke, type BoardText } from './board';
-  import { measureLine, type BoardSession } from './board-session.svelte';
+  import { isBlank, lineHeight, strokePath, textBounds, textOffset, type BoardPoint, type BoardStroke, type BoardText } from './board';
+  import { boardInput } from './board-input';
+  import { shownRuns, styleClass, textLines } from './board-text';
+  import { measureText, type BoardSession } from './board-session.svelte';
 
   let { session, mod }: { session: BoardSession; mod: string } = $props();
   const textSize = 20, strokeSize = 4, dragDistance = 3;
   let pane: HTMLDivElement;
-  let input: HTMLTextAreaElement;
-  // One textarea is always focused, so typing (including IME, dead keys and
+  let input: ReturnType<typeof boardInput> | undefined;
+  // One text editor is always focused, so typing (including IME, dead keys and
   // paste) starts a text box wherever the pointer is.
   let editing = $state<string>();
   let placed = $state(false);
   let spot = $state.raw<{ x: number; y: number }>();
   let live = $state.raw<BoardStroke>();
-  let press: { id: number; x: number; y: number; text?: string } | undefined;
+  let press: { id: number; x: number; y: number; text?: string; moved?: boolean } | undefined;
 
   const edited = $derived(session.items.find((item): item is BoardText => item.id === editing && item.type === 'text'));
   const caret = $derived(edited ?? { x: spot?.x ?? session.view.x + 80, y: (spot?.y ?? session.view.y + 80) - textSize * lineHeight / 2 });
-  const box = $derived(edited ? textBounds(edited, measureLine) : { width: 0, height: textSize * lineHeight });
 
-  export function focus() { input?.focus({ preventScroll: true }); }
+  export function focus() { input?.view.focus(); }
 
   function boardPoint(event: { clientX: number; clientY: number }) {
     const rect = pane.getBoundingClientRect();
@@ -31,46 +32,45 @@
     const item = edited;
     editing = undefined;
     placed = false;
-    if (input) input.value = '';
+    input?.load('');
     // Typing again without moving the pointer continues on the next line.
-    if (item?.text.trim()) spot = { x: item.x, y: item.y + textBounds(item).height + textSize * lineHeight / 2 };
+    if (item && !isBlank(item)) spot = { x: item.x, y: item.y + textBounds(item).height + textSize * lineHeight / 2 };
     session.stopTyping();
   }
 
-  function typed() {
-    if (!edited) {
-      if (!input.value) return;
+  function typed(text: string) {
+    if (edited) session.type({ ...edited, text });
+    else if (text) {
       editing = crypto.randomUUID();
-      session.type({ id: editing, type: 'text', color: 'ink', size: textSize, x: caret.x, y: caret.y, text: input.value });
-    } else session.type({ ...edited, text: input.value });
+      session.type({ id: editing, type: 'text', color: 'ink', size: textSize, x: caret.x, y: caret.y, text });
+    }
   }
 
-  async function editText(id: string, event: PointerEvent) {
+  function editText(id: string, at: { x: number; y: number }) {
     const item = session.items.find(item => item.id === id);
     if (item?.type !== 'text') return;
+    // Set the anchor on the formatted text, before its syntax appears and shifts it.
+    input?.load(item.text, textOffset(item, at.x, at.y, measureText));
     editing = id;
-    input.value = item.text;
-    await tick();
+    flushSync();
     focus();
-    // Put the caret at the character nearest the click.
-    const at = boardPoint(event);
-    const lines = item.text.split('\n');
-    const row = Math.max(0, Math.min(lines.length - 1, Math.floor((at.y - item.y) / (item.size * lineHeight))));
-    let column = 0;
-    const width = (length: number) => measureLine(lines[row].slice(0, length), item.size);
-    while (column < lines[row].length && (width(column) + width(column + 1)) / 2 < at.x - item.x) column++;
-    const offset = lines.slice(0, row).reduce((sum, line) => sum + line.length + 1, 0) + column;
-    input.setSelectionRange(offset, offset);
+  }
+
+  function blurred() {
+    // Switching to another app keeps unfinished text open, but not an empty box.
+    if (document.hasFocus() || !edited || isBlank(edited)) finish();
   }
 
   function down(event: PointerEvent) {
-    if (press || event.button !== 0 || event.target === input && editing) return;
+    if (press || event.button !== 0 || editing && event.target instanceof Node && input?.view.dom.contains(event.target)) return;
     event.preventDefault();
     finish();
     focus();
     const at = boardPoint(event);
     const text = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-board-text]')?.dataset.boardText : undefined;
-    press = { id: event.pointerId, ...at, text };
+    // A pen writes over text; a mouse or finger selects it.
+    press = { id: event.pointerId, ...at, text: event.pointerType === 'pen' ? undefined : text };
+    if (press.text) editText(press.text, at);
     if (event.isTrusted) pane.setPointerCapture(event.pointerId);
     if (event.pointerType === 'pen') begin(event, at);
   }
@@ -88,7 +88,13 @@
     if (event.pointerId !== press.id) return;
     const at = boardPoint(event);
     if (!live) {
-      if (Math.hypot(at.x - press.x, at.y - press.y) < dragDistance) return;
+      if (!press.moved && Math.hypot(at.x - press.x, at.y - press.y) < dragDistance) return;
+      press.moved = true;
+      if (press.text) {
+        const view = input?.view;
+        view?.dispatch({ selection: { anchor: view.state.selection.main.anchor, head: view.posAtCoords({ x: event.clientX, y: event.clientY }, false) } });
+        return;
+      }
       begin(event, press);
     }
     const stroke = live!;
@@ -109,8 +115,7 @@
       live = undefined;
       spot = boardPoint(event);
     } else if (event.type === 'pointercancel') return;
-    else if (text) void editText(text, event);
-    else { spot = { x, y }; placed = true; }
+    else if (!text) { spot = { x, y }; placed = true; }
   }
 
   function history(redo: boolean) {
@@ -145,6 +150,21 @@
     if (spot && !placed && !editing) spot = { x: spot.x + dx, y: spot.y + dy };
   }
 
+  /** Pan just enough to keep the caret in view, clear of the toolbar. */
+  function reveal(caret: { left: number; top: number; bottom: number }) {
+    if (!editing || press) return;
+    const rect = pane.getBoundingClientRect();
+    const past = (start: number, end: number, low: number, high: number) => start < low ? start - low : Math.max(0, end - high);
+    const dx = past(caret.left, caret.left, rect.left + 24, rect.right - 48);
+    const dy = past(caret.top, caret.bottom, rect.top + 16, rect.bottom - 80);
+    if (dx || dy) session.view = { x: session.view.x + dx, y: session.view.y + dy };
+  }
+
+  function textInput(node: HTMLElement) {
+    const created = input = boardInput(node, typed, reveal);
+    return { destroy: () => { input = undefined; created.view.destroy(); } };
+  }
+
   // Svelte's wheel handlers are passive; panning must stop the page's own scrolling.
   function pannable(node: HTMLElement) {
     node.addEventListener('wheel', wheel, { passive: false });
@@ -165,14 +185,15 @@
     </svg>
     {#each session.items as item (item.id)}
       {#if item.type === 'text' && item.id !== editing}
-        <div class="board-text" data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`}>{item.text}</div>
+        <div class="board-text" data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`}>
+          {#each textLines(item) as line (line.from)}
+            <div style:font-size={`${line.scale}em`} style:height={`${lineHeight}em`}>{#each shownRuns(line) as run (run.from)}<span class={styleClass(run.style)}>{run.text}</span>{/each}</div>
+          {/each}
+        </div>
       {/if}
     {/each}
-    <textarea class="board-input" class:idle={!editing && !placed} class:editing={!!editing} aria-label="Whiteboard text" bind:this={input}
-      rows="1" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off"
-      style:left={`${caret.x}px`} style:top={`${caret.y}px`} style:font-size={`${edited?.size ?? textSize}px`}
-      style:width={`${box.width + 24}px`} style:height={`${box.height}px`}
-      oninput={typed} onkeydown={keydown} onblur={() => { if (document.hasFocus()) finish(); }}></textarea>
+    <div class="board-input" class:idle={!editing && !placed} class:editing={!!editing} use:textInput onkeydowncapture={keydown} onfocusout={blurred}
+      style:left={`${caret.x}px`} style:top={`${caret.y}px`} style:font-size={`${edited?.size ?? textSize}px`}></div>
   </div>
   {#if !session.items.length && !live && !placed}
     <p class="board-hint">Drag to draw. Start typing to add text.</p>
@@ -193,14 +214,20 @@
 </div>
 
 <style>
-  .board { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+  .board { position: absolute; inset: 0; overflow: clip; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
   .board-items { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; }
   svg { position: absolute; width: 1px; height: 1px; overflow: visible; fill: var(--ink); pointer-events: none; }
   .board-text, .board-input { position: absolute; margin: 0; padding: 0; border: 0; color: var(--ink); font-family: var(--font); line-height: 1.35; letter-spacing: normal; white-space: pre; }
   .board-text { cursor: text; }
-  .board-input { overflow: hidden; resize: none; outline: none; background: none; caret-color: var(--accent); }
-  .board-input:focus-visible { outline: none; }
-  .board-input:not(.editing) { pointer-events: none; }
+  .board-input { width: max-content; }
+  .board-input :global(::selection) { background: var(--selection-fill); }
+  .board :global(.bt-bold) { font-weight: 700; }
+  .board :global(.bt-italic) { font-style: italic; }
+  .board :global(.bt-strike) { text-decoration: line-through; }
+  .board :global(.bt-code) { font-family: var(--mono); font-size: .9em; line-height: 0; }
+  .board :global(.bt-highlight) { border-radius: 3px; background: light-dark(#f3d98b, #6b5523); }
+  .board :global(.bt-mark) { color: var(--faint); }
+  .board-input:not(.editing), .board-input:not(.editing) :global(*) { pointer-events: none; }
   .board-input.editing { user-select: text; -webkit-user-select: text; cursor: text; }
   .board-input.idle { opacity: 0; }
   .board-hint { position: absolute; inset: 45% 0 auto; margin: 0; text-align: center; color: var(--faint); font-size: 14px; pointer-events: none; }

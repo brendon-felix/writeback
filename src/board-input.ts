@@ -1,0 +1,49 @@
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { EditorState, RangeSetBuilder } from '@codemirror/state';
+import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { readText, styleClass } from './board-text';
+
+function decorate(view: EditorView): DecorationSet {
+  const set = new RangeSetBuilder<Decoration>();
+  for (const line of readText(view.state.sliceDoc())) {
+    if (line.scale !== 1) set.add(line.from, line.from, Decoration.line({ attributes: { style: `font-size: ${line.scale}em` } }));
+    for (const { from, to, style, mark } of line.runs) {
+      const name = `${styleClass(style)}${mark ? ' bt-mark' : ''}`.trim();
+      if (name) set.add(from, to, Decoration.mark({ class: name }));
+    }
+  }
+  return set.finish();
+}
+
+const styling = ViewPlugin.fromClass(class {
+  decorations: DecorationSet;
+  constructor(view: EditorView) { this.decorations = decorate(view); }
+  update(update: ViewUpdate) { if (update.docChanged) this.decorations = decorate(update.view); }
+}, { decorations: plugin => plugin.decorations });
+
+const theme = EditorView.theme({
+  '&, &.cm-focused': { outline: 'none' },
+  '.cm-scroller': { overflow: 'visible', fontFamily: 'inherit', lineHeight: 'inherit' },
+  '.cm-content': { padding: '0', minWidth: '24px', caretColor: 'var(--accent)' },
+  '.cm-line': { padding: '0' },
+});
+
+export function boardInput(parent: HTMLElement, typed: (text: string) => void,
+  reveal: (caret: { left: number; top: number; bottom: number }) => void) {
+  const extensions = [
+    history(), keymap.of([...defaultKeymap, ...historyKeymap]), styling, theme,
+    EditorState.lineSeparator.of('\n'),
+    EditorView.contentAttributes.of({ 'aria-label': 'Whiteboard text' }),
+    EditorView.updateListener.of(update => {
+      if (update.docChanged) typed(update.state.sliceDoc());
+      if (update.docChanged || update.selectionSet) update.view.requestMeasure({
+        key: reveal, read: view => view.coordsAtPos(view.state.selection.main.head), write: caret => { if (caret) reveal(caret); },
+      });
+    }),
+    // The board pans to follow the caret; its elements must never scroll.
+    EditorView.scrollHandler.of(() => true),
+  ];
+  const state = (doc: string, anchor = 0) => EditorState.create({ doc, selection: { anchor }, extensions });
+  const view = new EditorView({ state: state(''), parent });
+  return { view, load: (text: string, at?: number) => view.setState(state(text, at)) };
+}

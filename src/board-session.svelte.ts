@@ -1,13 +1,14 @@
-import { boardBounds, boardName, boardSuffix, isBlank, readBoard, writeBoard, type BoardItem, type BoardText, type MeasureLine } from './board';
+import { boardBounds, boardName, boardSuffix, codeScale, isBlank, readBoard, writeBoard, type BoardItem, type BoardText, type MeasureText } from './board';
 import { FileSession } from './file-session.svelte';
 import { desktop } from './native';
 
 let canvas: CanvasRenderingContext2D | null | undefined;
-export const measureLine: MeasureLine = (line, size) => {
+export const measureText: MeasureText = (text, size, { bold, italic, code }) => {
   canvas ??= document.createElement('canvas').getContext('2d');
-  if (!canvas) return line.length * size * .62;
-  canvas.font = `${size}px ${getComputedStyle(document.documentElement).getPropertyValue('--font') || 'sans-serif'}`;
-  return canvas.measureText(line).width;
+  if (!canvas) return text.length * size * .62;
+  const family = getComputedStyle(document.documentElement).getPropertyValue(code ? '--mono' : '--font') || 'sans-serif';
+  canvas.font = `${italic ? 'italic ' : ''}${bold ? '700 ' : ''}${code ? size * codeScale : size}px ${family}`;
+  return canvas.measureText(text).width;
 };
 
 /** A board has no file until something is drawn or typed on it. */
@@ -23,7 +24,7 @@ export class BoardSession extends FileSession {
     private readonly draft?: { folder: string; created: (path: string) => void }) {
     super(root, path, modifiedMs, revision);
     this.items = items;
-    const bounds = boardBounds(items, measureLine);
+    const bounds = boardBounds(items, measureText);
     if (bounds) this.view = { x: Math.min(0, bounds.x - 40), y: Math.min(0, bounds.y - 40) };
   }
 
@@ -55,15 +56,18 @@ export class BoardSession extends FileSession {
     this.changed();
   }
 
-  /** Blank text is never written to disk, so dropping it here needs no save. */
+  /** Drop text boxes left empty. Blank text is never written to disk, so this needs no save. */
   stopTyping() {
     const id = this.typing;
     this.typing = undefined;
-    const item = this.items.find(item => item.id === id);
-    if (!item || !isBlank(item)) return;
+    if (!this.items.some(isBlank)) return;
     const before = this.past.at(-1);
-    if (before && !before.some(old => old.id === id)) { this.items = before; this.past = this.past.slice(0, -1); }
-    else this.items = this.items.filter(old => old !== item);
+    // A box that never held anything leaves no undo step either.
+    if (id && before && !before.some(item => item.id === id) && this.items.some(item => item.id === id && isBlank(item))) {
+      this.items = before;
+      this.past = this.past.slice(0, -1);
+    }
+    this.items = this.items.filter(item => !isBlank(item));
   }
 
   undo() {
@@ -85,7 +89,7 @@ export class BoardSession extends FileSession {
   }
 
   protected async write() {
-    const bytes = writeBoard(this.items, measureLine);
+    const bytes = writeBoard(this.items, measureText);
     if (this.path) {
       // Reading back a new file may have failed after it was created.
       if (!this.revision) this.revision = (await desktop.readEditable(this.root, this.path)).revision;

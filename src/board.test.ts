@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { namedAttachment } from './attachment-names';
-import { boardBounds, readBoard, writeBoard, type BoardItem } from './board';
+import { boardBounds, isBlank, readBoard, textOffset, writeBoard, type BoardItem, type BoardText } from './board';
 import { BoardSession } from './board-session.svelte';
 import { desktop } from './native';
 import { sanitizedSvg } from './svg-preview';
@@ -41,6 +41,31 @@ describe('board files', () => {
   });
 });
 
+describe('Markdown text', () => {
+  const picture = (value: string) => source(writeBoard([text(value)])).replace(/<metadata.*<\/metadata>/, '');
+  it('sizes headings and styles inline text in the saved picture', () => {
+    const svg = picture('# Big\n**b** *i* ~~s~~ `c` ==h== a\\*b\n- [x] done');
+    expect(svg).toMatch(/font-size="40" font-weight="700">Big</);
+    for (const part of ['font-weight="700">b<', 'font-style="italic">i<', 'line-through">s<', 'monospace">c<', '>h<', '☑ ', '>*<']) expect(svg).toContain(part);
+    expect(svg).toContain('fill="#f3d98b"');
+    expect(svg).not.toMatch(/\*\*|~~|==|# Big/);
+  });
+  it('keeps unmatched syntax and links as written', () => {
+    expect(picture('2 * 3 # [a](b)')).toContain('>2 * 3 # [a](b)<');
+  });
+  it('treats text with nothing to show as blank', () => {
+    expect([isBlank(text('# ')), isBlank(text('#')), isBlank(text('- '))]).toEqual([true, false, false]);
+  });
+  it('maps formatted positions back to the source', () => {
+    const item = text('# Big\n**bold** end') as BoardText;
+    const measure = (value: string, size: number) => value.length * size / 2;
+    expect(textOffset(item, 5, 55, measure)).toBe(2);
+    expect(textOffset(item, 5 + 20, 55, measure)).toBe(3);
+    expect(textOffset(item, 5 + 20, 50 + 54 + 5, measure)).toBe(6 + 4);
+    expect(textOffset(item, 900, 900, measure)).toBe(item.text.length);
+  });
+});
+
 describe('board sessions', () => {
   afterEach(() => { vi.restoreAllMocks(); });
   const bytes = new ArrayBuffer(0);
@@ -76,6 +101,17 @@ describe('board sessions', () => {
     expect(board.items[1]).toMatchObject({ text: 'Hi!' });
     board.undo(); board.undo();
     expect([board.items.length, board.canUndo, board.dirty]).toEqual([0, false, false]);
+    await board.settle();
+  });
+  it('removes a text box emptied after it was finished, and undo restores it', async () => {
+    const board = new BoardSession('/v', '', 0, '', []);
+    board.type(text('Hi') as never);
+    board.stopTyping();
+    board.type(text('') as never);
+    board.stopTyping();
+    expect(board.items).toHaveLength(0);
+    board.undo();
+    expect(board.items).toMatchObject([{ text: 'Hi' }]);
     await board.settle();
   });
   it('takes outside changes only when there is nothing unsaved', async () => {
