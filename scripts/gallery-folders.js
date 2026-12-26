@@ -10,7 +10,7 @@ async (page) => page.evaluate(async () => {
     path: 'Projects', folders: [{ path: 'Projects/Archive', folders: [], notes: [note('Archived', 99, 'Projects/Archive')] }],
     notes: ['Alpha', 'Budget', 'Notes', 'Roadmap', 'Draft', 'Brief', 'Launch'].map((title, i) => note(title, i + 1, 'Projects')),
   };
-  const folder = { path: '', notes: [], folders: [
+  const folder = { path: '', notes: [note('Loose page', 1, 'Root'), { ...note('main', 1, 'Root'), id: 'Root/main.ts', path: 'Root/main.ts' }], folders: [
     { path: 'Empty', folders: [], notes: [] }, projects,
     { path: 'Three', folders: [], notes: Array.from({ length: 3 }, (_, i) => note(`Note ${i + 1}`, i + 1, 'Three')) },
     { path: 'Reference', folders: [{ path: 'Reference/Old', folders: [], notes: [note('Old note', 100, 'Reference/Old')] }], notes: [] },
@@ -69,7 +69,7 @@ async (page) => page.evaluate(async () => {
     if (!focused) {
       let patched = 0;
       for (const sheet of document.styleSheets) for (const rule of sheet.cssRules) {
-        if (!rule.selectorText?.includes('.folder-card') || !rule.selectorText.includes(':focus-visible')) continue;
+        if (!/\.(folder|gallery)-card/.test(rule.selectorText ?? '') || !rule.selectorText.includes(':focus-visible')) continue;
         rule.selectorText = rule.selectorText.replaceAll(':focus-visible', ':focus-visible, .test-spread');
         assert(rule.selectorText.includes('.test-spread'), 'Could not simulate focus');
         patched++;
@@ -83,6 +83,22 @@ async (page) => page.evaluate(async () => {
       if (focused) assert(next.matches(':focus-visible'), 'The folder card did not take visible focus');
       else next.classList.add('test-spread');
     };
+    const shades = el => [...el.children].map(child => Number(getComputedStyle(child).opacity));
+    for (const el of [...target.querySelectorAll('[data-gallery-note]'), card('Three')]) {
+      assert(shades(el).every(shade => shade > .5 && shade < .9), 'Resting card content should be slightly dimmed');
+      spread(el);
+      await settle();
+      assert(shades(el).every(shade => shade === 1), 'The focused card should be at full brightness');
+      assert(shades(projectCard).every(shade => shade < .9), 'Other cards should stay dimmed');
+      spread();
+      await settle();
+      assert(shades(el).every(shade => shade < .9), 'A card should dim again when focus leaves');
+    }
+    card('Three').dataset.vaultDropActive = '';
+    await settle();
+    assert(shades(card('Three')).every(shade => shade === 1), 'A drop target should be at full brightness');
+    delete card('Three').dataset.vaultDropActive;
+    await settle();
     spread(projectCard);
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
       await new Promise(resolve => requestAnimationFrame(resolve));

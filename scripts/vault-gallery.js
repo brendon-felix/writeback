@@ -98,8 +98,8 @@ async (page) => page.evaluate(async () => {
   };
   const checkNoMotion = () => {
     assert(!pane().querySelector('.gallery-motion'), 'Gallery created a transition overlay');
-    // Folder stacks may spread on hover or focus; navigation itself must not animate.
-    assert(!gallery()?.getAnimations({ subtree: true }).some(({ effect }) => !effect.target.closest('.folder-preview')), 'Gallery content animated');
+    // Cards may brighten and folder stacks spread on hover or focus; navigation itself must not animate.
+    assert(!gallery()?.getAnimations({ subtree: true }).some(({ effect }) => !effect.target.closest('.folder-preview') && !effect.target.matches('.gallery-card, .gallery-card > *')), 'Gallery content animated');
   };
 
   try {
@@ -210,7 +210,9 @@ async (page) => page.evaluate(async () => {
     assert(currentTab() === first && !historyButton('Forward').disabled, 'Closing Gallery abandoned its tab or its forward history');
     button().click();
     await wait(() => folder('Trips'), 'Gallery did not reopen');
-    assert(getComputedStyle(folder('Trips')).transitionDuration === '0s', 'Gallery cards still have hover transitions');
+    assert(getComputedStyle(folder('Trips')).transitionProperty.split(', ').every(name => ['all', 'none', 'border-color', 'box-shadow'].includes(name)) &&
+      (getComputedStyle(folder('Trips')).transitionProperty !== 'all' || getComputedStyle(folder('Trips')).transitionDuration === '0s'),
+      'Gallery cards should only fade their edges, never animate position or size');
     folder('Trips').click();
     await wait(() => location() === 'Trips', 'Folder did not open');
     checkNoMotion();

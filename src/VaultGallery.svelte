@@ -510,6 +510,14 @@
   .gallery-card { position: absolute; width: var(--gallery-card-width); display: flex; flex-direction: column; min-width: 0; padding: 15px 16px; gap: 10px; text-align: start; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--raised); box-shadow: 0 2px 5px #0001; }
   .gallery-card:hover { border-color: var(--ring); box-shadow: 0 4px 10px #0002; }
   .gallery-card.marked { border-color: var(--teal); box-shadow: inset 0 0 0 1px var(--teal), 0 2px 5px #0001; }
+  /* Content rests slightly faded into its card, and comes up to full contrast on the card in use. */
+  .gallery-card > :global(*) { opacity: .68; }
+  .gallery-card:is(:hover, :focus-visible, .marked, :global([data-vault-drop-active])) > :global(*) { opacity: 1; }
+  @media (prefers-contrast: more) { .gallery-card > :global(*) { opacity: 1; } }
+  @media (prefers-reduced-motion: no-preference) {
+    .gallery-card { transition: border-color 220ms var(--ease-out), box-shadow 220ms var(--ease-out); }
+    .gallery-card > :global(*) { transition: opacity 220ms var(--ease-out); }
+  }
   .card-label { display: flex; align-items: center; min-width: 0; gap: 7px; color: var(--ink); }
   .card-label strong { flex: 1; font-size: 15px; font-weight: 650; line-height: 1.3; }
   .search-gallery .card-label strong { white-space: normal; overflow-wrap: anywhere; }
