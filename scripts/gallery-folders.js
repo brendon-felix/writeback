@@ -50,6 +50,11 @@ async (page) => page.evaluate(async () => {
         Number(getComputedStyle(near).zIndex) > Number(getComputedStyle(far).zIndex),
         'Each preview should be smaller and sit behind and to the right of the previous one');
     }
+    const boxes = entries.map(entry => entry.getBoundingClientRect());
+    assert(boxes.every(box => box.height > box.width), 'File previews should be portrait');
+    assert(boxes.slice(1).every((box, i) => box.right - boxes[i].right > box.width / 2), 'More than half of each item behind should stay visible');
+    assert(card('Many').querySelectorAll('.folder-paper').length === 0 && card('Reference').querySelectorAll('.folder-paper').length === 1 &&
+      card('Mixed').querySelectorAll('.folder-paper').length === 2, 'Only subfolders with contents should hold papers');
     assert(entries.every(entry => getComputedStyle(entry).rotate === 'none'), 'The stack should have straight cards');
     assert(getComputedStyle(preview).maskImage.includes('linear-gradient'), 'Folders with additional files should fade at the end of the stack');
     const exact = card('Three').querySelector('.folder-preview');
@@ -59,8 +64,8 @@ async (page) => page.evaluate(async () => {
     assert([surface.paddingLeft, surface.paddingRight, surface.paddingBottom].every(padding => parseFloat(padding) <= 10),
       'Folder preview should sit close to the side and bottom edges');
     assert(meta('Empty') === 'Empty folder' && !titles('Empty'), 'Empty folders should have no note preview');
-    assert(meta('Reference') === '1 subfolder' && titles('Reference') === 'Old' && card('Reference').querySelector('.subfolder-entry svg'),
-      'Subfolder-only cards should show the subfolder');
+    assert(meta('Reference') === '1 subfolder' && titles('Reference') === 'Old' && card('Reference').querySelector('.subfolder-entry .folder-front'),
+      'Subfolder-only cards should show the subfolder as a folder');
     assert(titles('Mixed') === 'Loose,Mixed one,Mixed two',
       'Subfolders should follow files in a mixed preview');
     assert(getComputedStyle(card('Mixed').querySelector('.folder-preview')).maskImage === 'none', 'A complete mixed stack should not fade');

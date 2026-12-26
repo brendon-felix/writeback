@@ -142,6 +142,7 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Files Writeback can't show now open straight in the system's default app, without a tab. Peeking in the file tree, restoring tabs, Back/Forward and Quick Archive never launch another app. Verify with `scripts/quick-archive.js` (mock IPC). Not yet tried in the installed app.
 
 - Gallery folder cards now preview subfolders after recent files, up to six items in total, so folders without direct files are no longer blank. Verify with `scripts/gallery-folders.js`.
+- Gallery folder previews use narrower, taller, more widely spaced items, up to three in total. Subfolders are drawn as 2.5D folders with a tab, papers, and a leaning front flap. Verify with `scripts/gallery-folders.js`.
 
 - Switching between Source and Live Preview keeps the caret's line, or the middle visible line when the caret is off screen, at the same height (`src/mode-scroll.ts`). Switching straight back restores the original position. Verify with `scripts/mode-scroll.js`.
 
