@@ -157,17 +157,12 @@
   // Stacks deepen with the logarithm of the item count: 1, 2, 3, 3, 3, 4 ... 16 items make 5 layers.
   const maxFolderDepth = 8;
   const folderDepth = (folder: VaultFolder) => size(folder) ? Math.min(maxFolderDepth, Math.round(1 + Math.log2(size(folder)))) : 0;
-  function recentFolderFiles(folder: VaultFolder, limit = folderDepth(folder)) {
-    return [...folder.notes].sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, limit);
+  function recentFolderFiles(folder: VaultFolder) {
+    return [...folder.notes].sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, folderDepth(folder));
   }
   // Recent files come first; subfolders fill the remaining places in the stack.
-  function previewFolders({ folders, notes }: VaultFolder, limit: number) {
-    return folders.slice(0, Math.max(0, limit - notes.length));
-  }
-  // A few untitled cards peek out of each subfolder, in the same order as its own preview.
-  function nestedItems(folder: VaultFolder) {
-    const limit = Math.min(3, folderDepth(folder));
-    return { files: recentFolderFiles(folder, limit), folders: previewFolders(folder, limit) };
+  function previewFolders(folder: VaultFolder) {
+    return folder.folders.slice(0, Math.max(0, folderDepth(folder) - folder.notes.length));
   }
   function captionBelow(path: string) {
     const kind = attachmentTab(path)?.kind;
@@ -391,7 +386,7 @@
         {@const target = folderTarget(folder.path)}
         {@const summaryId = `${galleryId}-folder-${index}`}
         {@const recentFiles = recentFolderFiles(folder)}
-        {@const subfolders = previewFolders(folder, folderDepth(folder))}
+        {@const subfolders = previewFolders(folder)}
         {@const shown = recentFiles.length + subfolders.length}
         <button class="gallery-card folder-card" class:marked={selectedPaths.has(target.path)} type="button" data-gallery-folder={folder.path}
           aria-pressed={selected.length ? selectedPaths.has(target.path) : undefined} aria-haspopup="menu" aria-label={`Open folder ${baseName(folder.path)}`} aria-describedby={summaryId}
@@ -427,19 +422,8 @@
               {/each}
               {#each subfolders as child, index (child.path)}
                 {@const depth = recentFiles.length + index}
-                {@const nested = nestedItems(child)}
                 <span class="folder-entry subfolder-entry" style:--slot={depth}>
-                  <span class="subfolder-top">
-                    <span class="folder-note-title">{baseName(child.path)}</span>
-                    {#each nested.files as note (note.id)}
-                      {@const key = `nested-preview:${note.id}`}
-                      <span class="nested-item" class:media={note.attachment} use:loadVisible={{ id: note.id, title: note.title, modifiedMs: note.modifiedMs,
-                        attachment: note.attachment, format: note.attachment ? undefined : textFormat(note.path), delimiter: tableDelimiter(note.path), previewKey: key }}>
-                        {@render miniBody(note, key)}
-                      </span>
-                    {/each}
-                    {#each nested.folders as inner (inner.path)}<span class="nested-item nested-folder"></span>{/each}
-                  </span>
+                  <span class="folder-note-title">{baseName(child.path)}</span>
                   <span class="subfolder-face"></span>
                 </span>
               {/each}
@@ -560,11 +544,10 @@
   .folder-card:is(:hover, :focus-visible) .folder-scene { transform: translateY(0) perspective(320cqw) rotateX(-28deg); }
   /* Undo the perspective's crowding, so every item rises the same 8cqw: 150 and .883 are 320 sin 28deg and cos 28deg. */
   .folder-card:is(:hover, :focus-visible) .folder-entry { --rise: calc(8 * var(--slot)); transform: translateZ(calc(-320cqw * var(--rise) / (150 - .883 * var(--rise)))); }
-  .folder-card:is(:hover, :focus-visible) .nested-item { transform: none; }
   /* Longer names behind would otherwise show stray letters beside the front tab. */
   .folder-card:not(:hover, :focus-visible) .folder-entry + .folder-entry .folder-note-title { color: transparent; }
   @media (prefers-reduced-motion: no-preference) {
-    .folder-scene, .folder-entry, .nested-item { transition: transform 260ms var(--ease-out); }
+    .folder-scene, .folder-entry { transition: transform 260ms var(--ease-out); }
     .folder-note-title { transition: color 160ms; }
   }
   .folder-entry { inset: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); box-shadow: 0 -1px 5px #0003; transform: translateZ(calc(-14cqw * var(--slot))); }
@@ -572,15 +555,7 @@
   .folder-note-title { display: block; flex: none; padding: 4px 6px; border-bottom: 1px solid var(--line); color: var(--ink); font: 650 10px/13px var(--font); }
   /* Subfolders are tabbed file folders, labelled on the tab. */
   .folder-entry.subfolder-entry { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
-  .subfolder-top { display: flex; align-items: flex-end; flex: none; min-width: 0; margin-bottom: -1px; padding-inline-end: 8px; }
-  .nested-item { transform: translateY(110%); position: relative; flex: 0 1 34%; min-width: 0; height: 17px; margin-inline-start: 4px; padding: 2px 4px 0; overflow: hidden; border: 1px solid var(--line); border-bottom: 0; border-radius: 3px 3px 0 0; background: var(--raised); box-shadow: -1px 0 3px #0003; color: var(--muted); font: 5px/6px var(--font); overflow-wrap: anywhere; }
-  .nested-item + .nested-item { margin-inline-start: -10%; }
-  .nested-item:nth-of-type(3) { height: 19px; }
-  .nested-item:nth-of-type(4) { height: 21px; }
-  .nested-item.media { padding: 0; }
-  .nested-item .mini-line { margin-bottom: 0; }
-  .nested-item.nested-folder { border-color: var(--folder-edge); border-radius: 3px 5px 0 0; background: var(--folder-tone); }
-  .subfolder-entry .folder-note-title { position: relative; flex: none; max-width: 70%; min-width: 45%; z-index: 1; border: 1px solid var(--folder-edge); border-bottom: 0; border-radius: 5px 8px 0 0; background: var(--folder-tone); }
+  .subfolder-entry .folder-note-title { position: relative; align-self: flex-start; margin-bottom: -1px; max-width: 82%; min-width: 45%; z-index: 1; border: 1px solid var(--folder-edge); border-bottom: 0; border-radius: 5px 8px 0 0; background: var(--folder-tone); }
   .subfolder-face { position: relative; flex: 1; border: 1px solid var(--folder-edge); border-radius: 0 5px 5px; background: var(--folder-tone); box-shadow: 0 -1px 5px #0003; }
   /* Narrow stacks rise less, so keep names clear of the item in front. */
   @container (max-width: 215px) { .folder-entry .folder-note-title { padding-block: 1px 3px; } }

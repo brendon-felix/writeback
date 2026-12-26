@@ -15,7 +15,7 @@ async (page) => page.evaluate(async () => {
     { path: 'Three', folders: [], notes: Array.from({ length: 3 }, (_, i) => note(`Note ${i + 1}`, i + 1, 'Three')) },
     { path: 'Reference', folders: [{ path: 'Reference/Old', folders: [], notes: [note('Old note', 100, 'Reference/Old')] }], notes: [] },
     { path: 'Mixed', folders: [
-      { path: 'Mixed/Mixed one', folders: [{ path: 'Mixed/Mixed one/Deep', folders: [], notes: [] }], notes: [note('Inner', 1, 'Mixed/Mixed one')] },
+      { path: 'Mixed/Mixed one', folders: [{ path: 'Mixed/Mixed one/Buried', folders: [], notes: [] }], notes: [note('Inner', 1, 'Mixed/Mixed one')] },
       { path: 'Mixed/Mixed two', folders: [], notes: [] },
     ], notes: [note('Loose', 1, 'Mixed')] },
     { path: 'Deep', folders: [], notes: Array.from({ length: 40 }, (_, i) => note(`Page ${i + 1}`, i + 1, 'Deep')) },
@@ -26,9 +26,10 @@ async (page) => page.evaluate(async () => {
   // A real pointer resting over the test window would spread a card mid-check.
   target.style.pointerEvents = 'none';
   let opened;
+  const reads = [];
   const app = mount(VaultGallery, { target, props: {
     folder, cardSize: 'medium', onFolder: path => { opened = path; }, busy: false,
-    readPreview: async id => `Opening excerpt for ${id.split('/').pop().replace('.md', '')}.`,
+    readPreview: async id => { reads.push(id); return `Opening excerpt for ${id.split('/').pop().replace('.md', '')}.`; },
   } });
   const card = path => target.querySelector(`[data-gallery-folder="${path}"]`);
   const meta = path => card(path).querySelector('.folder-meta').textContent;
@@ -55,8 +56,6 @@ async (page) => page.evaluate(async () => {
     await settle();
     const restHeight = projectCard.offsetHeight, rest = rises();
     assert(rest.every(rise => rise > 1 && rise < 10), 'Resting items should be bunched, with names behind covered');
-    assert([...target.querySelectorAll('.nested-item')].every(item => item.getBoundingClientRect().top >=
-      item.closest('.subfolder-entry').querySelector('.subfolder-face').getBoundingClientRect().top - 1), 'Resting subfolders should hide their contents');
     for (const view of target.querySelectorAll('.folder-preview')) {
       const box = view.getBoundingClientRect();
       assert([...view.querySelectorAll('.folder-entry')].every(item => {
@@ -107,8 +106,6 @@ async (page) => page.evaluate(async () => {
         const rect = item.getBoundingClientRect();
         return rect.top >= box.top && rect.bottom <= box.bottom && rect.left >= box.left && rect.right <= box.right;
       }), `${path} items should fit inside the preview`);
-      assert([...view.querySelectorAll('.nested-item')].every(item => item.getBoundingClientRect().top <
-        item.closest('.subfolder-entry').querySelector('.subfolder-face').getBoundingClientRect().top - 5), `${path} should reveal items inside its subfolders`);
       const layers = [...view.querySelectorAll('.folder-entry')];
       assert(layers.slice(1).every((far, i) => {
         const title = far.querySelector('.folder-note-title').getBoundingClientRect();
@@ -126,14 +123,8 @@ async (page) => page.evaluate(async () => {
     assert(meta('Empty') === 'Empty folder' && !titles('Empty'), 'Empty folders should have no note preview');
     assert(meta('Reference') === '1 subfolder' && titles('Reference') === 'Old' && card('Reference').querySelector('.subfolder-entry .subfolder-face'),
       'Subfolder-only cards should show the subfolder as a folder');
-    const nested = path => [...card(path).querySelectorAll('.subfolder-entry')].map(entry => [...entry.querySelectorAll('.nested-item')].map(item => item.textContent.trim()).join(','));
-    assert(nested('Reference')[0] === 'Opening excerpt for Old note.' && nested('Mixed').join('|') === 'Opening excerpt for Inner.,|' && nested('Many').every(text => !text),
-      `Subfolders should show a little content from their files, without titles, and nothing when empty: ${nested('Mixed').join('|')}`);
-    const [inner, deep] = [...card('Mixed').querySelectorAll('.nested-item')].map(item => item.getBoundingClientRect());
-    assert(deep.left < inner.right && deep.right > inner.right, 'Nested cards should overlap');
-    assert([...target.querySelectorAll('.nested-item')].every(item => item.getBoundingClientRect().right <=
-      item.closest('.subfolder-entry').querySelector('.subfolder-face').getBoundingClientRect().right), 'Nested items should stay within their subfolder');
-    assert(card('Mixed').querySelectorAll('.nested-folder').length === 1, 'Nested folders should look different from nested files');
+    assert(!reads.some(id => /Reference\/Old|Mixed one|Archive/.test(id)) && !target.textContent.includes('Buried'),
+      'Previews should only show and read top-level items');
     assert(titles('Mixed') === 'Loose,Mixed one,Mixed two',
       'Subfolders should follow files in a mixed preview');
     assert(projects.notes[0].title === 'Alpha', 'Folder preview sorting should not change the underlying order');
