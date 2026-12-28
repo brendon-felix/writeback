@@ -411,7 +411,7 @@ async fn popup_context_menu(
     main_window(&window)?;
     if !(0.0..=32768.0).contains(&x)
         || !(0.0..=32768.0).contains(&y)
-        || items.len() > 12
+        || items.len() > 24
         || !items.iter().any(Option::is_some)
         || checked_index.is_some_and(|index| !items.get(index).is_some_and(Option::is_some))
         || items.iter().flatten().any(|label| {

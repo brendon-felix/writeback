@@ -18,7 +18,8 @@ async (page) => page.evaluate(async () => {
   const picture = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), char => char.charCodeAt(0)).buffer;
   const session = new BoardSession('/v', '', 0, '', []);
   session.flush = async () => true; // Nothing here may reach a disk.
-  const app = mount(BoardEditor, { target, props: { session, mod: 'Ctrl', embeds: {
+  let shownMenu;
+  const app = mount(BoardEditor, { target, props: { session, mod: 'Ctrl', onMenu: (event, items) => { shownMenu = items; }, onInsertEmbed() {}, embeds: {
     stamp: () => '', open() {}, follow() {}, missing: () => false,
     state: source => newEditorState(source, { anchor: 0, head: 0 }, true, false, { readOnly: true, onUpdate() {}, follow() {}, loadImage: async () => picture }),
   } } });
@@ -58,6 +59,17 @@ async (page) => page.evaluate(async () => {
     await drag([40, 90], [143, 97], { altKey: true });
     assert(last().type === 'line' && last().nodes.length === 2 && !last().head && near(last().nodes[1].x, 143), 'Alt did not draw a plain straight line');
 
+    // Snapping works without showing the grid, and showing it doesn't turn snapping on.
+    await key("'", { code: 'Quote', ctrlKey: true, shiftKey: true });
+    await drag([43, 121], [143, 137], { altKey: true });
+    assert(!target.querySelector('svg.grid') && last().nodes.every(({ x, y }) => x % 20 === 0 && y % 20 === 0), 'A hidden grid did not snap');
+    await key("'", { code: 'Quote', ctrlKey: true, shiftKey: true });
+    await key("'", { code: 'Quote', ctrlKey: true });
+    await drag([43, 121], [143, 137], { altKey: true });
+    assert(target.querySelector('svg.grid') && last().nodes[0].x === 43, 'Showing the grid turned snapping on');
+    await key("'", { code: 'Quote', ctrlKey: true });
+    await key("'", { code: 'Quote', ctrlKey: true, shiftKey: true });
+
     // The grid and angles.
     assert(!target.querySelector('svg.grid'), 'The grid should start hidden');
     await key("'", { code: 'Quote', ctrlKey: true });
@@ -92,7 +104,7 @@ async (page) => page.evaluate(async () => {
     assert(last().width === last().height && last().width > 0, 'Shift did not keep the sides equal');
 
     // Arrows that attach, and follow.
-    await press('Line'); await press('Curve');
+    await press('Arrow'); await press('Curve');
     await drag([403, 141], [558, 146]);
     const arrow = last().id;
     assert(last().type === 'line' && last().from?.id === left && last().to?.id === right && last().from.side === 'right' && last().to.side === 'left' && last().head, 'An arrow did not attach at both ends');
@@ -122,7 +134,7 @@ async (page) => page.evaluate(async () => {
     const loose = find(arrow).nodes.at(-1);
     await drag([loose.x, loose.y], [500, 400]);
     assert(!find(arrow).to && find(arrow).from, 'Dragging an end away did not detach it');
-    await press('Line'); await press('Elbow');
+    await press('Elbow');
     assert(find(arrow).route === 'elbow' && find(arrow).from, 'Changing the route lost the selection or the attachment');
 
     // Shortcuts start something new without touching the selection, and leave text being edited alone.
@@ -132,13 +144,65 @@ async (page) => page.evaluate(async () => {
     await click([find(right).x + find(right).width / 2, find(right).y]);
     await alt('KeyR', 'r');
     assert(isOn('Shape') && find(right).kind === 'ellipse', 'The rectangle shortcut changed the selected ellipse');
-    for (const [code, name] of [['KeyV', 'Select'], ['KeyX', 'Erase'], ['KeyA', 'Line'], ['KeyD', 'Draw']]) {
+    for (const [code, name] of [['KeyV', 'Select'], ['KeyX', 'Erase'], ['KeyL', 'Line'], ['KeyA', 'Arrow'], ['KeyD', 'Draw']]) {
       await alt(code, code.at(-1).toLowerCase());
       assert(isOn(name), `${code} did not choose ${name}`);
     }
     await alt('BracketRight', ']');
     assert(JSON.parse(localStorage.getItem('writeback.board')).size === 14, 'The thickness shortcut did not work');
     await alt('BracketLeft', '[');
+
+    // Selecting items of one kind opens their menu, which changes them all.
+    const previous = session.items;
+    const line = (id, y, head) => ({ id, type: 'line', route: 'straight', color: 'ink', size: 4, nodes: [{ x: 100, y }, { x: 300, y }], tail: false, head });
+    session.replace([line('one', 100, true), line('two', 200, false), { id: 'box', type: 'shape', kind: 'rectangle', color: 'ink', size: 4, filled: false, x: 100, y: 300, width: 100, height: 60 }]);
+    const menu = () => target.querySelector('.popover')?.getAttribute('aria-label');
+    const state = name => target.querySelector(`.popover [aria-label="${name}"]`).getAttribute('aria-pressed');
+    await press('Select');
+    assert(!menu(), 'A menu opened with nothing selected');
+    await drag([60, 60], [340, 240]);
+    assert(menu() === 'Line options' && state('Arrow at end') === 'mixed', 'Selecting lines did not open their menu');
+    await press('Arrow at end');
+    assert(find('one').head && find('two').head && state('Arrow at end') === 'true', 'A mixed group did not turn on together');
+    await press('Arrow at end'); await press('Arrow at start'); await press('Curve');
+    assert(['one', 'two'].every(id => !find(id).head && find(id).tail && find(id).route === 'curve') && menu() === 'Line options', 'The menu did not change every line');
+    await key('z', { ctrlKey: true });
+    assert(['one', 'two'].every(id => find(id).route === 'straight'), 'A group change was not one undo step');
+    await press('Colour'); await press('Red');
+    assert(['one', 'two'].every(id => find(id).color === 'red') && menu() === 'Line options', 'Colouring lost the group or its menu');
+    // An arrow without arrows is a line, for what comes next as well as the selection.
+    const expanded = name => target.querySelector(`.board-tools [aria-label="${name}"]`).getAttribute('aria-expanded') === 'true';
+    if (find('one').head) await press('Arrow at end');
+    if (find('one').tail) await press('Arrow at start');
+    assert(expanded('Line') && !expanded('Arrow'), 'Removing both arrows did not make plain lines');
+    await press('Arrow at end');
+    assert(expanded('Arrow') && !expanded('Line'), 'Adding an arrow did not make arrows');
+
+    // Context menus suit what is under the pointer and the whole selection.
+    const context = async at => { shownMenu = undefined; pointer('contextmenu', at, { button: 2 }); await settle(); return shownMenu?.map(item => item?.label); };
+    const pick = async label => { shownMenu.find(item => item?.label === label).run(); await settle(); };
+    assert((await context([200, 100])).includes('Delete 2 lines'), 'Right-clicking one of a group lost the group');
+    await pick('Remove arrow at end');
+    assert(!find('one').head && !find('two').head, 'The context menu did not change the group');
+    assert((await context([150, 300])).includes('Fill') && menu() === 'Shape options', 'Right-clicking a shape did not select it');
+    await pick('Change to diamond'); await context([150, 300]); await pick('Send to back');
+    assert(find('box').kind === 'diamond' && session.items[0].id === 'box', 'Shape actions did not work');
+    const blank = await context([600, 60]);
+    assert(blank.includes('Select all') && blank.includes('Hide grid') && !blank.includes('Delete') && !target.querySelector('.outline'), 'The board has no menu of its own');
+    await pick('Select all');
+    assert((await context([200, 100])).includes('Select only 2 lines'), 'A mixed selection cannot be narrowed');
+    await pick('Select only 2 lines');
+    assert(menu() === 'Line options', 'Narrowing did not leave the lines');
+    session.replace(session.items.map(item => item.id === 'box' ? { ...item, kind: 'rectangle' } : item));
+
+    await drag([60, 60], [340, 400]);
+    assert(!menu(), 'A mixed selection opened a menu');
+    await click([150, 300]);
+    assert(menu() === 'Shape options', 'Selecting a shape did not open its menu');
+    await key('Escape');
+    assert(!menu() && !target.querySelector('.outline'), 'Escape did not clear the selection and its menu');
+    session.replace(previous);
+    await press('Draw'); await press('Colour'); await press('Black');
 
     // Tooltips name a control and its keys.
     const erase = target.querySelector('[aria-label="Erase"]');

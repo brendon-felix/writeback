@@ -9,7 +9,7 @@ export type BoardOptions = {
 export const thicknesses = [1, 2, 4, 8, 14, 24] as const;
 
 const defaults: BoardOptions = {
-  grid: false, gridKind: 'square', snap: true, angle: 'free',
+  grid: false, gridKind: 'square', snap: false, angle: 'free',
   size: 4, shape: 'rectangle', filled: false, route: 'straight', tail: false, head: true,
 };
 const allowed: Partial<Record<keyof BoardOptions, readonly unknown[]>> = {

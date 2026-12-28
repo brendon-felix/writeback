@@ -8,15 +8,17 @@
   import { gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
   import { headPath, lineMiddles, linePath, nearestAnchor } from './board-lines';
+  import { isArrow, menuGroups, selectionMenu as itemMenu, type BoardMenu } from './board-menu';
   import { boardShortcut, type BoardShortcut } from './board-shortcuts';
   import { tip, tooltips } from './board-tooltip';
   import { loadOptions, saveOptions, thicknesses, type BoardOptions, type BoardTool } from './board-options';
-  import { shownRuns, styleClass, textLines, type TextLink, type TextRun } from './board-text';
+  import { embedTarget, shownRuns, styleClass, textLines, type TextLink, type TextRun } from './board-text';
   import { taskAppearance } from './tasks';
   import { measureText, type BoardSession } from './board-session.svelte';
   import BoardTools from './BoardTools.svelte';
 
-  let { session, mod, embeds, completion }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource } = $props();
+  let { session, mod, embeds, completion, onMenu, onInsertEmbed }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource;
+    onMenu?: (event: MouseEvent | KeyboardEvent, items: BoardMenu, returnTo?: HTMLElement) => void; onInsertEmbed?: () => void } = $props();
   const textSize = 20, dragDistance = 3, minZoom = .1, maxZoom = 4;
   let pane: HTMLDivElement;
   let input: ReturnType<typeof boardInput> | undefined;
@@ -74,9 +76,33 @@
   });
   /** The toolbar describes what is selected, or else what comes next. */
   const current = $derived.by((): BoardOptions => {
-    const inked = selected.find(item => item.type !== 'text'), shape = selected.find(item => item.type === 'shape'), first = selected.find(item => item.type === 'line');
-    return { ...options, ...(inked ? { size: inked.size } : {}), ...(shape ? { shape: shape.kind, filled: shape.filled } : {}),
-      ...(first ? { route: first.route, tail: first.tail, head: first.head } : {}) } as BoardOptions;
+    const inked = selected.find(item => item.type !== 'text'), shapes = selected.filter(item => item.type === 'shape'), lines = selected.filter(item => item.type === 'line');
+    // A toggle is on only if it is for all of them, so using it on a mixed group turns the rest on.
+    return { ...options, ...(inked ? { size: inked.size } : {}), ...(shapes.length ? { shape: shapes[0].kind, filled: shapes.every(item => item.filled) } : {}),
+      ...(lines.length ? { route: lines[0].route, tail: lines.every(item => item.tail), head: lines.every(item => item.head) } : {}) } as BoardOptions;
+  });
+  /** A line is an arrow while either end has one, so there is no arrow without any. */
+  const arrow = $derived.by(() => {
+    const lines = selected.filter(item => item.type === 'line');
+    return lines.length ? lines.some(isArrow) : options.head || options.tail;
+  });
+  /** Options that differ within the selection. */
+  const mixed = $derived.by((): ReadonlySet<string> => {
+    const values = new Map<string, Set<unknown>>();
+    const add = (name: string, value: unknown) => values.set(name, (values.get(name) ?? new Set()).add(value));
+    for (const item of selected) {
+      add('color', item.color);
+      if (item.type !== 'text') add('size', item.size);
+      if (item.type === 'shape') { add('shape', item.kind); add('filled', item.filled); }
+      if (item.type === 'line') { add('route', item.route); add('tail', item.tail); add('head', item.head); }
+    }
+    return new Set([...values].filter(([, found]) => found.size > 1).map(([name]) => name));
+  });
+  /** The menu for a selection of one kind. It keeps out of the way of drags. */
+  const selectionMenu = $derived.by(() => {
+    const type = selected[0]?.type;
+    if (!type || dragged || marquee || selected.some(item => item.type !== type) || selected.every(hasEmbed)) return;
+    return ({ line: 'line', shape: 'shape', stroke: 'thickness', text: 'colour' } as const)[type];
   });
   const grid = $derived(options.grid ? gridLines(session.view, width, height, options.gridKind) : undefined);
 
@@ -85,8 +111,8 @@
 
   type Keys = { metaKey: boolean; ctrlKey: boolean };
   const primaryKey = (event: Keys) => mod === '⌘' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  /** The grid to snap to, unless it is off or the key that ignores it is held. */
-  const snapping = (event?: Keys) => options.grid && options.snap && !(event && primaryKey(event)) ? { kind: options.gridKind, step: gridStep(session.view.zoom) } : undefined;
+  /** The grid to snap to, shown or not, unless snapping is off or the key that ignores it is held. */
+  const snapping = (event?: Keys) => options.snap && !(event && primaryKey(event)) ? { kind: options.gridKind, step: gridStep(session.view.zoom) } : undefined;
   function onGrid(at: Point, event?: Keys): Point {
     const grid = snapping(event);
     return grid ? snapToGrid(at, grid.kind, grid.step) : at;
@@ -196,8 +222,7 @@
     finish();
     tool = next;
     hover = cursor = undefined;
-    // The line and shape menus also change what is selected.
-    if (next !== 'select' && !(selected.length && selected.every(item => item.type === next))) chosen = new Set();
+    if (next !== 'select') chosen = new Set();
     focus();
   }
 
@@ -224,6 +249,7 @@
     focus();
   }
 
+  /** Use a tool or another shortcut. Tools start something new; the menus change what is selected. */
   function useShortcut(shortcut: BoardShortcut) {
     if (typeof shortcut === 'object') { chooseColor(shortcut.color); return; }
     if (shortcut === 'fit') { zoomToFit(); return; }
@@ -233,11 +259,9 @@
       if (next) chooseOption({ size: next });
       return;
     }
-    // Unlike the menus, these start something new rather than changing what is selected.
-    if (shortcut !== 'select') chosen = new Set();
     chooseTool(shortcut === 'arrow' ? 'line' : shortcut === 'rectangle' || shortcut === 'ellipse' ? 'shape' : shortcut);
     if (shortcut === 'line') chooseOption({ head: false, tail: false });
-    else if (shortcut === 'arrow') chooseOption({ head: true });
+    else if (shortcut === 'arrow') { if (!options.head && !options.tail) chooseOption({ head: true }); }
     else if (shortcut === 'rectangle' || shortcut === 'ellipse') chooseOption({ shape: shortcut });
   }
 
@@ -274,12 +298,28 @@
     session.replace(session.items.map(item => chosen.has(item.id) ? edit(item) : item));
   }
 
+  function duplicate() {
+    const grid = snapping(), { x, y } = !grid ? { x: 24, y: 24 } : grid.kind === 'square' ? nudge() : { x: nudge().x / 2, y: grid.step / 2 };
+    const copies = copyItems(session.items, chosen, x, y);
+    session.replace([...session.items, ...copies]);
+    chosen = new Set(copies.map(item => item.id));
+  }
+
+  function removeChosen() {
+    session.replace(session.items.filter(item => !chosen.has(item.id)));
+    chosen = new Set();
+  }
+
+  function selectAll() {
+    tool = 'select';
+    chosen = new Set(session.items.map(item => item.id));
+  }
+
   /** Keys that act on the selection. */
   function selectionKey(event: KeyboardEvent, primary: boolean) {
     const key = event.key.toLowerCase();
     if (primary && !event.altKey && !event.shiftKey && key === 'a') {
-      tool = 'select';
-      chosen = new Set(session.items.map(item => item.id));
+      selectAll();
       return true;
     }
     if (key === 'escape' && !primary && (selected.length || tool !== 'draw')) {
@@ -288,17 +328,13 @@
     }
     if (!selected.length) return false;
     if (primary && !event.altKey && !event.shiftKey && key === 'd') {
-      const grid = snapping(), { x, y } = !grid ? { x: 24, y: 24 } : grid.kind === 'square' ? nudge() : { x: nudge().x / 2, y: grid.step / 2 };
-      const copies = copyItems(session.items, chosen, x, y);
-      session.replace([...session.items, ...copies]);
-      chosen = new Set(copies.map(item => item.id));
+      duplicate();
       return true;
     }
     if (primary || event.altKey) return false;
     if (key === 'backspace' || key === 'delete') {
       if (line && activeNode?.id === line.id && removeNode(line, activeNode.index)) return true;
-      session.replace(session.items.filter(item => !chosen.has(item.id)));
-      chosen = new Set();
+      removeChosen();
       return true;
     }
     const times = !event.shiftKey ? 1 : snapping() ? 4 : 10, x = nudge().x * times, y = nudge().y * times;
@@ -436,11 +472,70 @@
 
   const resizeCursor = ({ x, y }: { x: number; y: number }) => !x ? 'ns-resize' : !y ? 'ew-resize' : x === y ? 'nwse-resize' : 'nesw-resize';
 
+  function boardMenu(at: Point): BoardMenu {
+    return menuGroups([
+      { label: 'Add text here', run: () => { finish(); spot = at; placed = true; focus(); } },
+      onInsertEmbed && { label: 'Insert embed…', run: () => { finish(); spot = at; onInsertEmbed(); } },
+      !!session.items.length && { label: 'Select all', run: selectAll },
+    ], [
+      { label: options.grid ? 'Hide grid' : 'Show grid', run: () => chooseOption({ grid: !options.grid }) },
+      { label: options.snap ? 'Turn off snapping' : 'Snap to grid', run: () => chooseOption({ snap: !options.snap }) },
+    ], [
+      !!session.items.length && { label: 'Zoom to fit', run: zoomToFit },
+      session.view.zoom !== 1 && { label: 'Actual size', run: () => zoomTo(1) },
+    ], [
+      session.canUndo && { label: 'Undo', run: () => history(false) },
+      session.canRedo && { label: 'Redo', run: () => history(true) },
+    ]);
+  }
+
+  /** Actions for the selection. `target` and `node` are what was clicked, if anything. */
+  function chosenMenu(target?: Element, node?: number): BoardMenu {
+    const [only] = selected, single = selected.length === 1;
+    const embed = target?.closest<HTMLElement>('[data-board-embed][data-object]')?.dataset.boardEmbed;
+    const run = target?.closest('[data-run]'), link = run ? shownRun.get(run)?.link : undefined;
+    const text = selected.flatMap(item => item.type === 'text' ? [item.text] : []).join('\n\n');
+    return itemMenu(selected, {
+      change, duplicate, remove: removeChosen,
+      only: type => { chosen = new Set(selected.filter(item => item.type === type).map(item => item.id)); },
+      order: front => {
+        const moved = session.items.filter(item => chosen.has(item.id)), rest = session.items.filter(item => !chosen.has(item.id));
+        session.replace(front ? [...rest, ...moved] : [...moved, ...rest]);
+      },
+    }, [
+      single && !!link && { label: 'Open link', run: () => embeds.follow(link, false) },
+      single && !!embed && embedTarget(embed) && { label: 'Open file', run: () => embeds.open(embed) },
+      single && only.type === 'text' && { label: 'Edit text', run: () => { chosen = new Set(); editText(only.id, only, only.text.length); } },
+      selected.every(item => item.type === 'text') && { label: 'Copy text', run: () => { void embeds.copy(text); } },
+      single && only.type === 'line' && node !== undefined && only.nodes.length > 2 && { label: 'Remove point', run: () => { removeNode(only, node); } },
+    ]);
+  }
+
+  function contextMenu(event: MouseEvent) {
+    const target = event.target instanceof Element ? event.target : undefined;
+    // Text being edited keeps the system's own menu, and links inside embeds bring theirs.
+    if (!onMenu || event.defaultPrevented || editing && target && input?.view.dom.contains(target)) return;
+    event.preventDefault();
+    if (target?.closest('.board-tools, .board-problem') || press?.moved || live) return;
+    if (press) abandon();
+    toolbar?.close();
+    finish();
+    hover = undefined;
+    const at = boardPoint(event), handle = handleAt(at);
+    const node = handle?.type === 'node' ? handle.index : undefined;
+    const hit = handle && line ? line.id : itemAt(at, target);
+    const within = selected.length > 1 && frame && at.x >= frame.x && at.x <= frame.x + frame.width && at.y >= frame.y && at.y <= frame.y + frame.height;
+    if (hit ? !chosen.has(hit) : !within) chosen = new Set(hit ? [hit] : []);
+    focus();
+    onMenu(event, selected.length ? chosenMenu(target, node) : boardMenu(at), input?.view.contentDOM);
+  }
+
   let clicked: { hit?: string; time: number } = { time: 0 };
 
   function down(event: PointerEvent) {
     const rubber = event.button === 5; // The other end of some pens.
     if (press || event.button !== 0 && !rubber || editing && event.target instanceof Node && input?.view.dom.contains(event.target)) return;
+    if (mod === '⌘' && event.ctrlKey && event.pointerType === 'mouse') return; // A right-click on a Mac.
     const pen = event.pointerType === 'pen';
     const target = event.target instanceof Element ? event.target : undefined;
     const erasing = rubber || tool === 'erase';
@@ -593,7 +688,7 @@
           chosen = new Set();
           editText(hit, { x, y });
         }
-      }
+      } else if (hit) chosen = new Set([hit]); // A plain click on one of a group picks just that one.
       clicked = { hit, time: event.timeStamp };
       return;
     }
@@ -647,7 +742,7 @@
       event.preventDefault();
       event.stopPropagation();
       if (!event.shiftKey) chooseOption({ grid: !options.grid });
-      else if (options.grid) chooseOption({ snap: !options.snap });
+      else chooseOption({ snap: !options.snap });
       return;
     }
     if (primaryKey(event) && !event.altKey && /^[-_=+0]$/.test(event.key)) {
@@ -663,6 +758,12 @@
       return;
     }
     if (editing) return;
+    if (onMenu && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) {
+      event.preventDefault();
+      event.stopPropagation();
+      onMenu(event, selected.length ? chosenMenu() : boardMenu({ x: caret.x, y: caret.y + textSize * lineHeight / 2 }), input?.view.contentDOM);
+      return;
+    }
     const shortcut = boardShortcut(event, mod === '⌘');
     if (shortcut) {
       event.preventDefault();
@@ -792,7 +893,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the text input inside is the keyboard target) -->
-<div class="board" class:selecting={tool === 'select'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={() => { if (!press) hover = undefined; }}>
+<div class="board" class:selecting={tool === 'select'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={contextMenu} onpointerleave={() => { if (!press) hover = undefined; }}>
   {#if grid}<svg class="grid" aria-hidden="true"><path d={grid.minor} style:opacity={grid.fade * .45} /><path d={grid.major} style:opacity=".9" /></svg>{/if}
   <div class="board-items" style:transform={`scale(${session.view.zoom}) translate(${-session.view.x}px, ${-session.view.y}px)`}>
     {#each shown as item (item.id)}
@@ -832,8 +933,8 @@
   {#if !session.items.length && !live && !placed}
     <p class="board-hint">Drag to draw. Start typing to add text, or drop in a file.</p>
   {/if}
-  <BoardTools bind:this={toolbar} {tool} options={current} color={edited?.color ?? (selected[0]?.color ?? color)} {mod} canUndo={session.canUndo} canRedo={session.canRedo}
-    onTool={chooseTool} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} />
+  <BoardTools bind:this={toolbar} {tool} {arrow} options={current} {mixed} {selectionMenu} color={edited?.color ?? (selected[0]?.color ?? color)} {mod} canUndo={session.canUndo} canRedo={session.canRedo}
+    onTool={useShortcut} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} />
   <!-- svelte-ignore a11y_no_static_element_interactions (keeps toolbar clicks off the canvas and the text focused) -->
   <div class="board-tools zoom glass" use:tooltips onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()}>
     <button type="button" aria-label="Zoom out" {...tip('Zoom out', `${mod} −`)} disabled={session.view.zoom <= minZoom} onclick={() => zoomStep(false)}><Minus size={15} /></button>

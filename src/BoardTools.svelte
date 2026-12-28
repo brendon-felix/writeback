@@ -2,19 +2,19 @@
   import { Check, Eraser, Grid3x3, MousePointer2, MoveLeft, MoveRight, MoveUpRight, Pencil, Redo2, Undo2 } from 'lucide-svelte';
   import { boardColors, colorStyle, lineRoutes, shapeKinds, type BoardColor, type LineRoute, type ShapeKind } from './board';
   import { angleModes, gridKinds, type AngleMode } from './board-grid';
+  import { shapeLabels } from './board-menu';
   import { tip, tooltips } from './board-tooltip';
   import { thicknesses, type BoardOptions, type BoardTool } from './board-options';
 
-  let { tool, options, color, mod, canUndo, canRedo, onTool, onOption, onColor, onUndo, onRedo }: {
-    tool: BoardTool; options: BoardOptions; color: BoardColor; mod: string; canUndo: boolean; canRedo: boolean;
-    onTool(tool: BoardTool): void; onOption(patch: Partial<BoardOptions>): void; onColor(color: BoardColor): void;
+  let { tool, arrow, options, mixed, selectionMenu, color, mod, canUndo, canRedo, onTool, onOption, onColor, onUndo, onRedo }: {
+    tool: BoardTool; /** Whether lines have an arrow at either end. */ arrow: boolean; options: BoardOptions; mixed: ReadonlySet<string>; selectionMenu?: Popover; color: BoardColor; mod: string; canUndo: boolean; canRedo: boolean;
+    onTool(tool: BoardTool | 'arrow'): void; onOption(patch: Partial<BoardOptions>): void; onColor(color: BoardColor): void;
     onUndo(): void; onRedo(): void;
   } = $props();
 
   type Popover = 'line' | 'shape' | 'colour' | 'thickness' | 'grid';
   const routeLabels: Record<LineRoute, string> = { straight: 'Straight', elbow: 'Elbow', curve: 'Curve' };
   const routePaths: Record<LineRoute, string> = { straight: 'M4 19 20 5', elbow: 'M3 19h9V5h9', curve: 'M3 19C14 19 10 5 21 5' };
-  const shapeLabels: Record<ShapeKind, string> = { rectangle: 'Rectangle', rounded: 'Rounded rectangle', ellipse: 'Ellipse', diamond: 'Diamond', triangle: 'Triangle' };
   const shapePaths: Record<ShapeKind, string> = {
     rectangle: 'M3 5h18v14H3Z',
     rounded: 'M9 5h6a6 6 0 0 1 6 6v2a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6v-2a6 6 0 0 1 6-6Z',
@@ -29,6 +29,8 @@
   let root: HTMLDivElement;
   let anchor: HTMLElement | undefined;
   let open = $state<Popover>();
+  // A menu opened by hand comes before the selection's own, which stays until the selection goes.
+  const menu = $derived(open ?? selectionMenu);
   const alt = $derived(mod === '⌘' ? '⌥' : 'Alt');
 
   /** Close any open popover. Returns whether one was open. */
@@ -46,12 +48,12 @@
     open = open === name ? undefined : name;
   }
 
-  function choose(next: 'line' | 'shape', event: MouseEvent) {
-    if (tool !== next) {
+  function choose(next: 'line' | 'arrow' | 'shape', event: MouseEvent) {
+    if (next === 'shape' ? tool !== next : tool !== 'line' || arrow !== (next === 'arrow')) {
       onTool(next);
       open = undefined;
     }
-    toggle(next, event);
+    toggle(next === 'arrow' ? 'line' : next, event);
   }
 
   function pick(next: BoardTool) {
@@ -78,11 +80,10 @@
   }
 
   /** Centre a popover over its button, but keep it inside the pane. */
-  function place(node: HTMLElement) {
+  function place(node: HTMLElement, name: Popover) {
     const pane = root.parentElement!;
     const update = () => {
-      if (!anchor) return;
-      const around = pane.getBoundingClientRect(), bar = root.getBoundingClientRect(), button = anchor.getBoundingClientRect();
+      const around = pane.getBoundingClientRect(), bar = root.getBoundingClientRect(), button = root.querySelector(`[data-menu=${name}]`)!.getBoundingClientRect();
       node.style.maxWidth = `${Math.max(0, around.width - edge * 2)}px`;
       node.style.maxHeight = `${Math.max(0, bar.top - around.top - gap - edge)}px`;
       const width = node.offsetWidth;
@@ -105,8 +106,8 @@
   <svg width="16" height="16" viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
 {/snippet}
 
-{#snippet check(label: string, hint: string, on: boolean, change: () => void, disabled = false)}
-  <button type="button" class="row" role="switch" aria-label={label} aria-checked={on} {disabled} onclick={change}>
+{#snippet check(label: string, hint: string, on: boolean, change: () => void)}
+  <button type="button" class="row" role="switch" aria-label={label} aria-checked={on} onclick={change}>
     <span class="mark">{#if on}<Check size={14} />{/if}</span><span class="name">{label}</span><kbd>{hint}</kbd>
   </button>
 {/snippet}
@@ -116,57 +117,61 @@
   <!-- Popovers sit beside the bar, not in it: glass inside glass can't blur the board. -->
   <div class="bar glass">
     <button type="button" class="tool" aria-label="Draw" {...tip(`Draw, or hold ${alt} for a straight line`, `${alt} D`)} aria-pressed={tool === 'draw'} onclick={() => pick('draw')}><Pencil size={16} /></button>
-    <button type="button" class="tool" aria-label="Line" {...tip('Line or arrow', `${alt} L`, `${alt} A`)} aria-pressed={tool === 'line'} aria-expanded={open === 'line'} onclick={event => choose('line', event)}><MoveUpRight size={16} /></button>
-    <button type="button" class="tool" aria-label="Shape" {...tip('Shape', `${alt} S`)} aria-pressed={tool === 'shape'} aria-expanded={open === 'shape'} onclick={event => choose('shape', event)}>{@render glyph(shapePaths[options.shape])}</button>
+    <!-- One menu serves both, centred on the pair so that it stays put when a line becomes an arrow. -->
+    <span class="pair" data-menu="line">
+      <button type="button" class="tool" aria-label="Line" {...tip('Line', `${alt} L`)} aria-pressed={tool === 'line' && !arrow} aria-expanded={menu === 'line' && !arrow} onclick={event => choose('line', event)}>{@render glyph(routePaths.straight)}</button>
+      <button type="button" class="tool" aria-label="Arrow" {...tip('Arrow', `${alt} A`)} aria-pressed={tool === 'line' && arrow} aria-expanded={menu === 'line' && arrow} onclick={event => choose('arrow', event)}><MoveUpRight size={16} /></button>
+    </span>
+    <button type="button" class="tool" aria-label="Shape" {...tip('Shape', `${alt} S`)} aria-pressed={tool === 'shape'} data-menu="shape" aria-expanded={menu === 'shape'} onclick={event => choose('shape', event)}>{@render glyph(shapePaths[options.shape])}</button>
     <button type="button" class="tool" aria-label="Select" {...tip('Select and move, or Shift-drag with any tool', `${alt} V`)} aria-pressed={tool === 'select'} onclick={() => pick('select')}><MousePointer2 size={16} /></button>
     <button type="button" class="tool" aria-label="Erase" {...tip('Erase', `${alt} X`)} aria-pressed={tool === 'erase'} onclick={() => pick('erase')}><Eraser size={16} /></button>
     <span class="divider"></span>
-    <button type="button" class="tool" aria-label="Colour" {...tip('Colour', `${alt} 1–6`)} aria-expanded={open === 'colour'} onclick={event => toggle('colour', event)}>
+    <button type="button" class="tool" aria-label="Colour" {...tip('Colour', `${alt} 1–6`)} data-menu="colour" aria-expanded={menu === 'colour'} onclick={event => toggle('colour', event)}>
       <span class="swatch" style:background={colorStyle(color)}></span></button>
-    <button type="button" class="tool" aria-label="Thickness" {...tip('Thickness', `${alt} [`, `${alt} ]`)} aria-expanded={open === 'thickness'} onclick={event => toggle('thickness', event)}>
+    <button type="button" class="tool" aria-label="Thickness" {...tip('Thickness', `${alt} [`, `${alt} ]`)} data-menu="thickness" aria-expanded={menu === 'thickness'} onclick={event => toggle('thickness', event)}>
       <span class="weight" style:height={`${Math.min(8, options.size)}px`}></span></button>
     <span class="divider"></span>
-    <button type="button" class="tool" aria-label="Grid" {...tip('Grid and snapping', `${mod} '`)} aria-pressed={options.grid} aria-expanded={open === 'grid'} onclick={event => toggle('grid', event)}><Grid3x3 size={16} /></button>
+    <button type="button" class="tool" aria-label="Grid" {...tip('Grid and snapping', `${mod} '`)} aria-pressed={options.grid} data-menu="grid" aria-expanded={menu === 'grid'} onclick={event => toggle('grid', event)}><Grid3x3 size={16} /></button>
     <span class="divider"></span>
     <button type="button" class="tool" aria-label="Undo" {...tip('Undo', `${mod} Z`)} disabled={!canUndo} onclick={() => { open = undefined; onUndo(); }}><Undo2 size={16} /></button>
     <button type="button" class="tool" aria-label="Redo" {...tip('Redo', `${mod} Shift Z`)} disabled={!canRedo} onclick={() => { open = undefined; onRedo(); }}><Redo2 size={16} /></button>
   </div>
 
-  {#if open === 'line'}
-    <div class="popover palette glass" role="group" aria-label="Line options" use:place>
+  {#if menu === 'line'}
+    <div class="popover palette glass" role="group" aria-label="Line options" use:place={'line'}>
       {#each lineRoutes as route (route)}
-        <button type="button" class="tool" aria-label={routeLabels[route]} {...tip(routeLabels[route])} aria-pressed={options.route === route} onclick={() => onOption({ route })}>{@render glyph(routePaths[route])}</button>
+        <button type="button" class="tool" aria-label={routeLabels[route]} {...tip(routeLabels[route])} aria-pressed={!mixed.has('route') && options.route === route} onclick={() => onOption({ route })}>{@render glyph(routePaths[route])}</button>
       {/each}
       <span class="divider"></span>
-      <button type="button" class="tool" aria-label="Arrow at start" {...tip('Arrow at start')} aria-pressed={options.tail} onclick={() => onOption({ tail: !options.tail })}><MoveLeft size={16} /></button>
-      <button type="button" class="tool" aria-label="Arrow at end" {...tip('Arrow at end')} aria-pressed={options.head} onclick={() => onOption({ head: !options.head })}><MoveRight size={16} /></button>
+      <button type="button" class="tool" aria-label="Arrow at start" {...tip('Arrow at start')} aria-pressed={mixed.has('tail') ? 'mixed' : options.tail} onclick={() => onOption({ tail: !options.tail })}><MoveLeft size={16} /></button>
+      <button type="button" class="tool" aria-label="Arrow at end" {...tip('Arrow at end')} aria-pressed={mixed.has('head') ? 'mixed' : options.head} onclick={() => onOption({ head: !options.head })}><MoveRight size={16} /></button>
     </div>
-  {:else if open === 'shape'}
-    <div class="popover palette glass" role="group" aria-label="Shape options" use:place>
+  {:else if menu === 'shape'}
+    <div class="popover palette glass" role="group" aria-label="Shape options" use:place={'shape'}>
       {#each shapeKinds as shape (shape)}
-        <button type="button" class="tool" aria-label={shapeLabels[shape]} {...tip(shapeLabels[shape], ...(shape === 'rectangle' ? [`${alt} R`] : shape === 'ellipse' ? [`${alt} O`] : []))} aria-pressed={options.shape === shape} onclick={() => onOption({ shape })}>{@render glyph(shapePaths[shape])}</button>
+        <button type="button" class="tool" aria-label={shapeLabels[shape]} {...tip(shapeLabels[shape], ...(shape === 'rectangle' ? [`${alt} R`] : shape === 'ellipse' ? [`${alt} O`] : []))} aria-pressed={!mixed.has('shape') && options.shape === shape} onclick={() => onOption({ shape })}>{@render glyph(shapePaths[shape])}</button>
       {/each}
       <span class="divider"></span>
-      <button type="button" class="tool" aria-label="Fill" {...tip('Fill')} aria-pressed={options.filled} onclick={() => onOption({ filled: !options.filled })}>{@render glyph(shapePaths[options.shape], true)}</button>
+      <button type="button" class="tool" aria-label="Fill" {...tip('Fill')} aria-pressed={mixed.has('filled') ? 'mixed' : options.filled} onclick={() => onOption({ filled: !options.filled })}>{@render glyph(shapePaths[options.shape], true)}</button>
     </div>
-  {:else if open === 'colour'}
-    <div class="popover palette glass" role="group" aria-label="Colours" use:place>
+  {:else if menu === 'colour'}
+    <div class="popover palette glass" role="group" aria-label="Colours" use:place={'colour'}>
       {#each Object.entries(boardColors) as [name, { label }], i (name)}
-        <button type="button" class="tool" aria-label={label} {...tip(label, `${alt} ${i + 1}`)} aria-pressed={color === name} onclick={() => { open = undefined; onColor(name as BoardColor); }}>
+        <button type="button" class="tool" aria-label={label} {...tip(label, `${alt} ${i + 1}`)} aria-pressed={!mixed.has('color') && color === name} onclick={() => { open = undefined; onColor(name as BoardColor); }}>
           <span class="swatch" style:background={colorStyle(name as BoardColor)}></span></button>
       {/each}
     </div>
-  {:else if open === 'thickness'}
-    <div class="popover palette glass" role="group" aria-label="Thickness" use:place>
+  {:else if menu === 'thickness'}
+    <div class="popover palette glass" role="group" aria-label="Thickness" use:place={'thickness'}>
       {#each thicknesses as size (size)}
-        <button type="button" class="tool" aria-label={`${size} px`} {...tip(`${size} px`)} aria-pressed={options.size === size} onclick={() => { open = undefined; onOption({ size }); }}>
+        <button type="button" class="tool" aria-label={`${size} px`} {...tip(`${size} px`)} aria-pressed={!mixed.has('size') && options.size === size} onclick={() => { open = undefined; onOption({ size }); }}>
           <span class="weight" style:height={`${Math.min(16, size)}px`}></span></button>
       {/each}
     </div>
-  {:else if open === 'grid'}
-    <div class="popover menu legible" role="group" aria-label="Grid options" use:place>
+  {:else if menu === 'grid'}
+    <div class="popover menu legible" role="group" aria-label="Grid options" use:place={'grid'}>
       {@render check('Show grid', `${mod} '`, options.grid, () => onOption({ grid: !options.grid }))}
-      {@render check('Snap to grid', `${mod} Shift '`, options.snap, () => onOption({ snap: !options.snap }), !options.grid)}
+      {@render check('Snap to grid', `${mod} Shift '`, options.snap, () => onOption({ snap: !options.snap }))}
       <div class="segments" role="group" aria-label="Grid type">
         {#each gridKinds as gridKind (gridKind)}
           <button type="button" aria-pressed={options.gridKind === gridKind} onclick={() => onOption({ gridKind })}>{gridLabels[gridKind]}</button>
@@ -189,8 +194,10 @@
 <style>
   .board-tools { position: absolute; z-index: 1; bottom: 20px; left: 50%; translate: -50%; width: max-content; max-width: calc(100% - 24px); cursor: default; }
   .bar, .palette { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 4px; border-radius: 12px; }
+  .pair { display: flex; gap: 2px; }
   .tool { display: grid; place-items: center; width: 32px; height: 28px; border-radius: 8px; color: var(--muted); }
   button[aria-pressed='true'] { background: var(--teal-wash); color: var(--teal); }
+  button[aria-pressed='mixed'] { box-shadow: inset 0 0 0 1px var(--ring); color: var(--teal); }
   button:enabled:hover { background: var(--teal-wash); color: var(--ink); }
   button[aria-pressed='true']:enabled:hover { background: color-mix(in srgb, var(--teal) 24%, transparent); color: var(--teal); }
   .divider { width: 1px; margin: 4px; background: var(--line); }

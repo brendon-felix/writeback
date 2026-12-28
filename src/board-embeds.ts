@@ -251,6 +251,7 @@ export type BoardEmbeds = {
   /** Changes whenever the embedded file is replaced, edited or found. */
   stamp(source: string): string;
   open(source: string): void;
+  copy(text: string): Promise<void>;
   follow(link: TextLink, inNewTab: boolean): void;
   missing(link: TextLink): boolean;
 };

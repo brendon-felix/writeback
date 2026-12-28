@@ -1833,6 +1833,7 @@
         else follow(link.note, link.heading, link.relative, inNewTab);
       },
       missing: link => 'note' in link && !!link.note && !boardFile(board, link.note, !link.relative),
+      copy: text => writeClipboard(text).catch(reason => { error = String(reason); }),
       open: source => {
         const { link } = embedded(source);
         if (link?.remote) void desktop.openWeb(link.target).catch(reason => { error = String(reason); });
@@ -4001,7 +4002,8 @@
       <!-- Keyed by session: a new board's ID changes when its file is created. -->
       {#key activeBoard}
         <section class="board-pane" aria-label="Whiteboard"><BoardEditor bind:this={boardViewer} session={activeBoard} {mod}
-          embeds={boardEmbeds(activeBoard)} completion={boardCompletion(activeBoard)} /></section>
+          embeds={boardEmbeds(activeBoard)} completion={boardCompletion(activeBoard)}
+          onMenu={(event, items, returnTo) => { void showContextMenu(event, items, returnTo); }} onInsertEmbed={() => { void showPicker('embed'); }} /></section>
       {/key}
     {:else if !galleryVisible && activeWorkbookPath && workspaceInfo.kind === 'folder'}
       {@const id = active}
