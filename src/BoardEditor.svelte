@@ -199,7 +199,7 @@
 
   /** Where a line's end lands when it isn't attached. Only straight lines keep to an angle. */
   function lineEnd(start: Point, at: Point, event: Keys, straight: boolean) {
-    return straight && !primaryKey(event) ? snapLine(start, at, options.angle, snapping(event)) : onGrid(at, event);
+    return straight && !primaryKey(event) ? snapLine(start, at, options.snapAngle, snapping(event)) : onGrid(at, event);
   }
 
   function surround(a: { x: number; y: number }, b: { x: number; y: number }) {

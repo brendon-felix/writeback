@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Check, Eraser, Grid3x3, MousePointer2, MoveLeft, MoveRight, MoveUpRight, Pencil, Redo2, Undo2 } from 'lucide-svelte';
   import { boardColors, colorStyle, lineRoutes, shapeKinds, type BoardColor, type LineRoute, type ShapeKind } from './board';
-  import { angleModes, gridKinds, type AngleMode } from './board-grid';
+  import { angleStep, gridKinds } from './board-grid';
   import { shapeLabels } from './board-menu';
   import { tip, tooltips } from './board-tooltip';
   import { thicknesses, type BoardOptions, type BoardTool } from './board-options';
@@ -23,7 +23,6 @@
     triangle: 'M12 4 22 20H2Z',
   };
   const gridLabels = { square: 'Square', isometric: 'Isometric' } as const;
-  const angles = Object.keys(angleModes) as AngleMode[];
   const edge = 12, gap = 8;
 
   let root: HTMLDivElement;
@@ -69,16 +68,6 @@
     open = undefined;
   }
 
-  function angleKey(event: KeyboardEvent) {
-    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
-    if (!by) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const next = (angles.indexOf(options.angle) + by + angles.length) % angles.length;
-    onOption({ angle: angles[next] });
-    (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role=radio]')[next].focus();
-  }
-
   /** Centre a popover over its button, but keep it inside the pane. */
   function place(node: HTMLElement, name: Popover) {
     const pane = root.parentElement!;
@@ -108,7 +97,7 @@
 
 {#snippet check(label: string, hint: string, on: boolean, change: () => void)}
   <button type="button" class="row" role="switch" aria-label={label} aria-checked={on} onclick={change}>
-    <span class="mark">{#if on}<Check size={14} />{/if}</span><span class="name">{label}</span><kbd>{hint}</kbd>
+    <span class="mark">{#if on}<Check size={14} />{/if}</span><span class="name">{label}</span>{#if hint}<kbd>{hint}</kbd>{/if}
   </button>
 {/snippet}
 
@@ -177,15 +166,7 @@
           <button type="button" aria-pressed={options.gridKind === gridKind} onclick={() => onOption({ gridKind })}>{gridLabels[gridKind]}</button>
         {/each}
       </div>
-      <div class="rule"></div>
-      <div class="heading" aria-hidden="true">Line angle</div>
-      <div role="radiogroup" aria-label="Line angle" tabindex="-1" onkeydown={angleKey}>
-        {#each angles as angle (angle)}
-          <button type="button" class="row" role="radio" aria-checked={options.angle === angle} tabindex={options.angle === angle ? 0 : -1} onclick={() => onOption({ angle })}>
-            <span class="mark">{#if options.angle === angle}<span class="dot"></span>{/if}</span><span class="name">{angleModes[angle].label}</span>
-          </button>
-        {/each}
-      </div>
+      {@render check(`Snap lines to ${angleStep}°`, '', options.snapAngle, () => onOption({ snapAngle: !options.snapAngle }))}
       <p>Hold {mod === '⌘' ? '⌘' : 'Ctrl'} while dragging to ignore snapping.</p>
     </div>
   {/if}
@@ -209,14 +190,11 @@
   .row { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 8px 0 6px; border-radius: 7px; color: var(--ink); text-align: start; }
   .row:focus-visible, .segments button:focus-visible { outline-offset: -2px; }
   .mark { display: grid; place-items: center; flex: none; width: 16px; color: var(--teal); }
-  .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   .name { flex: 1; min-width: 0; }
   .row kbd { margin-inline-start: 16px; }
   .segments { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 6px 4px 4px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
   .segments button { min-width: 0; min-height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12px; }
   .segments button[aria-pressed='false'] { color: var(--muted); }
-  .rule { height: 1px; margin: 6px 4px; background: var(--line); }
-  .heading { padding: 2px 8px 4px; color: var(--faint); font-size: 11px; }
   /* The note wraps to the menu instead of widening it. */
   .menu p { width: 0; min-width: calc(100% - 16px); margin: 6px 8px 4px; color: var(--faint); font-size: 11px; }
 </style>

@@ -62,7 +62,7 @@ async (page) => page.evaluate(async () => {
     // Snapping works without showing the grid, and showing it doesn't turn snapping on.
     await key("'", { code: 'Quote', ctrlKey: true, shiftKey: true });
     await drag([43, 121], [143, 137], { altKey: true });
-    assert(!target.querySelector('svg.grid') && last().nodes.every(({ x, y }) => x % 20 === 0 && y % 20 === 0), 'A hidden grid did not snap');
+    assert(!target.querySelector('svg.grid') && last().nodes.every(({ x, y }) => x % 40 === 0 && y % 40 === 0), 'A hidden grid did not snap');
     await key("'", { code: 'Quote', ctrlKey: true, shiftKey: true });
     await key("'", { code: 'Quote', ctrlKey: true });
     await drag([43, 121], [143, 137], { altKey: true });
@@ -80,20 +80,20 @@ async (page) => page.evaluate(async () => {
     assert(session.view.zoom === .5 && lines() < before * 1.8, 'The grid did not thin out when zoomed out');
     await key('0', { ctrlKey: true });
     await drag([40, 121], [143, 137], { altKey: true });
-    assert(last().nodes.every(({ x, y }) => x % 20 === 0 && y % 20 === 0), 'A line did not snap to the grid');
+    assert(last().nodes.every(({ x, y }) => x % 40 === 0 && y % 40 === 0), 'A line did not snap to the grid');
     await press('Grid');
-    [...target.querySelectorAll('[role=radio]')].find(node => /45/.test(node.textContent)).click();
+    await press('Snap lines to 15°');
     await drag([40, 160], [103, 218], { altKey: true });
     let [a, b] = last().nodes;
-    assert(near(b.x - a.x, b.y - a.y) && near(b.x % 20, 0), 'A line did not keep to 45 degrees');
+    assert(near(b.x - a.x, b.y - a.y) && near(b.x / 40, Math.round(b.x / 40), .01), 'A line did not keep to 45 degrees');
     await drag([43, 183], [104, 197], { altKey: true, ctrlKey: true });
     assert(last().nodes[0].x === 43 && near(last().nodes[1].y, 197), 'The key to ignore snapping did not work');
 
     // Shapes, equal sides, moving and resizing.
     await press('Shape'); await press('Rectangle');
-    await drag([301, 99], [402, 181]);
+    await drag([281, 79], [402, 161]);
     const left = last().id;
-    assert(last().type === 'shape' && last().x === 300 && last().y === 100 && last().width === 100 && last().height === 80, 'A rectangle did not snap');
+    assert(last().type === 'shape' && last().x === 280 && last().y === 80 && last().width === 120 && last().height === 80, 'A rectangle did not snap');
     await press('Shape'); await press('Ellipse');
     assert(find(left).kind === 'ellipse', 'The menu did not change the selected shape');
     await press('Rectangle');
@@ -110,14 +110,14 @@ async (page) => page.evaluate(async () => {
     assert(last().type === 'line' && last().from?.id === left && last().to?.id === right && last().from.side === 'right' && last().to.side === 'left' && last().head, 'An arrow did not attach at both ends');
     const end = find(arrow).nodes.at(-1);
     await press('Select');
-    await drag([560 + find(right).width / 2, 100], [560 + find(right).width / 2, 200]);
-    assert(find(right).y === 200 && near(find(arrow).nodes.at(-1).y, end.y + 100), 'The arrow did not follow the moved ellipse');
-    await click([350, 100]);
+    await drag([560 + find(right).width / 2, 120], [560 + find(right).width / 2, 200]);
+    assert(find(right).y === 200 && near(find(arrow).nodes.at(-1).y, end.y + 80), 'The arrow did not follow the moved ellipse');
+    await click([350, 80]);
     assert(target.querySelectorAll('.handle').length === 8, 'A selected shape has no resize handles');
-    await drag([406, 140], [446, 140]);
-    assert(find(left).width === 140 && near(find(arrow).nodes[0].x, 440), 'The arrow did not follow the resized edge');
+    await drag([406, 120], [446, 120]);
+    assert(find(left).width === 160 && near(find(arrow).nodes[0].x, 440), 'The arrow did not follow the resized edge');
     await key('z', { ctrlKey: true });
-    assert(find(left).width === 100 && near(find(arrow).nodes[0].x, 400), 'One undo did not restore the shape and its arrow');
+    assert(find(left).width === 120 && near(find(arrow).nodes[0].x, 400), 'One undo did not restore the shape and its arrow');
 
     // Editing nodes: slide an attached end, add one, remove it, let go of an end.
     await press('Select');
@@ -125,7 +125,7 @@ async (page) => page.evaluate(async () => {
     const from = find(arrow).nodes[0], to = find(arrow).nodes.at(-1);
     await click([(from.x + to.x) / 2, (from.y + to.y) / 2]);
     assert(target.querySelector('.handle.middle'), 'A selected arrow has no node handles');
-    await drag([from.x, from.y], [402, 118]);
+    await drag([from.x, from.y], [402, 100]);
     assert(find(arrow).from?.side === 'right' && find(arrow).from.at < .4 && find(arrow).nodes[0].x === 400, 'An attached end did not slide along the edge');
     await drag(middle(), [480, 320]);
     assert(find(arrow).nodes.length === 3 && find(arrow).nodes[1].x === 480 && find(arrow).nodes[1].y === 320, 'Dragging a middle did not add a node');
@@ -236,7 +236,7 @@ async (page) => page.evaluate(async () => {
     pointer('pointerup', [800, 380]); await settle();
     assert(session.items.length === count, 'Escape did not abandon the shape');
     await press('Select');
-    await click([350, 100]); await key('Delete');
+    await click([350, 80]); await key('Delete');
     assert(!find(left) && find(arrow) && !find(arrow).from, 'Deleting a shape did not free its arrow');
     assert(JSON.stringify(readBoard(writeBoard(session.items)).map(item => item.id)) === JSON.stringify(session.items.map(item => item.id)), 'The board did not survive saving');
     const tip = find(arrow).nodes.at(-1);
@@ -257,8 +257,8 @@ async (page) => page.evaluate(async () => {
     const pin = find('pointer').nodes[1].y;
     const at = screen([230, 230]), hit = document.elementFromPoint(at.clientX, at.clientY);
     const pressed = `${hit?.tagName}.${hit?.className} in ${hit?.closest('[data-board-embed]')?.outerHTML.slice(0, 200)}, ${image()?.complete}, ${JSON.stringify(image()?.getBoundingClientRect())}, zoom ${session.view.zoom}`;
-    await drag([230, 230], [270, 290]);
-    assert(find('picture').x === 240 && find('picture').y === 260 && near(find('pointer').nodes[1].y, pin + 60), `An arrow did not follow a dragged picture (pressed ${pressed})`);
+    await drag([230, 230], [270, 270]);
+    assert(find('picture').x === 240 && find('picture').y === 240 && near(find('pointer').nodes[1].y, pin + 40), `An arrow did not follow a dragged picture (pressed ${pressed})`);
     return { blendsPictures: true, drawsStraight: true, snaps: true, shapes: true, arrowsAttachAndFollow: true, editsNodes: true };
   } finally { if (!globalThis.keepBoard) await unmount(app); localStorage.removeItem('writeback.board'); }
 })

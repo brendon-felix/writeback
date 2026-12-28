@@ -1,19 +1,19 @@
 import { lineRoutes, shapeKinds, type LineRoute, type ShapeKind } from './board';
-import { angleModes, gridKinds, type AngleMode, type GridKind } from './board-grid';
+import { gridKinds, type GridKind } from './board-grid';
 
 export type BoardTool = 'draw' | 'line' | 'shape' | 'select' | 'erase';
 export type BoardOptions = {
-  grid: boolean; gridKind: GridKind; snap: boolean; angle: AngleMode;
+  grid: boolean; gridKind: GridKind; snap: boolean; snapAngle: boolean;
   size: number; shape: ShapeKind; filled: boolean; route: LineRoute; tail: boolean; head: boolean;
 };
 export const thicknesses = [1, 2, 4, 8, 14, 24] as const;
 
 const defaults: BoardOptions = {
-  grid: false, gridKind: 'square', snap: false, angle: 'free',
+  grid: false, gridKind: 'square', snap: false, snapAngle: false,
   size: 4, shape: 'rectangle', filled: false, route: 'straight', tail: false, head: true,
 };
 const allowed: Partial<Record<keyof BoardOptions, readonly unknown[]>> = {
-  gridKind: gridKinds, angle: Object.keys(angleModes), size: thicknesses, shape: shapeKinds, route: lineRoutes,
+  gridKind: gridKinds, size: thicknesses, shape: shapeKinds, route: lineRoutes,
 };
 const key = 'writeback.board';
 

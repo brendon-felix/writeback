@@ -2,22 +2,15 @@ import type { Point } from './board';
 
 export const gridKinds = ['square', 'isometric'] as const;
 export type GridKind = (typeof gridKinds)[number];
-/** The directions, in degrees, that a straight line may take. Each also allows its opposite. */
-export const angleModes = {
-  free: { label: 'Any angle', angles: [] },
-  right: { label: 'Right angles (90°)', angles: [0, 90] },
-  diagonal: { label: 'Diagonals (45°)', angles: [0, 45, 90, 135] },
-  fine: { label: 'Fine (15°)', angles: [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165] },
-  isometric: { label: 'Isometric (30°)', angles: [30, 90, 150] },
-} as const satisfies Record<string, { label: string; angles: readonly number[] }>;
-export type AngleMode = keyof typeof angleModes;
+/** Straight lines can keep to multiples of this many degrees, which include the isometric directions. */
+export const angleStep = 15;
 
-const baseStep = 20, closest = 14;
+const baseStep = 20, closest = 28;
 /** Every fourth line is stronger. Steps double, so strong lines stay on the grid at every density. */
 export const majorEvery = 4;
 const tilt = Math.PI / 6;
 
-/** The spacing between grid lines on the board. It doubles or halves so lines stay 14 to 28 pixels apart. */
+/** The spacing between grid lines on the board. It doubles or halves so lines stay 28 to 56 pixels apart. */
 export function gridStep(zoom: number): number {
   return baseStep * 2 ** Math.ceil(Math.log2(closest / (baseStep * zoom)) - 1e-9);
 }
@@ -41,13 +34,12 @@ export function snapToGrid({ x, y }: Point, kind: GridKind, step: number): Point
   return Math.hypot(a.x - x, a.y - y) <= Math.hypot(b.x - x, b.y - y) ? a : b;
 }
 
-/** Where a straight line from `start` should end: along an allowed angle, on the grid, both, or neither. */
-export function snapLine(start: Point, end: Point, mode: AngleMode, grid?: { kind: GridKind; step: number }): Point {
+/** Where a straight line from `start` should end: along a 15° step, on the grid, both, or neither. */
+export function snapLine(start: Point, end: Point, angled: boolean, grid?: { kind: GridKind; step: number }): Point {
   const dx = end.x - start.x, dy = end.y - start.y;
-  const { angles } = angleModes[mode];
-  if (!angles.length || !dx && !dy) return grid ? snapToGrid(end, grid.kind, grid.step) : end;
+  if (!angled || !dx && !dy) return grid ? snapToGrid(end, grid.kind, grid.step) : end;
   let along = { x: 1, y: 0 }, length = 0;
-  for (const degrees of angles) {
+  for (let degrees = 0; degrees < 180; degrees += angleStep) {
     const angle = degrees * Math.PI / 180, x = Math.cos(angle), y = Math.sin(angle), reach = dx * x + dy * y;
     if (Math.abs(reach) > Math.abs(length)) { along = { x, y }; length = reach; }
   }
