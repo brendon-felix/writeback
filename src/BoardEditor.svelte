@@ -380,6 +380,12 @@
       return;
     }
     if (editing) return;
+    if (event.key === 'Tab') {
+      // With no text to indent, Tab reaches the toolbar, unless a click has just placed the caret.
+      if (placed) event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const primary = mod === '⌘' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     const key = event.key.toLowerCase();
     if (!press && selectionKey(event, primary)) {
