@@ -1,4 +1,4 @@
-import { boardName, boardSuffix, codeScale, isBlank, readBoard, readPreviews, writeBoard, type BoardItem, type BoardText, type EmbedPreview, type MeasureText } from './board';
+import { boardName, boardSuffix, codeScale, followAnchors, isBlank, previewKey, readBoard, readPreviews, writeBoard, type BoardItem, type BoardText, type EmbedPreview, type MeasureText } from './board';
 import { FileSession } from './file-session.svelte';
 import { changeLinks, textLines } from './board-text';
 import { desktop } from './native';
@@ -38,7 +38,7 @@ export class BoardSession extends FileSession {
   shown = false;
   private past = $state.raw<(readonly BoardItem[])[]>([]);
   private future = $state.raw<(readonly BoardItem[])[]>([]);
-  previews: Map<string, EmbedPreview>;
+  previews = $state.raw<Map<string, EmbedPreview>>(new Map());
   private typing?: string;
   private timer?: ReturnType<typeof setTimeout>;
 
@@ -61,6 +61,13 @@ export class BoardSession extends FileSession {
     this.timer = setTimeout(() => { void this.flush(); }, 600);
   }
 
+  /** Keep attached lines on the edges of what they are attached to. */
+  private follow(items: readonly BoardItem[]) {
+    // Text emptied for a moment keeps its lines until typing stops.
+    if (items.some(item => item.id === this.typing && isBlank(item))) return items;
+    return followAnchors(items, measureText, this.previews);
+  }
+
   private remember() {
     this.past = [...this.past.slice(-199), this.items];
     this.future = [];
@@ -75,21 +82,23 @@ export class BoardSession extends FileSession {
   /** Change several items as one undo step. */
   replace(items: readonly BoardItem[]) {
     this.remember();
-    this.items = items;
+    this.items = this.follow(items);
     this.changed();
   }
 
   /** Remember how an embed looks. Only one never drawn before, or drawn by an older version, is worth a save; merely opening a board shouldn't change its file. */
-  embedShown(source: string, preview: EmbedPreview) {
-    const known = this.previews.get(source), first = !known || known.stale;
-    this.previews.set(source, preview);
-    if (first && this.items.some(item => item.type === 'text' && textLines(item).some(line => line.embed === source))) this.changed();
+  embedShown(key: string, preview: EmbedPreview) {
+    const known = this.previews.get(key), first = !known || known.stale;
+    this.previews = new Map(this.previews).set(key, preview);
+    this.items = this.follow(this.items);
+    if (first && this.items.some(item => item.type === 'text' && textLines(item).some(line => line.embed !== undefined && previewKey(line, item.size) === key))) this.changed();
   }
 
   /** Typing in one text box is a single undo step. */
   type(item: BoardText) {
     if (this.typing !== item.id) { this.remember(); this.typing = item.id; }
-    this.items = this.items.some(old => old.id === item.id) ? this.items.map(old => old.id === item.id ? item : old) : [...this.items, item];
+    const items = this.items.some(old => old.id === item.id) ? this.items.map(old => old.id === item.id ? item : old) : [...this.items, item];
+    this.items = this.follow(items);
     this.changed();
   }
 
@@ -104,7 +113,7 @@ export class BoardSession extends FileSession {
       this.items = before;
       this.past = this.past.slice(0, -1);
     }
-    this.items = this.items.filter(item => !isBlank(item));
+    this.items = this.follow(this.items.filter(item => !isBlank(item)));
   }
 
   undo() {
@@ -112,7 +121,7 @@ export class BoardSession extends FileSession {
     if (!items) return;
     this.past = this.past.slice(0, -1);
     this.future = [...this.future, this.items];
-    this.items = items;
+    this.items = this.follow(items);
     this.changed();
   }
 
@@ -121,7 +130,7 @@ export class BoardSession extends FileSession {
     if (!items) return;
     this.future = this.future.slice(0, -1);
     this.past = [...this.past, this.items];
-    this.items = items;
+    this.items = this.follow(items);
     this.changed();
   }
 
@@ -172,12 +181,12 @@ export class BoardSession extends FileSession {
       if (!items) { this.problem = 'The file on disk is no longer an editable whiteboard.'; return; }
       const renamed = discard ? undefined : renamedLinks(this.items, items);
       clearTimeout(this.timer);
-      this.items = items;
+      this.typing = undefined;
       this.previews = readPreviews(bytes);
+      this.items = this.follow(items);
       this.revision = revision;
       if (renamed) this.relink((target, wiki) => renamed.get(`${wiki} ${target}`));
       else this.past = this.future = [];
-      this.typing = undefined;
       this.saved = ++this.version;
       this.problem = '';
     } catch (reason) { if (discard) this.problem = String(reason instanceof Error ? reason.message : reason); }

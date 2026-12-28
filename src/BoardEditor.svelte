@@ -2,16 +2,20 @@
   import { closeCompletion, completionStatus, type CompletionSource } from '@codemirror/autocomplete';
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
-  import { Eraser, Minus, MousePointer2, Pencil, Plus, Redo2, Undo2 } from 'lucide-svelte';
-  import { boardBounds, boardColors, colorStyle, isBlank, lineHeight, moveItem, strokeInside, strokePath, strokeTouches, textBounds, textOffset, type BoardColor, type BoardItem, type BoardPoint, type BoardStroke, type BoardText } from './board';
+  import { Minus, Plus } from 'lucide-svelte';
+  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, itemFrame, itemInside, itemTouches, lineHeight, maxTextSize, minTextSize, moveItem, moveItems, previewKey, resizeItem, shapePath, strokePath, textBounds, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type Point } from './board';
   import { embedHost, type BoardEmbeds } from './board-embeds';
+  import { gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
+  import { headPath, lineMiddles, linePath, nearestAnchor } from './board-lines';
+  import { loadOptions, saveOptions, type BoardOptions, type BoardTool } from './board-options';
   import { shownRuns, styleClass, textLines, type TextLink, type TextRun } from './board-text';
   import { taskAppearance } from './tasks';
   import { measureText, type BoardSession } from './board-session.svelte';
+  import BoardTools from './BoardTools.svelte';
 
   let { session, mod, embeds, completion }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource } = $props();
-  const textSize = 20, strokeSize = 4, dragDistance = 3, minZoom = .1, maxZoom = 4;
+  const textSize = 20, dragDistance = 3, minZoom = .1, maxZoom = 4;
   let pane: HTMLDivElement;
   let input: ReturnType<typeof boardInput> | undefined;
   // One text editor is always focused, so typing (including IME, dead keys and
@@ -19,25 +23,77 @@
   let editing = $state<string>();
   let placed = $state(false);
   let spot = $state.raw<{ x: number; y: number }>();
-  let live = $state.raw<BoardStroke>();
-  let press: { id: number; x: number; y: number; text?: string; offset?: number; link?: TextLink; task?: number; embed?: { id: string; at: number }; mode?: 'move' | 'marquee' | 'erase'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean; grabbed?: boolean } | undefined;
+  let live = $state.raw<BoardItem>();
+  type Handle = { type: 'resize'; x: number; y: number } | { type: 'node' | 'middle'; index: number };
+  type End = { point: Point; anchor?: Anchor };
+  let press: { id: number; x: number; y: number; text?: string; offset?: number; link?: TextLink; task?: number; embed?: { id: string; at: number; source: string }; mode?: 'move' | 'marquee' | 'erase' | 'handle'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean; grabbed?: boolean;
+    handle?: Handle; frame?: Bounds; start?: End; items?: readonly BoardItem[] } | undefined;
 
-  const tools = [
-    { id: 'draw', label: 'Draw', hint: 'Draw', icon: Pencil },
-    { id: 'select', label: 'Select', hint: 'Select and move (Shift-drag with any tool)', icon: MousePointer2 },
-    { id: 'erase', label: 'Erase', hint: 'Erase drawing', icon: Eraser },
-  ] as const;
-  let tool = $state<(typeof tools)[number]['id']>('draw');
+  let toolbar = $state<ReturnType<typeof BoardTools>>();
+  let options = $state.raw(loadOptions());
+  let tool = $state<BoardTool>('draw');
   let color = $state<BoardColor>('ink');
-  let choosingColor = $state(false);
   let chosen = $state.raw<ReadonlySet<string>>(new Set());
   let erased = $state.raw<ReadonlySet<string>>(new Set());
-  let marquee = $state.raw<{ x: number; y: number; width: number; height: number }>();
+  let marquee = $state.raw<Bounds>();
   let shift = $state.raw({ x: 0, y: 0 });
-  const selected = $derived(session.items.filter(item => chosen.has(item.id)));
+  /** The items as a drag would leave them. Moved ink and text stay put here and are drawn shifted, which is much faster. */
+  let dragged = $state.raw<readonly BoardItem[]>();
+  let activeNode = $state.raw<{ id: string; index: number }>();
+  let hover = $state.raw<Point>();
+  let cursor = $state<string>();
+  let width = $state(0), height = $state(0);
+  const shown = $derived(dragged ?? session.items);
+  const selected = $derived(shown.filter(item => chosen.has(item.id)));
+  const line = $derived(selected.length === 1 && selected[0].type === 'line' ? selected[0] : undefined);
+  const hasEmbed = (item: BoardItem) => item.type === 'text' && textLines(item).some(line => line.embed && !line.rich);
+  const shifted = (item: BoardItem) => (item.type === 'stroke' || item.type === 'text') && chosen.has(item.id) ? shift : { x: 0, y: 0 };
+  // Measuring text is slow, so keep each frame until an item or an embed changes.
+  const frames = $derived.by(() => { void session.previews; return new WeakMap<BoardItem, Bounds>(); });
+  function frameOf(item: BoardItem) {
+    let box = frames.get(item);
+    if (!box) frames.set(item, box = itemFrame(item, measureText, session.previews));
+    return box;
+  }
+  const frame = $derived.by(() => {
+    if (!selected.length || line) return;
+    const boxes = selected.map(item => { const box = frameOf(item), by = shifted(item); return { ...box, x: box.x + by.x, y: box.y + by.y }; });
+    const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y));
+    return { x, y, width: Math.max(...boxes.map(box => box.x + box.width)) - x, height: Math.max(...boxes.map(box => box.y + box.height)) - y };
+  });
+  /** What can be dragged on the selection: a line's nodes and middles, or the edges and corners of anything else. */
+  const handles = $derived.by((): (Handle & { at: Point })[] => {
+    if (line) return [...lineMiddles(line).map((at, index) => ({ type: 'middle' as const, index, at })), ...line.nodes.map((at, index) => ({ type: 'node' as const, index, at }))];
+    if (!frame || selected.every(hasEmbed)) return [];
+    const { zoom } = session.view, gap = 6 / zoom, corners = selected.length === 1 && selected[0].type === 'text';
+    return [-1, 0, 1].flatMap(y => [-1, 0, 1].map(x => ({ type: 'resize' as const, x, y, at: {
+      x: frame.x + frame.width * (x + 1) / 2 + x * gap, y: frame.y + frame.height * (y + 1) / 2 + y * gap } })))
+      .filter(({ x, y }) => x && y || !corners && (x ? frame.height : y ? frame.width : 0) * zoom > 36);
+  });
+  /** The toolbar describes what is selected, or else what comes next. */
+  const current = $derived.by((): BoardOptions => {
+    const inked = selected.find(item => item.type !== 'text'), shape = selected.find(item => item.type === 'shape'), first = selected.find(item => item.type === 'line');
+    return { ...options, ...(inked ? { size: inked.size } : {}), ...(shape ? { shape: shape.kind, filled: shape.filled } : {}),
+      ...(first ? { route: first.route, tail: first.tail, head: first.head } : {}) } as BoardOptions;
+  });
+  const grid = $derived(options.grid ? gridLines(session.view, width, height, options.gridKind) : undefined);
 
   const edited = $derived(session.items.find((item): item is BoardText => item.id === editing && item.type === 'text'));
-  const caret = $derived(edited ?? { x: spot?.x ?? session.view.x + 80 / session.view.zoom, y: (spot?.y ?? session.view.y + 80 / session.view.zoom) - textSize * lineHeight / 2 });
+  const caret = $derived(edited ?? onGrid({ x: spot?.x ?? session.view.x + 80 / session.view.zoom, y: (spot?.y ?? session.view.y + 80 / session.view.zoom) - textSize * lineHeight / 2 }));
+
+  type Keys = { metaKey: boolean; ctrlKey: boolean };
+  const primaryKey = (event: Keys) => mod === '⌘' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  /** The grid to snap to, unless it is off or the key that ignores it is held. */
+  const snapping = (event?: Keys) => options.grid && options.snap && !(event && primaryKey(event)) ? { kind: options.gridKind, step: gridStep(session.view.zoom) } : undefined;
+  function onGrid(at: Point, event?: Keys): Point {
+    const grid = snapping(event);
+    return grid ? snapToGrid(at, grid.kind, grid.step) : at;
+  }
+  /** The shortest moves right and down that stay on the grid. */
+  function nudge() {
+    const grid = snapping();
+    return !grid ? { x: 1, y: 1 } : grid.kind === 'square' ? { x: grid.step, y: grid.step } : { x: grid.step * Math.sqrt(3), y: grid.step };
+  }
 
   export function focus() { input?.view.focus(); }
 
@@ -52,7 +108,10 @@
     placed = false;
     input?.load('');
     // Typing again without moving the pointer continues on the next line.
-    if (item && !isBlank(item)) spot = { x: item.x, y: item.y + textBounds(item, measureText, session.previews).height + textSize * lineHeight / 2 };
+    if (item && !isBlank(item)) {
+      const bottom = item.y + textBounds(item, measureText, session.previews).height, step = snapping()?.step;
+      spot = { x: item.x, y: (step ? Math.ceil(bottom / step) * step : bottom) + textSize * lineHeight / 2 };
+    }
     session.stopTyping();
   }
 
@@ -80,10 +139,39 @@
     if (document.hasFocus() || !edited || isBlank(edited)) finish();
   }
 
-  /** The topmost item at a point. Ink lies over text. */
-  function itemAt(at: { x: number; y: number }, target?: Element) {
-    return session.items.filter(item => item.type === 'stroke' && strokeTouches(item, at, at, 6 / session.view.zoom)).at(-1)?.id
-      ?? target?.closest<HTMLElement>('[data-board-text]')?.dataset.boardText;
+  /** Whether a point or sweep meets an item's drawn lines. A shape's fill doesn't count. */
+  const touches = (item: BoardItem, from: Point, to: Point, reach: number) => itemTouches(item.type === 'shape' && item.filled ? { ...item, filled: false } : item, from, to, reach / session.view.zoom);
+
+  /** The topmost item at a point. Ink lies over text, and text over the inside of a filled shape. */
+  function itemAt(at: Point, target?: Element) {
+    return session.items.filter(item => touches(item, at, at, 6)).at(-1)?.id
+      ?? target?.closest<HTMLElement>('[data-board-text]')?.dataset.boardText
+      ?? session.items.filter(item => item.type === 'shape' && itemTouches(item, at, at, 0)).at(-1)?.id;
+  }
+
+  function handleAt(at: Point, touch = false) {
+    const reach = (touch ? 18 : 8) / session.view.zoom;
+    const near = handles.map(handle => ({ handle, distance: Math.hypot(handle.at.x - at.x, handle.at.y - at.y) - (handle.type === 'node' ? reach / 4 : 0) }));
+    return near.filter(({ distance }) => distance <= reach).sort((a, b) => a.distance - b.distance)[0]?.handle;
+  }
+
+  /** The edge a line's end would attach to: any close by, or that of the text or filled shape under the pointer. */
+  function attachAt(at: Point, except?: string): End | undefined {
+    const { zoom } = session.view;
+    let best: End | undefined, closest = Infinity;
+    for (const item of session.items) {
+      if (item.id === except || item.type !== 'shape' && item.type !== 'text' || isBlank(item)) continue;
+      const box = frameOf(item);
+      const { side, at: along, point, distance } = nearestAnchor(box, item.type === 'shape' ? item.kind : 'rectangle', at, 10 / zoom);
+      const inside = (item.type === 'text' || item.filled) && at.x >= box.x && at.x <= box.x + box.width && at.y >= box.y && at.y <= box.y + box.height;
+      if (distance <= closest && (inside || distance <= 12 / zoom)) { best = { point, anchor: { id: item.id, side, at: along } }; closest = distance; }
+    }
+    return best;
+  }
+
+  /** Where a line's end lands when it isn't attached. Only straight lines keep to an angle. */
+  function lineEnd(start: Point, at: Point, event: Keys, straight: boolean) {
+    return straight && !primaryKey(event) ? snapLine(start, at, options.angle, snapping(event)) : onGrid(at, event);
   }
 
   function surround(a: { x: number; y: number }, b: { x: number; y: number }) {
@@ -94,28 +182,43 @@
       const rect = node.getBoundingClientRect(), start = boardPoint({ clientX: rect.left, clientY: rect.top }), end = boardPoint({ clientX: rect.right, clientY: rect.bottom });
       return start.x <= box.x + box.width && end.x >= box.x && start.y <= box.y + box.height && end.y >= box.y;
     }).map(node => node.dataset.boardText));
-    chosen = new Set([...press?.before ?? [], ...session.items.filter(item => item.type === 'stroke' ? strokeInside(item, box) : texts.has(item.id)).map(item => item.id)]);
+    chosen = new Set([...press?.before ?? [], ...session.items.filter(item => item.type === 'text' ? texts.has(item.id) : itemInside(item, box)).map(item => item.id)]);
   }
 
   function erase(from: { x: number; y: number }, to: { x: number; y: number }) {
-    const hit = session.items.filter(item => item.type === 'stroke' && !erased.has(item.id) && strokeTouches(item, from, to, 8 / session.view.zoom));
+    const hit = session.items.filter(item => !erased.has(item.id) && touches(item, from, to, 8));
     if (hit.length) erased = new Set([...erased, ...hit.map(item => item.id)]);
   }
 
-  function chooseTool(next: typeof tool) {
+  function chooseTool(next: BoardTool) {
     finish();
     tool = next;
-    if (next !== 'select') chosen = new Set();
+    hover = cursor = undefined;
+    // The line and shape menus also change what is selected.
+    if (next !== 'select' && !(selected.length && selected.every(item => item.type === next))) chosen = new Set();
     focus();
   }
 
   /** Colour whatever is being edited or is selected, and everything drawn or typed next. */
   function chooseColor(next: BoardColor) {
     color = next;
-    choosingColor = false;
     if (edited) { if (edited.color !== next) session.type({ ...edited, color: next }); }
     else if (selected.length) { if (selected.some(item => item.color !== next)) change(item => ({ ...item, color: next })); }
     else if (tool === 'erase') tool = 'draw';
+    focus();
+  }
+
+  /** Change an option for what comes next, and for anything selected that it describes. */
+  function chooseOption(patch: Partial<BoardOptions>) {
+    options = { ...options, ...patch };
+    saveOptions(options);
+    const { size, shape, filled, route, tail, head } = patch;
+    const changes = (item: BoardItem): object => Object.fromEntries(Object.entries({
+      ...(item.type === 'text' ? {} : { size }), ...(item.type === 'shape' ? { kind: shape, filled } : {}), ...(item.type === 'line' ? { route, tail, head } : {}),
+    }).filter(([, value]) => value !== undefined));
+    const applies = selected.flatMap(item => Object.entries(changes(item)).map(([name, value]) => item[name as keyof BoardItem] !== value));
+    if (applies.length) { if (applies.includes(true)) change(item => ({ ...item, ...changes(item) }) as BoardItem); }
+    else if (size && tool === 'erase') tool = 'draw';
     focus();
   }
 
@@ -166,20 +269,22 @@
     }
     if (!selected.length) return false;
     if (primary && !event.altKey && !event.shiftKey && key === 'd') {
-      const copies = selected.map(item => ({ ...moveItem(item, 24, 24), id: crypto.randomUUID() }));
+      const grid = snapping(), { x, y } = !grid ? { x: 24, y: 24 } : grid.kind === 'square' ? nudge() : { x: nudge().x / 2, y: grid.step / 2 };
+      const copies = copyItems(session.items, chosen, x, y);
       session.replace([...session.items, ...copies]);
       chosen = new Set(copies.map(item => item.id));
       return true;
     }
     if (primary || event.altKey) return false;
     if (key === 'backspace' || key === 'delete') {
+      if (line && activeNode?.id === line.id && removeNode(line, activeNode.index)) return true;
       session.replace(session.items.filter(item => !chosen.has(item.id)));
       chosen = new Set();
       return true;
     }
-    const step = event.shiftKey ? 10 : 1;
-    const by = ({ arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] } as Record<string, [number, number]>)[key];
-    if (by) change(item => moveItem(item, ...by));
+    const times = !event.shiftKey ? 1 : snapping() ? 4 : 10, x = nudge().x * times, y = nudge().y * times;
+    const by = ({ arrowleft: [-x, 0], arrowright: [x, 0], arrowup: [0, -y], arrowdown: [0, y] } as Record<string, [number, number]>)[key];
+    if (by) session.replace(moveItems(session.items, chosen, ...by));
     return !!by;
   }
 
@@ -205,6 +310,113 @@
     return at === null || at === undefined ? undefined : Number(block.dataset.start) + at;
   }
 
+  /** Take a node out of a line, which always keeps two. */
+  function removeNode(from: BoardLine, index: number) {
+    if (from.nodes.length <= 2 || !from.nodes[index]) return false;
+    const next = { ...from, nodes: from.nodes.filter((_, i) => i !== index) };
+    if (!index) delete next.from;
+    if (index === from.nodes.length - 1) delete next.to;
+    session.replace(session.items.map(item => item.id === from.id ? next : item));
+    activeNode = undefined;
+    return true;
+  }
+
+  function dragMove(at: Point, event: Keys) {
+    const item = session.items.find(item => item.id === press!.hit);
+    if (!item) return;
+    const start = item.type === 'line' ? item.nodes[0] : frameOf(item);
+    const end = onGrid({ x: start.x + at.x - press!.x, y: start.y + at.y - press!.y }, event);
+    shift = { x: end.x - start.x, y: end.y - start.y };
+    // Nothing attaches to ink, so its many points needn't be moved until the end.
+    const moving = new Set(session.items.filter(item => chosen.has(item.id) && item.type !== 'stroke').map(item => item.id));
+    dragged = followAnchors(moveItems(session.items, moving, shift.x, shift.y), measureText, session.previews)
+      .map((item, i) => item.type === 'text' ? session.items[i] : item);
+  }
+
+  function dragNode({ type, index }: Handle & { type: 'node' | 'middle' }, at: Point, event: Keys) {
+    const old = session.items.find((item): item is BoardLine => item.type === 'line' && chosen.has(item.id));
+    if (!old) return;
+    const nodes = [...old.nodes], next = { ...old, nodes };
+    if (type === 'middle') nodes.splice(++index, 0, at);
+    const first = !index, last = index === nodes.length - 1, end = first ? 'from' : 'to';
+    const attached = (first || last) && !primaryKey(event) ? attachAt(at, (first ? old.to : old.from)?.id) : undefined;
+    // An inner node belongs to two segments, so the grid places it if there is one.
+    nodes[index] = attached?.point ?? (!first && !last && snapping(event) ? onGrid(at) : lineEnd(nodes[index - 1] ?? nodes[1], at, event, old.route === 'straight'));
+    if (first || last) { delete next[end]; if (attached) next[end] = attached.anchor; }
+    hover = attached?.point;
+    activeNode = { id: old.id, index };
+    dragged = session.items.map(item => item === old ? next : item);
+  }
+
+  function dragResize({ x, y }: Handle & { type: 'resize' }, at: Point, event: PointerEvent) {
+    const from = press!.frame!, grid = snapping(event), least = grid?.step ?? 1;
+    const edge = onGrid({ x: from.x + from.width * (x + 1) / 2 + at.x - press!.x, y: from.y + from.height * (y + 1) / 2 + at.y - press!.y }, event);
+    const size = (way: number, start: number, length: number, edge: number) => !way ? length : Math.max(Math.min(least, length || least), way > 0 ? edge - start : start + length - edge);
+    let width = size(x, from.x, from.width, edge.x), height = size(y, from.y, from.height, edge.y);
+    if (x && y && from.width && from.height && (event.shiftKey || selected.length === 1 && selected[0].type === 'text')) {
+      let scale = Math.max(width / from.width, height / from.height);
+      const [only] = selected;
+      if (selected.length === 1 && only.type === 'text') {
+        const { size } = session.items.find(item => item.id === only.id) as BoardText;
+        scale = Math.max(minTextSize / size, Math.min(maxTextSize / size, scale));
+      }
+      width = from.width * scale;
+      height = from.height * scale;
+    }
+    const to = { x: x < 0 ? from.x + from.width - width : from.x, y: y < 0 ? from.y + from.height - height : from.y, width, height };
+    dragged = followAnchors(session.items.map(item => {
+      if (!chosen.has(item.id)) return item;
+      const next = resizeItem(item, from, to);
+      // Embeds size themselves, so they only move.
+      return hasEmbed(item) ? { ...next, size: item.size } : next;
+    }), measureText, session.previews);
+  }
+
+  function drawLine(at: Point, event: Keys) {
+    const { start } = press!, plain = tool === 'draw';
+    const end: End = !plain && !primaryKey(event) && attachAt(at, start!.anchor?.id) || { point: lineEnd(start!.point, at, event, plain || options.route === 'straight') };
+    hover = end.anchor && end.point;
+    live = { id: live?.id ?? crypto.randomUUID(), type: 'line', route: plain ? 'straight' : options.route, color, size: options.size, nodes: [start!.point, end.point],
+      tail: !plain && options.tail, head: !plain && options.head, ...(start!.anchor ? { from: start!.anchor } : {}), ...(end.anchor ? { to: end.anchor } : {}) };
+  }
+
+  /** Shift, once the drag has begun, keeps the sides equal. Alt draws from the middle. */
+  function drawShape(at: Point, event: PointerEvent) {
+    const start = press!.start!.point, end = onGrid(at, event);
+    let x = end.x - start.x, y = end.y - start.y;
+    if (event.shiftKey) {
+      const side = Math.max(Math.abs(x), Math.abs(y));
+      x = x < 0 ? -side : side;
+      y = y < 0 ? -side : side;
+    }
+    const from = event.altKey ? { x: start.x - x, y: start.y - y } : start;
+    live = { id: live?.id ?? crypto.randomUUID(), type: 'shape', kind: options.shape, color, size: options.size, filled: options.filled,
+      x: Math.min(from.x, start.x + x), y: Math.min(from.y, start.y + y), width: Math.abs(start.x + x - from.x), height: Math.abs(start.y + y - from.y) };
+  }
+
+  function endDrag() {
+    shift = { x: 0, y: 0 };
+    dragged = marquee = hover = undefined;
+    erased = new Set();
+  }
+
+  function abandon() {
+    if (press?.mode === 'marquee') chosen = press.before ?? new Set();
+    if (press?.grabbed) chosen = new Set();
+    if (press?.mode === 'handle') activeNode = undefined;
+    press = live = undefined;
+    endDrag();
+  }
+
+  /** Give up a drag if an undo or a reload has replaced the items it started from. */
+  function outdated() {
+    if (!press?.mode || press.items === session.items) return false;
+    abandon();
+    return true;
+  }
+
+  const resizeCursor = ({ x, y }: { x: number; y: number }) => !x ? 'ns-resize' : !y ? 'ew-resize' : x === y ? 'nwse-resize' : 'nesw-resize';
+
   let clicked: { hit?: string; time: number } = { time: 0 };
 
   function down(event: PointerEvent) {
@@ -218,22 +430,31 @@
     const embed = block?.dataset.object === undefined ? undefined : block;
     if (block && target?.closest(controls)) return;
     event.preventDefault();
-    choosingColor = false;
+    toolbar?.close();
     const primary = mod === '⌘' ? event.metaKey : event.ctrlKey;
-    if (embed && primary) { embeds.open(embed.dataset.boardEmbed!); return; }
+    // While drawing lines and shapes this key ignores snapping, so links wait for a click without a drag.
+    const opens = primary && tool !== 'line' && tool !== 'shape';
+    if (embed && opens) { embeds.open(embed.dataset.boardEmbed!); return; }
     const shown = erasing || pen && tool !== 'select' ? undefined : target?.closest('[data-run]');
     const run = shown ? shownRun.get(shown) : undefined;
-    if (run?.link && primary) { finish(); embeds.follow(run.link, true); return; }
+    if (run?.link && opens) { finish(); embeds.follow(run.link, true); return; }
     const offset = block && !embed ? blockOffset(block, event) : undefined;
     finish();
     focus();
     const at = boardPoint(event);
     if (event.isTrusted) pane.setPointerCapture(event.pointerId);
+    hover = undefined;
+    const handle = erasing ? undefined : handleAt(at, event.pointerType === 'touch');
+    if (handle) {
+      press = { id: event.pointerId, ...at, mode: 'handle', handle, frame, items: session.items };
+      return;
+    }
+    activeNode = undefined;
     const hit = erasing ? undefined : itemAt(at, target);
     const held = !!hit && chosen.has(hit);
     if (erasing) {
       chosen = new Set();
-      press = { id: event.pointerId, ...at, mode: 'erase' };
+      press = { id: event.pointerId, ...at, mode: 'erase', items: session.items };
       erase(at, at);
       return;
     }
@@ -241,14 +462,16 @@
       const add = event.shiftKey;
       const mode = hit && (held || !add) ? 'move' : 'marquee';
       if (!add && !held) chosen = new Set(hit ? [hit] : []);
-      press = { id: event.pointerId, ...at, mode, hit, add, before: chosen };
+      press = { id: event.pointerId, ...at, mode, hit, add, before: chosen, items: session.items };
       return;
     }
     chosen = new Set();
     const text = target?.closest<HTMLElement>('[data-board-text]')?.dataset.boardText;
     // A pen writes over text; a mouse or finger selects it.
     press = { id: event.pointerId, ...at, text: pen || embed ? undefined : text, offset, link: run?.link, task: run?.task?.at,
-      embed: embed && text ? { id: text, at: Number(embed.dataset.end) } : undefined };
+      embed: embed && text ? { id: text, at: Number(embed.dataset.end), source: embed.dataset.boardEmbed! } : undefined,
+      start: tool === 'line' && !primaryKey(event) && attachAt(at) || { point: onGrid(at, event) } };
+    if (tool !== 'draw') return;
     // A link or checkbox acts on release, unless the pointer moves to select text.
     if (press.text && !press.link && press.task === undefined) editText(press.text, at, offset);
     if (pen) begin(event, at);
@@ -256,15 +479,19 @@
 
   function begin(event: PointerEvent, at: { x: number; y: number }) {
     const pressure = event.pointerType === 'pen';
-    live = { id: crypto.randomUUID(), type: 'stroke', color, size: strokeSize, pressure, points: [[at.x, at.y, pressure ? Math.min(1, event.pressure) : .5]] };
+    live = { id: crypto.randomUUID(), type: 'stroke', color, size: options.size, pressure, points: [[at.x, at.y, pressure ? Math.min(1, event.pressure) : .5]] };
   }
 
   function move(event: PointerEvent) {
     if (!press) {
-      if (!editing && !placed) spot = boardPoint(event);
+      const at = boardPoint(event);
+      if (!editing && !placed) spot = at;
+      const handle = tool === 'erase' ? undefined : handleAt(at);
+      cursor = !handle ? undefined : handle.type === 'resize' ? resizeCursor(handle) : 'move';
+      hover = tool === 'line' && !handle && !primaryKey(event) && !(event.target instanceof Element && event.target.closest('.board-tools')) ? attachAt(at)?.point : undefined;
       return;
     }
-    if (event.pointerId !== press.id) return;
+    if (event.pointerId !== press.id || outdated()) return;
     const at = boardPoint(event);
     if (press.mode === 'erase') {
       erase(press, at);
@@ -275,8 +502,16 @@
     if (press.mode) {
       if (!press.moved && Math.hypot(at.x - press.x, at.y - press.y) < dragDistance / session.view.zoom) return;
       press.moved = true;
-      if (press.mode === 'move') shift = { x: at.x - press.x, y: at.y - press.y };
-      else surround(press, at);
+      if (press.mode === 'move') dragMove(at, event);
+      else if (press.mode === 'marquee') surround(press, at);
+      else if (press.handle?.type === 'resize') dragResize(press.handle, at, event);
+      else if (press.handle) dragNode(press.handle as Handle & { type: 'node' }, at, event);
+      return;
+    }
+    if (tool === 'line' || tool === 'shape' || tool === 'draw' && !press.text && (event.altKey || live?.type === 'line')) {
+      if (!press.moved && Math.hypot(at.x - press.x, at.y - press.y) < dragDistance / session.view.zoom) return;
+      press.moved = true;
+      if (tool === 'shape') drawShape(at, event); else drawLine(at, event);
       return;
     }
     if (!live) {
@@ -284,8 +519,8 @@
       if (press.embed) {
         // Dragging a picture moves it rather than drawing over it.
         chosen = new Set([press.embed.id]);
-        press = { ...press, mode: 'move', moved: true, grabbed: true };
-        shift = { x: at.x - press.x, y: at.y - press.y };
+        press = { ...press, mode: 'move', hit: press.embed.id, moved: true, grabbed: true, items: session.items };
+        dragMove(at, event);
         return;
       }
       if (press.text && !editing) editText(press.text, press, press.offset);
@@ -297,7 +532,7 @@
       }
       begin(event, press);
     }
-    const stroke = live!;
+    const stroke = live as BoardStroke;
     const samples = event.getCoalescedEvents?.() ?? [];
     const points = (samples.length ? samples : [event]).map((sample): BoardPoint => {
       const { x, y } = boardPoint(sample);
@@ -307,19 +542,26 @@
   }
 
   function up(event: PointerEvent) {
-    if (!press || event.pointerId !== press.id) return;
-    const { x, y, text, embed, mode, hit, add, moved, grabbed, link, task } = press;
+    if (!press || event.pointerId !== press.id || outdated()) return;
+    if (press.mode && event.type === 'pointercancel') { abandon(); return; }
+    const { x, y, text, embed, mode, hit, add, moved, grabbed, link, task, offset, handle } = press;
     press = undefined;
     if (mode) {
-      const by = shift, gone = erased;
-      shift = { x: 0, y: 0 };
-      marquee = undefined;
-      erased = new Set();
+      const by = shift, gone = erased, items = dragged;
+      endDrag();
       spot = boardPoint(event);
-      if (event.type === 'pointercancel') { if (grabbed) chosen = new Set(); return; }
       if (mode === 'erase') { if (gone.size) session.replace(session.items.filter(item => !gone.has(item.id))); }
-      else if (moved) {
-        if (mode === 'move') change(item => moveItem(item, by.x, by.y));
+      else if (handle) {
+        if (moved) { if (items) session.replace(items); }
+        else if (line && handle.type === 'node') {
+          const node = `${line.id}:${handle.index}`;
+          activeNode = { id: line.id, index: handle.index };
+          if (event.timeStamp - clicked.time < 400 && clicked.hit === node && removeNode(line, handle.index)) clicked = { time: 0 };
+          else clicked = { hit: node, time: event.timeStamp };
+        }
+        return;
+      } else if (moved) {
+        if (mode === 'move' && (by.x || by.y)) session.replace(moveItems(session.items, chosen, by.x, by.y));
         if (grabbed) chosen = new Set();
       }
       else if (add && hit) {
@@ -337,18 +579,27 @@
       return;
     }
     if (live) {
-      session.add(live);
-      live = undefined;
+      const made = live;
+      live = hover = undefined;
       spot = boardPoint(event);
+      if (made.type === 'stroke') { session.add(made); return; }
+      const bounds = itemFrame(made);
+      if (event.type === 'pointercancel' || (made.type === 'shape' ? Math.min(bounds.width, bounds.height) : Math.max(bounds.width, bounds.height)) < 1) return;
+      session.add(made);
+      // Its handles are ready at once, except while sketching.
+      if (tool !== 'draw') chosen = new Set([made.id]);
     } else if (event.type === 'pointercancel') return;
-    else if (text && !moved && link) embeds.follow(link, false);
+    else if (text && !moved && link) embeds.follow(link, primaryKey(event));
     else if (text && !moved && task !== undefined) toggleTask(text, task);
+    else if (embed && primaryKey(event)) embeds.open(embed.source);
     else if (embed) editText(embed.id, { x, y }, embed.at);
-    else if (!text) { spot = { x, y }; placed = true; }
+    else if (text) { if (tool !== 'draw') editText(text, { x, y }, offset); }
+    else { spot = { x, y }; placed = true; }
   }
 
   function history(redo: boolean) {
     finish();
+    activeNode = undefined;
     if (redo) session.redo(); else session.undo();
     focus();
   }
@@ -361,13 +612,26 @@
       closeCompletion(input.view);
       return;
     }
-    if (event.key === 'Escape' && choosingColor) {
+    if (event.key === 'Escape' && toolbar?.close()) {
       event.preventDefault();
       event.stopPropagation();
-      choosingColor = false;
       return;
     }
-    if ((mod === '⌘' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !event.altKey && /^[-_=+0]$/.test(event.key)) {
+    if (press && (!press.text || tool !== 'draw')) {
+      // Nothing may change under a drag.
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') abandon();
+      return;
+    }
+    if (primaryKey(event) && !event.altKey && event.code === 'Quote') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.shiftKey) chooseOption({ grid: !options.grid });
+      else if (options.grid) chooseOption({ snap: !options.snap });
+      return;
+    }
+    if (primaryKey(event) && !event.altKey && /^[-_=+0]$/.test(event.key)) {
       event.preventDefault();
       event.stopPropagation();
       if (event.key === '0') zoomTo(1); else zoomStep(/[=+]/.test(event.key));
@@ -386,7 +650,7 @@
       event.stopPropagation();
       return;
     }
-    const primary = mod === '⌘' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    const primary = primaryKey(event);
     const key = event.key.toLowerCase();
     if (!press && selectionKey(event, primary)) {
       event.preventDefault();
@@ -448,7 +712,7 @@
     event.stopPropagation();
   }
 
-  const embedded = embedHost(untrack(() => embeds), (source, preview) => opened.embedShown(source, preview));
+  const embedded = embedHost(untrack(() => embeds), (key, preview) => opened.embedShown(key, preview));
   const linkTitle = (link: TextLink) => 'web' in link ? link.web : 'tag' in link ? 'Find notes with this tag' : embeds.missing(link) ? 'Linked note not found' : 'Open linked note';
   const sized = (source: string) => /\|\s*\d+(?:x\d+)?\s*\]/i.test(source);
 
@@ -461,7 +725,7 @@
   /** Where to put new content: a point on screen, or wherever typing would go. */
   export function insertionPoint(client?: { clientX: number; clientY: number }) {
     finish();
-    return client ? boardPoint(client) : { x: caret.x, y: caret.y };
+    return client ? onGrid(boardPoint(client)) : { x: caret.x, y: caret.y };
   }
 
   // Svelte's wheel handlers are passive; panning must stop the page's own scrolling.
@@ -492,10 +756,19 @@
   onDestroy(() => opened.stopTyping());
 </script>
 
+{#snippet ink(item: BoardItem, unfinished = false)}
+  {#if item.type === 'stroke'}<path d={strokePath(item, !unfinished)} style:fill={colorStyle(item.color)} />
+  {:else if item.type === 'shape'}<path d={shapePath(item)} style:fill={item.filled ? colorStyle(item.color) : 'none'} fill-opacity=".14" style:stroke={colorStyle(item.color)} stroke-width={item.size} stroke-linejoin="round" />
+  {:else if item.type === 'line'}<path class="line" d={linePath(item)} style:stroke={colorStyle(item.color)} stroke-width={item.size} />
+    {#if item.head || item.tail}<path class="line" d={headPath(item)} style:stroke={colorStyle(item.color)} stroke-width={item.size} />{/if}
+  {/if}
+{/snippet}
+
 <!-- svelte-ignore a11y_no_static_element_interactions (the text input inside is the keyboard target) -->
-<div class="board" class:selecting={tool === 'select'} class:erasing={tool === 'erase'} bind:this={pane} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+<div class="board" class:selecting={tool === 'select'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={() => { if (!press) hover = undefined; }}>
+  {#if grid}<svg class="grid" aria-hidden="true"><path d={grid.minor} style:opacity={grid.fade * .45} /><path d={grid.major} style:opacity=".9" /></svg>{/if}
   <div class="board-items" style:transform={`scale(${session.view.zoom}) translate(${-session.view.x}px, ${-session.view.y}px)`}>
-    {#each session.items as item (item.id)}
+    {#each shown as item (item.id)}
       {#if item.type === 'text' && item.id !== editing}
         <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`}>
           {#each textLines(item) as line (line.from)}
@@ -503,7 +776,7 @@
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (only filters clicks meant for the board) -->
               <div class="board-embed editor-host" class:rich={line.rich} class:sized={!line.rich && sized(line.embed)} data-board-embed={line.embed} data-object={line.object ? '' : undefined} data-start={line.from} data-end={line.to}
                 style:color={line.rich ? colorStyle(item.color) : undefined} style:--wb-editor-font-size={line.rich ? `${item.size}px` : undefined}
-                onclickcapture={embedClick} use:embedded={{ source: line.embed, stamp: embeds.stamp(line.embed) }}></div>
+                onclickcapture={embedClick} use:embedded={{ key: previewKey(line, item.size), source: line.embed, stamp: embeds.stamp(line.embed) }}></div>
             {:else}
             <div style:font-size={`${line.scale}em`} style:height={`${lineHeight}em`}>{#each shownRuns(line) as run (run.from)}{#if run.task}{@const look = taskAppearance(run.task.status)}<span class="bt-task" data-run role="img" aria-label={`Task: ${look.label}`} use:shows={run}>{run.text}<span class="wb-task-box" data-tone="box" data-filled={look.filled ? '' : undefined}><svg viewBox="0 0 24 24"><path d={look.path} /></svg></span></span>{:else if run.link}<span class={`bt-link ${styleClass(run.style)}`} class:missing={embeds.missing(run.link)} data-run title={linkTitle(run.link)} use:shows={run}>{run.text}</span>{:else}<span class={styleClass(run.style)}>{run.text}</span>{/if}{/each}</div>
             {/if}
@@ -512,12 +785,18 @@
       {/if}
     {/each}
     <svg aria-hidden="true">
-      {#each session.items as item (item.id)}{#if item.type === 'stroke'}<path d={strokePath(item)} style:fill={colorStyle(item.color)} class:erased={erased.has(item.id)}
-        transform={chosen.has(item.id) ? `translate(${shift.x} ${shift.y})` : undefined} />{/if}{/each}
-      {#if live}<path d={strokePath(live, false)} style:fill={colorStyle(live.color)} />{/if}
+      {#each shown as item (item.id)}{#if item.type !== 'text'}{@const by = shifted(item)}<g class:erased={erased.has(item.id)} transform={by.x || by.y ? `translate(${by.x} ${by.y})` : undefined}>{@render ink(item)}</g>{/if}{/each}
+      {#if live}{@render ink(live, true)}{/if}
       {#each selected as item (item.id)}
-        {#if item.type === 'stroke'}{@const box = boardBounds([item])!}<rect class="outline" x={box.x + shift.x} y={box.y + shift.y} width={box.width} height={box.height} rx="4" />{/if}
+        {#if item.type !== 'text' && item !== line}{@const box = boardBounds([item])!}{@const by = shifted(item)}<rect class="outline" x={box.x + by.x} y={box.y + by.y} width={box.width} height={box.height} rx="4" />{/if}
       {/each}
+      {#if frame && selected.length > 1}<rect class="outline group" {...frame} />{/if}
+      {#each handles as handle (`${handle.type}:${handle.type === 'resize' ? `${handle.x},${handle.y}` : handle.index}`)}
+        {@const { zoom } = session.view}
+        {#if handle.type === 'resize'}<rect class="handle" x={handle.at.x - 4 / zoom} y={handle.at.y - 4 / zoom} width={8 / zoom} height={8 / zoom} rx={2 / zoom} />
+        {:else}<circle class="handle" class:middle={handle.type === 'middle'} class:active={handle.type === 'node' && activeNode?.id === line?.id && activeNode?.index === handle.index} cx={handle.at.x} cy={handle.at.y} r={(handle.type === 'node' ? 5 : 3.5) / zoom} />{/if}
+      {/each}
+      {#if hover}<circle class="attach" cx={hover.x} cy={hover.y} r={6 / session.view.zoom} />{/if}
       {#if marquee}<rect class="marquee" {...marquee} />{/if}
     </svg>
     <div class="board-input" style:color={colorStyle(edited?.color ?? color)} class:idle={!editing && !placed} class:editing={!!editing} use:textInput onkeydowncapture={keydown} onfocusout={blurred}
@@ -526,25 +805,8 @@
   {#if !session.items.length && !live && !placed}
     <p class="board-hint">Drag to draw. Start typing to add text, or drop in a file.</p>
   {/if}
-  <!-- svelte-ignore a11y_no_static_element_interactions (keeps toolbar clicks off the canvas and the text focused) -->
-  <div class="board-tools glass" onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()}>
-    {#each tools as option (option.id)}
-      <button type="button" aria-label={option.label} title={option.hint} aria-pressed={tool === option.id} onclick={() => chooseTool(option.id)}><option.icon size={16} /></button>
-    {/each}
-    <button type="button" aria-label="Colour" title="Colour" aria-expanded={choosingColor} onclick={() => choosingColor = !choosingColor}>
-      <span class="swatch" style:background={colorStyle(edited?.color ?? color)}></span></button>
-    {#if choosingColor}
-      <div class="palette glass" role="group" aria-label="Colours">
-        {#each Object.entries(boardColors) as [name, { label }] (name)}
-          <button type="button" aria-label={label} title={label} aria-pressed={(edited?.color ?? color) === name} onclick={() => chooseColor(name as BoardColor)}>
-            <span class="swatch" style:background={colorStyle(name as BoardColor)}></span></button>
-        {/each}
-      </div>
-    {/if}
-    <span class="divider"></span>
-    <button type="button" aria-label="Undo" title={`Undo (${mod} Z)`} disabled={!session.canUndo} onclick={() => history(false)}><Undo2 size={16} /></button>
-    <button type="button" aria-label="Redo" title={`Redo (${mod} Shift Z)`} disabled={!session.canRedo} onclick={() => history(true)}><Redo2 size={16} /></button>
-  </div>
+  <BoardTools bind:this={toolbar} {tool} options={current} color={edited?.color ?? (selected[0]?.color ?? color)} {mod} canUndo={session.canUndo} canRedo={session.canRedo}
+    onTool={chooseTool} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} />
   <!-- svelte-ignore a11y_no_static_element_interactions (keeps toolbar clicks off the canvas and the text focused) -->
   <div class="board-tools zoom glass" onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()}>
     <button type="button" aria-label="Zoom out" title={`Zoom out (${mod} −)`} disabled={session.view.zoom <= minZoom} onclick={() => zoomStep(false)}><Minus size={15} /></button>
@@ -571,11 +833,17 @@
   .board.selecting, .board.selecting .board-text { cursor: default; }
   .board.erasing, .board.erasing :global(*) { cursor: cell; }
   .board-text.chosen { outline: 1.5px solid var(--ring); outline-offset: 4px; border-radius: 3px; cursor: move; }
-  path.erased { opacity: .25; }
+  g.erased { opacity: .25; }
+  svg.grid { position: absolute; pointer-events: none; inset: 0; width: 100%; height: 100%; }
+  .grid path { fill: none; stroke: var(--line); }
+  path.line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .handle, .attach { fill: var(--paper); stroke: var(--teal); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .handle.middle { opacity: .55; }
+  .handle.active { fill: var(--teal); }
+  .attach { fill: var(--teal-wash); stroke-width: 2; }
+  .outline.group { stroke-dasharray: 4 3; }
   .outline { fill: none; stroke: var(--ring); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
   .marquee { fill: var(--teal-wash); stroke: var(--ring); vector-effect: non-scaling-stroke; }
-  .board-tools button[aria-pressed='true'] { background: var(--teal-wash); color: var(--teal); }
-  .divider { width: 1px; margin: 4px; background: var(--line); }
   .board-embed { --wb-editor-font-size: 16px; width: max-content; max-width: 640px; padding-block: 4px; color: var(--ink); white-space: normal; cursor: default; }
   .board-embed.sized { max-width: none; }
   .board-embed.rich { max-width: 800px; padding-block: 0; cursor: text; }
@@ -587,10 +855,6 @@
   .board-embed.rich :global(.cm-content:has(> .wb-rendered) > .cm-line:is(:first-child, :last-child):has(> br:only-child)) { height: 0; overflow: hidden; }
   .board-embed.rich :global(.wb-code-line:has(> .wb-code-fence)) { line-height: .7; }
   .board-embed.rich :global(:is(.wb-list-fold, .wb-heading-fold)) { pointer-events: none; }
-  /* Pictures keep their own colours here instead of blending into the paper. */
-  .board-embed :global(.wb-image-appearance) { background: none !important; }
-  .board-embed :global(.wb-image-appearance > img) { mix-blend-mode: normal; filter: none; }
-  .board-embed :global(.wb-image-invert > img) { filter: var(--wb-image-inversion); }
   .board-embed :global(.cm-editor > .cm-scroller > .cm-content) { min-height: 0; max-width: none; padding: 0; }
   .board-embed :global(.cm-scroller) { max-height: none !important; overflow: visible !important; }
   .board-embed :global(:is(.wb-note-embed, .wb-attachment)) { margin-block: 0; background: var(--paper); }
@@ -620,8 +884,6 @@
   .board-tools.zoom { left: 20px; translate: none; }
   .board-tools.zoom button { width: 26px; }
   .board-tools.zoom .percent { width: 44px; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .swatch { width: 16px; height: 16px; border-radius: 50%; }
-  .palette { position: absolute; bottom: calc(100% + 8px); left: 50%; translate: -50%; display: flex; gap: 2px; padding: 4px; border-radius: 12px; }
   .board-tools button:enabled:hover { background: var(--teal-wash); color: var(--ink); }
   .board-problem { position: absolute; inset: 12px 12px auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 24px); margin-inline: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--danger); cursor: default; }
   .board-problem button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); }

@@ -255,9 +255,9 @@ export type BoardEmbeds = {
   missing(link: TextLink): boolean;
 };
 
-type Embedded = { source: string; stamp: string };
+type Embedded = { /** What its preview is saved under. */ key: string; source: string; stamp: string };
 
-export function embedHost(embeds: BoardEmbeds, captured: (source: string, preview: EmbedPreview) => void) {
+export function embedHost(embeds: BoardEmbeds, captured: (key: string, preview: EmbedPreview) => void) {
   return (node: HTMLElement, initial: Embedded) => {
     let current = initial;
     let view: EditorView | undefined;
@@ -269,7 +269,7 @@ export function embedHost(embeds: BoardEmbeds, captured: (source: string, previe
         // Equations are drawn with their fonts.
         if (document.fonts?.status === 'loading') { void document.fonts.ready.then(() => { if (node.isConnected) changed(); }); return; }
         const preview = capturePreview(node);
-        if (preview) captured(current.source, preview);
+        if (preview) captured(current.key, preview);
       }, 350);
     };
     const resized = new ResizeObserver(changed);
@@ -284,7 +284,10 @@ export function embedHost(embeds: BoardEmbeds, captured: (source: string, previe
     load();
     return {
       update(next: Embedded) {
-        if (next.source === current.source && next.stamp === current.stamp) return;
+        if (next.source === current.source && next.stamp === current.stamp) {
+          if (next.key !== current.key) { current = next; changed(); }
+          return;
+        }
         current = next;
         load();
       },

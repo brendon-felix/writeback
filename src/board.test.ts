@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { namedAttachment } from './attachment-names';
-import { boardBounds, darkBoard, isBlank, moveItem, readBoard, readPreviews, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardStroke, type BoardText } from './board';
+import { boardBounds, copyItems, darkBoard, followAnchors, isBlank, itemFrame, itemInside, itemTouches, lineRoutes, moveItem, moveItems, readBoard, readPreviews, resizeItem, shapeKinds, shapePath, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardLine, type BoardShape, type BoardStroke, type BoardText } from './board';
+import { headPath } from './board-lines';
 import { changeLinks, embedTarget, readText } from './board-text';
 import { BoardSession } from './board-session.svelte';
 import { desktop } from './native';
@@ -9,6 +10,8 @@ import { sanitizedSvg } from './svg-preview';
 
 const stroke = (id = 's'): BoardItem => ({ id, type: 'stroke', color: 'ink', size: 4, pressure: false, points: [[10, 10, .5], [40, 30, .5], [80, 20, .5]] });
 const text = (value: string, id = 't'): BoardItem => ({ id, type: 'text', color: 'ink', size: 20, x: 5, y: 50, text: value });
+const shape = (id = 'a', more: Partial<BoardShape> = {}): BoardShape => ({ id, type: 'shape', kind: 'rectangle', color: 'ink', size: 4, filled: false, x: 0, y: 0, width: 100, height: 60, ...more });
+const line = (more: Partial<BoardLine> = {}): BoardLine => ({ id: 'l', type: 'line', route: 'straight', color: 'ink', size: 4, nodes: [{ x: 100, y: 30 }, { x: 200, y: 30 }], tail: false, head: true, ...more });
 const source = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 describe('board files', () => {
@@ -175,6 +178,144 @@ describe('selection', () => {
   });
 });
 
+describe('shapes and lines', () => {
+  const at = (x: number, y: number) => ({ x, y });
+  const from = { id: 'a', side: 'right', at: .5 } as const, to = { id: 'b', side: 'left', at: .5 } as const;
+  const pair = [shape('a'), shape('b', { x: 200 }), line({ from, to })];
+
+  it('round-trips every kind and route', () => {
+    const items = [...shapeKinds.map((kind, i) => shape(kind, { kind, filled: i % 2 === 0 })),
+      ...lineRoutes.map(route => line({ id: route, route, tail: true, from: { id: 'rectangle', side: 'top', at: .1235 } })), line()];
+    const read = readBoard(writeBoard(items))!;
+    expect(read).toEqual(items);
+    expect(read.at(-1)).not.toHaveProperty('from');
+  });
+  it('rounds what it saves', () => {
+    const items = [shape('a', { x: 1.234, width: 9.876 }), line({ nodes: [at(.12, .16), at(9, 9)], from: { ...from, at: 1 / 3 } })];
+    expect(readBoard(writeBoard(items))).toMatchObject([{ x: 1.2, width: 9.9 }, { nodes: [at(.1, .2), at(9, 9)], from: { at: .3333 } }]);
+  });
+  it('draws them in order, in a picture the preview accepts and can darken', () => {
+    const file = writeBoard([shape('a', { filled: true }), stroke(), line({ color: 'red' }), shape('b')]);
+    const svg = sanitizedSvg(file.buffer as ArrayBuffer);
+    const paths = [...new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll('path')];
+    expect(paths.map(path => path.getAttribute('stroke'))).toEqual(['#322b2c', null, '#c0392f', '#c0392f', '#322b2c']);
+    expect(paths.map(path => path.getAttribute('fill'))).toEqual(['#322b2c', null, 'none', 'none', 'none']);
+    expect(paths[0].getAttribute('fill-opacity')).toBe('0.14');
+    expect(paths[2].getAttribute('stroke-linecap')).toBe('round');
+    const dark = darkBoard(svg);
+    for (const color of ['#dedcda', '#f08a7e']) expect(dark).toContain(`stroke="${color}"`);
+    expect(dark).not.toMatch(/#322b2c|#c0392f/);
+  });
+  it('outlines each kind with a closed path', () => {
+    expect(shapePath(shape())).toBe('M0 0L100 0L100 60L0 60Z');
+    expect(shapePath(shape('a', { kind: 'triangle' }))).toBe('M50 0L100 60L0 60Z');
+    expect(shapePath(shape('a', { kind: 'diamond' }))).toBe('M50 0L100 30L50 60L0 30Z');
+    expect(shapePath(shape('a', { kind: 'ellipse' }))).toBe('M0 30A50 30 0 0 1 100 30A50 30 0 0 1 0 30Z');
+    expect(shapePath(shape('a', { kind: 'rounded' }))).toMatch(/^M15 0H85A15 15 0 0 1 100 15V45.*Z$/);
+  });
+  it('rejects malformed items', () => {
+    const bad: object[] = [{ kind: 'star' }, { filled: 1 }, { width: -1 }, { height: null }, { x: '0' }, { size: 0 }].map(more => ({ ...shape(), ...more }));
+    bad.push(...[{ route: 'zigzag' }, { head: 'yes' }, { tail: null }, { size: -1 }, { nodes: [at(0, 0)] }, { nodes: [at(0, 0), null] }, { nodes: [at(0, 0), { x: 1 }] }, { from: null },
+      { from: { ...from, id: 1 } }, { from: { ...from, side: 'middle' } }, { to: { ...to, at: 1.1 } }, { to: { ...to, at: -.1 } }].map(more => ({ ...line(), ...more })));
+    const file = source(writeBoard([]));
+    const read = (item: object) => readBoard(new TextEncoder().encode(file.replace('"items":[]', () => `"items":[${JSON.stringify(item)}]`)));
+    for (const item of [shape(), line()]) expect(read({ ...item, extra: 1 })).toEqual([item]);
+    for (const item of bad) expect(read(item), JSON.stringify(item)).toBeUndefined();
+  });
+  it('frames the geometry and bounds the ink, arrowheads included', () => {
+    expect(itemFrame(shape())).toEqual({ x: 0, y: 0, width: 100, height: 60 });
+    expect(itemFrame(stroke())).toEqual({ x: 10, y: 10, width: 70, height: 20 });
+    expect(itemFrame(line())).toEqual({ x: 100, y: 30, width: 100, height: 0 });
+    expect(itemFrame(text('Hi'))).toEqual(textBounds(text('Hi') as BoardText));
+    expect(boardBounds([shape()])).toEqual({ x: -2, y: -2, width: 104, height: 64 });
+    expect(boardBounds([line({ head: false })])).toEqual({ x: 98, y: 28, width: 104, height: 4 });
+    const thick = line({ size: 24, tail: true }), box = boardBounds([thick])!;
+    const barbs = headPath(thick).match(/-?[\d.]+/g)!.map(Number).filter((_, i) => i % 2);
+    expect(box.y).toBeLessThanOrEqual(Math.min(...barbs) - 12);
+    expect(box.y + box.height).toBeGreaterThanOrEqual(Math.max(...barbs) + 12);
+  });
+  it('finds each kind by its outline, and by its middle only when filled', () => {
+    // The top left corner of the frame is ink only on a rectangle.
+    for (const kind of shapeKinds) {
+      const empty = shape('a', { kind }), full = shape('a', { kind, filled: true });
+      const top = at(50, -3), middle = at(50, 30);
+      expect(itemTouches(empty, top, top, 2), kind).toBe(true);
+      expect(itemTouches(empty, top, top, .5), kind).toBe(false);
+      expect(itemTouches(empty, middle, middle, 2), kind).toBe(false);
+      expect(itemTouches(full, middle, middle, 2), kind).toBe(true);
+      expect(itemTouches(empty, middle, at(50, 900), 1), kind).toBe(true);
+      expect(itemTouches(empty, at(0, 0), at(0, 0), 1), kind).toBe(kind === 'rectangle');
+      const inner = { x: 45, y: 28, width: 5, height: 5 };
+      expect(itemInside(empty, inner), kind).toBe(false);
+      expect(itemInside(full, inner), kind).toBe(true);
+      expect(itemInside(empty, { x: 45, y: -5, width: 10, height: 10 }), kind).toBe(true);
+      expect(itemInside(empty, { x: -5, y: -5, width: 200, height: 200 }), kind).toBe(true);
+      expect(itemInside(full, { x: 200, y: 0, width: 10, height: 10 }), kind).toBe(false);
+    }
+  });
+  it('finds lines and strokes, and leaves text to its element', () => {
+    const box = { x: 0, y: 0, width: 300, height: 300 };
+    expect(itemTouches(line(), at(150, 0), at(150, 90), 1)).toBe(true);
+    expect(itemTouches(line(), at(150, 40), at(150, 40), 1)).toBe(false);
+    expect(itemTouches(stroke(), at(25, 20), at(25, 20), 2)).toBe(true);
+    expect(itemTouches(text('Hi'), at(6, 51), at(6, 51), 5)).toBe(false);
+    expect([line(), stroke(), text('Hi')].map(item => itemInside(item, box))).toEqual([true, true, false]);
+    expect(itemInside(line(), { x: 140, y: 40, width: 10, height: 10 })).toBe(false);
+  });
+  it('resizes geometry but not ink', () => {
+    const old = { x: 0, y: 0, width: 100, height: 100 }, next = { x: 10, y: 20, width: 200, height: 50 };
+    expect(resizeItem(shape(), old, next)).toEqual(shape('a', { x: 10, y: 20, width: 200, height: 30 }));
+    expect(resizeItem(line(), old, next)).toEqual(line({ nodes: [at(210, 35), at(410, 35)] }));
+    expect(resizeItem(stroke() as BoardStroke, old, next)).toMatchObject({ size: 4, points: [[30, 25, .5], [90, 35, .5], [170, 30, .5]] });
+    expect(resizeItem(text('Hi'), old, next)).toMatchObject({ x: 20, y: 45, size: 10 });
+    expect(resizeItem(text('Hi'), old, { ...old, width: 1, height: 1 }).size).toBe(8);
+    expect(resizeItem(text('Hi'), old, { ...old, width: 9000, height: 9000 }).size).toBe(400);
+    expect(resizeItem(line(), itemFrame(line()), { x: 0, y: 5, width: 50, height: 80 }).nodes).toEqual([at(0, 5), at(50, 5)]);
+  });
+  it('moves chosen items, with the lines that belong to them', () => {
+    expect(moveItem(pair[2], 5, 5)).toEqual(line({ nodes: [at(105, 35), at(205, 35)], from, to }));
+    const both = moveItems(pair, new Set(['a', 'b']), 5, 5);
+    expect(both[2]).toEqual(moveItem(pair[2], 5, 5));
+    const one = moveItems(pair, new Set(['a']), 5, 5);
+    expect(one[0]).toMatchObject({ x: 5, y: 5 });
+    expect(one[1]).toBe(pair[1]);
+    expect(one[2]).toBe(pair[2]);
+    const loose = moveItems(pair, new Set(['a', 'l']), 5, 5)[2];
+    expect(loose).toEqual(line({ nodes: [at(105, 35), at(205, 35)], from }));
+    expect(loose).not.toHaveProperty('to');
+  });
+  it('copies items, attached only to other copies', () => {
+    const [a, b, joined] = copyItems(pair, new Set(['a', 'b', 'l']), 10, 0);
+    expect(new Set([a.id, b.id, joined.id, 'a', 'b', 'l']).size).toBe(6);
+    expect(joined).toEqual(line({ id: joined.id, nodes: [at(110, 30), at(210, 30)], from: { ...from, id: a.id }, to: { ...to, id: b.id } }));
+    const copies = copyItems(pair, new Set(['b', 'l']), 10, 0);
+    expect(copies).toHaveLength(2);
+    expect(copies[1]).not.toHaveProperty('from');
+    expect(copies[1]).toMatchObject({ to: { id: copies[0].id } });
+    expect(pair[2]).toEqual(line({ from, to }));
+  });
+  it('keeps attached ends on their items', () => {
+    expect(followAnchors(pair)).toBe(pair);
+    const plain = [shape(), line()];
+    expect(followAnchors(plain)).toBe(plain);
+    const near = [pair[0], pair[1], line({ from, to, nodes: [at(100.04, 30), at(200, 30)] })];
+    expect(followAnchors(near)).toBe(near);
+    const moved = [pair[0], shape('b', { x: 300, y: 50 }), pair[2]], next = followAnchors(moved);
+    expect(next[2]).toEqual(line({ nodes: [at(100, 30), at(300, 80)], from, to }));
+    expect(next[0]).toBe(moved[0]);
+    expect(next[1]).toBe(moved[1]);
+    // Both ends may share one anchor object.
+    expect(followAnchors([shape(), line({ from, to: from })])[1]).toMatchObject({ nodes: [at(100, 30), at(100, 30)] });
+  });
+  it('lets go of targets that are gone, blank or lines', () => {
+    for (const target of [[], [text(' ', 'b')], [line({ id: 'b' })]]) {
+      const next = followAnchors([shape(), ...target, pair[2]]).at(-1);
+      expect(next).toEqual(line({ from }));
+      expect(next).not.toHaveProperty('to');
+    }
+  });
+});
+
 describe('board sessions', () => {
   afterEach(() => { vi.restoreAllMocks(); });
   const bytes = new ArrayBuffer(0);
@@ -255,4 +396,39 @@ describe('board sessions', () => {
     expect(board.dirty).toBe(false);
     await board.settle();
   });
+});
+
+describe('attached lines in a session', () => {
+  const label = text('Label', 'label') as BoardText;
+  const arrow: BoardItem = { id: 'arrow', type: 'line', route: 'straight', color: 'ink', size: 4, nodes: [{ x: 300, y: 300 }, { x: 5, y: 60 }], tail: false, head: true, to: { id: 'label', side: 'left', at: .5 } };
+  it('stay attached while text is retyped, even when an embed is drawn meanwhile', async () => {
+    const board = new BoardSession('/v', '', 0, '', [label, arrow]);
+    board.type({ ...label, text: '' });
+    board.embedShown('![[A.png]]', { width: 10, height: 10, svg: '' });
+    expect(board.items[1]).toHaveProperty('to');
+    board.type({ ...label, text: 'New' });
+    board.stopTyping();
+    expect(board.items[1]).toHaveProperty('to');
+    await board.settle();
+  });
+  it('are put back in place by undo', async () => {
+    const picture = { ...label, text: '![[A.png]]' };
+    const board = new BoardSession('/v', '', 0, '', [picture, arrow]);
+    board.embedShown('![[A.png]]', { width: 10, height: 100, svg: '' });
+    board.replace(moveItems(board.items, new Set(['label']), 0, 50));
+    board.embedShown('![[A.png]]', { width: 10, height: 200, svg: '' });
+    board.undo();
+    expect((board.items[1] as BoardLine).nodes[1].y).toBe(150);
+    await board.settle();
+  });
+});
+
+it('keeps a preview for each size of rendered Markdown', () => {
+  const table = '| a |\n| - |\n| b |';
+  const items = [text(table, 'small'), { ...text(table, 'large'), size: 40 }] as BoardText[];
+  const small = new Map([[table, { width: 50, height: 60, svg: '<g/>' }]]);
+  expect(textBounds(items[1], undefined, small)).toMatchObject({ width: 100, height: 120 });
+  const both = new Map([...small, [`40|${table}`, { width: 90, height: 130, svg: '<g/>' }]]);
+  const read = readPreviews(writeBoard(items, undefined, both));
+  expect(items.map(item => textBounds(item, undefined, read).height)).toEqual([60, 130]);
 });
