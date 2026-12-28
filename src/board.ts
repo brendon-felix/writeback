@@ -1,20 +1,12 @@
 import { getStroke } from 'perfect-freehand';
+import { boardColors, highlightColors, type BoardColor } from './board-picture';
 import { shownRuns, textLines, type TextLine, type TextStyle } from './board-text';
+
+export { boardColors, colorStyle, darkBoard, isBoard, type BoardColor } from './board-picture';
 
 // A board is an ordinary SVG picture. Its <metadata> holds the editable
 // strokes and text; the drawing around it is regenerated on every save.
 export type BoardPoint = [x: number, y: number, pressure: number];
-/** The saved picture always has light paper, so it uses the light colours. The board picks by theme. */
-export const boardColors = {
-  ink: { label: 'Black', light: '#322b2c', dark: '#dedcda' },
-  red: { label: 'Red', light: '#c0392f', dark: '#f08a7e' },
-  orange: { label: 'Orange', light: '#b8600f', dark: '#eea45c' },
-  green: { label: 'Green', light: '#2f7a45', dark: '#86cf98' },
-  blue: { label: 'Blue', light: '#2563b0', dark: '#85b4f5' },
-  purple: { label: 'Purple', light: '#7a47a8', dark: '#c4a1ec' },
-} as const;
-export type BoardColor = keyof typeof boardColors;
-export const colorStyle = (color: BoardColor) => `light-dark(${boardColors[color].light}, ${boardColors[color].dark})`;
 export type BoardStroke = { id: string; type: 'stroke'; color: BoardColor; size: number; pressure: boolean; points: BoardPoint[] };
 export type BoardText = { id: string; type: 'text'; color: BoardColor; size: number; x: number; y: number; text: string };
 export type BoardItem = BoardStroke | BoardText;
@@ -31,7 +23,6 @@ const metadataId = 'writeback-board';
 const formatVersion = 1;
 const margin = 32;
 
-export function isBoard(path?: string) { return /\.board\.svg$/i.test(path ?? ''); }
 export const isBlank = (item: BoardItem) => item.type === 'text' && textLines(item).every(line => !shownRuns(line).some(run => run.text.trim()));
 
 const round = (value: number) => Math.round(value * 10) / 10;
@@ -59,11 +50,14 @@ const estimate: MeasureText = (text, size) => [...text].reduce((width, char) => 
 
 const noPreviews: Previews = new Map();
 const preview = (line: TextLine, previews: Previews) => line.embed === undefined ? undefined : previews.get(line.embed);
-const lineTall = (line: TextLine, size: number, previews: Previews) => preview(line, previews)?.height ?? line.scale * size * lineHeight;
+const rows = (line: TextLine) => line.rich ? line.embed!.split('\n') : undefined;
+const lineTall = (line: TextLine, size: number, previews: Previews) => preview(line, previews)?.height ?? line.scale * size * lineHeight * (rows(line)?.length ?? 1);
 
 function lineWidth(line: TextLine, size: number, measure: MeasureText, previews: Previews) {
   const embed = preview(line, previews);
   if (embed) return embed.width;
+  const source = rows(line);
+  if (source) return Math.max(...source.map(row => measure(row, size, {})));
   return shownRuns(line).reduce((width, run) => width + measure(run.text, size * line.scale, run.style), 0);
 }
 
@@ -78,6 +72,7 @@ export function textOffset(item: BoardText, x: number, y: number, measure: Measu
   const lines = textLines(item);
   let bottom = item.y;
   const line = lines.find(line => y < (bottom += lineTall(line, item.size, previews))) ?? lines[lines.length - 1];
+  if (line.embed !== undefined) return line.to;
   const runs = shownRuns(line);
   let left = item.x;
   for (const run of runs) {
@@ -160,19 +155,28 @@ function writeText(item: BoardText, measure: MeasureText = estimate, previews: P
   for (const line of textLines(item)) {
     const embed = preview(line, previews);
     if (embed) {
-      behind.push(`<use href="#embed-${ids.get(line.embed!)}" x="${round(item.x)}" y="${round(top)}"/>`);
+      behind.push(`<use href="#embed-${ids.get(line.embed!)}" x="${round(item.x)}" y="${round(top)}"${line.rich ? fillOf(item) : ''}/>`);
       top += embed.height;
       continue;
     }
     const size = item.size * line.scale;
+    const source = rows(line);
+    if (source) {
+      for (const row of source) {
+        spans.push(`<tspan x="${round(item.x)}" y="${round(top + size * 1.03)}" font-size="${round(size)}">${xml(row)}</tspan>`);
+        top += size * lineHeight;
+      }
+      continue;
+    }
     let x = item.x, first = true;
-    for (const { text, style } of shownRuns(line)) {
+    for (const { text, style, link } of shownRuns(line)) {
       const width = measure(text, size, style);
-      if (style.highlight) behind.push(`<rect x="${round(x)}" y="${round(top + size * .1)}" width="${round(width)}" height="${round(size * 1.15)}" rx="3" fill="#f3d98b"/>`);
+      if (style.highlight) behind.push(`<rect x="${round(x)}" y="${round(top + size * .1)}" width="${round(width)}" height="${round(size * 1.15)}" rx="3" fill="${typeof style.highlight === 'string' ? `${highlightColors[style.highlight]}" fill-opacity=".4` : '#f3d98b'}"/>`);
       const attributes = [
         first && `x="${round(x)}" y="${round(top + size * 1.03)}"`,
         `font-size="${round(style.code ? size * codeScale : size)}"`,
-        style.bold && 'font-weight="700"', style.italic && 'font-style="italic"', style.strike && 'text-decoration="line-through"',
+        style.bold && 'font-weight="700"', style.italic && 'font-style="italic"', link && 'fill="#345e59"',
+        (style.strike || link) && `text-decoration="${[style.strike && 'line-through', link && 'underline'].filter(Boolean).join(' ')}"`,
         style.code && 'font-family="ui-monospace, Menlo, Consolas, monospace"',
       ].filter(Boolean).join(' ');
       spans.push(`<tspan ${attributes}>${xml(text)}</tspan>`);
@@ -261,17 +265,4 @@ export function readPreviews(bytes: ArrayBuffer | Uint8Array): Map<string, Embed
     });
   } catch { /* Previews are redrawn when the board is shown. */ }
   return previews;
-}
-
-const darkColors = new Map<string, string>([
-  ['#fffdfb', '#171719'], ['#d8cfca', '#3b383d'], ['#e9e2dc', '#2c292e'], ['#f3d98b', '#6b5523'],
-  ...Object.values(boardColors).map(({ light, dark }): [string, string] => [light, dark]),
-]);
-
-/** A saved board's picture in dark colours. Files always hold the light version. */
-export function darkBoard(svg: string): string {
-  return svg.replace(/<[^>]*>/g, tag => tag.replace(/\b(fill|stroke)="(#[\da-f]{6})"/g,
-    (all, name, value) => darkColors.has(value) ? `${name}="${darkColors.get(value)}"` : all))
-    // Diagrams draw in the current colour, which is black in a picture.
-    .replace(/<svg\b/, `<svg color="${boardColors.ink.dark}"`);
 }

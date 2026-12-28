@@ -1,12 +1,13 @@
 <script lang="ts">
   import { closeCompletion, completionStatus, type CompletionSource } from '@codemirror/autocomplete';
   import { EditorView } from '@codemirror/view';
-  import { flushSync, onDestroy, untrack } from 'svelte';
+  import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Eraser, Minus, MousePointer2, Pencil, Plus, Redo2, Undo2 } from 'lucide-svelte';
   import { boardBounds, boardColors, colorStyle, isBlank, lineHeight, moveItem, strokeInside, strokePath, strokeTouches, textBounds, textOffset, type BoardColor, type BoardItem, type BoardPoint, type BoardStroke, type BoardText } from './board';
   import { embedHost, type BoardEmbeds } from './board-embeds';
   import { boardInput } from './board-input';
-  import { shownRuns, styleClass, textLines } from './board-text';
+  import { shownRuns, styleClass, textLines, type TextLink, type TextRun } from './board-text';
+  import { taskAppearance } from './tasks';
   import { measureText, type BoardSession } from './board-session.svelte';
 
   let { session, mod, embeds, completion }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource } = $props();
@@ -19,7 +20,7 @@
   let placed = $state(false);
   let spot = $state.raw<{ x: number; y: number }>();
   let live = $state.raw<BoardStroke>();
-  let press: { id: number; x: number; y: number; text?: string; embed?: { id: string; at: number }; mode?: 'move' | 'marquee' | 'erase'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean } | undefined;
+  let press: { id: number; x: number; y: number; text?: string; offset?: number; link?: TextLink; task?: number; embed?: { id: string; at: number }; mode?: 'move' | 'marquee' | 'erase'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean; grabbed?: boolean } | undefined;
 
   const tools = [
     { id: 'draw', label: 'Draw', hint: 'Draw', icon: Pencil },
@@ -182,6 +183,28 @@
     return !!by;
   }
 
+  // Rendered runs, to find what a click landed on.
+  const shownRun = new WeakMap<Element, TextRun>();
+  function shows(node: HTMLElement, run: TextRun) {
+    shownRun.set(node, run);
+    return { update(next: TextRun) { shownRun.set(node, next); } };
+  }
+
+  /** Tick or clear the task whose `[ ]` starts at an offset in an item's text. */
+  function toggleTask(id: string, at: number) {
+    const item = session.items.find(item => item.id === id);
+    if (item?.type !== 'text' || !/^\[.\]/.test(item.text.slice(at))) return;
+    const text = `${item.text.slice(0, at + 1)}${/[xX]/.test(item.text[at + 1]) ? ' ' : 'x'}${item.text.slice(at + 2)}`;
+    session.replace(session.items.map(old => old === item ? { ...item, text } : old));
+  }
+
+  /** Where a point in a rendered block falls in its item's text. */
+  function blockOffset(block: HTMLElement, event: PointerEvent) {
+    const dom = block.querySelector<HTMLElement>('.cm-editor');
+    const at = dom && EditorView.findFromDOM(dom)?.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+    return at === null || at === undefined ? undefined : Number(block.dataset.start) + at;
+  }
+
   let clicked: { hit?: string; time: number } = { time: 0 };
 
   function down(event: PointerEvent) {
@@ -190,11 +213,18 @@
     const pen = event.pointerType === 'pen';
     const target = event.target instanceof Element ? event.target : undefined;
     const erasing = rubber || tool === 'erase';
-    const embed = pen && tool !== 'select' || erasing ? undefined : target?.closest<HTMLElement>('[data-board-embed]');
-    if (embed && target?.closest(controls)) return;
+    const block = pen && tool !== 'select' || erasing ? undefined : target?.closest<HTMLElement>('[data-board-embed]');
+    // Pictures and diagrams are dragged. Rendered text is selected like any other.
+    const embed = block?.dataset.object === undefined ? undefined : block;
+    if (block && target?.closest(controls)) return;
     event.preventDefault();
     choosingColor = false;
-    if (embed && (mod === '⌘' ? event.metaKey : event.ctrlKey)) { embeds.open(embed.dataset.boardEmbed!); return; }
+    const primary = mod === '⌘' ? event.metaKey : event.ctrlKey;
+    if (embed && primary) { embeds.open(embed.dataset.boardEmbed!); return; }
+    const shown = erasing || pen && tool !== 'select' ? undefined : target?.closest('[data-run]');
+    const run = shown ? shownRun.get(shown) : undefined;
+    if (run?.link && primary) { finish(); embeds.follow(run.link, true); return; }
+    const offset = block && !embed ? blockOffset(block, event) : undefined;
     finish();
     focus();
     const at = boardPoint(event);
@@ -217,9 +247,10 @@
     chosen = new Set();
     const text = target?.closest<HTMLElement>('[data-board-text]')?.dataset.boardText;
     // A pen writes over text; a mouse or finger selects it.
-    press = { id: event.pointerId, ...at, text: pen || embed ? undefined : text,
+    press = { id: event.pointerId, ...at, text: pen || embed ? undefined : text, offset, link: run?.link, task: run?.task?.at,
       embed: embed && text ? { id: text, at: Number(embed.dataset.end) } : undefined };
-    if (press.text) editText(press.text, at);
+    // A link or checkbox acts on release, unless the pointer moves to select text.
+    if (press.text && !press.link && press.task === undefined) editText(press.text, at, offset);
     if (pen) begin(event, at);
   }
 
@@ -250,6 +281,14 @@
     }
     if (!live) {
       if (!press.moved && Math.hypot(at.x - press.x, at.y - press.y) < dragDistance / session.view.zoom) return;
+      if (press.embed) {
+        // Dragging a picture moves it rather than drawing over it.
+        chosen = new Set([press.embed.id]);
+        press = { ...press, mode: 'move', moved: true, grabbed: true };
+        shift = { x: at.x - press.x, y: at.y - press.y };
+        return;
+      }
+      if (press.text && !editing) editText(press.text, press, press.offset);
       press.moved = true;
       if (press.text) {
         const view = input?.view;
@@ -269,7 +308,7 @@
 
   function up(event: PointerEvent) {
     if (!press || event.pointerId !== press.id) return;
-    const { x, y, text, embed, mode, hit, add, moved } = press;
+    const { x, y, text, embed, mode, hit, add, moved, grabbed, link, task } = press;
     press = undefined;
     if (mode) {
       const by = shift, gone = erased;
@@ -277,9 +316,12 @@
       marquee = undefined;
       erased = new Set();
       spot = boardPoint(event);
-      if (event.type === 'pointercancel') return;
+      if (event.type === 'pointercancel') { if (grabbed) chosen = new Set(); return; }
       if (mode === 'erase') { if (gone.size) session.replace(session.items.filter(item => !gone.has(item.id))); }
-      else if (moved) { if (mode === 'move') change(item => moveItem(item, by.x, by.y)); }
+      else if (moved) {
+        if (mode === 'move') change(item => moveItem(item, by.x, by.y));
+        if (grabbed) chosen = new Set();
+      }
       else if (add && hit) {
         const next = new Set(chosen);
         if (!next.delete(hit)) next.add(hit);
@@ -299,6 +341,8 @@
       live = undefined;
       spot = boardPoint(event);
     } else if (event.type === 'pointercancel') return;
+    else if (text && !moved && link) embeds.follow(link, false);
+    else if (text && !moved && task !== undefined) toggleTask(text, task);
     else if (embed) editText(embed.id, { x, y }, embed.at);
     else if (!text) { spot = { x, y }; placed = true; }
   }
@@ -382,12 +426,24 @@
   // Links, players and page buttons inside an embed work as they do in a note.
   const controls = 'button, audio, video, summary, iframe, [data-note]:not(.wb-image), [data-web-link], [data-tag]';
   function embedClick(event: MouseEvent) {
+    const box = event.target instanceof Element ? event.target.closest<HTMLElement>('.wb-checkbox') : null;
+    const block = box?.closest<HTMLElement>('[data-board-embed]');
+    // Tasks inside an embedded note belong to that note.
+    if (box && block && !box.closest('.wb-note-embed')) {
+      const dom = box.closest<HTMLElement>('.cm-editor'), view = dom && EditorView.findFromDOM(dom);
+      const id = block.closest<HTMLElement>('[data-board-text]')?.dataset.boardText;
+      if (view && id) toggleTask(id, Number(block.dataset.start) + view.posAtDOM(box));
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.target instanceof Element && event.target.closest(controls)) return;
     event.preventDefault();
     event.stopPropagation();
   }
 
   const embedded = embedHost(untrack(() => embeds), (source, preview) => opened.embedShown(source, preview));
+  const linkTitle = (link: TextLink) => 'web' in link ? link.web : 'tag' in link ? 'Find notes with this tag' : embeds.missing(link) ? 'Linked note not found' : 'Open linked note';
   const sized = (source: string) => /\|\s*\d+(?:x\d+)?\s*\]/i.test(source);
 
   // Embeds draw only what is in view, and can't tell that the board moved.
@@ -423,6 +479,10 @@
 
   // The prop is already empty when the tab closes. A mounted editor keeps one session.
   const opened = untrack(() => session);
+  onMount(() => {
+    if (!opened.shown) zoomToFit();
+    opened.shown = true;
+  });
   onDestroy(() => opened.stopTyping());
 </script>
 
@@ -435,10 +495,11 @@
           {#each textLines(item) as line (line.from)}
             {#if line.embed}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (only filters clicks meant for the board) -->
-              <div class="board-embed editor-host" class:sized={sized(line.embed)} data-board-embed={line.embed} data-end={line.to}
+              <div class="board-embed editor-host" class:rich={line.rich} class:sized={!line.rich && sized(line.embed)} data-board-embed={line.embed} data-object={line.object ? '' : undefined} data-start={line.from} data-end={line.to}
+                style:color={line.rich ? colorStyle(item.color) : undefined} style:--wb-editor-font-size={line.rich ? `${item.size}px` : undefined}
                 onclickcapture={embedClick} use:embedded={{ source: line.embed, stamp: embeds.stamp(line.embed) }}></div>
             {:else}
-            <div style:font-size={`${line.scale}em`} style:height={`${lineHeight}em`}>{#each shownRuns(line) as run (run.from)}<span class={styleClass(run.style)}>{run.text}</span>{/each}</div>
+            <div style:font-size={`${line.scale}em`} style:height={`${lineHeight}em`}>{#each shownRuns(line) as run (run.from)}{#if run.task}{@const look = taskAppearance(run.task.status)}<span class="bt-task" data-run role="img" aria-label={`Task: ${look.label}`} use:shows={run}>{run.text}<span class="wb-task-box" data-tone="box" data-filled={look.filled ? '' : undefined}><svg viewBox="0 0 24 24"><path d={look.path} /></svg></span></span>{:else if run.link}<span class={`bt-link ${styleClass(run.style)}`} class:missing={embeds.missing(run.link)} data-run title={linkTitle(run.link)} use:shows={run}>{run.text}</span>{:else}<span class={styleClass(run.style)}>{run.text}</span>{/if}{/each}</div>
             {/if}
           {/each}
         </div>
@@ -498,7 +559,7 @@
 <style>
   .board { position: absolute; inset: 0; overflow: clip; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
   .board-items { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0; }
-  svg { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+  .board-items > svg { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
   .board-text, .board-input { position: absolute; margin: 0; padding: 0; border: 0; font-family: var(--font); line-height: 1.35; letter-spacing: normal; white-space: pre; }
   .board-text { cursor: text; }
   .board.selecting, .board.selecting .board-text { cursor: default; }
@@ -511,6 +572,19 @@
   .divider { width: 1px; margin: 4px; background: var(--line); }
   .board-embed { --wb-editor-font-size: 16px; width: max-content; max-width: 640px; padding-block: 4px; color: var(--ink); white-space: normal; cursor: default; }
   .board-embed.sized { max-width: none; }
+  .board-embed.rich { max-width: 800px; padding-block: 0; cursor: text; }
+  .board-embed.rich[data-object] { cursor: default; }
+  .board-embed.rich :global(.cm-scroller) { line-height: 1.35; }
+  .board-embed.rich :global(.wb-rendered-divider) { min-width: 320px; }
+  .board-embed.rich :global(.wb-fenced-mermaid img) { width: var(--wb-diagram-width, auto); max-width: 800px; max-height: none; }
+  /* CodeMirror keeps an empty line on each side of a block; notes need them for the caret, boards don't. */
+  .board-embed.rich :global(.cm-content:has(> .wb-rendered) > .cm-line:is(:first-child, :last-child):has(> br:only-child)) { height: 0; overflow: hidden; }
+  .board-embed.rich :global(.wb-code-line:has(> .wb-code-fence)) { line-height: .7; }
+  .board-embed.rich :global(:is(.wb-list-fold, .wb-heading-fold)) { pointer-events: none; }
+  /* Pictures keep their own colours here instead of blending into the paper. */
+  .board-embed :global(.wb-image-appearance) { background: none !important; }
+  .board-embed :global(.wb-image-appearance > img) { mix-blend-mode: normal; filter: none; }
+  .board-embed :global(.wb-image-invert > img) { filter: var(--wb-image-inversion); }
   .board-embed :global(.cm-editor > .cm-scroller > .cm-content) { min-height: 0; max-width: none; padding: 0; }
   .board-embed :global(.cm-scroller) { max-height: none !important; overflow: visible !important; }
   .board-embed :global(:is(.wb-note-embed, .wb-attachment)) { margin-block: 0; background: var(--paper); }
@@ -523,6 +597,13 @@
   .board :global(.bt-strike) { text-decoration: line-through; }
   .board :global(.bt-code) { font-family: var(--mono); font-size: .9em; line-height: 0; }
   .board :global(.bt-highlight) { border-radius: 3px; background: light-dark(#f3d98b, #6b5523); }
+  .board :global(.bt-highlight[class*='wb-highlight-']) { background: color-mix(in srgb, var(--wb-highlight-color) 40%, transparent); }
+  .board :global(.bt-link) { color: var(--teal); text-decoration: underline; text-decoration-color: var(--ring); text-underline-offset: .19em; }
+  .board :global(.bt-link.bt-strike) { text-decoration-line: underline line-through; }
+  .board-text .bt-link { cursor: pointer; }
+  .bt-link.missing { opacity: .75; }
+  .bt-task { position: relative; cursor: pointer; -webkit-text-fill-color: transparent; }
+  .bt-task .wb-task-box { --task-box-size: .95em; position: absolute; inset: 50% auto auto 0; translate: 0 -50%; }
   .board :global(.bt-mark) { color: var(--faint); }
   .board-input:not(.editing), .board-input:not(.editing) :global(*) { pointer-events: none; }
   .board-input.editing { user-select: text; -webkit-user-select: text; cursor: text; }

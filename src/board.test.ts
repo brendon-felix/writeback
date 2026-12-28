@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { namedAttachment } from './attachment-names';
 import { boardBounds, darkBoard, isBlank, moveItem, readBoard, readPreviews, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardStroke, type BoardText } from './board';
-import { embedTarget, readText } from './board-text';
+import { changeLinks, embedTarget, readText } from './board-text';
 import { BoardSession } from './board-session.svelte';
 import { desktop } from './native';
 import { sanitizedSvg } from './svg-preview';
@@ -67,8 +67,39 @@ describe('Markdown text', () => {
     expect(svg).toContain('fill="#f3d98b"');
     expect(svg).not.toMatch(/\*\*|~~|==|# Big/);
   });
-  it('keeps unmatched syntax and links as written', () => {
-    expect(picture('2 * 3 # [a](b)')).toContain('>2 * 3 # [a](b)<');
+  it('keeps unmatched syntax and unfinished links as written', () => {
+    expect(picture('2 * 3 # [a](')).toContain('>2 * 3 # [a](<');
+  });
+  it('reads links, tags, tasks and highlight colours', () => {
+    const [line] = readText('**[Site](https://example.test/a)** [[Plan#Goal|the plan]] [Rel](A%20b.md) #work/now https://example.test/b ==🔴red==');
+    expect(line.runs.filter(run => run.link).map(run => [run.text, run.link, !!run.style.bold])).toEqual([
+      ['Site', { web: 'https://example.test/a' }, true],
+      ['the plan', { note: 'Plan', heading: 'Goal' }, false],
+      ['Rel', { note: 'A b.md', heading: undefined, relative: true }, false],
+      ['#work/now', { tag: 'work/now' }, false],
+      ['https://example.test/b', { web: 'https://example.test/b' }, false],
+    ]);
+    expect(line.runs.map(run => run.text).join('')).toBe(line.runs.length ? '**[Site](https://example.test/a)** [[Plan#Goal|the plan]] [Rel](A%20b.md) #work/now https://example.test/b ==🔴red==' : '');
+    expect(line.runs.find(run => run.text === 'red')?.style.highlight).toBe('red');
+    expect(readText('x\n- [ ] do')[1].runs.find(run => run.task)?.task).toEqual({ status: ' ', at: 4 });
+    const svg = picture('==🔴red== [[Plan]]');
+    expect(svg).toContain('fill="#f66c6c" fill-opacity=".4"');
+    expect(svg).toContain('text-decoration="underline">Plan<');
+  });
+  it('hands whole blocks to the note renderer and keeps every line in place', () => {
+    const blocks = ['```js\nlet a\n\nb\n```', '$$\nx^2\n$$', '| a | b |\n|---|---|\n| 1 | 2 |', '> [!tip] Hi\n> there', '```mermaid\ngraph TD\nA-->B\n```', 'Euler: $e^x$', '- [/] half\n- two'];
+    const source = blocks.map((block, i) => `line ${i}\n\n${block}\n`).join('\n');
+    const lines = readText(source);
+    expect(lines.filter(line => line.rich).map(line => line.embed)).toEqual(blocks);
+    expect(lines.filter(line => line.object).map(line => line.embed)).toEqual([blocks[1], blocks[4]]);
+    expect(lines.map(line => source.slice(line.from, line.to)).join('\n')).toBe(source);
+    expect(readText('costs $5 or 5 > 4 | 3').some(line => line.rich)).toBe(false);
+    expect(picture(blocks[0])).toContain('>let a<');
+  });
+  it('rewrites link targets and leaves labels, headings and code alone', () => {
+    const change = (target: string) => target === 'Old' || target === 'Old.md' ? 'New (1)' : undefined;
+    expect(changeLinks('[[Old#H|Old]] ![[Old]] [Old](Old.md#H) [x](<Old.md>) `[[Old]]` [[Older]]', change))
+      .toBe('[[New (1)#H|Old]] ![[New (1)]] [Old](New%20%281%29#H) [x](<New%20%281%29>) `[[Old]]` [[Older]]');
   });
   it('treats text with nothing to show as blank', () => {
     expect([isBlank(text('# ')), isBlank(text('#')), isBlank(text('- '))]).toEqual([true, false, false]);
@@ -173,6 +204,27 @@ describe('board sessions', () => {
     expect(board.items).toHaveLength(0);
     board.undo();
     expect(board.items).toMatchObject([{ text: 'Hi' }]);
+    await board.settle();
+  });
+  it('keeps undo history, with new names, when only links change on disk', async () => {
+    const board = new BoardSession('/v', 'A.board.svg', 0, 'one', [text('[[Old]]')]);
+    board.add({ ...stroke(), points: [[1.234, 5.678, .5]] } as BoardItem);
+    board.type(text('[[Old]] more') as never);
+    board.stopTyping();
+    vi.spyOn(desktop, 'saveEditable').mockResolvedValue('two');
+    await board.flush();
+    const read = vi.spyOn(desktop, 'readEditable');
+    const onDisk = (items: BoardItem[], revision: string) => read.mockResolvedValue({ revision, bytes: writeBoard(items).buffer as ArrayBuffer });
+    onDisk(board.items.map(item => item.type === 'text' ? { ...item, text: '[[New]] more' } : item), 'three');
+    await board.refresh();
+    expect(board.items[0]).toMatchObject({ text: '[[New]] more' });
+    board.undo();
+    expect(board.items[0]).toMatchObject({ text: '[[New]]' });
+    board.redo();
+    await board.flush();
+    onDisk([text('Something else')], 'four');
+    await board.refresh();
+    expect(board.canUndo).toBe(false);
     await board.settle();
   });
   it('takes outside changes only when there is nothing unsaved', async () => {

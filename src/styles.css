@@ -62,6 +62,9 @@
     --danger: #972d28; --shadow: #4f39322c; --task-blue: #3c6090;
   }
 }
+/* Saved whiteboards always hold light colours. Set only while one is being measured. Matches the light theme above. */
+.light-picture { color-scheme: light; --paper: #fffdfb; --inset: #f5f0ec; --raised: #f9f5f2; --line: #46333522; --ring: #48736f; --ink: #322b2c; --muted: #645855; --faint: #706465; --teal: #345e59; --teal-wash: #48736f1d; --accent: #a44e17; --code-number: #6d4a91; --danger: #972d28; --task-blue: #3c6090; }
+.still, .still *, .still *::before { transition: none !important; }
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }
 body { overflow: hidden; background: var(--base); color: var(--ink); font: 13px/1.45 var(--font); -webkit-font-smoothing: antialiased; }

@@ -1,6 +1,6 @@
-import { boardBounds, boardName, boardSuffix, codeScale, isBlank, readBoard, readPreviews, writeBoard, type BoardItem, type BoardText, type EmbedPreview, type MeasureText } from './board';
+import { boardName, boardSuffix, codeScale, isBlank, readBoard, readPreviews, writeBoard, type BoardItem, type BoardText, type EmbedPreview, type MeasureText } from './board';
 import { FileSession } from './file-session.svelte';
-import { textLines } from './board-text';
+import { changeLinks, textLines } from './board-text';
 import { desktop } from './native';
 import { joinPath } from './vault-tree';
 
@@ -13,11 +13,29 @@ export const measureText: MeasureText = (text, size, { bold, italic, code }) => 
   return canvas.measureText(text).width;
 };
 
+/** Which link targets differ between two versions of a board, or nothing if anything else does. */
+function renamedLinks(before: readonly BoardItem[], after: readonly BoardItem[]) {
+  const read = (items: readonly BoardItem[]) => {
+    const targets: [string, string][] = [];
+    const rest = items.map(item => item.type !== 'text' ? item : { ...item, text: changeLinks(item.text, (target, wiki) => {
+      targets.push([String(wiki), target]);
+      return '-';
+    }) });
+    return { targets, rest: JSON.stringify(rest) };
+  };
+  // Saving rounds positions, so compare what would be saved.
+  const old = read(readBoard(writeBoard(before)) ?? []), next = read(after);
+  if (old.rest !== next.rest || old.targets.length !== next.targets.length) return;
+  return new Map(old.targets.flatMap(([wiki, target], i): [string, string][] => target === next.targets[i][1] ? [] : [[`${wiki} ${target}`, next.targets[i][1]]]));
+}
+
 /** A board has no file until something is drawn or typed on it. */
 export class BoardSession extends FileSession {
   items = $state.raw<readonly BoardItem[]>([]);
   /** The board point at the top left of the pane, and the magnification. */
   view = $state.raw({ x: 0, y: 0, zoom: 1 });
+  /** Whether the board has been shown. The first showing fits everything; later ones keep the view. */
+  shown = false;
   private past = $state.raw<(readonly BoardItem[])[]>([]);
   private future = $state.raw<(readonly BoardItem[])[]>([]);
   previews: Map<string, EmbedPreview>;
@@ -29,8 +47,6 @@ export class BoardSession extends FileSession {
     super(root, path, modifiedMs, revision);
     this.items = items;
     this.previews = previews;
-    const bounds = boardBounds(items, measureText, previews);
-    if (bounds) this.view = { x: Math.min(0, bounds.x - 40), y: Math.min(0, bounds.y - 40), zoom: 1 };
   }
 
   override get dirty() { return super.dirty && (!!this.path || !this.items.every(isBlank)); }
@@ -109,6 +125,21 @@ export class BoardSession extends FileSession {
     this.changed();
   }
 
+  /** Keep undo and redo working after a linked file is renamed: older states must point at its new name too. */
+  relink(change: (target: string, wiki: boolean) => string | undefined) {
+    const known = new Map<BoardItem, BoardItem>();
+    const update = (item: BoardItem) => {
+      let next = known.get(item);
+      if (!next) {
+        const text = item.type === 'text' ? changeLinks(item.text, change) : '';
+        known.set(item, next = item.type === 'text' && text !== item.text ? { ...item, text } : item);
+      }
+      return next;
+    };
+    this.past = this.past.map(items => items.map(update));
+    this.future = this.future.map(items => items.map(update));
+  }
+
   protected async write() {
     const bytes = writeBoard(this.items, measureText, this.previews);
     if (this.path) {
@@ -139,11 +170,13 @@ export class BoardSession extends FileSession {
       if (!discard && (revision === this.revision || version !== this.version) || this.pending) return;
       const items = readBoard(bytes);
       if (!items) { this.problem = 'The file on disk is no longer an editable whiteboard.'; return; }
+      const renamed = discard ? undefined : renamedLinks(this.items, items);
       clearTimeout(this.timer);
       this.items = items;
       this.previews = readPreviews(bytes);
       this.revision = revision;
-      this.past = this.future = [];
+      if (renamed) this.relink((target, wiki) => renamed.get(`${wiki} ${target}`));
+      else this.past = this.future = [];
       this.typing = undefined;
       this.saved = ++this.version;
       this.problem = '';

@@ -1,12 +1,19 @@
-import { parser, Strikethrough } from '@lezer/markdown';
+import { Autolink, parser, Strikethrough, Table } from '@lezer/markdown';
 import type { Element } from '@lezer/markdown';
-import { markdownExtras } from './markdown-extras';
+import { webLink } from './html-preview';
+import { highlightColor, markdownExtras } from './markdown-extras';
+import { wikiMarkdown } from './preview';
+import { relativeLink, wikiTarget } from './preview-widgets';
+import { alternateTasks, taskStatus, type TaskStatus } from './tasks';
 
-// Board text is Markdown source. Every source line stays one line on the board.
-export type TextStyle = { bold?: boolean; italic?: boolean; strike?: boolean; code?: boolean; highlight?: boolean };
+// Board text is Markdown source. Simple lines are drawn by the board, one for one.
+// Blocks (code, maths, tables, quotes and callouts) go through the note renderer whole.
+export type TextStyle = { bold?: boolean; italic?: boolean; strike?: boolean; code?: boolean; highlight?: boolean | string };
+export type TextLink = { web: string } | { tag: string } | { note: string; heading?: string; relative?: boolean };
 /** `mark` runs are syntax: shown while editing, hidden otherwise. */
-export type TextRun = { from: number; to: number; text: string; style: TextStyle; mark?: boolean };
-export type TextLine = { from: number; to: number; scale: number; runs: TextRun[]; embed?: string };
+export type TextRun = { from: number; to: number; text: string; style: TextStyle; mark?: boolean; link?: TextLink; task?: { status: TaskStatus; at: number } };
+/** `embed` is source for the note renderer: a file embed or, when `rich`, a Markdown block. An `object` is dragged rather than selected as text. */
+export type TextLine = { from: number; to: number; scale: number; runs: TextRun[]; embed?: string; rich?: boolean; object?: boolean };
 
 const wikiEmbed = /^!\[\[([^\[\]]+)\]\]$/;
 const markdownEmbed = /^!\[((?:\\.|[^\]\\])*)\]\((?:<([^<>]+)>|((?:[^\s()\\]|\([^\s()]*\))+))(?:\s+"[^"]*")?\)$/;
@@ -28,46 +35,91 @@ export function embedTarget(source: string): { target: string; part?: string; la
 }
 
 const headingScale = [2, 1.5, 1.25, 1.1, 1, 1];
-const inline = parser.configure([Strikethrough, markdownExtras]);
+const inline = parser.configure([Table, alternateTasks, Strikethrough, Autolink, wikiMarkdown, markdownExtras]);
 const styles: Record<string, TextStyle> = {
   StrongEmphasis: { bold: true }, Emphasis: { italic: true }, Strikethrough: { strike: true },
-  InlineCode: { code: true }, ObsidianHighlight: { highlight: true },
+  InlineCode: { code: true },
 };
 const marks = new Set(['EmphasisMark', 'StrikethroughMark', 'CodeMark', 'HighlightMark']);
+
+const linkTarget = (url: string) => url.replace(/^<|>$/g, '').replace(/\\([()])/g, '$1');
 
 function readLine(source: string, start: number): TextLine {
   const embed = source.trim();
   if (embed.startsWith('![') && embedTarget(embed)) {
-    return { from: start, to: start + source.length, scale: 1, embed, runs: [{ from: start, to: start + source.length, text: source, style: {} }] };
+    return { from: start, to: start + source.length, scale: 1, embed, object: true, runs: [{ from: start, to: start + source.length, text: source, style: {} }] };
   }
   const runs: TextRun[] = [];
   const end = start + source.length;
-  const push = (from: number, to: number, style: TextStyle, mark?: boolean) => {
-    if (from < to) runs.push({ from, to, text: source.slice(from - start, to - start), style, ...(mark ? { mark } : {}) });
+  const push = (from: number, to: number, style: TextStyle, mark?: boolean, link?: TextLink) => {
+    if (from < to) runs.push({ from, to, text: source.slice(from - start, to - start), style, ...(mark ? { mark } : {}), ...(link ? { link } : {}) });
   };
   const heading = /^ {0,3}(#{1,6})[ \t]+/.exec(source);
-  const list = heading ? null : /^(\s*)[-*+] (?:\[([ xX])\] )?/.exec(source);
+  const list = heading ? null : /^(\s*)[-*+] (?:\[(.)\] )?/.exec(source);
   const base: TextStyle = heading ? { bold: true } : {};
   let at = start;
   if (heading) { at += heading[0].length; push(start, at, base, true); }
   else if (list) {
     const indent = start + list[1].length;
-    at += list[0].length;
+    const status = list[2] === undefined ? undefined : taskStatus(list[2]);
+    // An unknown status is just text after the bullet.
+    at += list[0].length - (list[2] !== undefined && !status ? 4 : 0);
     push(start, indent, base);
-    runs.push({ from: indent, to: at, text: list[2] === undefined ? '• ' : list[2] === ' ' ? '☐ ' : '☑ ', style: base });
+    runs.push({ from: indent, to: at, text: !status ? '• ' : status === ' ' ? '☐  ' : '☑  ', style: base,
+      ...(status ? { task: { status, at: at - 4 } } : {}) });
   }
-  const walk = (nodes: readonly Element[], from: number, to: number, style: TextStyle) => {
+  const text = (from: number, to: number) => source.slice(from - start, to - start);
+  const nameOf = (node: Element) => inline.nodeSet.types[node.type].name;
+  const childrenOf = (node: Element) => (node as unknown as { children?: readonly Element[] }).children ?? [];
+  const walk = (nodes: readonly Element[], from: number, to: number, style: TextStyle, link?: TextLink) => {
     for (const node of nodes) {
-      const name = inline.nodeSet.types[node.type].name;
-      const added = styles[name];
-      if (!added && !marks.has(name) && name !== 'Escape') continue; // Links, maths and HTML stay as written.
-      push(from, node.from, style);
-      from = node.to;
-      if (added) walk((node as unknown as { children: readonly Element[] }).children, node.from, node.to, { ...style, ...added });
-      else if (name === 'Escape') { push(node.from, node.from + 1, style, true); push(node.from + 1, node.to, style); }
-      else push(node.from, node.to, style, true);
+      const name = nameOf(node), children = childrenOf(node);
+      const plain = () => { push(from, node.from, style, false, link); from = node.to; };
+      if (styles[name]) {
+        plain();
+        walk(children, node.from, node.to, { ...style, ...styles[name] }, link);
+      } else if (name === 'ObsidianHighlight') {
+        plain();
+        const opened = children[0].to;
+        const { color, length } = highlightColor(text(opened, node.to - 2));
+        const marked = { ...style, highlight: color ?? true };
+        push(node.from, opened + length, marked, true);
+        walk(children.slice(1), opened + length, node.to, marked, link);
+      } else if (marks.has(name)) {
+        plain();
+        push(node.from, node.to, style, true);
+      } else if (name === 'Escape') {
+        plain();
+        push(node.from, node.from + 1, style, true);
+        push(node.from + 1, node.to, style, false, link);
+      } else if (link) continue;
+      else if (name === 'WikiLink') {
+        const { id, heading, pipe, incomplete } = wikiTarget(text(node.from + 2, node.to - 2));
+        if (incomplete) continue;
+        plain();
+        const label = node.from + 2 + (pipe < 0 ? 0 : pipe + 1);
+        push(node.from, label, style, true);
+        push(label, node.to - 2, style, false, { note: id, heading });
+        push(node.to - 2, node.to, style, true);
+      } else if (name === 'ObsidianTag') {
+        plain();
+        push(node.from, node.to, style, false, { tag: text(node.from + 1, node.to) });
+      } else if (name === 'Link' || name === 'Autolink' || name === 'URL') {
+        const url = name === 'URL' ? node : children.find(child => nameOf(child) === 'URL');
+        const brackets = children.filter(child => nameOf(child) === 'LinkMark');
+        const label = name === 'Link' ? { from: brackets[0]?.to, to: brackets[1]?.from } : url;
+        if (!url || !label || !(label.from < label.to)) continue; // Reference links stay as written.
+        const target = linkTarget(text(url.from, url.to));
+        const web = webLink(target), local = !web && name === 'Link' && relativeLink(target);
+        if (!web && !(local && (local.id || local.heading))) continue;
+        plain();
+        push(node.from, label.from, style, true);
+        walk(name === 'Link' ? children.filter(child => child.from >= label.from && child.to <= label.to) : [], label.from, label.to, style,
+          web ? { web } : { note: (local as { id: string }).id, heading: (local as { heading?: string }).heading, relative: true });
+        push(label.to, node.to, style, true);
+      } // Everything else stays as written.
     }
-    push(from, to, style);
+    push(from, to, style, false, link);
   };
   walk(inline.parseInline(source.slice(at - start), at), at, end, base);
   return { from: start, to: end, scale: heading ? headingScale[heading[1].length - 1] : 1, runs };
@@ -75,13 +127,79 @@ function readLine(source: string, start: number): TextLine {
 
 const parsed = new WeakMap<{ text: string }, TextLine[]>();
 
+const blockNames = new Set(['FencedCode', 'MathDisplay', 'Table', 'Blockquote', 'HorizontalRule', 'HTMLBlock']);
+const richInline = new Set(['MathInline', 'InlineHtmlSpan']);
+
+/** Whole-line ranges that only the note renderer can draw. */
+function richBlocks(text: string) {
+  const found: { from: number; to: number; object: boolean }[] = [];
+  const add = (from: number, to: number, object = false) => {
+    from = from && text.lastIndexOf('\n', from - 1) + 1; // A negative index would still search the first character.
+    const end = text.indexOf('\n', to > from && text[to - 1] === '\n' ? to - 1 : to);
+    const last = found.at(-1);
+    if (last && from <= last.to) { last.to = Math.max(last.to, end < 0 ? text.length : end); last.object &&= object; }
+    else found.push({ from, to: end < 0 ? text.length : end, object });
+  };
+  for (let block = inline.parse(text).topNode.firstChild; block; block = block.nextSibling) {
+    const { name, from, to } = block;
+    if (blockNames.has(name)) {
+      add(from, to, name === 'MathDisplay' || name === 'FencedCode' && /^[`~]{3,}[ \t]*mermaid[ \t]*(?:\n|$)/i.test(text.slice(from, to)));
+      continue;
+    }
+    // A list is drawn in one piece, since its lines mean nothing apart from each other.
+    const list = /List$/.test(name);
+    let whole = false;
+    block.cursor().iterate(node => {
+      // The board draws only plain bullets with ordinary tasks itself.
+      const task = node.name === 'TaskMarker' && (!/[ xX]/.test(text[node.from + 1]) || node.node.parent?.parent?.parent?.name === 'OrderedList');
+      if (!task && !richInline.has(node.name) && !blockNames.has(node.name)) return;
+      if (list) whole = true; else add(node.from, node.to);
+      return false;
+    });
+    if (whole) add(from, to);
+  }
+  return found;
+}
+
 export function readText(text: string): TextLine[] {
-  let at = 0;
-  return text.split('\n').map(line => {
-    const read = readLine(line, at);
-    at += line.length + 1;
-    return read;
-  });
+  const lines: TextLine[] = [];
+  const blocks = richBlocks(text);
+  for (let at = 0; at <= text.length;) {
+    const block = blocks.find(block => block.from === at);
+    const next = text.indexOf('\n', at);
+    const to = block?.to ?? (next < 0 ? text.length : next);
+    const source = text.slice(at, to);
+    lines.push(block ? { from: at, to, scale: 1, embed: source, rich: true, object: block.object, runs: [{ from: at, to, text: source, style: {} }] } : readLine(source, at));
+    at = to + 1;
+  }
+  return lines;
+}
+
+/** Rewrite where links and embeds point. `change` gets a decoded path without its heading, and returns a new one or nothing. */
+export function changeLinks(text: string, change: (target: string, wiki: boolean) => string | undefined): string {
+  const edits: { from: number; to: number; insert: string }[] = [];
+  inline.parse(text).iterate({ enter(node) {
+    const { name, from, to } = node;
+    if (name === 'WikiLink' || name === 'WikiEmbed') {
+      const start = from + (name === 'WikiEmbed' ? 3 : 2);
+      const path = /^[^#|]*/.exec(text.slice(start, to - 2))![0].replace(/\\$/, '');
+      const next = change(path.trim(), true);
+      if (next !== undefined) edits.push({ from: start, to: start + path.length, insert: next });
+    } else if (name === 'Link' || name === 'Image') {
+      const url = node.node.getChild('URL');
+      if (!url) return;
+      const raw = text.slice(url.from, url.to), angled = raw.startsWith('<');
+      const [path] = linkTarget(raw).split('#');
+      const id = relativeLink(path)?.id;
+      const next = id && change(id, false);
+      if (!next) return;
+      const encoded = next.split('/').map(part => encodeURIComponent(part).replace(/[()]/g, c => c === '(' ? '%28' : '%29')).join('/');
+      const hash = raw.indexOf('#');
+      edits.push({ from: url.from + (angled ? 1 : 0), to: hash < 0 ? url.to - (angled ? 1 : 0) : url.from + hash, insert: encoded });
+    }
+  } });
+  for (const { from, to, insert } of edits.sort((a, b) => b.from - a.from)) text = text.slice(0, from) + insert + text.slice(to);
+  return text;
 }
 
 /** Items are replaced rather than changed, so each needs parsing once. */
@@ -94,5 +212,5 @@ export function textLines(item: { text: string }): TextLine[] {
 export const shownRuns = (line: TextLine) => line.runs.filter(run => !run.mark);
 
 export function styleClass({ bold, italic, strike, code, highlight }: TextStyle) {
-  return [bold && 'bt-bold', italic && 'bt-italic', strike && 'bt-strike', code && 'bt-code', highlight && 'bt-highlight'].filter(Boolean).join(' ');
+  return [bold && 'bt-bold', italic && 'bt-italic', strike && 'bt-strike', code && 'bt-code', highlight && 'bt-highlight', typeof highlight === 'string' && `wb-highlight-${highlight}`].filter(Boolean).join(' ');
 }

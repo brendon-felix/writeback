@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { ChevronRight, FileText, Folder, FolderOpen, Paperclip } from 'lucide-svelte';
+  import { ChevronRight, FileText, Folder, FolderOpen, Paperclip, PenLine } from 'lucide-svelte';
   import { baseName, buildVaultTree, parentPath, treeRange, visibleTargets, type VaultEntry, type VaultFolder, type VaultTarget, type VaultTreeAction } from './vault-tree';
+  import { isBoard, shownName } from './board-picture';
   import type { NoteSummary } from './native';
   import type { VaultDrag } from './vault-drag';
   import type { VaultSort } from './vault-sort';
@@ -234,13 +235,13 @@
     {/each}
     {#each node.notes as note (note.id)}
       {@const path = note.path!}
-      {@const label = baseName(path)}
+      {@const label = shownName(path)}
       <li>
         <div class="tree-row" class:current={active === note.id} class:marked={selected.has(path)}>
           <button class="tree-main tree-note file-row" data-tree-path={path} type="button" title={path} draggable={!busy} aria-pressed={selected.size ? selected.has(path) : undefined}
             aria-current={active === note.id ? 'page' : undefined} onblur={() => { pending = undefined; }} onkeydown={(event) => keys(event, path, 'note', note.id)}
             aria-haspopup="menu" oncontextmenu={(event) => showMenu(event, path, 'note', note.id)} ondragstart={(event) => start(event, path, 'note', note.id)}
-            ondragend={finish} onclick={(event) => activate(event, path, 'note', note.id)}>{#if note.attachment}<Paperclip size={14} />{:else}<FileText size={14} />{/if}<span class="tree-label">{label}</span></button>
+            ondragend={finish} onclick={(event) => activate(event, path, 'note', note.id)}>{#if isBoard(path)}<PenLine size={14} />{:else if note.attachment}<Paperclip size={14} />{:else}<FileText size={14} />{/if}<span class="tree-label">{label}</span></button>
         </div>
       </li>
     {/each}

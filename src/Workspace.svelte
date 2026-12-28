@@ -34,8 +34,9 @@
   import { WorkbookSession } from './workbook-session.svelte';
   import BoardEditor from './BoardEditor.svelte';
   import { boardName, isBoard } from './board';
+  import { shownName } from './board-picture';
   import type { BoardEmbeds } from './board-embeds';
-  import { embedTarget } from './board-text';
+  import { changeLinks, embedTarget } from './board-text';
   import { BoardSession, openBoard } from './board-session.svelte';
   import { tableDelimiter } from './delimited-table';
   import { attachmentResolver, attachmentTab, catalogFiles, isWorkbook, reuseFiles, sameLinkTargets } from './attachment-tab';
@@ -624,7 +625,7 @@
     if ('galleryPath' in view) return baseName(view.galleryPath) || 'Gallery';
     if ('searchQuery' in view) return view.searchQuery.trim() || 'Search all notes';
     const workbook = fileSessions.get(view.id);
-    return card(view.id)?.title ?? (workbook ? baseName(workbook.path) || boardName : 'New tab');
+    return card(view.id)?.title ?? (workbook ? shownName(workbook.path) || boardName : 'New tab');
   }
   function nextTabKey() {
     let key: string;
@@ -1815,9 +1816,23 @@
     };
     return {
       stamp: source => {
-        const { file } = embedded(source);
-        return file ? `${file.id}:${file.modifiedMs}` : '';
+        const { link, file } = embedded(source);
+        if (link) return file ? `${file.id}:${file.modifiedMs}` : '';
+        // A Markdown block changes with everything it links to.
+        const files: string[] = [];
+        changeLinks(source, (target, wiki) => {
+          const file = card(boardFile(board, target, wiki) ?? '');
+          files.push(file ? `${file.id}:${file.modifiedMs}` : '');
+          return undefined;
+        });
+        return files.join('\n');
       },
+      follow: (link, inNewTab) => {
+        if ('web' in link) void desktop.openWeb(link.web).catch(reason => { error = String(reason); });
+        else if ('tag' in link) searchForTag(link.tag);
+        else follow(link.note, link.heading, link.relative, inNewTab);
+      },
+      missing: link => 'note' in link && !!link.note && !boardFile(board, link.note, !link.relative),
       open: source => {
         const { link } = embedded(source);
         if (link?.remote) void desktop.openWeb(link.target).catch(reason => { error = String(reason); });
@@ -1835,6 +1850,10 @@
           readOnly: true, onUpdate() {}, follow, searchTag: searchForTag,
           openWeb: url => { void desktop.openWeb(url).catch(reason => { error = String(reason); }); },
           wiki: { resolve, source: boardSource },
+          query: query => {
+            const drafts = searchDrafts();
+            return embeddedQuery(query, term => desktop.search(term, drafts));
+          },
           loadImage: async (path, wiki) => {
             const file = resolveAttachment(path, board.location, wiki);
             if (!file?.path) throw new Error('This attachment was not found inside the vault.');
@@ -1861,8 +1880,12 @@
 
   function boardCompletion(board: BoardSession) {
     return caretCompletionSource(async ({ kind, query }) => {
-      if (kind === 'tag') return [];
       const workspace = workspaceInfo;
+      if (kind === 'tag') {
+        // Boards aren't indexed, so there is no draft to leave out.
+        const tags = await completionTags(boardSource, '');
+        return workspaceInfo === workspace ? caretTagChoices(tags, query) : [];
+      }
       await loadAliasCatalog();
       if (workspaceInfo !== workspace) return [];
       return caretNoteChoices(kind, query, {
@@ -1918,7 +1941,7 @@
         if (workspaceInfo.kind !== 'folder' || workspaceInfo.root !== root || fileSessions.get(draft) !== session) return;
         const id = `attachment:${path}`, now = Date.now();
         ++catalogOrdinal; // A scan already under way may have missed this file.
-        replaceSummary({ id, title: baseName(path), path, group: 'Workspace', attachment: true, modifiedMs: now, createdMs: now });
+        replaceSummary({ id, title: shownName(path), path, group: 'Workspace', attachment: true, modifiedMs: now, createdMs: now });
         remapVaultEntries(new Map([[draft, id]]));
         persistLayout();
       },
@@ -2381,6 +2404,24 @@
     remapVaultEntries(mapping);
   }
 
+  /** Point the undo history of open boards at a renamed file. Call before the catalog changes, then run what it returns. */
+  function boardRelinker(path: string, destination: string | undefined) {
+    const files = resolveAttachment, notes = resolveWiki;
+    const boards = [...fileSessions.values()].flatMap(session => session instanceof BoardSession ? [{ session, from: session.location }] : []);
+    const known = new Map(summaries.map(file => [file.id, vaultPath(file)]));
+    return () => {
+      if (destination === undefined) return;
+      for (const { session, from } of boards) session.relink((target, wiki) => {
+        const id = files(target, from, wiki)?.id ?? notes(target, boardSource, from);
+        if (!id || known.get(id) !== path) return;
+        const now = (target: string) => vaultPath(card(boardFile(session, target, wiki) ?? ''));
+        if (now(target) === destination) return;
+        const bare = /\.(?:md|markdown)$/i.test(target) ? destination : destination.replace(/\.(?:md|markdown)$/i, '');
+        return [baseName(bare), bare, `/${bare}`, `/${destination}`].find(choice => !(wiki && /[#\[\]|]/.test(choice)) && now(choice) === destination);
+      });
+    };
+  }
+
   /** Renaming a file also rewrites links on boards. Pick up their new contents before anything is typed. */
   async function refreshBoards() {
     await Promise.all([...fileSessions.values()].map(session => session instanceof BoardSession ? session.refresh() : undefined));
@@ -2440,7 +2481,9 @@
       await saveBeforeVaultChange(affected, [path], true);
       if (quitting) return;
       const catalog = await desktop.changeVault({ kind: 'archive', root, path, parent });
+      const relink = boardRelinker(path, destination);
       reconcileVaultChange(catalog, affected, { path, entry: 'note' }, destination);
+      relink();
       const missed = applyVaultLinkUpdates(catalog);
         await refreshBoards();
       persistLayout();
@@ -2551,11 +2594,13 @@
         const catalog = await desktop.changeVault(action.kind === 'remove'
           ? { kind: 'remove', path, folder: entry === 'folder', destination: trash }
           : { kind: 'relocate', path, parent, name: filename, folder: entry === 'folder', ...(updateLinks ? { updateLinks } : {}) });
+        const relink = boardRelinker(path, updateLinks ? destination : undefined);
         reconcileVaultChange(catalog, affected, { path, entry }, destination);
+        relink();
         const missed = applyVaultLinkUpdates(catalog);
         await refreshBoards();
         message = action.kind === 'remove' ? `Moved to ${trash === 'vault' ? catalog.recovery ?? '.trash' : 'system trash'}`
-          : action.kind === 'rename' ? `Renamed to ${filename}` : `Moved to ${destination}`;
+          : action.kind === 'rename' ? `Renamed to ${shownName(filename)}` : `Moved to ${destination}`;
         if (catalog.linkUpdates?.length) message += ` · Updated links in ${catalog.linkUpdates.length} note(s)`;
         if (missed) message += ` · ${missed} note(s) could not be updated or refreshed.`;
       }
@@ -3895,7 +3940,7 @@
           {/if}
           {#if workspaceInfo.kind !== 'none' || active}<ChevronRight size={13} class={activePath ? undefined : 'path-separator'} aria-hidden="true" />{/if}
           {#if activePath}
-            <button type="button" class="note-title" title={`${activePath} — Rename file (F2)`} aria-label={`Rename ${baseName(activePath)}`} onclick={renameActiveNote}>{baseName(activePath)}</button>
+            <button type="button" class="note-title" title={`${activePath} — Rename file (F2)`} aria-label={`Rename ${shownName(activePath)}`} onclick={renameActiveNote}>{shownName(activePath)}</button>
           {:else}
             <strong title={activeNote?.path}>{searchVisible ? 'Search' : activeNote?.title ?? (activeBoard ? boardName : activeWorkbookPath ? baseName(activeWorkbookPath) : loaded && workspaceInfo.kind !== 'none' ? 'New tab' : 'Writeback')}</strong>
           {/if}

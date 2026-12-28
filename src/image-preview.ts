@@ -3,6 +3,7 @@ import { WidgetType } from '@codemirror/view';
 import type { EditorView } from '@codemirror/view';
 import { setWebLink, webLink } from './html-preview';
 import { sanitizedSvg } from './svg-preview';
+import { darkBoard, isBoard } from './board-picture';
 import { trackImageBackground } from './image-appearance';
 import { attachmentLink, ignoreAttachmentWidgetEvent } from './attachment-link';
 
@@ -40,7 +41,34 @@ export function imageSpec(rawPath: string, rawLabel: string, wiki = false) {
 }
 
 export type LocalImage = { label: string; path: string; mime: string; wiki: boolean; invert: boolean; width?: number; height?: number };
-const linkedImages = new WeakMap<HTMLElement, { url?: string; cancelled: boolean; appearance: ReturnType<typeof trackImageBackground> }>();
+type Pending = { url?: string; cancelled: boolean; appearance?: ReturnType<typeof trackImageBackground>; unwatch?: () => void };
+const linkedImages = new WeakMap<HTMLElement, Pending>();
+/** Both versions of a picture that follows the theme, for saving inside a whiteboard. */
+export const themedPictures = new WeakMap<HTMLImageElement, { light: HTMLImageElement; dark: HTMLImageElement }>();
+
+export async function svgPicture(doc: Document, svg: string) {
+  const img = doc.createElement('img'), url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  img.src = url;
+  try { await img.decode(); return img; } finally { URL.revokeObjectURL(url); }
+}
+
+/** Show a whiteboard in the app's colours, and follow the theme when it changes. */
+async function showBoard(img: HTMLImageElement, svg: string, pending: Pending) {
+  const doc = img.ownerDocument, theme = doc.defaultView?.matchMedia?.('(prefers-color-scheme: dark)');
+  const darkened = darkBoard(svg);
+  const show = () => {
+    if (pending.url) URL.revokeObjectURL(pending.url);
+    img.src = pending.url = URL.createObjectURL(new Blob([theme?.matches ? darkened : svg], { type: 'image/svg+xml' }));
+  };
+  try {
+    const [light, dark] = await Promise.all([svgPicture(doc, svg), svgPicture(doc, darkened)]);
+    themedPictures.set(img, { light, dark });
+  } catch { /* Only the saved copy goes without. */ }
+  if (pending.cancelled) return;
+  theme?.addEventListener('change', show);
+  pending.unwatch = () => theme?.removeEventListener('change', show);
+  show();
+}
 
 export class VaultImageWidget extends WidgetType {
   /** `file` is what the link resolves to, so the image loads again once a missing file appears. */
@@ -69,9 +97,9 @@ export class VaultImageWidget extends WidgetType {
       view.dispatch({ selection: { anchor: this.from } });
       view.focus();
     });
-    const pending: { url?: string; cancelled: boolean; appearance: ReturnType<typeof trackImageBackground> } = {
-      cancelled: false, appearance: trackImageBackground(preview),
-    };
+    const board = isBoard(this.spec.path);
+    // Boards bring their own dark colours, so their background needs no blending.
+    const pending: Pending = { cancelled: false, appearance: board ? undefined : trackImageBackground(preview) };
     linkedImages.set(span, pending);
     const error = (reason: unknown) => {
       if (pending.cancelled) return;
@@ -84,11 +112,16 @@ export class VaultImageWidget extends WidgetType {
     preview.addEventListener('load', () => { span.removeAttribute('aria-busy'); view.requestMeasure(); });
     preview.addEventListener('error', () => error('This is not a readable image.'));
     const load = view.state.facet(loadVaultImage);
-    void load?.(this.spec.path, this.spec.wiki).then(bytes => {
+    void load?.(this.spec.path, this.spec.wiki).then(async bytes => {
       if (pending.cancelled) return;
       const contents = this.spec.mime === 'image/svg+xml' ? sanitizedSvg(bytes) : bytes;
-      pending.url = URL.createObjectURL(new Blob([contents], { type: this.spec.mime }));
-      preview.src = pending.url;
+      if (board) {
+        await showBoard(preview, contents as string, pending);
+        if (pending.cancelled) return;
+      } else {
+        pending.url = URL.createObjectURL(new Blob([contents], { type: this.spec.mime }));
+        preview.src = pending.url;
+      }
       attachmentLink(span, this.spec.path, this.spec.wiki, this.spec.label);
       span.replaceChildren(preview);
       view.requestMeasure();
@@ -100,7 +133,8 @@ export class VaultImageWidget extends WidgetType {
     const pending = linkedImages.get(dom);
     if (pending) {
       pending.cancelled = true;
-      pending.appearance.destroy();
+      pending.appearance?.destroy();
+      pending.unwatch?.();
       if (pending.url) URL.revokeObjectURL(pending.url);
     }
   }

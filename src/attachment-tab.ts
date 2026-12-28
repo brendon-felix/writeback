@@ -1,4 +1,5 @@
 import { attachmentSpec } from './attachment-preview';
+import { shownName } from './board-picture';
 import { imageSpec } from './image-preview';
 import type { NoteSummary, VaultCatalog } from './native';
 import { baseName, nearestPath, outerFolders, parentPath } from './vault-tree';
@@ -16,7 +17,7 @@ export function attachmentTab(path: string) {
 
 export function catalogFiles(catalog: VaultCatalog): NoteSummary[] {
   const entry = (path: string, generic = false): NoteSummary => ({
-    id: `attachment:${path}`, title: baseName(path), path, group: 'Workspace', attachment: true,
+    id: `attachment:${path}`, title: shownName(path), path, group: 'Workspace', attachment: true,
     ...(generic ? { generic: true } : {}),
     modifiedMs: catalog.attachmentTimes?.[path]?.modifiedMs ?? 0, createdMs: catalog.attachmentTimes?.[path]?.createdMs,
   });

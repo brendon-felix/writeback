@@ -4,13 +4,16 @@ import { caretCompletions } from './caret-completions';
 import { EditorState, RangeSetBuilder } from '@codemirror/state';
 import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { readText, styleClass } from './board-text';
+import { markdownLanguage } from './editor';
 
 function decorate(view: EditorView): DecorationSet {
   const set = new RangeSetBuilder<Decoration>();
   for (const line of readText(view.state.sliceDoc())) {
     if (line.scale !== 1) set.add(line.from, line.from, Decoration.line({ attributes: { style: `font-size: ${line.scale}em` } }));
-    for (const { from, to, style, mark } of line.runs) {
-      const name = `${styleClass(style)}${mark ? ' bt-mark' : ''}`.trim();
+    // Code and tables line up in a fixed-width font.
+    const fixed = line.rich && /^\s*(?:[`~]{3}|\|)/.test(line.embed!);
+    for (const { from, to, style, mark, link } of line.runs) {
+      const name = `${styleClass(fixed ? { code: true } : style)}${mark ? ' bt-mark' : ''}${link ? ' bt-link' : ''}`.trim();
       if (name) set.add(from, to, Decoration.mark({ class: name }));
     }
   }
@@ -33,7 +36,7 @@ const theme = EditorView.theme({
 export function boardInput(parent: HTMLElement, typed: (text: string) => void,
   reveal: (caret: { left: number; top: number; bottom: number }) => void, completion?: CompletionSource) {
   const extensions = [
-    caretCompletions(completion, false), history(), keymap.of([...defaultKeymap, ...historyKeymap]), styling, theme,
+    markdownLanguage, caretCompletions(completion), history(), keymap.of([...defaultKeymap, ...historyKeymap]), styling, theme,
     EditorState.lineSeparator.of('\n'),
     EditorView.contentAttributes.of({ 'aria-label': 'Whiteboard text' }),
     EditorView.updateListener.of(update => {
