@@ -60,6 +60,10 @@
     ['Open Folder as Vault', `${mod} ${alt} O`], ['Focus mode', `${mod} ${alt} F`], ['Toggle sidebar', `${mod} B`],
     ['Focus file tree / return to note', `${mod} Shift E`], ['Navigate file tree', '↑ ↓ ← →', ...(modal ? ['j k h l'] : [])],
     ['Refresh note', `${mod} R`], ['Full screen', mod === '⌘' ? '⌃ ⌘ F' : 'F11'],
+    ['Whiteboard: select / draw / erase', `${alt} V`, `${alt} D`, `${alt} X`], ['Whiteboard: line / arrow', `${alt} L`, `${alt} A`],
+    ['Whiteboard: shape / rectangle / ellipse', `${alt} S`, `${alt} R`, `${alt} O`], ['Whiteboard: colour', `${alt} 1–6`],
+    ['Whiteboard: thinner / thicker', `${alt} [`, `${alt} ]`], ['Whiteboard: grid / snapping', `${mod} '`, `${mod} Shift '`],
+    ['Whiteboard: zoom to fit / actual size', `${alt} 0`, `${mod} 0`],
     ...(mod === '⌘' ? [['Minimize / hide', '⌘ M', '⌘ H']] : []), ['Quit', `${mod} Q`],
   ]);
 

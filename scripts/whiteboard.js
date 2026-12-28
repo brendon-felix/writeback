@@ -125,6 +125,30 @@ async (page) => page.evaluate(async () => {
     await press('Line'); await press('Elbow');
     assert(find(arrow).route === 'elbow' && find(arrow).from, 'Changing the route lost the selection or the attachment');
 
+    // Shortcuts start something new without touching the selection, and leave text being edited alone.
+    const alt = (code, name) => key(name, { code, altKey: true });
+    const isOn = name => target.querySelector(`.board-tools [aria-label="${name}"]`).getAttribute('aria-pressed') === 'true';
+    await press('Select');
+    await click([find(right).x + find(right).width / 2, find(right).y]);
+    await alt('KeyR', 'r');
+    assert(isOn('Shape') && find(right).kind === 'ellipse', 'The rectangle shortcut changed the selected ellipse');
+    for (const [code, name] of [['KeyV', 'Select'], ['KeyX', 'Erase'], ['KeyA', 'Line'], ['KeyD', 'Draw']]) {
+      await alt(code, code.at(-1).toLowerCase());
+      assert(isOn(name), `${code} did not choose ${name}`);
+    }
+    await alt('BracketRight', ']');
+    assert(JSON.parse(localStorage.getItem('writeback.board')).size === 14, 'The thickness shortcut did not work');
+    await alt('BracketLeft', '[');
+
+    // Tooltips name a control and its keys.
+    const erase = target.querySelector('[aria-label="Erase"]');
+    erase.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    await new Promise(resolve => setTimeout(resolve, 550));
+    const label = target.querySelector('.board-tip'), box = label?.getBoundingClientRect();
+    assert(label?.textContent === 'EraseAlt X' && box.bottom < erase.getBoundingClientRect().top && box.left >= 0, 'The tooltip is missing or misplaced');
+    erase.closest('.board-tools').dispatchEvent(new PointerEvent('pointerleave'));
+    assert(!target.querySelector('.board-tip'), 'The tooltip stayed');
+
     // Escape also abandons a line started over text, and typing or undo can't disturb a drag.
     session.add({ id: 'label', type: 'text', color: 'ink', size: 20, x: 600, y: 420, text: 'A label' });
     const amount = session.items.length;

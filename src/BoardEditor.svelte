@@ -8,7 +8,9 @@
   import { gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
   import { headPath, lineMiddles, linePath, nearestAnchor } from './board-lines';
-  import { loadOptions, saveOptions, type BoardOptions, type BoardTool } from './board-options';
+  import { boardShortcut, type BoardShortcut } from './board-shortcuts';
+  import { tip, tooltips } from './board-tooltip';
+  import { loadOptions, saveOptions, thicknesses, type BoardOptions, type BoardTool } from './board-options';
   import { shownRuns, styleClass, textLines, type TextLink, type TextRun } from './board-text';
   import { taskAppearance } from './tasks';
   import { measureText, type BoardSession } from './board-session.svelte';
@@ -220,6 +222,23 @@
     if (applies.length) { if (applies.includes(true)) change(item => ({ ...item, ...changes(item) }) as BoardItem); }
     else if (size && tool === 'erase') tool = 'draw';
     focus();
+  }
+
+  function useShortcut(shortcut: BoardShortcut) {
+    if (typeof shortcut === 'object') { chooseColor(shortcut.color); return; }
+    if (shortcut === 'fit') { zoomToFit(); return; }
+    if (shortcut === 'thinner' || shortcut === 'thicker') {
+      const { size } = current;
+      const next = shortcut === 'thicker' ? thicknesses.find(step => step > size) : thicknesses.filter(step => step < size).at(-1);
+      if (next) chooseOption({ size: next });
+      return;
+    }
+    // Unlike the menus, these start something new rather than changing what is selected.
+    if (shortcut !== 'select') chosen = new Set();
+    chooseTool(shortcut === 'arrow' ? 'line' : shortcut === 'rectangle' || shortcut === 'ellipse' ? 'shape' : shortcut);
+    if (shortcut === 'line') chooseOption({ head: false, tail: false });
+    else if (shortcut === 'arrow') chooseOption({ head: true });
+    else if (shortcut === 'rectangle' || shortcut === 'ellipse') chooseOption({ shape: shortcut });
   }
 
   /** Change the magnification, keeping one point on screen still: the pointer, or the middle of the board. */
@@ -644,6 +663,14 @@
       return;
     }
     if (editing) return;
+    const shortcut = boardShortcut(event, mod === '⌘');
+    if (shortcut) {
+      event.preventDefault();
+      event.stopPropagation();
+      toolbar?.close();
+      useShortcut(shortcut);
+      return;
+    }
     if (event.key === 'Tab') {
       // With no text to indent, Tab reaches the toolbar, unless a click has just placed the caret.
       if (placed) event.preventDefault();
@@ -808,11 +835,11 @@
   <BoardTools bind:this={toolbar} {tool} options={current} color={edited?.color ?? (selected[0]?.color ?? color)} {mod} canUndo={session.canUndo} canRedo={session.canRedo}
     onTool={chooseTool} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} />
   <!-- svelte-ignore a11y_no_static_element_interactions (keeps toolbar clicks off the canvas and the text focused) -->
-  <div class="board-tools zoom glass" onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()}>
-    <button type="button" aria-label="Zoom out" title={`Zoom out (${mod} −)`} disabled={session.view.zoom <= minZoom} onclick={() => zoomStep(false)}><Minus size={15} /></button>
-    <button type="button" class="percent" aria-label={session.view.zoom === 1 ? 'Zoom to fit' : 'Actual size'} title={session.view.zoom === 1 ? 'Zoom to fit' : `Actual size (${mod} 0)`}
+  <div class="board-tools zoom glass" use:tooltips onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()}>
+    <button type="button" aria-label="Zoom out" {...tip('Zoom out', `${mod} −`)} disabled={session.view.zoom <= minZoom} onclick={() => zoomStep(false)}><Minus size={15} /></button>
+    <button type="button" class="percent" aria-label={session.view.zoom === 1 ? 'Zoom to fit' : 'Actual size'} {...session.view.zoom === 1 ? tip('Zoom to fit', `${mod === '⌘' ? '⌥' : 'Alt'} 0`) : tip('Actual size', `${mod} 0`)}
       onclick={() => session.view.zoom === 1 ? zoomToFit() : zoomTo(1)}>{Math.round(session.view.zoom * 100)}%</button>
-    <button type="button" aria-label="Zoom in" title={`Zoom in (${mod} +)`} disabled={session.view.zoom >= maxZoom} onclick={() => zoomStep(true)}><Plus size={15} /></button>
+    <button type="button" aria-label="Zoom in" {...tip('Zoom in', `${mod} +`)} disabled={session.view.zoom >= maxZoom} onclick={() => zoomStep(true)}><Plus size={15} /></button>
   </div>
   {#if session.problem}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keeps clicks off the canvas) -->
@@ -878,6 +905,8 @@
   .board-input:not(.editing), .board-input:not(.editing) :global(*) { pointer-events: none; }
   .board-input.editing { user-select: text; -webkit-user-select: text; cursor: text; }
   .board-input.idle { opacity: 0; }
+  .board :global(.board-tip) { position: absolute; z-index: 2; display: flex; align-items: center; gap: 6px; width: max-content; max-width: calc(100% - 16px); padding: 5px 8px; border-radius: 7px; color: var(--ink); font-size: 12px; pointer-events: none; }
+  .board :global(.board-tip kbd) { padding: 2px 4px; border-radius: 4px; background: var(--teal-wash); color: var(--muted); }
   .board-hint { position: absolute; inset: 45% 0 auto; margin: 0; text-align: center; color: var(--faint); font-size: 14px; pointer-events: none; }
   .board-tools { position: absolute; bottom: 20px; left: 50%; translate: -50%; display: flex; gap: 2px; padding: 4px; border-radius: 12px; cursor: default; }
   .board-tools button { display: grid; place-items: center; width: 32px; height: 28px; border-radius: 8px; color: var(--muted); }
