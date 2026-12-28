@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { namedAttachment } from './attachment-names';
-import { boardBounds, copyItems, darkBoard, followAnchors, isBlank, itemFrame, itemInside, itemTouches, lineRoutes, moveItem, moveItems, readBoard, readPreviews, resizeItem, shapeKinds, shapePath, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardLine, type BoardShape, type BoardStroke, type BoardText } from './board';
+import { boardBounds, copyItems, darkBoard, followAnchors, isBlank, itemFrame, itemInside, itemTouches, limitScale, lineRoutes, moveItem, moveItems, readBoard, readPreviews, resizeItem, resizeText, shapeKinds, shapePath, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardLine, type BoardShape, type BoardStroke, type BoardText } from './board';
 import { headPath } from './board-lines';
-import { changeLinks, embedTarget, readText } from './board-text';
+import { changeLinks, embedKind, embedTarget, readText, sizeEmbed, textRows } from './board-text';
 import { BoardSession } from './board-session.svelte';
 import { desktop } from './native';
 import { sanitizedSvg } from './svg-preview';
@@ -431,4 +431,70 @@ it('keeps a preview for each size of rendered Markdown', () => {
   const both = new Map([...small, [`40|${table}`, { width: 90, height: 130, svg: '<g/>' }]]);
   const read = readPreviews(writeBoard(items, undefined, both));
   expect(items.map(item => textBounds(item, undefined, read).height)).toEqual([60, 130]);
+});
+
+describe('resizing text and embeds', () => {
+  const measure = (value: string, size: number) => [...value].length * size / 2;
+  const box = (value: string, more: Partial<BoardText> = {}) => ({ ...text(value), ...more }) as BoardText;
+  const shown = (item: BoardText) => textRows(item, measure).map(row => row.pieces.map(piece => piece.text).join(''));
+  const drawn = (key: string, width: number, height: number) => new Map([[key, { width, height, svg: '<g/>' }]]);
+
+  it('wraps words, long words, bullets and Japanese at the width', () => {
+    expect(shown(box('one two three', { width: 80 }))).toEqual(['one two', 'three']);
+    expect(shown(box('abcdefghijkl', { width: 50 }))).toEqual(['abcde', 'fghij', 'kl']);
+    expect(shown(box('日本語日本語', { width: 40 })).join('')).toBe('日本語日本語');
+    expect(shown(box('日本語日本語', { width: 40 })).length).toBeGreaterThan(1);
+    const [first, second] = textRows(box('- one two', { width: 60 }), measure);
+    expect([first.indent, second.indent]).toEqual([0, 20]);
+    expect(shown(box('a **bold word** b', { width: 60 })).join(' ').replace(/ +/g, ' ')).toBe('a bold word b');
+  });
+  it('uses the same rows for bounds, caret offsets and the saved picture', () => {
+    const item = box('one two three', { width: 80 });
+    expect(textBounds(item, measure)).toEqual({ x: 5, y: 50, width: 80, height: 54 });
+    expect(textOffset(item, 5, 50 + 30, measure)).toBe(8);
+    expect(textOffset(item, 900, 55, measure)).toBe(7);
+    const file = writeBoard([item], measure);
+    expect(source(file).replace(/<metadata.*<\/metadata>/, '').match(/<tspan/g)).toHaveLength(2);
+    expect(readBoard(file)).toEqual([item]);
+  });
+  it('rejects malformed sizes', () => {
+    const file = source(writeBoard([box('Hi', { width: 80 })]));
+    for (const width of ['0', '-1', '"80"', 'null']) expect(readBoard(new TextEncoder().encode(file.replace('"width":80', `"width":${width}`))), width).toBeUndefined();
+  });
+  it('rewraps from the sides and scales from the corners', () => {
+    const item = box('one two three'), from = textBounds(item, measure);
+    const side = resizeText(item, { x: -1, y: 0 }, from, { width: 80, height: from.height }, measure);
+    expect(side).toMatchObject({ size: 20, width: 80, x: from.x + from.width - 80, y: 50 });
+    const corner = resizeText(side, { x: 1, y: 1 }, textBounds(side, measure), { width: 160, height: 108 }, measure);
+    expect(corner).toMatchObject({ size: 40, width: 160 });
+    expect(shown(corner)).toEqual(shown(side));
+  });
+  it('writes picture sizes into the source and leaves the rest alone', () => {
+    expect(sizeEmbed('![[A.png]]', 300)).toBe('![[A.png|300]]');
+    expect(sizeEmbed('![[A.png#invert|Plan|300x200]]', 150, 100)).toBe('![[A.png#invert|Plan|150x100]]');
+    expect(sizeEmbed('![](a.png)', 300)).toBe('![300](a.png)');
+    expect(sizeEmbed('![Plan](a.png#invert "T")', 300)).toBe('![Plan|300](a.png#invert "T")');
+    expect(sizeEmbed('![[A.png|Plan|300]]')).toBe('![[A.png|Plan]]');
+    const item = box('![[A.png|Plan]]'), previews = drawn(item.text, 200, 108), from = textBounds(item, measure, previews);
+    const next = resizeText(item, { x: 1, y: 0 }, from, { width: 400, height: from.height }, measure, previews);
+    expect(next.text).toBe('![[A.png|Plan|400]]');
+    expect(next).not.toHaveProperty('width');
+    expect(textBounds(next, measure, previews)).toMatchObject({ width: 400, height: 208 });
+  });
+  it('stretches notes freely, and keeps their previews apart by size', () => {
+    const item = box('![[Note]]'), previews = drawn(item.text, 300, 200);
+    const next = resizeText(item, { x: 1, y: 1 }, textBounds(item, measure, previews), { width: 420, height: 120 }, measure, previews);
+    expect(next).toMatchObject({ text: '![[Note]]', width: 420, height: 120 });
+    const both = new Map([...previews, ['' + ':420:120|![[Note]]', { width: 420, height: 120, svg: '<rect/>' }]]);
+    const read = readPreviews(writeBoard([item, { ...next, id: 'u' }], measure, both));
+    expect([...read.keys()]).toEqual([...both.keys()]);
+  });
+  it('knows what each embed is', () => {
+    const kind = (value: string) => embedKind(readText(value)[0]);
+    expect(['![[A.png]]', '![[A.mp4]]', '![[A.mp3]]', '![[A.pdf]]', '![[Note]]', '![](https://example.test/a.png)'].map(kind)).toEqual(['picture', 'picture', 'bar', 'box', 'box', 'fixed']);
+  });
+  it('holds a group to what its text can take', () => {
+    expect(limitScale([shape(), box('Hi')], .1)).toBe(.4);
+    expect(limitScale([shape()], .1)).toBe(.1);
+  });
 });

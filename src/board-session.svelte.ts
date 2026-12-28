@@ -82,8 +82,20 @@ export class BoardSession extends FileSession {
   /** Change several items as one undo step. */
   replace(items: readonly BoardItem[]) {
     this.remember();
+    // A resize leaves a size for every step of the way.
+    if ([...this.previews.values()].some(({ rough }) => rough)) {
+      const used = new Set(items.flatMap(item => item.type === 'text' ? textLines(item).flatMap(line => line.embed === undefined ? [] : [previewKey(line, item)]) : []));
+      this.previews = new Map([...this.previews].filter(([key, { rough }]) => !rough || used.has(key)));
+    }
     this.items = this.follow(items);
     this.changed();
+  }
+
+  /** Note the size of an embed at once, since its picture takes a moment. */
+  embedSized(key: string, width: number, height: number) {
+    const known = this.previews.get(key);
+    if (known && (!known.rough || known.width === width && known.height === height)) return;
+    this.previews = new Map(this.previews).set(key, { width, height, svg: '', stale: true, rough: true });
   }
 
   /** Remember how an embed looks. Only one never drawn before, or drawn by an older version, is worth a save; merely opening a board shouldn't change its file. */
@@ -91,7 +103,7 @@ export class BoardSession extends FileSession {
     const known = this.previews.get(key), first = !known || known.stale;
     this.previews = new Map(this.previews).set(key, preview);
     this.items = this.follow(this.items);
-    if (first && this.items.some(item => item.type === 'text' && textLines(item).some(line => line.embed !== undefined && previewKey(line, item.size) === key))) this.changed();
+    if (first && this.items.some(item => item.type === 'text' && textLines(item).some(line => line.embed !== undefined && previewKey(line, item) === key))) this.changed();
   }
 
   /** Typing in one text box is a single undo step. */
@@ -150,7 +162,7 @@ export class BoardSession extends FileSession {
   }
 
   protected async write() {
-    const bytes = writeBoard(this.items, measureText, this.previews);
+    const bytes = writeBoard(this.items, measureText, new Map([...this.previews].filter(([, { rough }]) => !rough)));
     if (this.path) {
       // Reading back a new file may have failed after it was created.
       if (!this.revision) this.revision = (await desktop.readEditable(this.root, this.path)).revision;

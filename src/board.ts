@@ -1,15 +1,17 @@
 import { getStroke } from 'perfect-freehand';
 import { boardColors, highlightColors, type BoardColor } from './board-picture';
 import { anchorPoint, headPath, lineInside, lineOutline, linePath, lineTouches } from './board-lines';
-import { shownRuns, textLines, type TextLine, type TextStyle } from './board-text';
+import { embedKind, embedPicture, loneEmbed, shareLines, shownRuns, sizeEmbed, textLines, textRows, type EmbedKind, type MeasureText, type TextLine, type TextRow } from './board-text';
 
+export type { MeasureText } from './board-text';
 export { boardColors, colorStyle, darkBoard, isBoard, type BoardColor } from './board-picture';
 
 // A board is an ordinary SVG picture. Its <metadata> holds the editable
 // strokes and text; the drawing around it is regenerated on every save.
 export type BoardPoint = [x: number, y: number, pressure: number];
 export type BoardStroke = { id: string; type: 'stroke'; color: BoardColor; size: number; pressure: boolean; points: BoardPoint[] };
-export type BoardText = { id: string; type: 'text'; color: BoardColor; size: number; x: number; y: number; text: string };
+/** Text wraps at `width` if it has one. `height` is only for a lone box, such as a note, which scrolls if it holds more. */
+export type BoardText = { id: string; type: 'text'; color: BoardColor; size: number; x: number; y: number; text: string; width?: number; height?: number };
 export type Point = { x: number; y: number };
 export const shapeKinds = ['rectangle', 'rounded', 'ellipse', 'diamond', 'triangle'] as const;
 export type ShapeKind = (typeof shapeKinds)[number];
@@ -25,7 +27,7 @@ export type LineRoute = (typeof lineRoutes)[number];
 export type BoardLine = { id: string; type: 'line'; route: LineRoute; color: BoardColor; size: number; nodes: Point[]; tail: boolean; head: boolean; from?: Anchor; to?: Anchor };
 export type BoardItem = BoardStroke | BoardText | BoardShape | BoardLine;
 /** How an embed last looked, by its source. It gives the saved picture something to show and is redrawn while the board is open. */
-export type EmbedPreview = { width: number; height: number; svg: string; /** Drawn by an older version, so worth saving again. */ stale?: boolean };
+export type EmbedPreview = { width: number; height: number; svg: string; /** Drawn by an older version or at another size, so worth saving again. */ stale?: boolean; /** Only measured so far. */ rough?: boolean };
 export type Previews = ReadonlyMap<string, EmbedPreview>;
 export type Bounds = { x: number; y: number; width: number; height: number };
 
@@ -95,62 +97,98 @@ export function shapePath(shape: BoardShape): string {
   return `M${shapeOutline(shape).map(point => `${round(point.x)} ${round(point.y)}`).join('L')}Z`;
 }
 
-export type MeasureText = (text: string, size: number, style: TextStyle) => number;
 const estimate: MeasureText = (text, size) => [...text].reduce((width, char) => width + (char.codePointAt(0)! > 0x2e7f ? 1 : .62), 0) * size;
 
 const noPreviews: Previews = new Map();
 const usualSize = 20;
 export const minTextSize = 8, maxTextSize = 400;
-/** Rendered Markdown grows with its text, so each size has a preview of its own. */
-export const previewKey = (line: TextLine, size: number) => line.rich && size !== usualSize ? `${size}|${line.embed}` : line.embed!;
+/** The space above and below an embed, which doesn't grow with a picture. */
+const embedPad = 8;
+const minPicture = 16, maxPicture = { width: 1920, height: 1440 };
 
-function preview(line: TextLine, size: number, previews: Previews): EmbedPreview | undefined {
-  if (line.embed === undefined) return;
-  const known = previews.get(previewKey(line, size));
-  if (known || !line.rich) return known;
-  // Until this size has been drawn, scale another.
-  for (const [key, { width, height, svg }] of previews) {
-    const from = key === line.embed ? usualSize : key.endsWith(`|${line.embed}`) ? Number(key.slice(0, -line.embed.length - 1)) : 0;
-    if (!(from > 0)) continue;
-    const scale = size / from;
-    return { width: width * scale, height: height * scale, svg: `<g transform="scale(${scale})">${svg}</g>`, stale: true };
-  }
+/** How a text item takes a new size. Only `text` rewraps; the rest are lone embeds. */
+export function resizeKind(item: BoardText): EmbedKind | 'fixed' | 'text' {
+  const lone = loneEmbed(item);
+  return lone ? embedKind(lone) : 'text';
 }
-const rows = (line: TextLine) => line.rich ? line.embed!.split('\n') : undefined;
-const lineTall = (line: TextLine, size: number, previews: Previews) => preview(line, size, previews)?.height ?? line.scale * size * lineHeight * (rows(line)?.length ?? 1);
 
-function lineWidth(line: TextLine, size: number, measure: MeasureText, previews: Previews) {
-  const embed = preview(line, size, previews);
+const boxHeight = (item: BoardText) => item.height && resizeKind(item) === 'box' ? item.height : undefined;
+const keyOf = (source: string, size?: number, width?: number, height?: number) => {
+  const prefix = `${size ?? ''}${width || height ? `:${width ?? ''}:${height ?? ''}` : ''}`;
+  return prefix ? `${prefix}|${source}` : source;
+};
+const ownSize = (line: TextLine, { size }: BoardText) => line.rich && size !== usualSize ? size : undefined;
+/** Rendered Markdown grows with its text, and any embed can be held to a width or height, so each has a preview of its own. */
+export const previewKey = (line: TextLine, item: BoardText) => keyOf(line.embed!, ownSize(line, item), item.width, boxHeight(item));
+
+function preview(line: TextLine, item: BoardText, previews: Previews): EmbedPreview | undefined {
+  if (line.embed === undefined) return;
+  const key = previewKey(line, item), known = previews.get(key);
+  if (known && !known.rough) return known;
+  // Until this size has been drawn, adapt another.
+  const picture = line.rich ? undefined : embedPicture(line.embed), plain = picture && sizeEmbed(line.embed);
+  let found: EmbedPreview | undefined, foundSize = usualSize;
+  for (const [other, drawn] of previews) {
+    if (drawn.rough) continue;
+    const start = picture ? other.indexOf('![') : other.length - line.embed.length;
+    const source = other.slice(start), prefix = /^([\d.]*)(?::([\d.]*):[\d.]*)?\|$/.exec(other.slice(0, start));
+    if (start < 0 || start && !prefix || (picture ? sizeEmbed(source) !== plain : source !== line.embed)) continue;
+    found = drawn;
+    foundSize = Number(prefix?.[1]) || usualSize;
+    if (Number(prefix?.[2] ?? 0) === (item.width ?? 0)) break;
+  }
+  if (!found) return known;
+  let { width, height } = found, scale = line.rich ? item.size / foundSize : 1;
+  if (picture) {
+    width = Math.min(picture.width ?? width, item.width ?? Infinity);
+    scale = width / found.width;
+    height = (picture.width && picture.height ? width * picture.height / picture.width : (height - embedPad) * scale) + embedPad;
+  } else if (line.rich) { width *= scale; height *= scale; }
+  else if (item.width && embedKind(line) === 'picture') { scale = item.width / width; width = item.width; height *= scale; }
+  else { width = item.width ?? width; height = boxHeight(item) ?? height; }
+  if (known) ({ width, height } = known);
+  return { width, height, svg: scale === 1 ? found.svg : `<g transform="scale(${scale})">${found.svg}</g>`, stale: true };
+}
+const sourceRows = (line: TextLine) => line.rich ? line.embed!.split('\n') : undefined;
+const rowTall = ({ line }: TextRow, item: BoardText, previews: Previews) => preview(line, item, previews)?.height ?? line.scale * item.size * lineHeight * (sourceRows(line)?.length ?? 1);
+
+function rowWidth({ line, pieces }: TextRow, item: BoardText, measure: MeasureText, previews: Previews) {
+  const embed = preview(line, item, previews);
   if (embed) return embed.width;
-  const source = rows(line);
-  if (source) return Math.max(...source.map(row => measure(row, size, {})));
-  return shownRuns(line).reduce((width, run) => width + measure(run.text, size * line.scale, run.style), 0);
+  const source = sourceRows(line);
+  if (source) return Math.max(...source.map(row => measure(row, item.size, {})));
+  return (line.embed === undefined ? pieces : shownRuns(line).map(run => ({ run, text: run.text })))
+    .reduce((width, { run, text }) => width + measure(text, item.size * line.scale, run.style), 0);
 }
 
 export function textBounds(item: BoardText, measure: MeasureText = estimate, previews = noPreviews): Bounds {
-  const lines = textLines(item);
-  return { x: item.x, y: item.y, width: Math.max(...lines.map(line => lineWidth(line, item.size, measure, previews))),
-    height: lines.reduce((height, line) => height + lineTall(line, item.size, previews), 0) };
+  const rows = textRows(item, measure);
+  return { x: item.x, y: item.y, width: item.width ?? Math.max(...rows.map(row => rowWidth(row, item, measure, previews))),
+    height: rows.reduce((height, row) => height + rowTall(row, item, previews), 0) };
 }
+
+/** Whether every embed in an item has been drawn, so its size is known. */
+export const isDrawn = (item: BoardText, previews: Previews) => textLines(item).every(line => line.embed === undefined || line.rich || !!preview(line, item, previews));
 
 /** The place in the source nearest a point on the formatted text. */
 export function textOffset(item: BoardText, x: number, y: number, measure: MeasureText = estimate, previews = noPreviews): number {
-  const lines = textLines(item);
+  const rows = textRows(item, measure);
   let bottom = item.y;
-  const line = lines.find(line => y < (bottom += lineTall(line, item.size, previews))) ?? lines[lines.length - 1];
+  const row = rows.find(row => y < (bottom += rowTall(row, item, previews))) ?? rows[rows.length - 1], { line, pieces } = row;
   if (line.embed !== undefined) return line.to;
-  const runs = shownRuns(line);
-  let left = item.x;
-  for (const run of runs) {
-    const width = (length: number) => measure(run.text.slice(0, length), item.size * line.scale, run.style);
-    if (x < left + width(run.text.length)) {
+  const offset = ({ run, start }: (typeof pieces)[number], column: number) => start + column === run.text.length ? run.to : Math.min(run.to, run.from + start + column);
+  let left = item.x + row.indent;
+  for (const piece of pieces) {
+    const { run, text } = piece, width = (length: number) => measure(text.slice(0, length), item.size * line.scale, run.style);
+    if (x < left + width(text.length)) {
       let column = 0;
-      while (column < run.text.length && left + (width(column) + width(column + 1)) / 2 < x) column++;
-      return column === run.text.length ? run.to : Math.min(run.to, run.from + column);
+      while (column < text.length && left + (width(column) + width(column + 1)) / 2 < x) column++;
+      return offset(piece, column);
     }
-    left += width(run.text.length);
+    left += width(text.length);
   }
-  return line.to;
+  const last = pieces.at(-1);
+  return last && rows[rows.indexOf(row) + 1]?.line === line ? offset(last, last.text.length) : line.to;
 }
 
 function extent(points: readonly Point[]): Bounds {
@@ -293,15 +331,80 @@ export function moveItems(items: readonly BoardItem[], ids: ReadonlySet<string>,
   });
 }
 
+/** Rounded up, so that text which just fitted still does. */
+const tenth = (value: number) => Math.ceil(value * 10 - 1e-6) / 10;
+
+/** The pictures in an item at the size they are shown, and the shape their labels ask for. */
+const pictures = (item: BoardText, previews: Previews) => textLines(item).flatMap(line => {
+  const picture = line.rich || line.embed === undefined ? undefined : embedPicture(line.embed);
+  const width = picture && (preview(line, item, previews)?.width ?? picture.width);
+  return width ? [{ line, width, height: picture.width && picture.height ? width * picture.height / picture.width : undefined }] : [];
+});
+
+/** Hold a scale to what every item can take, so that they keep their places. */
+export function limitScale(items: readonly BoardItem[], scale: number, previews = noPreviews): number {
+  let least = 0, most = Infinity;
+  const allow = (value: number, low: number, high: number) => { least = Math.max(least, Math.min(1, low / value)); most = Math.min(most, Math.max(1, high / value)); };
+  for (const item of items) {
+    if (item.type !== 'text') continue;
+    if (resizeKind(item) === 'text' || loneEmbed(item)?.rich) allow(item.size, minTextSize, maxTextSize);
+    for (const { width, height } of pictures(item, previews)) {
+      allow(width, minPicture, maxPicture.width);
+      if (height) allow(height, minPicture, maxPicture.height);
+    }
+  }
+  return Math.max(least, Math.min(most, scale));
+}
+
+/** Scale everything in a text item alike. Pictures keep their size in their source, as they do in notes. */
+function scaleText(item: BoardText, scale: number, measure?: MeasureText, previews = noPreviews): BoardText {
+  const kind = resizeKind(item), next = { ...item };
+  if (kind === 'fixed') return next;
+  if (kind === 'text' || loneEmbed(item)!.rich) {
+    next.size = Math.max(minTextSize, Math.min(maxTextSize, item.size * scale));
+    if (item.width) next.width = tenth(item.width * scale);
+  }
+  const found = pictures(item, previews);
+  if (kind === 'picture' && found.length) { delete next.width; delete next.height; }
+  for (const { line, width, height } of found.reverse()) {
+    const size = (value: number, most: number) => Math.max(1, Math.min(most, Math.round(value * scale)));
+    const source = sizeEmbed(line.embed!, size(width, maxPicture.width), height && size(height, maxPicture.height));
+    next.text = next.text.slice(0, line.from) + next.text.slice(line.from, line.to).replace(line.embed!, () => source) + next.text.slice(line.to);
+  }
+  if (kind !== 'text' && !loneEmbed(item)!.rich && !found.length) {
+    const box = textBounds(item, measure, previews);
+    next.width = tenth(box.width * scale);
+    if (kind === 'box') next.height = tenth((boxHeight(item) ?? preview(loneEmbed(item)!, item, previews)?.height ?? box.height) * scale);
+  }
+  shareLines(item, next);
+  return next;
+}
+
+/** Drag an edge or corner of one text item from its old frame to a new size. Text rewraps, boxes stretch and pictures keep their proportions. */
+export function resizeText(item: BoardText, { x, y }: Point, from: Bounds, to: { width: number; height: number }, measure?: MeasureText, previews = noPreviews): BoardText {
+  const kind = resizeKind(item), whole = kind === 'picture' || kind === 'text' && !!x && !!y;
+  let next: BoardText;
+  if (whole) next = scaleText(item, limitScale([item], x ? to.width / from.width : to.height / from.height, previews), measure, previews);
+  else {
+    next = { ...item, width: tenth(Math.max(kind === 'text' ? item.size * 2 : 80, x ? to.width : from.width)) };
+    if (kind === 'box' && y) next.height = tenth(Math.max(40, to.height - from.height + (preview(loneEmbed(item)!, item, previews)?.height ?? from.height)));
+    shareLines(item, next);
+  }
+  // Keep the opposite side where it was, whatever size this came to.
+  const { width, height } = textBounds(next, measure, previews);
+  const place = (way: number, start: number, old: number, length: number) => way < 0 ? start + old - length : way || !whole ? start : start + (old - length) / 2;
+  return { ...next, x: place(x, from.x, from.width, width), y: place(y, from.y, from.height, height) };
+}
+
 /** Fit an item to a new frame, given the frame it was in. Ink keeps its thickness. */
-export function resizeItem<T extends BoardItem>(item: T, from: Bounds, to: Bounds): T {
+export function resizeItem<T extends BoardItem>(item: T, from: Bounds, to: Bounds, measure?: MeasureText, previews?: Previews): T {
   const across = from.width ? to.width / from.width : 1, down = from.height ? to.height / from.height : 1;
   const mapX = (x: number) => to.x + (x - from.x) * across, mapY = (y: number) => to.y + (y - from.y) * down;
   if (item.type === 'stroke') return { ...item, points: item.points.map(([x, y, p]): BoardPoint => [mapX(x), mapY(y), p]) };
   if (item.type === 'line') return { ...item, nodes: item.nodes.map(({ x, y }) => ({ x: mapX(x), y: mapY(y) })) };
   const x = mapX(item.x), y = mapY(item.y);
   if (item.type === 'shape') return { ...item, x, y, width: item.width * across, height: item.height * down };
-  return { ...item, x, y, size: Math.max(minTextSize, Math.min(maxTextSize, item.size * Math.min(across, down))) };
+  return { ...scaleText(item, Math.min(across, down), measure, previews), x, y } as T;
 }
 
 /** Bring attached line ends to where their items are now, and let go of items that are gone. */
@@ -352,15 +455,15 @@ const fillOf = ({ color }: BoardItem) => color === 'ink' ? '' : ` fill="${boardC
 function writeText(item: BoardText, measure: MeasureText = estimate, previews: Previews, ids: ReadonlyMap<string, number>) {
   let top = item.y;
   const behind: string[] = [], spans: string[] = [];
-  for (const line of textLines(item)) {
-    const embed = preview(line, item.size, previews);
+  for (const { line, indent, pieces } of textRows(item, measure)) {
+    const embed = preview(line, item, previews);
     if (embed) {
-      behind.push(`<use href="#embed-${ids.get(previewKey(line, item.size))}" x="${round(item.x)}" y="${round(top)}"${line.rich ? fillOf(item) : ''}/>`);
+      behind.push(`<use href="#embed-${ids.get(previewKey(line, item))}" x="${round(item.x)}" y="${round(top)}"${line.rich ? fillOf(item) : ''}/>`);
       top += embed.height;
       continue;
     }
     const size = item.size * line.scale;
-    const source = rows(line);
+    const source = sourceRows(line);
     if (source) {
       for (const row of source) {
         spans.push(`<tspan x="${round(item.x)}" y="${round(top + size * 1.03)}" font-size="${round(size)}">${xml(row)}</tspan>`);
@@ -368,8 +471,8 @@ function writeText(item: BoardText, measure: MeasureText = estimate, previews: P
       }
       continue;
     }
-    let x = item.x, first = true;
-    for (const { text, style, link } of shownRuns(line)) {
+    let x = item.x + indent, first = true;
+    for (const { run: { style, link }, text } of line.embed === undefined ? pieces : shownRuns(line).map(run => ({ run, text: run.text }))) {
       const width = measure(text, size, style);
       if (style.highlight) behind.push(`<rect x="${round(x)}" y="${round(top + size * .1)}" width="${round(width)}" height="${round(size * 1.15)}" rx="3" fill="${typeof style.highlight === 'string' ? `${highlightColors[style.highlight]}" fill-opacity=".4` : '#f3d98b'}"/>`);
       const attributes = [
@@ -398,7 +501,7 @@ function writeInk(item: BoardStroke | BoardShape | BoardLine): string {
 }
 
 function saved(item: BoardItem) {
-  if (item.type === 'text') return { ...item, x: round(item.x), y: round(item.y) };
+  if (item.type === 'text') return { ...item, x: round(item.x), y: round(item.y), ...(item.width ? { width: round(item.width) } : {}), ...(item.height ? { height: round(item.height) } : {}) };
   if (item.type === 'shape') return { ...item, x: round(item.x), y: round(item.y), width: round(item.width), height: round(item.height) };
   if (item.type === 'line') return mapAnchors({ ...item, nodes: item.nodes.map(({ x, y }) => ({ x: round(x), y: round(y) })) },
     anchor => ({ ...anchor, at: Math.round(anchor.at * 1e4) / 1e4 }));
@@ -411,10 +514,10 @@ export function writeBoard(all: readonly BoardItem[], measure?: MeasureText, pre
   const bounds = boardBounds(items, measure, previews) ?? { x: 0, y: 0, width: 640, height: 400 };
   const x = Math.floor(bounds.x - margin), y = Math.floor(bounds.y - margin);
   const width = Math.ceil(bounds.width + margin * 2), height = Math.ceil(bounds.height + margin * 2);
-  const used = new Map<string, EmbedPreview & { source: string; size?: number }>();
+  const used = new Map<string, EmbedPreview & { source: string; size?: number; fit?: { width?: number; height?: number } }>();
   for (const item of items) if (item.type === 'text') for (const line of textLines(item)) {
-    const shown = preview(line, item.size, previews), key = previewKey(line, item.size);
-    if (shown) used.set(key, { ...shown, source: line.embed!, ...(key === line.embed ? {} : { size: item.size }) });
+    const shown = preview(line, item, previews), size = ownSize(line, item), { width } = item, height = boxHeight(item);
+    if (shown) used.set(previewKey(line, item), { ...shown, source: line.embed!, ...(size ? { size } : {}), ...(width || height ? { fit: { width, height } } : {}) });
   }
   const ids = new Map([...used.keys()].map((key, i) => [key, i]));
   // Leave plenty of room under the file limit for ink; past this, previews keep only their text.
@@ -427,7 +530,7 @@ export function writeBoard(all: readonly BoardItem[], measure?: MeasureText, pre
   const data = {
     version: formatVersion,
     items: items.map(saved),
-    ...(used.size ? { previews: [...used.values()].some(({ stale }) => stale) ? 1 : previewVersion, embeds: [...used.values()].map(({ source, width, height, size }) => ({ source, width, height, ...(size ? { size } : {}) })) } : {}),
+    ...(used.size ? { previews: [...used.values()].some(({ stale }) => stale) ? 1 : previewVersion, embeds: [...used.values()].map(({ source, width, height, size, fit }) => ({ source, width, height, ...(size ? { size } : {}), ...(fit ? { fit } : {}) })) } : {}),
   };
   const ink = items.flatMap(item => item.type === 'text' ? [] : [writeInk(item)]);
   const texts = items.flatMap(item => item.type === 'text' ? [writeText(item, measure, previews, ids)] : []);
@@ -448,8 +551,9 @@ function readItem(value: any): BoardItem | undefined {
   if (!value || typeof value.id !== 'string' || typeof value.color !== 'string' || !Object.hasOwn(boardColors, value.color) || !finite(value.size) || value.size <= 0) return;
   const { id, color, size } = value;
   if (value.type === 'text') {
-    const { x, y, text } = value;
-    return finite(x, y) && typeof text === 'string' ? { id, type: 'text', color, size, x, y, text } : undefined;
+    const { x, y, text, width, height } = value;
+    if (!finite(x, y) || typeof text !== 'string' || ![width, height].every(side => side === undefined || finite(side) && side > 0)) return;
+    return { id, type: 'text', color, size, x, y, text, ...(width ? { width } : {}), ...(height ? { height } : {}) };
   }
   if (value.type === 'shape') {
     const { kind, filled, x, y, width, height } = value;
@@ -493,7 +597,8 @@ export function readPreviews(bytes: ArrayBuffer | Uint8Array): Map<string, Embed
     if (Array.isArray(embeds)) embeds.forEach((value, i) => {
       const drawing = parsed.getElementById(`embed-${i}`);
       if (!drawing || typeof value?.source !== 'string' || !finite(value.width, value.height) || !(value.width > 0) || !(value.height > 0)) return;
-      previews.set(finite(value.size) ? `${value.size}|${value.source}` : value.source, { width: value.width, height: value.height, svg: drawing.innerHTML, ...(drawn === previewVersion ? {} : { stale: true }) });
+      const side = (value: unknown) => finite(value) && value as number > 0 ? value as number : undefined;
+      previews.set(keyOf(value.source, side(value.size), side(value.fit?.width), side(value.fit?.height)), { width: value.width, height: value.height, svg: drawing.innerHTML, ...(drawn === previewVersion ? {} : { stale: true }) });
     });
   } catch { /* Previews are redrawn when the board is shown. */ }
   return previews;

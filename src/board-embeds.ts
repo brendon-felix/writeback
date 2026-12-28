@@ -1,16 +1,17 @@
 import type { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { xml, type EmbedPreview } from './board';
-import type { TextLink } from './board-text';
+import { embedPicture, sizeEmbed, type TextLink } from './board-text';
 import { invertPixels } from './image-appearance';
-import { themedPictures } from './image-preview';
+import { resizeImage, themedPictures } from './image-preview';
 
-const rasters = new WeakMap<Element, string>();
+const rasters = new WeakMap<Element, { url: string; shown: number }>();
 
 /** A small copy of a picture already on screen, so the saved SVG shows it without the linked file. */
 function raster(element: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement, shown: number, invert = false, longest = 900): string | undefined {
   const known = rasters.get(element);
-  if (known) return known;
+  // A picture made larger since needs more detail.
+  if (known && shown <= known.shown * 1.25) return known.url;
   const [width, height] = element instanceof HTMLImageElement ? [element.naturalWidth, element.naturalHeight]
     : element instanceof HTMLVideoElement ? [element.videoWidth, element.videoHeight] : [element.width, element.height];
   if (!width || !height || element instanceof HTMLVideoElement && element.readyState < 2) return;
@@ -29,7 +30,7 @@ function raster(element: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement
     // Only PNG keeps transparency everywhere, but it is large for photos.
     const url = clear ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', .8);
     if (url.length > 1_500_000 && longest > 300) return raster(element, shown, invert, longest * .6);
-    if (element instanceof HTMLImageElement) rasters.set(element, url);
+    if (element instanceof HTMLImageElement) rasters.set(element, { url, shown });
     return url;
   } catch { return; } // Some engines refuse to read back certain pictures.
 }
@@ -114,11 +115,18 @@ function mathPicture(math: Element, zoom: number): { left: number; top: number; 
 }
 const edges = ({ left, top, right, bottom }: DOMRect) => ({ left, top, right, bottom });
 
+/** What scrolls inside an embed that is held to a height. */
+export const scrollers = ':is(.wb-note-embed, .wb-attachment, .wb-web-embed)';
+
 /** Saved boards are always light, whatever the app shows, so measure in light colours. Nothing is painted in between. */
 export function capturePreview(node: HTMLElement): EmbedPreview | undefined {
   node.classList.add('still', 'light-picture');
+  // The saved picture shows the top of anything that scrolls.
+  const scrolled = [...node.querySelectorAll<HTMLElement>(scrollers)].map(element => ({ element, top: element.scrollTop, left: element.scrollLeft }));
+  for (const { element } of scrolled) element.scrollTop = element.scrollLeft = 0;
   try { return drawPreview(node); }
   finally {
+    for (const { element, top, left } of scrolled) { element.scrollTop = top; element.scrollLeft = left; }
     node.classList.remove('light-picture');
     void node.offsetWidth; // Settle on the app's colours before transitions come back.
     node.classList.remove('still');
@@ -242,7 +250,9 @@ function drawPreview(node: HTMLElement): EmbedPreview | undefined {
     }
     emit();
   }
-  return { width: Math.ceil(d(box.width)), height: Math.ceil(d(box.height)), svg: parts.join('') };
+  const width = Math.ceil(d(box.width)), height = Math.ceil(d(box.height)), svg = parts.join('');
+  // An inner SVG crops what it holds.
+  return { width, height, svg: node.matches('.tall') ? `<svg width="${width}" height="${height}">${svg}</svg>` : svg };
 }
 
 export type BoardEmbeds = {
@@ -258,7 +268,7 @@ export type BoardEmbeds = {
 
 type Embedded = { /** What its preview is saved under. */ key: string; source: string; stamp: string };
 
-export function embedHost(embeds: BoardEmbeds, captured: (key: string, preview: EmbedPreview) => void) {
+export function embedHost(embeds: BoardEmbeds, captured: (key: string, preview: EmbedPreview) => void, sized: (key: string, width: number, height: number) => void) {
   return (node: HTMLElement, initial: Embedded) => {
     let current = initial;
     let view: EditorView | undefined;
@@ -273,7 +283,11 @@ export function embedHost(embeds: BoardEmbeds, captured: (key: string, preview: 
         if (preview) captured(current.key, preview);
       }, 350);
     };
-    const resized = new ResizeObserver(changed);
+    const resized = new ResizeObserver(([entry]) => {
+      const [size] = entry.borderBoxSize;
+      if (size.inlineSize && size.blockSize && !node.querySelector('[aria-busy="true"]')) sized(current.key, Math.ceil(size.inlineSize), Math.ceil(size.blockSize));
+      changed();
+    });
     const mutated = new MutationObserver(changed);
     resized.observe(node);
     mutated.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy', 'src'] });
@@ -286,11 +300,19 @@ export function embedHost(embeds: BoardEmbeds, captured: (key: string, preview: 
     return {
       update(next: Embedded) {
         if (next.source === current.source && next.stamp === current.stamp) {
-          if (next.key !== current.key) { current = next; changed(); }
+          if (next.key !== current.key) {
+            current = next;
+            // Observing afresh reports the size even if it is the same.
+            resized.unobserve(node);
+            resized.observe(node);
+          }
           return;
         }
+        const picture = next.stamp === current.stamp && embedPicture(next.source);
+        const same = picture && embedPicture(current.source) && sizeEmbed(next.source) === sizeEmbed(current.source);
         current = next;
-        load();
+        if (same && resizeImage(node, picture)) { resized.unobserve(node); resized.observe(node); }
+        else load();
       },
       destroy() { clearTimeout(timer); resized.disconnect(); mutated.disconnect(); view?.destroy(); },
     };

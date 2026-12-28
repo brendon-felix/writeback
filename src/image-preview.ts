@@ -41,7 +41,7 @@ export function imageSpec(rawPath: string, rawLabel: string, wiki = false) {
 }
 
 export type LocalImage = { label: string; path: string; mime: string; wiki: boolean; invert: boolean; width?: number; height?: number };
-type Pending = { url?: string; cancelled: boolean; appearance?: ReturnType<typeof trackImageBackground>; unwatch?: () => void };
+type Pending = { spec: LocalImage; url?: string; cancelled: boolean; appearance?: ReturnType<typeof trackImageBackground>; unwatch?: () => void };
 const linkedImages = new WeakMap<HTMLElement, Pending>();
 /** Both versions of a picture that follows the theme, for saving inside a whiteboard. */
 export const themedPictures = new WeakMap<HTMLImageElement, { light: HTMLImageElement; dark: HTMLImageElement }>();
@@ -70,6 +70,21 @@ async function showBoard(img: HTMLImageElement, svg: string, pending: Pending) {
   show();
 }
 
+function sizeImage(img: HTMLImageElement, { width, height }: { width?: number; height?: number }) {
+  if (width) img.width = width; else img.removeAttribute('width');
+  if (width && height) img.height = height; else img.removeAttribute('height');
+  img.style.aspectRatio = width && height ? `${width} / ${height}` : '';
+}
+
+/** Give a picture that is already showing a new size without loading it again. */
+export function resizeImage(root: HTMLElement, { width, height }: { width?: number; height?: number }): boolean {
+  const span = root.querySelector<HTMLElement>('.wb-image'), img = span?.querySelector('img'), pending = span && linkedImages.get(span);
+  if (!img || !pending || span.hasAttribute('aria-busy')) return false;
+  Object.assign(pending.spec, { width, height });
+  sizeImage(img, pending.spec);
+  return true;
+}
+
 export class VaultImageWidget extends WidgetType {
   /** `file` is what the link resolves to, so the image loads again once a missing file appears. */
   constructor(readonly spec: LocalImage, readonly from: number, readonly file?: string) { super(); }
@@ -86,11 +101,7 @@ export class VaultImageWidget extends WidgetType {
     const preview = doc.createElement('img');
     preview.alt = this.spec.label;
     preview.decoding = 'async';
-    if (this.spec.width) preview.width = this.spec.width;
-    if (this.spec.height && this.spec.width) {
-      preview.height = this.spec.height;
-      preview.style.aspectRatio = `${this.spec.width} / ${this.spec.height}`;
-    }
+    sizeImage(preview, this.spec);
     span.textContent = this.spec.label;
     span.setAttribute('aria-busy', 'true');
     span.addEventListener('dblclick', () => {
@@ -99,7 +110,7 @@ export class VaultImageWidget extends WidgetType {
     });
     const board = isBoard(this.spec.path);
     // Boards bring their own dark colours, so their background needs no blending.
-    const pending: Pending = { cancelled: false, appearance: board ? undefined : trackImageBackground(preview) };
+    const pending: Pending = { spec: this.spec, cancelled: false, appearance: board ? undefined : trackImageBackground(preview) };
     linkedImages.set(span, pending);
     const error = (reason: unknown) => {
       if (pending.cancelled) return;

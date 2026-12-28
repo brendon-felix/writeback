@@ -1,10 +1,13 @@
 import { Autolink, parser, Strikethrough, Table } from '@lezer/markdown';
 import type { Element } from '@lezer/markdown';
+import { attachmentSpec } from './attachment-preview';
 import { webLink } from './html-preview';
+import { imageSpec } from './image-preview';
 import { highlightColor, markdownExtras } from './markdown-extras';
 import { wikiMarkdown } from './preview';
 import { relativeLink, wikiTarget } from './preview-widgets';
 import { alternateTasks, taskStatus, type TaskStatus } from './tasks';
+import { providerEmbed } from './web-embed';
 
 // Board text is Markdown source. Simple lines are drawn by the board, one for one.
 // Blocks (code, maths, tables, quotes and callouts) go through the note renderer whole.
@@ -32,6 +35,40 @@ export function embedTarget(source: string): { target: string; part?: string; la
     try { target = decodeURIComponent(target); part = part && decodeURIComponent(part); } catch { return; }
   }
   return target ? { target, part, label: label.trim(), wiki: !!wiki, remote } : undefined;
+}
+
+/** An embed line's picture, with the size its label asks for, or nothing if it isn't a local picture. */
+export function embedPicture(source: string): { width?: number; height?: number } | undefined {
+  const embed = embedTarget(source);
+  return embed && !embed.remote ? imageSpec(embed.target.replaceAll('#', '_'), embed.label, true) : undefined;
+}
+
+/** Write a picture's size into its embed as `|300` or `|300x200`, or take it out. The label and everything else stay as written. */
+export function sizeEmbed(source: string, width?: number, height?: number): string {
+  const markdown = markdownEmbed.exec(source), pipe = source.indexOf('|');
+  const from = markdown ? 2 : pipe < 0 ? source.length - 2 : pipe - (source[pipe - 1] === '\\' ? 1 : 0), to = markdown ? 2 + markdown[1].length : source.length - 2;
+  const label = source.slice(from, to), old = (markdown ? /(^|\\?\|)\s*[1-9]\d{0,3}(?:x[1-9]\d{0,3})?\s*$/i : /(\\?\|)\s*[1-9]\d{0,3}(?:x[1-9]\d{0,3})?\s*$/i).exec(label);
+  const rest = old ? label.slice(0, old.index) : label;
+  const size = width ? `${old?.[1] ?? (markdown && !rest ? '' : '|')}${width}${height ? `x${height}` : ''}` : '';
+  return source.slice(0, from) + rest + size + source.slice(to);
+}
+
+/** How an embed takes a new size: a `picture` keeps its proportions, a `box` stretches freely and a `bar` only gets wider. */
+export type EmbedKind = 'picture' | 'box' | 'bar';
+const kinds = new WeakMap<TextLine, EmbedKind | 'fixed'>();
+export function embedKind(line: TextLine): EmbedKind | 'fixed' {
+  let kind = kinds.get(line);
+  if (kind) return kind;
+  const embed = line.embed === undefined || line.rich ? undefined : embedTarget(line.embed);
+  if (!embed) kind = line.object ? 'picture' : 'fixed'; // Equations and diagrams.
+  else if (embed.remote) kind = providerEmbed(embed.target, embed.label) ? 'box' : 'fixed';
+  else if (embedPicture(line.embed!)) kind = 'picture';
+  else {
+    const file = attachmentSpec(embed.target.replaceAll('#', '_'), '')?.kind;
+    kind = file === 'video' || file === 'canvas' ? 'picture' : file === 'audio' ? 'bar' : file || embed.wiki ? 'box' : 'fixed';
+  }
+  kinds.set(line, kind);
+  return kind;
 }
 
 const headingScale = [2, 1.5, 1.25, 1.1, 1, 1];
@@ -209,7 +246,95 @@ export function textLines(item: { text: string }): TextLine[] {
   return lines;
 }
 
+/** Items that differ only in size or place share one parse. */
+export function shareLines(from: { text: string }, to: { text: string }) {
+  const lines = parsed.get(from);
+  if (lines && from.text === to.text) parsed.set(to, lines);
+}
+
+/** The line of an item that holds an embed or a drawing and nothing else. */
+export function loneEmbed(item: { text: string }): TextLine | undefined {
+  const lines = textLines(item).filter(line => line.embed !== undefined || line.from < line.to && line.runs.some(run => run.text.trim()));
+  return lines.length === 1 && lines[0].object ? lines[0] : undefined;
+}
+
 export const shownRuns = (line: TextLine) => line.runs.filter(run => !run.mark);
+
+export type MeasureText = (text: string, size: number, style: TextStyle) => number;
+/** The part of a run on one row, from `start` in the run's text. */
+export type TextPiece = { run: TextRun; start: number; text: string };
+/** One row on the board. A line has several if it wraps; an embed always has one. */
+export type TextRow = { key: string; line: TextLine; indent: number; pieces: TextPiece[] };
+
+const eastAsian = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}';
+/** Text up to each place a row may end: after spaces and hyphens, and around Chinese and Japanese characters. */
+const chunks = new RegExp(`[「『（【〈《]*[${eastAsian}][、。，．！？：；）」』】〉》…ー]*\\s*|[^\\s${eastAsian}]+?(?:-(?=\\p{L})|(?=[${eastAsian}])|\\s+|$)|\\s+`, 'gu');
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function wrapLine(line: TextLine, size: number, limit: number, measure: MeasureText): Omit<TextRow, 'key'>[] {
+  const runs = shownRuns(line), rows: Omit<TextRow, 'key'>[] = [];
+  let row: Omit<TextRow, 'key'> = { line, indent: 0, pieces: [] }, used = 0, empty = true, hang = 0;
+  const add = (run: TextRun, start: number, text: string, width: number) => {
+    const last = row.pieces.at(-1);
+    if (last?.run === run) last.text += text; else row.pieces.push({ run, start, text });
+    used += width;
+  };
+  const next = () => {
+    // Spaces at the end of a row take no room.
+    for (let last = row.pieces.at(-1); last && !(last.text = last.text.trimEnd()); last = row.pieces.at(-1)) row.pieces.pop();
+    rows.push(row);
+    row = { line, indent: hang, pieces: [] };
+    used = hang;
+    empty = true;
+  };
+  // Wrapped list items line up after their bullet.
+  const bullet = runs.findIndex((run, i) => i < 2 && (run.task || run.text === '• '));
+  const first = bullet === 1 && runs[0].text.trim() ? 0 : bullet + 1;
+  for (const run of runs.slice(0, first)) add(run, 0, run.text, measure(run.text, size, run.style));
+  if (used <= limit / 2) hang = used;
+  let index = first, column = 0;
+  for (const [chunk] of runs.slice(first).map(run => run.text).join('').matchAll(chunks)) {
+    const parts: { run: TextRun; start: number; text: string; width: number }[] = [];
+    for (let left = chunk.length; left;) {
+      const run = runs[index], text = run.text.slice(column, column + left);
+      if (text) parts.push({ run, start: column, text, width: measure(text, size, run.style) });
+      left -= text.length;
+      column += text.length;
+      if (column === run.text.length && left) { index++; column = 0; }
+    }
+    let ink = 0, room = chunk.trimEnd().length;
+    for (const { run, text, width } of parts) {
+      ink += text.length <= room ? width : room ? measure(text.slice(0, room), size, run.style) : 0;
+      room = Math.max(0, room - text.length);
+    }
+    if (!empty && used + ink > limit) next();
+    if (used + ink <= limit) for (const { run, start, text, width } of parts) add(run, start, text, width);
+    else for (const { run, start, text } of parts) for (const { segment, index } of graphemes.segment(text)) {
+      const width = measure(segment, size, run.style);
+      if (!empty && segment.trim() && used + width > limit) next();
+      add(run, start + index, segment, width);
+      empty = false;
+    }
+    empty = false;
+  }
+  rows.push(row);
+  return rows;
+}
+
+const wrapped = new WeakMap<object, { measure: MeasureText; rows: TextRow[] }>();
+/** The rows an item is drawn in: on the board, in its bounds, under the pointer and in the saved picture alike. */
+export function textRows(item: { text: string; size: number; width?: number }, measure: MeasureText): TextRow[] {
+  const known = wrapped.get(item);
+  if (known?.measure === measure) return known.rows;
+  let embeds = 0;
+  const rows = textLines(item).flatMap((line, i): TextRow[] => {
+    if (line.embed !== undefined) return [{ key: `embed ${embeds++}`, line, indent: 0, pieces: [] }];
+    if (!item.width) return [{ key: String(i), line, indent: 0, pieces: shownRuns(line).map(run => ({ run, start: 0, text: run.text })) }];
+    return wrapLine(line, item.size * line.scale, item.width, measure).map((row, j) => ({ key: `${i} ${j}`, ...row }));
+  });
+  wrapped.set(item, { measure, rows });
+  return rows;
+}
 
 export function styleClass({ bold, italic, strike, code, highlight }: TextStyle) {
   return [bold && 'bt-bold', italic && 'bt-italic', strike && 'bt-strike', code && 'bt-code', highlight && 'bt-highlight', typeof highlight === 'string' && `wb-highlight-${highlight}`].filter(Boolean).join(' ');

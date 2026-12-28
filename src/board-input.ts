@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap, indentLess } from '@codemirror/commands';
 import type { CompletionSource } from '@codemirror/autocomplete';
 import { caretCompletions } from './caret-completions';
-import { EditorState, RangeSetBuilder } from '@codemirror/state';
+import { Compartment, EditorState, RangeSetBuilder } from '@codemirror/state';
 import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { readText, styleClass } from './board-text';
 import { markdownLanguage } from './editor';
@@ -33,13 +33,17 @@ const theme = EditorView.theme({
   '.cm-scroller': { overflow: 'visible', fontFamily: 'inherit', lineHeight: 'inherit' },
   '.cm-content': { padding: '0', minWidth: '24px', caretColor: 'var(--accent)' },
   '.cm-line': { padding: '0' },
+  // Spaces at the end of a row take no room, as in the board's own layout.
+  '.cm-content.cm-lineWrapping': { whiteSpace: 'pre-wrap' },
 });
 
 export function boardInput(parent: HTMLElement, typed: (text: string) => void,
   reveal: (caret: { left: number; top: number; bottom: number }) => void, completion?: CompletionSource) {
-  const extensions = [
+  const wrapping = new Compartment();
+  let wraps = false;
+  const extensions = () => [
     markdownLanguage, caretCompletions(completion), history(), listEditing, tabIndentation,
-    keymap.of([{ key: 'Shift-Tab', run: indentLess }, ...defaultKeymap, ...historyKeymap]), styling, theme,
+    keymap.of([{ key: 'Shift-Tab', run: indentLess }, ...defaultKeymap, ...historyKeymap]), styling, theme, wrapping.of(wraps ? EditorView.lineWrapping : []),
     EditorState.lineSeparator.of('\n'),
     EditorView.contentAttributes.of({ 'aria-label': 'Whiteboard text' }),
     EditorView.updateListener.of(update => {
@@ -51,7 +55,11 @@ export function boardInput(parent: HTMLElement, typed: (text: string) => void,
     // The board pans to follow the caret; its elements must never scroll.
     EditorView.scrollHandler.of(() => true),
   ];
-  const state = (doc: string, anchor = 0) => EditorState.create({ doc, selection: { anchor }, extensions });
+  const state = (doc: string, anchor = 0) => EditorState.create({ doc, selection: { anchor }, extensions: extensions() });
   const view = new EditorView({ state: state(''), parent });
-  return { view, load: (text: string, at?: number) => view.setState(state(text, at)) };
+  /** Wrap at the width of the board's text box, if it has one. */
+  const wrap = (on: boolean) => {
+    if (on !== wraps) view.dispatch({ effects: wrapping.reconfigure((wraps = on) ? EditorView.lineWrapping : []) });
+  };
+  return { view, wrap, load: (text: string, at?: number) => view.setState(state(text, at)) };
 }

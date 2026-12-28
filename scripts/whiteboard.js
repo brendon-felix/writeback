@@ -21,7 +21,8 @@ async (page) => page.evaluate(async () => {
   let shownMenu;
   const app = mount(BoardEditor, { target, props: { session, mod: 'Ctrl', onMenu: (event, items) => { shownMenu = items; }, onInsertEmbed() {}, embeds: {
     stamp: () => '', open() {}, follow() {}, missing: () => false,
-    state: source => newEditorState(source, { anchor: 0, head: 0 }, true, false, { readOnly: true, onUpdate() {}, follow() {}, loadImage: async () => picture }),
+    state: source => newEditorState(source, { anchor: 0, head: 0 }, true, false, { readOnly: true, onUpdate() {}, follow() {}, loadImage: async () => picture,
+      wiki: { source: 'Board.md', resolve: id => id }, embeds: { read: async () => Array(12).fill('A line of the note').join('\n\n'), follow() {} } }),
   } } });
   const settle = () => new Promise(resolve => setTimeout(resolve, 30));
   const assert = (condition, message) => { if (!condition) throw new Error(`${message}: ${JSON.stringify(session.items)}`); };
@@ -259,6 +260,83 @@ async (page) => page.evaluate(async () => {
     const pressed = `${hit?.tagName}.${hit?.className} in ${hit?.closest('[data-board-embed]')?.outerHTML.slice(0, 200)}, ${image()?.complete}, ${JSON.stringify(image()?.getBoundingClientRect())}, zoom ${session.view.zoom}`;
     await drag([230, 230], [270, 270]);
     assert(find('picture').x === 240 && find('picture').y === 240 && near(find('pointer').nodes[1].y, pin + 40), `An arrow did not follow a dragged picture (pressed ${pressed})`);
-    return { blendsPictures: true, drawsStraight: true, snaps: true, shapes: true, arrowsAttachAndFollow: true, editsNodes: true };
+
+    // Handles: pictures and text keep their proportions, text rewraps from its sides, and notes stretch.
+    await press('Select');
+    const handle = (x, y) => {
+      const nodes = [...target.querySelectorAll('rect.handle')].map(node => [Number(node.getAttribute('x')) + Number(node.getAttribute('width')) / 2, Number(node.getAttribute('y')) + Number(node.getAttribute('height')) / 2]);
+      const pick = (axis, way) => { const all = nodes.map(node => node[axis]), low = Math.min(...all), high = Math.max(...all); return way < 0 ? low : way ? high : (low + high) / 2; };
+      const want = [pick(0, x), pick(1, y)];
+      return nodes.find(node => near(node[0], want[0], 1) && near(node[1], want[1], 1));
+    };
+    const pull = async (x, y, dx, dy, keys = { ctrlKey: true }, release = true) => {
+      const start = handle(x, y);
+      assert(start, `There is no handle at ${x},${y}`);
+      await drag(start, [start[0] + dx, start[1] + dy], keys, release);
+    };
+    const count8 = () => target.querySelectorAll('rect.handle').length;
+    const boxOf = id => { const rect = target.querySelector(`[data-board-text="${id}"]`).getBoundingClientRect(), { zoom } = session.view; return { width: rect.width / zoom, height: rect.height / zoom }; };
+    const wait = () => new Promise(resolve => setTimeout(resolve, 450));
+    await wait(); // A click straight after a drag would count as a double-click.
+    await click([find('picture').x + 30, find('picture').y + 30]);
+    assert(count8() === 8, 'A selected picture has no handles');
+    const small = boxOf('picture');
+    await pull(1, 0, 60, 0);
+    assert(find('picture').text === '![[A.png|120]]' && near(image().getBoundingClientRect().width / image().getBoundingClientRect().height, 1, .02), 'An edge did not scale a picture 1:1');
+    const pictureAt = find('picture'), arrowAt = find('pointer').nodes[1];
+    assert(near(arrowAt.y, pictureAt.y + boxOf('picture').height / 2, 1), 'An arrow did not follow a resized picture');
+    await key('z', { ctrlKey: true });
+    assert(find('picture').text === '![[A.png]]' && near(boxOf('picture').width, small.width, 1), 'One undo did not restore a picture');
+    await wait();
+    await pull(-1, -1, -40, -40);
+    assert(find('picture').text === '![[A.png|100]]' && near(find('picture').x, 200, 1), 'A corner did not keep the opposite corner of a picture');
+
+    session.replace([{ id: 'words', type: 'text', color: 'ink', size: 20, x: 200, y: 120, text: 'Several words that will wrap when this box gets narrow' }]);
+    await settle();
+    await click([220, 132]);
+    assert(count8() === 6, 'Text should have side and corner handles');
+    await pull(1, 0, 180 - boxOf('words').width, 0);
+    const narrow = boxOf('words'), rows = Math.round(narrow.height / 27);
+    assert(find('words').size === 20 && near(narrow.width, 180, 1) && rows > 1, 'A side did not rewrap text');
+    const divs = [...target.querySelectorAll('[data-board-text="words"] > div')];
+    assert(divs.length === rows && divs.every(row => row.scrollWidth <= row.clientWidth + 1), 'A row of wrapped text overflows its box');
+    await pull(1, 1, 180, narrow.height);
+    assert(near(find('words').size, 40, 1) && near(find('words').width, 360, 2) && Math.round(boxOf('words').height / 54) === rows, 'A corner did not scale wrapped text');
+    const kept = session.items;
+    await pull(1, 0, -100, 0, { ctrlKey: true }, false);
+    await key('Escape');
+    pointer('pointerup', [10, 10]); await settle();
+    assert(session.items === kept && near(boxOf('words').width, 360, 2), 'Escape did not abandon a resize');
+    await key('Escape');
+    await click([220, 140]); await click([220, 140]);
+    await settle();
+    const typing = target.querySelector('.board-input.editing');
+    assert(typing && near(typing.getBoundingClientRect().width / session.view.zoom, 360, 2) && Math.round(typing.getBoundingClientRect().height / session.view.zoom / 54) === rows, 'The text input wraps differently');
+    await key('Escape');
+
+    session.replace([{ id: 'note', type: 'text', color: 'ink', size: 20, x: 200, y: 120, text: '![[Plan]]' }]);
+    for (let i = 0; i < 80 && !target.querySelector('.wb-note-embed .cm-line'); i++) await settle();
+    await wait();
+    await click([215, 135]);
+    assert(count8() === 8, 'A selected note has no handles');
+    const card = boxOf('note');
+    await pull(1, 1, 80, 60 - card.height + 40);
+    const noteBox = target.querySelector('.wb-note-embed');
+    assert(near(find('note').width, card.width + 80, 2) && near(find('note').height, 100, 2) && near(boxOf('note').height, 100, 2), 'A note did not stretch');
+    assert(noteBox.scrollHeight > noteBox.clientHeight + 5 && noteBox.getBoundingClientRect().bottom <= target.querySelector('.board-embed').getBoundingClientRect().bottom + 1, 'A short note does not scroll inside its box');
+    const panned = session.view.y;
+    noteBox.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true }));
+    assert(session.view.y === panned, 'Scrolling a note panned the board');
+    await wait();
+    const reread = readBoard(writeBoard(session.items, undefined, session.previews));
+    assert(near(reread[0].width, find('note').width) && near(reread[0].height, find('note').height), 'A stretched note did not survive saving');
+
+    session.replace([{ id: 'picture', type: 'text', color: 'ink', size: 20, x: 200, y: 200, text: '![[A.png|100]]' }, { id: 'square', type: 'shape', kind: 'rectangle', color: 'ink', size: 4, filled: false, x: 340, y: 200, width: 100, height: 100 }]);
+    await settle(); await wait();
+    await drag([170, 170], [480, 340], { ctrlKey: true });
+    await pull(1, 0, 240, 0);
+    const square = find('square');
+    assert(find('picture').text === '![[A.png|200]]' && near(square.width, 200, 1) && near(square.height, 200, 1), 'A group with a picture did not scale 1:1');
+    return { resizes: true, blendsPictures: true, drawsStraight: true, snaps: true, shapes: true, arrowsAttachAndFollow: true, editsNodes: true };
   } finally { if (!globalThis.keepBoard) await unmount(app); localStorage.removeItem('writeback.board'); }
 })

@@ -3,8 +3,8 @@
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
-  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, itemFrame, itemInside, itemTouches, lineHeight, maxTextSize, minTextSize, moveItem, moveItems, previewKey, resizeItem, shapePath, strokePath, textBounds, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type Point } from './board';
-  import { embedHost, type BoardEmbeds } from './board-embeds';
+  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, shapePath, strokePath, textBounds, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type Point } from './board';
+  import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
   import { gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
   import { headPath, lineMiddles, linePath, nearestAnchor } from './board-lines';
@@ -12,7 +12,7 @@
   import { boardShortcut, type BoardShortcut } from './board-shortcuts';
   import { tip, tooltips } from './board-tooltip';
   import { loadOptions, saveOptions, thicknesses, type BoardOptions, type BoardTool } from './board-options';
-  import { embedTarget, shownRuns, styleClass, textLines, type TextLink, type TextRun } from './board-text';
+  import { embedKind, embedPicture, embedTarget, styleClass, textLines, textRows, type TextLine, type TextLink, type TextRun } from './board-text';
   import { taskAppearance } from './tasks';
   import { measureText, type BoardSession } from './board-session.svelte';
   import BoardTools from './BoardTools.svelte';
@@ -31,7 +31,7 @@
   type Handle = { type: 'resize'; x: number; y: number } | { type: 'node' | 'middle'; index: number };
   type End = { point: Point; anchor?: Anchor };
   let press: { id: number; x: number; y: number; text?: string; offset?: number; link?: TextLink; task?: number; embed?: { id: string; at: number; source: string }; mode?: 'move' | 'marquee' | 'erase' | 'handle'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean; grabbed?: boolean;
-    handle?: Handle; frame?: Bounds; start?: End; items?: readonly BoardItem[] } | undefined;
+    handle?: Handle; frame?: Bounds; last?: { at: Point; keys: Keys & { shiftKey: boolean } }; start?: End; items?: readonly BoardItem[] } | undefined;
 
   let toolbar = $state<ReturnType<typeof BoardTools>>();
   let options = $state.raw(loadOptions());
@@ -68,11 +68,15 @@
   /** What can be dragged on the selection: a line's nodes and middles, or the edges and corners of anything else. */
   const handles = $derived.by((): (Handle & { at: Point })[] => {
     if (line) return [...lineMiddles(line).map((at, index) => ({ type: 'middle' as const, index, at })), ...line.nodes.map((at, index) => ({ type: 'node' as const, index, at }))];
-    if (!frame || selected.every(hasEmbed)) return [];
-    const { zoom } = session.view, gap = 6 / zoom, corners = selected.length === 1 && selected[0].type === 'text';
+    // An embed's size isn't known until it is drawn.
+    if (!frame || selected.some(item => item.type === 'text' && !isDrawn(item, session.previews))) return [];
+    const kinds = selected.map(item => item.type === 'text' ? resizeKind(item) : 'shape'), only = kinds.length === 1 ? kinds[0] : undefined;
+    if (kinds.every(kind => kind === 'fixed')) return [];
+    const { zoom } = session.view, gap = 6 / zoom;
     return [-1, 0, 1].flatMap(y => [-1, 0, 1].map(x => ({ type: 'resize' as const, x, y, at: {
       x: frame.x + frame.width * (x + 1) / 2 + x * gap, y: frame.y + frame.height * (y + 1) / 2 + y * gap } })))
-      .filter(({ x, y }) => x && y || !corners && (x ? frame.height : y ? frame.width : 0) * zoom > 36);
+      // Text is as tall as its rows, and a sound player as tall as its controls.
+      .filter(({ x, y }) => x && y ? only !== 'bar' : x ? only === 'text' || only === 'bar' || frame.height * zoom > 36 : y && only !== 'text' && only !== 'bar' && frame.width * zoom > 36);
   });
   /** The toolbar describes what is selected, or else what comes next. */
   const current = $derived.by((): BoardOptions => {
@@ -403,28 +407,46 @@
     dragged = session.items.map(item => item === old ? next : item);
   }
 
-  function dragResize({ x, y }: Handle & { type: 'resize' }, at: Point, event: PointerEvent) {
+  function dragResize({ x, y }: Handle & { type: 'resize' }, at: Point, event: Keys & { shiftKey: boolean }) {
+    press!.last = { at, keys: { metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey } };
     const from = press!.frame!, grid = snapping(event), least = grid?.step ?? 1;
     const edge = onGrid({ x: from.x + from.width * (x + 1) / 2 + at.x - press!.x, y: from.y + from.height * (y + 1) / 2 + at.y - press!.y }, event);
     const size = (way: number, start: number, length: number, edge: number) => !way ? length : Math.max(Math.min(least, length || least), way > 0 ? edge - start : start + length - edge);
     let width = size(x, from.x, from.width, edge.x), height = size(y, from.y, from.height, edge.y);
-    if (x && y && from.width && from.height && (event.shiftKey || selected.length === 1 && selected[0].type === 'text')) {
-      let scale = Math.max(width / from.width, height / from.height);
-      const [only] = selected;
-      if (selected.length === 1 && only.type === 'text') {
-        const { size } = session.items.find(item => item.id === only.id) as BoardText;
-        scale = Math.max(minTextSize / size, Math.min(maxTextSize / size, scale));
-      }
+    const items = session.items.filter(item => chosen.has(item.id)), [only] = items, text = items.length === 1 && only.type === 'text' ? only : undefined;
+    const kind = text && resizeKind(text);
+    // Pictures and text would be distorted by stretching, so they and any group they are in keep their proportions.
+    const group = !text && items.some(item => item.type === 'text');
+    if (x && y && from.width && from.height && (event.shiftKey || group || kind === 'picture' || kind === 'text')) {
+      const scale = Math.max(width / from.width, height / from.height);
       width = from.width * scale;
       height = from.height * scale;
     }
-    const to = { x: x < 0 ? from.x + from.width - width : from.x, y: y < 0 ? from.y + from.height - height : from.y, width, height };
-    dragged = followAnchors(session.items.map(item => {
-      if (!chosen.has(item.id)) return item;
-      const next = resizeItem(item, from, to);
-      // Embeds size themselves, so they only move.
-      return hasEmbed(item) ? { ...next, size: item.size } : next;
-    }), measureText, session.previews);
+    let to = { x: x < 0 ? from.x + from.width - width : from.x, y: y < 0 ? from.y + from.height - height : from.y, width, height };
+    if (group) {
+      const scale = limitScale(items, x ? width / from.width : height / from.height, session.previews);
+      width = from.width * scale;
+      height = from.height * scale;
+      const place = (way: number, start: number, old: number, length: number) => way < 0 ? start + old - length : way ? start : start + (old - length) / 2;
+      to = { x: place(x, from.x, from.width, width), y: place(y, from.y, from.height, height), width, height };
+    }
+    dragged = followAnchors(session.items.map(item => !chosen.has(item.id) ? item
+      : item === text ? resizeText(text, { x, y }, from, to, measureText, session.previews) : resizeItem(item, from, to, measureText, session.previews)), measureText, session.previews);
+  }
+
+  /** An embed has just been laid out at a new size, so put the rest of the drag right. */
+  function embedSized(key: string, width: number, height: number) {
+    opened.embedSized(key, width, height);
+    if (press?.handle?.type === 'resize' && press.last && press.items === session.items) dragResize(press.handle, press.last.at, press.last.keys);
+  }
+
+  /** Let text or a box go back to the size of what it holds. */
+  function freeSize({ x }: { x: number }) {
+    const [item] = selected;
+    if (selected.length > 1 || item?.type !== 'text' || !item.width && !item.height || resizeKind(item) === 'text' && !x) return false;
+    const { width, height, ...next } = item;
+    session.replace(session.items.map(old => old === item ? next : old));
+    return true;
   }
 
   function drawLine(at: Point, event: Keys) {
@@ -672,6 +694,10 @@
           activeNode = { id: line.id, index: handle.index };
           if (event.timeStamp - clicked.time < 400 && clicked.hit === node && removeNode(line, handle.index)) clicked = { time: 0 };
           else clicked = { hit: node, time: event.timeStamp };
+        } else if (handle.type === 'resize') {
+          const edge = `${handle.x},${handle.y}`;
+          if (event.timeStamp - clicked.time < 400 && clicked.hit === edge && freeSize(handle)) clicked = { time: 0 };
+          else clicked = { hit: edge, time: event.timeStamp };
         }
         return;
       } else if (moved) {
@@ -789,7 +815,18 @@
     } else if (event.key === ' ' || event.key === 'Enter') event.preventDefault();
   }
 
+  let wheeled: { box?: Element | null; time: number } = { time: -Infinity };
+  /** The box that a scroll belongs to. One that starts on the board keeps panning it, whatever passes under the pointer. */
+  function scrolling(event: WheelEvent) {
+    const fresh = event.timeStamp - wheeled.time > 300;
+    const box = !fresh ? wheeled.box : event.target instanceof Element ? event.target.closest('.board-embed.tall')?.querySelector(scrollers) : undefined;
+    const fits = !box || box.scrollHeight <= box.clientHeight + 1 && box.scrollWidth <= box.clientWidth + 1;
+    wheeled = { box: fits ? undefined : box, time: event.timeStamp };
+    return !fits;
+  }
+
   function wheel(event: WheelEvent) {
+    if (!press && !event.ctrlKey && !event.metaKey && scrolling(event)) return;
     event.preventDefault();
     if (press) return;
     const scale = event.deltaMode === 1 ? 20 : 1;
@@ -840,9 +877,16 @@
     event.stopPropagation();
   }
 
-  const embedded = embedHost(untrack(() => embeds), (key, preview) => opened.embedShown(key, preview));
+  const embedded = embedHost(untrack(() => embeds), (key, preview) => opened.embedShown(key, preview), embedSized);
   const linkTitle = (link: TextLink) => 'web' in link ? link.web : 'tag' in link ? 'Find notes with this tag' : embeds.missing(link) ? 'Linked note not found' : 'Open linked note';
-  const sized = (source: string) => /\|\s*\d+(?:x\d+)?\s*\]/i.test(source);
+  const sized = (source: string) => !!embedPicture(source)?.width;
+  /** Only a lone box is held to a height, and only some embeds fill the width they are given. */
+  function fit(item: BoardText, line: TextLine) {
+    const { width } = item, height = resizeKind(item) === 'box' ? item.height : undefined;
+    const fills = !line.rich && !embedPicture(line.embed!) && embedKind(line) !== 'fixed';
+    return { width: width && fills ? `${width}px` : undefined, most: width && !fills ? `${width}px` : undefined, height };
+  }
+  $effect(() => { input?.wrap(!!edited?.width); });
 
   // Embeds draw only what is in view, and can't tell that the board moved.
   $effect(() => {
@@ -898,15 +942,17 @@
   <div class="board-items" style:transform={`scale(${session.view.zoom}) translate(${-session.view.x}px, ${-session.view.y}px)`}>
     {#each shown as item (item.id)}
       {#if item.type === 'text' && item.id !== editing}
-        <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`}>
-          {#each textLines(item) as line (line.from)}
+        <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`} style:width={item.width ? `${item.width}px` : undefined}>
+          {#each textRows(item, measureText) as { key, line, indent, pieces } (key)}
             {#if line.embed}
+              {@const box = fit(item, line)}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (only filters clicks meant for the board) -->
-              <div class="board-embed editor-host" class:rich={line.rich} class:sized={!line.rich && sized(line.embed)} data-board-embed={line.embed} data-object={line.object ? '' : undefined} data-start={line.from} data-end={line.to}
-                style:color={line.rich ? colorStyle(item.color) : undefined} style:--wb-editor-font-size={line.rich ? `${item.size}px` : undefined}
-                onclickcapture={embedClick} use:embedded={{ key: previewKey(line, item.size), source: line.embed, stamp: embeds.stamp(line.embed) }}></div>
+              <div class="board-embed editor-host" class:rich={line.rich} class:sized={!line.rich && sized(line.embed)} class:fit={!!item.width} class:tall={!!box.height} data-board-embed={line.embed} data-object={line.object ? '' : undefined} data-start={line.from} data-end={line.to}
+                style:color={line.rich ? colorStyle(item.color) : undefined} style:--wb-editor-font-size={line.rich ? `${item.size}px` : undefined} style:--scale={line.rich ? item.size / textSize : undefined}
+                style:width={box.width} style:max-width={box.width ? 'none' : box.most} style:height={box.height ? `${box.height}px` : undefined} style:--box-height={box.height ? `${box.height}px` : undefined}
+                onclickcapture={embedClick} use:embedded={{ key: previewKey(line, item), source: line.embed, stamp: embeds.stamp(line.embed) }}></div>
             {:else}
-            <div style:font-size={`${line.scale}em`} style:height={`${lineHeight}em`}>{#each shownRuns(line) as run (run.from)}{#if run.task}{@const look = taskAppearance(run.task.status)}<span class="bt-task" data-run role="img" aria-label={`Task: ${look.label}`} use:shows={run}>{run.text}<span class="wb-task-box" data-tone="box" data-filled={look.filled ? '' : undefined}><svg viewBox="0 0 24 24"><path d={look.path} /></svg></span></span>{:else if run.link}<span class={`bt-link ${styleClass(run.style)}`} class:missing={embeds.missing(run.link)} data-run title={linkTitle(run.link)} use:shows={run}>{run.text}</span>{:else}<span class={styleClass(run.style)}>{run.text}</span>{/if}{/each}</div>
+            <div style:font-size={`${line.scale}em`} style:height={`${lineHeight}em`} style:padding-left={indent ? `${indent}px` : undefined}>{#each pieces as { run, start, text } (`${run.from} ${start}`)}{#if run.task}{@const look = taskAppearance(run.task.status)}<span class="bt-task" data-run role="img" aria-label={`Task: ${look.label}`} use:shows={run}>{text}<span class="wb-task-box" data-tone="box" data-filled={look.filled ? '' : undefined}><svg viewBox="0 0 24 24"><path d={look.path} /></svg></span></span>{:else if run.link}<span class={`bt-link ${styleClass(run.style)}`} class:missing={embeds.missing(run.link)} data-run title={linkTitle(run.link)} use:shows={run}>{text}</span>{:else}<span class={styleClass(run.style)}>{text}</span>{/if}{/each}</div>
             {/if}
           {/each}
         </div>
@@ -928,7 +974,7 @@
       {#if marquee}<rect class="marquee" {...marquee} />{/if}
     </svg>
     <div class="board-input" style:color={colorStyle(edited?.color ?? color)} class:idle={!editing && !placed} class:editing={!!editing} use:textInput onkeydowncapture={keydown} onfocusout={blurred}
-      style:left={`${caret.x}px`} style:top={`${caret.y}px`} style:font-size={`${edited?.size ?? textSize}px`}></div>
+      style:left={`${caret.x}px`} style:top={`${caret.y}px`} style:font-size={`${edited?.size ?? textSize}px`} style:width={edited?.width ? `${edited.width}px` : undefined}></div>
   </div>
   {#if !session.items.length && !live && !placed}
     <p class="board-hint">Drag to draw. Start typing to add text, or drop in a file.</p>
@@ -978,7 +1024,9 @@
   .board-embed.rich[data-object] { cursor: default; }
   .board-embed.rich :global(.cm-scroller) { line-height: 1.35; }
   .board-embed.rich :global(.wb-rendered-divider) { min-width: 320px; }
-  .board-embed.rich :global(.wb-fenced-mermaid img) { width: var(--wb-diagram-width, auto); max-width: 800px; max-height: none; }
+  .board-embed.rich :global(.wb-fenced-mermaid img) { width: calc(var(--wb-diagram-width) * var(--scale)); max-width: calc(800px * var(--scale)); max-height: none; }
+  .board-embed.rich[data-object]:not(.fit) { max-width: calc(800px * var(--scale)); }
+  .board-embed.rich.fit :global(.wb-fenced-mermaid img) { max-width: 100%; }
   /* CodeMirror keeps an empty line on each side of a block; notes need them for the caret, boards don't. */
   .board-embed.rich :global(.cm-content:has(> .wb-rendered) > .cm-line:is(:first-child, :last-child):has(> br:only-child)) { height: 0; overflow: hidden; }
   .board-embed.rich :global(.wb-code-line:has(> .wb-code-fence)) { line-height: .7; }
@@ -987,7 +1035,12 @@
   .board-embed :global(.cm-scroller) { max-height: none !important; overflow: visible !important; }
   .board-embed :global(:is(.wb-note-embed, .wb-attachment)) { margin-block: 0; background: var(--paper); }
   .board-embed.sized :global(.wb-image img) { max-width: none; max-height: none; }
+  .board-embed.sized.fit :global(.wb-image img) { max-width: 100%; }
   .board-embed :global(.wb-pdf-scroll) { width: 480px; max-height: none !important; }
+  .board-embed.fit :global(:is(.wb-pdf-scroll, .wb-attachment video, .wb-attachment audio, .wb-pdf-scroll canvas)) { width: 100%; }
+  .board-embed.fit :global(:is(.wb-attachment video, .wb-canvas-diagram)) { max-height: none; }
+  .board-embed.fit :global(.wb-web-embed) { inline-size: 100% !important; margin-block: 0; }
+  .board-embed.tall :global(:is(.wb-note-embed, .wb-attachment, .wb-web-embed):not(.wb-note-embed *)) { height: calc(var(--box-height) - 8px); overflow: auto; overscroll-behavior: contain; }
   .board-input { width: max-content; }
   .board-input :global(::selection) { background: var(--selection-fill); }
   .board :global(.bt-bold) { font-weight: 700; }
