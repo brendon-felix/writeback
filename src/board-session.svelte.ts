@@ -79,9 +79,9 @@ export class BoardSession extends FileSession {
     this.changed();
   }
 
-  /** Remember how an embed looks. Only one never drawn before is worth a save; merely opening a board shouldn't change its file. */
+  /** Remember how an embed looks. Only one never drawn before, or drawn by an older version, is worth a save; merely opening a board shouldn't change its file. */
   embedShown(source: string, preview: EmbedPreview) {
-    const first = !this.previews.has(source);
+    const known = this.previews.get(source), first = !known || known.stale;
     this.previews.set(source, preview);
     if (first && this.items.some(item => item.type === 'text' && textLines(item).some(line => line.embed === source))) this.changed();
   }

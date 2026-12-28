@@ -1,31 +1,34 @@
 import type { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { xml, type EmbedPreview } from './board';
-import { darkColors } from './board-picture';
 import type { TextLink } from './board-text';
+import { invertPixels } from './image-appearance';
 import { themedPictures } from './image-preview';
 
-const paper = '#fffdfb';
 const rasters = new WeakMap<Element, string>();
 
-/** A small JPEG of a picture already on screen, so the saved SVG shows it without the linked file. */
-function raster(element: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement, shown: number, background = paper): string | undefined {
+/** A small copy of a picture already on screen, so the saved SVG shows it without the linked file. */
+function raster(element: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement, shown: number, invert = false, longest = 900): string | undefined {
   const known = rasters.get(element);
   if (known) return known;
   const [width, height] = element instanceof HTMLImageElement ? [element.naturalWidth, element.naturalHeight]
     : element instanceof HTMLVideoElement ? [element.videoWidth, element.videoHeight] : [element.width, element.height];
   if (!width || !height || element instanceof HTMLVideoElement && element.readyState < 2) return;
-  const scale = Math.min(1, shown * 1.5 / width, 900 / Math.max(width, height));
+  const scale = Math.min(1, shown * 1.5 / width, longest / Math.max(width, height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
   const context = canvas.getContext('2d');
   if (!context) return;
   try {
-    context.fillStyle = background;
-    context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(element, 0, 0, canvas.width, canvas.height);
-    const url = canvas.toDataURL('image/jpeg', .8);
+    const image = context.getImageData(0, 0, canvas.width, canvas.height), { data } = image;
+    let clear = false;
+    for (let i = 3; i < data.length && !clear; i += 4) clear = data[i] < 255;
+    if (invert) { invertPixels(data); context.putImageData(image, 0, 0); }
+    // Only PNG keeps transparency everywhere, but it is large for photos.
+    const url = clear ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', .8);
+    if (url.length > 1_500_000 && longest > 300) return raster(element, shown, invert, longest * .6);
     if (element instanceof HTMLImageElement) rasters.set(element, url);
     return url;
   } catch { return; } // Some engines refuse to read back certain pictures.
@@ -182,16 +185,17 @@ function drawPreview(node: HTMLElement): EmbedPreview | undefined {
   for (const picture of [...node.querySelectorAll<HTMLImageElement | HTMLCanvasElement | HTMLVideoElement>('img, canvas, video')].slice(0, 12)) {
     const rect = picture.getBoundingClientRect();
     if (!rect.width || !rect.height) continue;
+    const invert = !!picture.closest('.wb-image-invert');
     const themed = picture instanceof HTMLImageElement ? themedPictures.get(picture) : undefined;
     if (themed) {
       // `darkBoard` swaps these two.
-      const light = raster(themed.light, rect.width / zoom), dark = raster(themed.dark, rect.width / zoom, darkColors.get(paper));
+      const light = raster(themed.light, rect.width / zoom, invert), dark = raster(themed.dark, rect.width / zoom, invert);
       if (light && dark) {
         parts.push(`<image class="in-light" ${place(rect)} href="${light}"/><image class="in-dark" display="none" ${place(rect)} href="${dark}"/>`);
         continue;
       }
     }
-    const url = raster(picture, rect.width / zoom);
+    const url = raster(picture, rect.width / zoom, invert);
     parts.push(url ? `<image ${place(rect)} href="${url}"/>` : `<rect ${place(rect)} rx="6" fill="#e9e2dc"/>`);
   }
   for (const diagram of node.querySelectorAll<SVGSVGElement>('.wb-canvas-diagram')) {

@@ -137,6 +137,23 @@ describe('embeds', () => {
     expect(svg).toContain('data:image/jpeg');
     expect(svg.match(/<use/g)).toHaveLength(2);
   });
+  it('redraws previews saved by older versions once', async () => {
+    const items = [text('![[A.png]]')], preview = { width: 30, height: 20, svg: '<rect/>' };
+    const file = writeBoard(items, undefined, new Map([['![[A.png]]', preview]]));
+    expect(readPreviews(file).get('![[A.png]]')?.stale).toBeUndefined();
+    const old = readPreviews(new TextEncoder().encode(source(file).replace('"previews":2,', '')));
+    expect(old.get('![[A.png]]')?.stale).toBe(true);
+    const board = new BoardSession('/v', 'A.board.svg', 0, 'one', items, undefined, old);
+    const save = vi.spyOn(desktop, 'saveEditable').mockResolvedValue('two');
+    board.embedShown('![[A.png]]', preview);
+    expect(board.dirty).toBe(true);
+    await board.flush();
+    board.embedShown('![[A.png]]', preview);
+    expect(board.dirty).toBe(false);
+    expect(save).toHaveBeenCalledTimes(1);
+    await board.settle();
+    vi.restoreAllMocks();
+  });
   it('rejects pictures that are not raster data', () => {
     const svg = (href: string) => sanitizedSvg(new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg"><image href="${href}"/></svg>`).buffer);
     for (const href of ['https://example.test/a.png', 'data:image/svg+xml;base64,AAAA', 'data:text/html;base64,AAAA']) expect(svg(href)).not.toContain('<image');

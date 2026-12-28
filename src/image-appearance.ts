@@ -28,6 +28,14 @@ function invertedColor(color: RGB): RGB {
   return color.map(channel => Math.max(0, Math.min(255, 255 - 2 * y + channel))) as RGB;
 }
 
+/** Apply the same inversion to pixels, for pictures saved without CSS. */
+export function invertPixels(pixels: Uint8ClampedArray) {
+  for (let i = 0; i < pixels.length; i += 4) {
+    const base = 255 - 2 * luma([pixels[i], pixels[i + 1], pixels[i + 2]]);
+    for (let channel = i; channel < i + 3; channel++) pixels[channel] += base;
+  }
+}
+
 /** Move the measured background toward black/white before screen/multiply blends it into paper. */
 export function imageBackgroundLevels(color: RGB, dark: boolean) {
   // Limit the adjustment for saturated backgrounds so strongly colored artwork isn't crushed.

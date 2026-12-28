@@ -11,7 +11,7 @@ export type BoardStroke = { id: string; type: 'stroke'; color: BoardColor; size:
 export type BoardText = { id: string; type: 'text'; color: BoardColor; size: number; x: number; y: number; text: string };
 export type BoardItem = BoardStroke | BoardText;
 /** How an embed last looked, by its source. It gives the saved picture something to show and is redrawn while the board is open. */
-export type EmbedPreview = { width: number; height: number; svg: string };
+export type EmbedPreview = { width: number; height: number; svg: string; /** Drawn by an older version, so worth saving again. */ stale?: boolean };
 export type Previews = ReadonlyMap<string, EmbedPreview>;
 export type Bounds = { x: number; y: number; width: number; height: number };
 
@@ -21,6 +21,8 @@ export const lineHeight = 1.35;
 export const codeScale = .9;
 const metadataId = 'writeback-board';
 const formatVersion = 1;
+/** Raise this when embeds are drawn better, so boards replace their saved previews when next opened. */
+const previewVersion = 2;
 const margin = 32;
 
 export const isBlank = (item: BoardItem) => item.type === 'text' && textLines(item).every(line => !shownRuns(line).some(run => run.text.trim()));
@@ -209,7 +211,7 @@ export function writeBoard(all: readonly BoardItem[], measure?: MeasureText, pre
     items: items.map(item => item.type === 'text' ? { ...item, x: round(item.x), y: round(item.y) } : {
       ...item, points: item.points.flatMap(([x, y, p]) => item.pressure ? [round(x), round(y), Math.round(p * 100) / 100] : [round(x), round(y)]),
     }),
-    ...(used.length ? { embeds: used.map(source => ({ source, width: previews.get(source)!.width, height: previews.get(source)!.height })) } : {}),
+    ...(used.length ? { previews: used.some(source => previews.get(source)!.stale) ? 1 : previewVersion, embeds: used.map(source => ({ source, width: previews.get(source)!.width, height: previews.get(source)!.height })) } : {}),
   };
   const strokes = items.flatMap(item => item.type === 'stroke' ? [`<path d="${strokePath(item)}"${fillOf(item)}/>`] : []);
   const texts = items.flatMap(item => item.type === 'text' ? [writeText(item, measure, previews, ids)] : []);
@@ -257,11 +259,11 @@ export function readPreviews(bytes: ArrayBuffer | Uint8Array): Map<string, Embed
   const previews = new Map<string, EmbedPreview>();
   try {
     const parsed = new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'image/svg+xml');
-    const { embeds } = JSON.parse(parsed.getElementById(metadataId)?.textContent ?? '{}');
+    const { embeds, previews: drawn } = JSON.parse(parsed.getElementById(metadataId)?.textContent ?? '{}');
     if (Array.isArray(embeds)) embeds.forEach((value, i) => {
       const drawing = parsed.getElementById(`embed-${i}`);
       if (!drawing || typeof value?.source !== 'string' || !finite(value.width, value.height) || !(value.width > 0) || !(value.height > 0)) return;
-      previews.set(value.source, { width: value.width, height: value.height, svg: drawing.innerHTML });
+      previews.set(value.source, { width: value.width, height: value.height, svg: drawing.innerHTML, ...(drawn === previewVersion ? {} : { stale: true }) });
     });
   } catch { /* Previews are redrawn when the board is shown. */ }
   return previews;
