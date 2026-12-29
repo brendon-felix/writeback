@@ -3,7 +3,7 @@
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
-  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, shapePath, strokePath, textBounds, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type Point } from './board';
+  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type Point } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
   import { gridDots, gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
@@ -19,7 +19,9 @@
 
   let { session, mod, embeds, completion, onMenu, onInsertEmbed }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource;
     onMenu?: (event: MouseEvent | KeyboardEvent, items: BoardMenu, returnTo?: HTMLElement) => void; onInsertEmbed?: () => void } = $props();
-  const textSize = 20, dragDistance = 3, minZoom = .1, maxZoom = 4;
+  /** Diagrams are drawn at their natural size beside text this big. */
+  const diagramSize = 20;
+  const dragDistance = 3, minZoom = .1, maxZoom = 4;
   let pane: HTMLDivElement;
   let input: ReturnType<typeof boardInput> | undefined;
   // One text editor is always focused, so typing (including IME, dead keys and
@@ -72,9 +74,10 @@
     if (!frame || selected.some(item => item.type === 'text' && !isDrawn(item, session.previews))) return [];
     const kinds = selected.map(item => item.type === 'text' ? resizeKind(item) : 'shape'), only = kinds.length === 1 ? kinds[0] : undefined;
     if (kinds.every(kind => kind === 'fixed')) return [];
-    const { zoom } = session.view, gap = 6 / zoom;
+    // Text has its corner handles right on its corners, so they meet the grid when it does. Its side handles keep clear of the letters.
+    const { zoom } = session.view, gap = (x: number, y: number) => only === 'text' && x && y ? 0 : 6 / zoom;
     return [-1, 0, 1].flatMap(y => [-1, 0, 1].map(x => ({ type: 'resize' as const, x, y, at: {
-      x: frame.x + frame.width * (x + 1) / 2 + x * gap, y: frame.y + frame.height * (y + 1) / 2 + y * gap } })))
+      x: frame.x + frame.width * (x + 1) / 2 + x * gap(x, y), y: frame.y + frame.height * (y + 1) / 2 + y * gap(x, y) } })))
       // Text is as tall as its rows, and a sound player as tall as its controls.
       .filter(({ x, y }) => x && y ? only !== 'bar' : x ? only === 'text' || only === 'bar' || frame.height * zoom > 36 : y && only !== 'text' && only !== 'bar' && frame.width * zoom > 36);
   });
@@ -142,7 +145,7 @@
     // Typing again without moving the pointer continues on the next line.
     if (item && !isBlank(item)) {
       const bottom = item.y + textBounds(item, measureText, session.previews).height, step = snapping()?.step;
-      spot = { x: item.x, y: (step ? Math.ceil(bottom / step) * step : bottom) + textSize * lineHeight / 2 };
+      spot = { x: item.x, y: (step ? Math.ceil(bottom / step - 1e-6) * step : bottom) + textSize * lineHeight / 2 };
     }
     session.stopTyping();
   }
@@ -182,9 +185,11 @@
   }
 
   function handleAt(at: Point, touch = false) {
-    const reach = (touch ? 18 : 8) / session.view.zoom;
+    const { zoom } = session.view, reach = (touch ? 18 : 8) / zoom;
+    // Inside the frame only the handle itself counts, so small text can still be moved and edited.
+    const inside = frame && at.x > frame.x && at.x < frame.x + frame.width && at.y > frame.y && at.y < frame.y + frame.height;
     const near = handles.map(handle => ({ handle, distance: Math.hypot(handle.at.x - at.x, handle.at.y - at.y) - (handle.type === 'node' ? reach / 4 : 0) }));
-    return near.filter(({ distance }) => distance <= reach).sort((a, b) => a.distance - b.distance)[0]?.handle;
+    return near.filter(({ handle, distance }) => distance <= (inside && handle.type === 'resize' ? 4 / zoom : reach)).sort((a, b) => a.distance - b.distance)[0]?.handle;
   }
 
   /** The edge a line's end would attach to: any close by, or that of the text or filled shape under the pointer. */
@@ -937,18 +942,18 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the text input inside is the keyboard target) -->
-<div class="board" class:selecting={tool === 'select'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={contextMenu} onpointerleave={() => { if (!press) hover = undefined; }}>
+<div class="board" style:--board-line={lineHeight} class:selecting={tool === 'select'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={contextMenu} onpointerleave={() => { if (!press) hover = undefined; }}>
   {#if grid}<svg class="grid" class:dots={options.gridStyle === 'dots'} aria-hidden="true"><path d={grid.minor} style:opacity={grid.fade * (options.gridStyle === 'dots' ? .8 : .45)} /><path d={grid.major} style:opacity=".9" /></svg>{/if}
   <div class="board-items" style:transform={`scale(${session.view.zoom}) translate(${-session.view.x}px, ${-session.view.y}px)`}>
     {#each shown as item (item.id)}
       {#if item.type === 'text' && item.id !== editing}
-        <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`} style:width={item.width ? `${item.width}px` : undefined}>
+        <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} class:flush={resizeKind(item) === 'text'} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`} style:width={item.width ? `${item.width}px` : undefined}>
           {#each textRows(item, measureText) as { key, line, indent, pieces } (key)}
             {#if line.embed}
               {@const box = fit(item, line)}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (only filters clicks meant for the board) -->
               <div class="board-embed editor-host" class:rich={line.rich} class:sized={!line.rich && sized(line.embed)} class:fit={!!item.width} class:tall={!!box.height} data-board-embed={line.embed} data-object={line.object ? '' : undefined} data-start={line.from} data-end={line.to}
-                style:color={line.rich ? colorStyle(item.color) : undefined} style:--wb-editor-font-size={line.rich ? `${item.size}px` : undefined} style:--scale={line.rich ? item.size / textSize : undefined}
+                style:color={line.rich ? colorStyle(item.color) : undefined} style:--wb-editor-font-size={line.rich ? `${item.size}px` : undefined} style:--scale={line.rich ? item.size / diagramSize : undefined}
                 style:width={box.width} style:max-width={box.width ? 'none' : box.most} style:height={box.height ? `${box.height}px` : undefined} style:--box-height={box.height ? `${box.height}px` : undefined}
                 onclickcapture={embedClick} use:embedded={{ key: previewKey(line, item), source: line.embed, stamp: embeds.stamp(line.embed) }}></div>
             {:else}
@@ -1002,11 +1007,12 @@
   .board { position: absolute; inset: 0; overflow: clip; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
   .board-items { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0; }
   .board-items > svg { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
-  .board-text, .board-input { position: absolute; margin: 0; padding: 0; border: 0; font-family: var(--font); line-height: 1.35; letter-spacing: normal; white-space: pre; }
+  .board-text, .board-input { position: absolute; margin: 0; padding: 0; border: 0; font-family: var(--font); line-height: var(--board-line); letter-spacing: normal; white-space: pre; }
   .board-text { cursor: text; }
   .board.selecting, .board.selecting .board-text { cursor: default; }
   .board.erasing, .board.erasing :global(*) { cursor: cell; }
   .board-text.chosen { outline: 1.5px solid var(--ring); outline-offset: 4px; border-radius: 3px; cursor: move; }
+  .board-text.chosen.flush { outline-offset: 0; }
   g.erased { opacity: .25; }
   svg.grid { position: absolute; pointer-events: none; inset: 0; width: 100%; height: 100%; }
   .grid path { fill: none; stroke: var(--line); }
@@ -1025,7 +1031,7 @@
   .board-embed.sized { max-width: none; }
   .board-embed.rich { max-width: 800px; padding-block: 0; cursor: text; }
   .board-embed.rich[data-object] { cursor: default; }
-  .board-embed.rich :global(.cm-scroller) { line-height: 1.35; }
+  .board-embed.rich :global(.cm-scroller) { line-height: var(--board-line); }
   .board-embed.rich :global(.wb-rendered-divider) { min-width: 320px; }
   .board-embed.rich :global(.wb-fenced-mermaid img) { width: calc(var(--wb-diagram-width) * var(--scale)); max-width: calc(800px * var(--scale)); max-height: none; }
   .board-embed.rich[data-object]:not(.fit) { max-width: calc(800px * var(--scale)); }

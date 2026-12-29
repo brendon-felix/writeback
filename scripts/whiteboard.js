@@ -63,7 +63,7 @@ async (page) => page.evaluate(async () => {
     // Snapping works without showing the grid, and showing it doesn't turn snapping on.
     await key("'", { code: 'Quote', ctrlKey: true, shiftKey: true });
     await drag([43, 121], [143, 137], { altKey: true });
-    assert(!target.querySelector('svg.grid') && last().nodes.every(({ x, y }) => x % 40 === 0 && y % 40 === 0), 'A hidden grid did not snap');
+    assert(!target.querySelector('svg.grid') && last().nodes.every(({ x, y }) => x % 20 === 0 && y % 20 === 0), 'A hidden grid did not snap');
     await key("'", { code: 'Quote', ctrlKey: true, shiftKey: true });
     await key("'", { code: 'Quote', ctrlKey: true });
     await drag([43, 121], [143, 137], { altKey: true });
@@ -81,7 +81,7 @@ async (page) => page.evaluate(async () => {
     assert(session.view.zoom === .5 && lines() < before * 1.8, 'The grid did not thin out when zoomed out');
     await key('0', { ctrlKey: true });
     await drag([40, 121], [143, 137], { altKey: true });
-    assert(last().nodes.every(({ x, y }) => x % 40 === 0 && y % 40 === 0), 'A line did not snap to the grid');
+    assert(last().nodes.every(({ x, y }) => x % 20 === 0 && y % 20 === 0), 'A line did not snap to the grid');
     await press('Grid');
     const gridStyle = async name => { [...target.querySelectorAll('[aria-label="Grid style"] button')].find(button => button.textContent === name).click(); await settle(); };
     await gridStyle('Dots');
@@ -91,9 +91,22 @@ async (page) => page.evaluate(async () => {
     await press('Snap lines to 15°');
     await drag([40, 160], [103, 218], { altKey: true });
     let [a, b] = last().nodes;
-    assert(near(b.x - a.x, b.y - a.y) && near(b.x / 40, Math.round(b.x / 40), .01), 'A line did not keep to 45 degrees');
+    assert(near(b.x - a.x, b.y - a.y) && near(b.x / 20, Math.round(b.x / 20), .01), 'A line did not keep to 45 degrees');
     await drag([43, 183], [104, 197], { altKey: true, ctrlKey: true });
     assert(last().nodes[0].x === 43 && near(last().nodes[1].y, 197), 'The key to ignore snapping did not work');
+
+    // A line of new text is one grid step tall, and its handles are on the grid.
+    pointer('pointermove', [603, 253], { buttons: 0 });
+    document.execCommand('insertText', false, 'One line'); await settle();
+    const words = last();
+    assert(words.type === 'text' && words.size === 15 && words.x % 20 === 0 && words.y % 20 === 0, 'New text is not on the grid at the size of notes');
+    await key('Escape');
+    await press('Select');
+    await click([words.x + 30, words.y + 10]);
+    const tops = [...target.querySelectorAll('rect.handle')].map(node => Number(node.getAttribute('y')) + 4);
+    assert(tops.length === 6 && near(Math.min(...tops), words.y, .01) && near(Math.max(...tops), words.y + 20, .01), `Text handles are off the grid at ${tops}`);
+    assert(near(target.querySelector(`[data-board-text="${words.id}"]`).getBoundingClientRect().height, 20, .05), 'A line of text is not one step tall');
+    await key('Delete');
 
     // Shapes, equal sides, moving and resizing.
     await press('Shape'); await press('Rectangle');
@@ -114,10 +127,10 @@ async (page) => page.evaluate(async () => {
     await drag([403, 141], [558, 146]);
     const arrow = last().id;
     assert(last().type === 'line' && last().from?.id === left && last().to?.id === right && last().from.side === 'right' && last().to.side === 'left' && last().head, 'An arrow did not attach at both ends');
-    const end = find(arrow).nodes.at(-1);
+    const end = find(arrow).nodes.at(-1), top = find(right).y;
     await press('Select');
-    await drag([560 + find(right).width / 2, 120], [560 + find(right).width / 2, 200]);
-    assert(find(right).y === 200 && near(find(arrow).nodes.at(-1).y, end.y + 80), 'The arrow did not follow the moved ellipse');
+    await drag([560 + find(right).width / 2, top], [560 + find(right).width / 2, top + 80]);
+    assert(find(right).y === top + 80 && near(find(arrow).nodes.at(-1).y, end.y + 80), 'The arrow did not follow the moved ellipse');
     await click([350, 80]);
     assert(target.querySelectorAll('.handle').length === 8, 'A selected shape has no resize handles');
     await drag([406, 120], [446, 120]);
@@ -272,7 +285,9 @@ async (page) => page.evaluate(async () => {
       const nodes = [...target.querySelectorAll('rect.handle')].map(node => [Number(node.getAttribute('x')) + Number(node.getAttribute('width')) / 2, Number(node.getAttribute('y')) + Number(node.getAttribute('height')) / 2]);
       const pick = (axis, way) => { const all = nodes.map(node => node[axis]), low = Math.min(...all), high = Math.max(...all); return way < 0 ? low : way ? high : (low + high) / 2; };
       const want = [pick(0, x), pick(1, y)];
-      return nodes.find(node => near(node[0], want[0], 1) && near(node[1], want[1], 1));
+      // The side handles of text stand a little further out than its corners.
+      const away = node => Math.hypot(node[0] - want[0], node[1] - want[1]);
+      return nodes.filter(node => away(node) < 7).sort((a, b) => away(a) - away(b))[0];
     };
     const pull = async (x, y, dx, dy, keys = { ctrlKey: true }, release = true) => {
       const start = handle(x, y);

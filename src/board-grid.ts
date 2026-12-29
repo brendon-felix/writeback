@@ -1,4 +1,4 @@
-import type { Point } from './board';
+import { lineHeight, textSize, type Point } from './board';
 
 export const gridKinds = ['square', 'isometric'] as const;
 export type GridKind = (typeof gridKinds)[number];
@@ -7,12 +7,13 @@ export type GridStyle = (typeof gridStyles)[number];
 /** Straight lines can keep to multiples of this many degrees, which include the isometric directions. */
 export const angleStep = 15;
 
-const baseStep = 20, closest = 28;
+/** At actual size, one step is one line of new text. */
+const baseStep = textSize * lineHeight, closest = 16;
 /** Every fourth line is stronger. Steps double, so strong lines stay on the grid at every density. */
 export const majorEvery = 4;
 const tilt = Math.PI / 6;
 
-/** The spacing between grid lines on the board. It doubles or halves so lines stay 28 to 56 pixels apart. */
+/** The spacing between grid lines on the board. It doubles or halves so lines stay 16 to 32 pixels apart. */
 export function gridStep(zoom: number): number {
   return baseStep * 2 ** Math.ceil(Math.log2(closest / (baseStep * zoom)) - 1e-9);
 }
@@ -62,7 +63,7 @@ export function snapLine(start: Point, end: Point, angled: boolean, grid?: { kin
 
 type View = { x: number; y: number; zoom: number };
 /** How visible the fine lines or dots are, from 0 to 1. They fade as they get closer together. */
-const fade = (step: number, zoom: number) => Math.min(1, .35 + .65 * (step * zoom - closest) / closest);
+const fade = (step: number, zoom: number) => Math.min(1, .5 + .5 * (step * zoom - closest) / closest);
 
 /** The grid lines over a pane, as SVG paths in screen pixels. */
 export function gridLines(view: View, width: number, height: number, kind: GridKind) {

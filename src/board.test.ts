@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { namedAttachment } from './attachment-names';
-import { boardBounds, copyItems, darkBoard, followAnchors, isBlank, itemFrame, itemInside, itemTouches, limitScale, lineRoutes, moveItem, moveItems, readBoard, readPreviews, resizeItem, resizeText, shapeKinds, shapePath, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardLine, type BoardShape, type BoardStroke, type BoardText } from './board';
+import { boardBounds, copyItems, darkBoard, followAnchors, isBlank, itemFrame, itemInside, itemTouches, limitScale, lineHeight, lineRoutes, moveItem, moveItems, readBoard, readPreviews, resizeItem, resizeText, shapeKinds, shapePath, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardLine, type BoardShape, type BoardStroke, type BoardText } from './board';
 import { headPath } from './board-lines';
 import { changeLinks, embedKind, embedTarget, readText, sizeEmbed, textRows } from './board-text';
 import { BoardSession } from './board-session.svelte';
@@ -135,7 +135,7 @@ describe('embeds', () => {
     expect(source(file)).toContain('>![[Unknown]]<');
     expect(readPreviews(file).get('![[A.png]]')).toMatchObject({ width: 300, height: 200 });
     expect(readPreviews(writeBoard(items, undefined, readPreviews(file))).size).toBe(1);
-    expect(textBounds(items[0] as BoardText, undefined, previews).height).toBe(2 * 27 + 400);
+    expect(textBounds(items[0] as BoardText, undefined, previews).height).toBeCloseTo(2 * 20 * lineHeight + 400);
     const svg = sanitizedSvg(file.buffer as ArrayBuffer);
     expect(svg).toContain('data:image/jpeg');
     expect(svg.match(/<use/g)).toHaveLength(2);
@@ -450,7 +450,7 @@ describe('resizing text and embeds', () => {
   });
   it('uses the same rows for bounds, caret offsets and the saved picture', () => {
     const item = box('one two three', { width: 80 });
-    expect(textBounds(item, measure)).toEqual({ x: 5, y: 50, width: 80, height: 54 });
+    expect(textBounds(item, measure)).toEqual({ x: 5, y: 50, width: 80, height: 2 * 20 * lineHeight });
     expect(textOffset(item, 5, 50 + 30, measure)).toBe(8);
     expect(textOffset(item, 900, 55, measure)).toBe(7);
     const file = writeBoard([item], measure);

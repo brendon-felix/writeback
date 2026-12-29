@@ -33,7 +33,9 @@ export type Bounds = { x: number; y: number; width: number; height: number };
 
 export const boardSuffix = '.board.svg';
 export const boardName = 'Untitled whiteboard';
-export const lineHeight = 1.35;
+/** New text is the size notes use by default. One line of it is 20 pixels tall, which is also the grid's step. */
+export const textSize = 15;
+export const lineHeight = 4 / 3;
 export const codeScale = .9;
 const metadataId = 'writeback-board';
 const formatVersion = 1;
