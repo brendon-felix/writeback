@@ -5,7 +5,7 @@
   import { Minus, Plus } from 'lucide-svelte';
   import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, shapePath, strokePath, textBounds, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type Point } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
-  import { gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
+  import { gridDots, gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
   import { headPath, lineMiddles, linePath, nearestAnchor } from './board-lines';
   import { isArrow, menuGroups, selectionMenu as itemMenu, type BoardMenu } from './board-menu';
@@ -108,7 +108,7 @@
     if (!type || dragged || marquee || selected.some(item => item.type !== type) || selected.every(hasEmbed)) return;
     return ({ line: 'line', shape: 'shape', stroke: 'thickness', text: 'colour' } as const)[type];
   });
-  const grid = $derived(options.grid ? gridLines(session.view, width, height, options.gridKind) : undefined);
+  const grid = $derived(options.grid ? (options.gridStyle === 'dots' ? gridDots : gridLines)(session.view, width, height, options.gridKind) : undefined);
 
   const edited = $derived(session.items.find((item): item is BoardText => item.id === editing && item.type === 'text'));
   const caret = $derived(edited ?? onGrid({ x: spot?.x ?? session.view.x + 80 / session.view.zoom, y: (spot?.y ?? session.view.y + 80 / session.view.zoom) - textSize * lineHeight / 2 }));
@@ -938,7 +938,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the text input inside is the keyboard target) -->
 <div class="board" class:selecting={tool === 'select'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={contextMenu} onpointerleave={() => { if (!press) hover = undefined; }}>
-  {#if grid}<svg class="grid" aria-hidden="true"><path d={grid.minor} style:opacity={grid.fade * .45} /><path d={grid.major} style:opacity=".9" /></svg>{/if}
+  {#if grid}<svg class="grid" class:dots={options.gridStyle === 'dots'} aria-hidden="true"><path d={grid.minor} style:opacity={grid.fade * (options.gridStyle === 'dots' ? .8 : .45)} /><path d={grid.major} style:opacity=".9" /></svg>{/if}
   <div class="board-items" style:transform={`scale(${session.view.zoom}) translate(${-session.view.x}px, ${-session.view.y}px)`}>
     {#each shown as item (item.id)}
       {#if item.type === 'text' && item.id !== editing}
@@ -1010,6 +1010,9 @@
   g.erased { opacity: .25; }
   svg.grid { position: absolute; pointer-events: none; inset: 0; width: 100%; height: 100%; }
   .grid path { fill: none; stroke: var(--line); }
+  /* Dots cover far less than lines, so they need a stronger colour. */
+  .grid.dots path { stroke: color-mix(in srgb, var(--faint) 80%, transparent); stroke-width: 2; stroke-linecap: round; }
+  .grid.dots path:last-child { stroke-width: 3; }
   path.line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
   .handle, .attach { fill: var(--paper); stroke: var(--teal); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
   .handle.middle { opacity: .55; }

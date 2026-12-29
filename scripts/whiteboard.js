@@ -83,6 +83,11 @@ async (page) => page.evaluate(async () => {
     await drag([40, 121], [143, 137], { altKey: true });
     assert(last().nodes.every(({ x, y }) => x % 40 === 0 && y % 40 === 0), 'A line did not snap to the grid');
     await press('Grid');
+    const gridStyle = async name => { [...target.querySelectorAll('[aria-label="Grid style"] button')].find(button => button.textContent === name).click(); await settle(); };
+    await gridStyle('Dots');
+    assert(target.querySelector('svg.grid.dots path').getAttribute('d').includes('h.01'), 'The grid did not change to dots');
+    await gridStyle('Lines');
+    assert(!target.querySelector('svg.grid.dots'), 'The grid did not change back to lines');
     await press('Snap lines to 15°');
     await drag([40, 160], [103, 218], { altKey: true });
     let [a, b] = last().nodes;

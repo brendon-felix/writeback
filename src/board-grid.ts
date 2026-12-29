@@ -2,6 +2,8 @@ import type { Point } from './board';
 
 export const gridKinds = ['square', 'isometric'] as const;
 export type GridKind = (typeof gridKinds)[number];
+export const gridStyles = ['lines', 'dots'] as const;
+export type GridStyle = (typeof gridStyles)[number];
 /** Straight lines can keep to multiples of this many degrees, which include the isometric directions. */
 export const angleStep = 15;
 
@@ -58,8 +60,12 @@ export function snapLine(start: Point, end: Point, angled: boolean, grid?: { kin
   return { x: start.x + along.x * length, y: start.y + along.y * length };
 }
 
-/** The grid lines over a pane, as SVG paths in screen pixels. `fade` is how visible the fine lines are, from 0 to 1. */
-export function gridLines(view: { x: number; y: number; zoom: number }, width: number, height: number, kind: GridKind) {
+type View = { x: number; y: number; zoom: number };
+/** How visible the fine lines or dots are, from 0 to 1. They fade as they get closer together. */
+const fade = (step: number, zoom: number) => Math.min(1, .35 + .65 * (step * zoom - closest) / closest);
+
+/** The grid lines over a pane, as SVG paths in screen pixels. */
+export function gridLines(view: View, width: number, height: number, kind: GridKind) {
   const step = gridStep(view.zoom);
   let minor = '', major = '';
   for (const { x, y, gap } of families(kind, step)) {
@@ -72,5 +78,21 @@ export function gridLines(view: { x: number; y: number; zoom: number }, width: n
       if (i % majorEvery) minor += line; else major += line;
     }
   }
-  return { minor, major, fade: Math.min(1, .35 + .65 * (step * view.zoom - closest) / closest) };
+  return { minor, major, fade: fade(step, view.zoom) };
+}
+
+/** A dot wherever grid lines cross, as tiny SVG strokes that round caps turn into dots. Dots where strong lines cross are stronger. */
+export function gridDots(view: View, width: number, height: number, kind: GridKind) {
+  const step = gridStep(view.zoom), square = kind === 'square', gap = square ? step : step * Math.cos(tilt);
+  let minor = '', major = '';
+  for (let i = Math.ceil(view.x / gap); i <= (view.x + width / view.zoom) / gap; i++) {
+    const offset = !square && i % 2 ? .5 : 0;
+    for (let j = Math.ceil(view.y / step - offset); j <= (view.y + height / view.zoom) / step - offset; j++) {
+      const at = (value: number, from: number) => Math.round((value - from) * view.zoom) + .5;
+      const dot = `M${at(i * gap, view.x)} ${at((j + offset) * step, view.y)}h.01`;
+      // On an isometric grid, the slanted line through a crossing is counted from the first column.
+      if (i % majorEvery || (square ? j : j + offset - i / 2) % majorEvery) minor += dot; else major += dot;
+    }
+  }
+  return { minor, major, fade: fade(step, view.zoom) };
 }

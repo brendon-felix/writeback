@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Check, Eraser, Grid3x3, MousePointer2, MoveLeft, MoveRight, MoveUpRight, Pencil, Redo2, Undo2 } from 'lucide-svelte';
   import { boardColors, colorStyle, lineRoutes, shapeKinds, type BoardColor, type LineRoute, type ShapeKind } from './board';
-  import { angleStep, gridKinds } from './board-grid';
+  import { angleStep, gridKinds, gridStyles } from './board-grid';
   import { shapeLabels } from './board-menu';
   import { tip, tooltips } from './board-tooltip';
   import { thicknesses, type BoardOptions, type BoardTool } from './board-options';
@@ -22,7 +22,7 @@
     diamond: 'M12 2 22 12 12 22 2 12Z',
     triangle: 'M12 4 22 20H2Z',
   };
-  const gridLabels = { square: 'Square', isometric: 'Isometric' } as const;
+  const gridLabels = { square: 'Square', isometric: 'Isometric', lines: 'Lines', dots: 'Dots' } as const;
   const edge = 12, gap = 8;
 
   let root: HTMLDivElement;
@@ -161,6 +161,11 @@
     <div class="popover menu legible" role="group" aria-label="Grid options" use:place={'grid'}>
       {@render check('Show grid', `${mod} '`, options.grid, () => onOption({ grid: !options.grid }))}
       {@render check('Snap to grid', `${mod} Shift '`, options.snap, () => onOption({ snap: !options.snap }))}
+      <div class="segments" role="group" aria-label="Grid style">
+        {#each gridStyles as gridStyle (gridStyle)}
+          <button type="button" aria-pressed={options.gridStyle === gridStyle} onclick={() => onOption({ gridStyle })}>{gridLabels[gridStyle]}</button>
+        {/each}
+      </div>
       <div class="segments" role="group" aria-label="Grid type">
         {#each gridKinds as gridKind (gridKind)}
           <button type="button" aria-pressed={options.gridKind === gridKind} onclick={() => onOption({ gridKind })}>{gridLabels[gridKind]}</button>

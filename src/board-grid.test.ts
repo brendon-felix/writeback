@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { angleStep, gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
+import { angleStep, gridDots, gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
 
 const degrees = (a: { x: number; y: number }, b: { x: number; y: number }) => (Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI + 360) % 180;
 
@@ -39,5 +39,24 @@ describe('whiteboard grid', () => {
     expect((minor + major).match(/M/g)).toHaveLength(6);
     expect(major.match(/M/g)).toHaveLength(2);
     expect(gridLines({ x: -500, y: 90, zoom: .1 }, 800, 600, 'isometric').minor).not.toContain('NaN');
+  });
+  it('puts dots exactly where snapping does, and strong ones where strong lines cross', () => {
+    const points = (path: string) => [...path.matchAll(/M(\S+) (\S+)h/g)].map(([, x, y]) => ({ x: +x - .5, y: +y - .5 }));
+    const square = gridDots({ x: 0, y: 0, zoom: 1 }, 200, 200, 'square');
+    expect(points(square.minor + square.major)).toHaveLength(36);
+    expect(points(square.major)).toEqual([{ x: 0, y: 0 }, { x: 0, y: 160 }, { x: 160, y: 0 }, { x: 160, y: 160 }]);
+    for (const kind of ['square', 'isometric'] as const) {
+      const { minor, major } = gridDots({ x: -300, y: -300, zoom: 1 }, 600, 600, kind);
+      for (const { x, y } of points(minor + major)) {
+        const at = { x: x - 300, y: y - 300 }, snapped = snapToGrid(at, kind, 40);
+        expect(Math.hypot(snapped.x - at.x, snapped.y - at.y)).toBeLessThan(1);
+      }
+      const gap = kind === 'square' ? 160 : 160 * Math.cos(Math.PI / 6);
+      for (const { x, y } of points(major)) {
+        const strong = snapToGrid({ x: x - 300, y: y - 300 }, kind, 160);
+        expect(Math.hypot(strong.x - x + 300, strong.y - y + 300)).toBeLessThan(1);
+        expect(Math.abs((x - 300) / gap - Math.round((x - 300) / gap))).toBeLessThan(.01);
+      }
+    }
   });
 });
