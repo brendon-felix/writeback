@@ -8,12 +8,12 @@ export type GridStyle = (typeof gridStyles)[number];
 export const angleStep = 15;
 
 /** At actual size, one step is one line of new text. */
-const baseStep = textSize * lineHeight, closest = 16;
+const baseStep = textSize * lineHeight, closest = 20;
 /** Every fourth line is stronger. Steps double, so strong lines stay on the grid at every density. */
 export const majorEvery = 4;
 const tilt = Math.PI / 6;
 
-/** The spacing between grid lines on the board. It doubles or halves so lines stay 16 to 32 pixels apart. */
+/** The spacing between grid lines on the board. It doubles or halves so lines stay 20 to 40 pixels apart. */
 export function gridStep(zoom: number): number {
   return baseStep * 2 ** Math.ceil(Math.log2(closest / (baseStep * zoom)) - 1e-9);
 }

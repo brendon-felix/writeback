@@ -19,8 +19,6 @@
 
   let { session, mod, embeds, completion, onMenu, onInsertEmbed }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource;
     onMenu?: (event: MouseEvent | KeyboardEvent, items: BoardMenu, returnTo?: HTMLElement) => void; onInsertEmbed?: () => void } = $props();
-  /** Diagrams are drawn at their natural size beside text this big. */
-  const diagramSize = 20;
   const dragDistance = 3, minZoom = .1, maxZoom = 4;
   let pane: HTMLDivElement;
   let input: ReturnType<typeof boardInput> | undefined;
@@ -953,7 +951,7 @@
               {@const box = fit(item, line)}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (only filters clicks meant for the board) -->
               <div class="board-embed editor-host" class:rich={line.rich} class:sized={!line.rich && sized(line.embed)} class:fit={!!item.width} class:tall={!!box.height} data-board-embed={line.embed} data-object={line.object ? '' : undefined} data-start={line.from} data-end={line.to}
-                style:color={line.rich ? colorStyle(item.color) : undefined} style:--wb-editor-font-size={line.rich ? `${item.size}px` : undefined} style:--scale={line.rich ? item.size / diagramSize : undefined}
+                style:color={line.rich ? colorStyle(item.color) : undefined} style:--wb-editor-font-size={line.rich ? `${item.size}px` : undefined} style:--scale={line.rich ? item.size / textSize : undefined}
                 style:width={box.width} style:max-width={box.width ? 'none' : box.most} style:height={box.height ? `${box.height}px` : undefined} style:--box-height={box.height ? `${box.height}px` : undefined}
                 onclickcapture={embedClick} use:embedded={{ key: previewKey(line, item), source: line.embed, stamp: embeds.stamp(line.embed) }}></div>
             {:else}
