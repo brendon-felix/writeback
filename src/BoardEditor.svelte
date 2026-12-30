@@ -30,7 +30,7 @@
   let placed = $state(false);
   let spot = $state.raw<{ x: number; y: number }>();
   let live = $state.raw<BoardItem>();
-  let ink = new Ink(false);
+  let ink = new Ink(false, 1);
   const tablet = new TabletPen();
   /** The newest reading of the stroke being drawn, and when it came. */
   let heard: { sample: InkSample; at: number } | undefined;
@@ -635,7 +635,7 @@
   }
 
   function begin(pen: boolean) {
-    ink = new Ink(pen);
+    ink = new Ink(pen, options.size);
     live = { id: crypto.randomUUID(), type: 'stroke', color, size: options.size, pressure: true, points: inked(press!.contact?.take() ?? [press!.first!]) };
     cancelAnimationFrame(holding);
     holding = requestAnimationFrame(hold);

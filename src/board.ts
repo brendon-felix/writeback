@@ -1,6 +1,7 @@
 import { getStroke } from 'perfect-freehand';
 import { boardColors, highlightColors, type BoardColor } from './board-picture';
 import { anchorPoint, headPath, lineInside, lineOutline, linePath, lineTouches } from './board-lines';
+import { inkWidth } from './pen-ink';
 import { embedKind, embedPicture, loneEmbed, shareLines, shownRuns, sizeEmbed, textLines, textRows, type EmbedKind, type MeasureText, type TextLine, type TextRow } from './board-text';
 
 export type { MeasureText } from './board-text';
@@ -47,10 +48,11 @@ const margin = 32;
 export const isBlank = (item: BoardItem) => item.type === 'text' && textLines(item).every(line => !shownRuns(line).some(run => run.text.trim()));
 
 const round = (value: number) => Math.round(value * 10) / 10;
+/** Outlines need more detail, since thin ink is less than a pixel wide. */
+const fine = (value: number) => Math.round(value * 100) / 100;
 
-const thinning = .7;
 /** Half the width of the ink at a point. */
-const inkRadius = ({ size, pressure }: BoardStroke, value: number) => pressure ? size * (.5 - thinning * (.5 - value)) : size / 2;
+const inkRadius = ({ size, pressure }: BoardStroke, value: number) => size / 2 * (pressure ? inkWidth(value) : 1);
 
 /**
  * Where a pen pressed much harder than just before or after, such as a dot or a
@@ -84,18 +86,20 @@ function pools(stroke: BoardStroke): { x: number; y: number; r: number }[] {
 function smooth(outline: number[][]): string {
   const mid = (i: number) => {
     const [ax, ay] = outline[i], [bx, by] = outline[(i + 1) % outline.length];
-    return `${round((ax + bx) / 2)} ${round((ay + by) / 2)}`;
+    return `${fine((ax + bx) / 2)} ${fine((ay + by) / 2)}`;
   };
-  return `M${mid(outline.length - 1)}${outline.map(([x, y], i) => `Q${round(x)} ${round(y)} ${mid(i)}`).join('')}Z`;
+  return `M${mid(outline.length - 1)}${outline.map(([x, y], i) => `Q${fine(x)} ${fine(y)} ${mid(i)}`).join('')}Z`;
 }
 
 const outlines = new WeakMap<BoardStroke, string>();
 export function strokePath(stroke: BoardStroke): string {
   const known = outlines.get(stroke);
   if (known) return known;
-  const outline = getStroke(stroke.points, {
+  // With a thinning of 1, a pressure is half the width to draw. The library ignores pressures below 0.
+  const points = stroke.pressure ? stroke.points.map(([x, y, value]) => [x, y, inkWidth(value) / 2]) : stroke.points;
+  const outline = getStroke(points, {
     // `last` keeps the tip under the pen while drawing, rather than trailing behind it.
-    size: stroke.size, thinning: stroke.pressure ? thinning : .55, smoothing: .5, streamline: .4, simulatePressure: !stroke.pressure, last: true,
+    size: stroke.size, thinning: stroke.pressure ? 1 : .55, smoothing: .5, streamline: .4, simulatePressure: !stroke.pressure, last: true,
   });
   if (!outline.length) return '';
   const spots = stroke.pressure ? pools(stroke) : [];

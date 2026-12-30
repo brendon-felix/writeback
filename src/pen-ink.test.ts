@@ -1,10 +1,11 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { strokePath, type BoardStroke } from './board';
-import { Ink, TabletPen, type PenSample } from './pen-ink';
+import { readBoard, strokePath, writeBoard, type BoardStroke } from './board';
+import { Ink, inkWidth, TabletPen, type PenSample } from './pen-ink';
 
 /** The settled value of a straight stroke at one speed (pixels per millisecond), pressure and report interval. */
 function settled(pen: boolean, pressure: number, speed: number, every = 5) {
-  const ink = new Ink(pen);
+  const ink = new Ink(pen, 20);
   let value = 0;
   for (let time = 0; time <= 600; time += every) value = ink.add({ x: time * speed, y: 0, pressure, time });
   return value;
@@ -15,15 +16,52 @@ describe('ink', () => {
     const values = [.05, .2, .35, .6, 1].map(pressure => settled(true, pressure, .3));
     expect(values).toEqual([...values].sort((a, b) => a - b));
     expect(values[0]).toBeLessThan(.2);
-    expect(values[2]).toBeGreaterThan(.4); // Ordinary writing is about the chosen thickness.
-    expect(values[2]).toBeLessThan(.6);
-    expect(values[4]).toBeGreaterThan(.9);
+    // Ordinary writing is about the chosen thickness.
+    expect(inkWidth(values[2])).toBeGreaterThan(.8);
+    expect(inkWidth(values[2])).toBeLessThan(1.15);
+    expect(inkWidth(values[4])).toBeGreaterThan(1.4);
   });
   it('thins with speed, with or without pressure', () => {
     expect(settled(true, .5, 3)).toBeLessThan(settled(true, .5, .2) - .15);
     // A quick line is about half as thick as writing.
     expect(settled(true, .3, 2.5) / settled(true, .3, .3)).toBeLessThan(.6);
     expect(settled(false, .5, 3)).toBeLessThan(settled(false, .5, .2) - .2);
+  });
+  it('draws a quick line less than half as wide as a slow one', () => {
+    // Measure the outline itself, halfway along: saved values alone don't show how wide it looks.
+    const width = (pen: boolean, pressure: number, speed: number) => {
+      const ink = new Ink(pen, 20), points = Array.from({ length: 150 }, (_, i): BoardStroke['points'][number] =>
+        [i * 4 * speed, 0, ink.add({ x: i * 4 * speed, y: 0, pressure, time: i * 4 })]);
+      const n = strokePath({ id: 's', type: 'stroke', color: 'ink', size: 20, pressure: true, points }).match(/-?[\d.]+/g)!.map(Number);
+      const end = points.at(-1)![0], ys = n.filter((_, i) => i % 2 && n[i - 1] > end * .4 && n[i - 1] < end * .7);
+      return (Math.max(...ys) - Math.min(...ys)) / 20;
+    };
+    for (const pressure of [.2, .3, .5]) {
+      const [slow, quick] = [.3, 2].map(speed => width(true, pressure, speed));
+      expect(quick / slow).toBeLessThan(.5);
+    }
+    const [slow, quick] = [.3, 3].map(speed => width(false, .5, speed));
+    expect(quick / slow).toBeLessThan(.5);
+  });
+  it('keeps thinning with speed down to a tenth, but never under half a pixel', () => {
+    const at = (size: number, speed: number) => {
+      const ink = new Ink(true, size);
+      let value = 0;
+      for (let time = 0; time <= 600; time += 4) value = ink.add({ x: time * speed, y: 0, pressure: .15, time });
+      return inkWidth(value);
+    };
+    expect(at(20, 4)).toBeLessThan(at(20, 2) * .85);
+    expect(at(20, 50)).toBeGreaterThanOrEqual(.1);
+    expect(at(20, 50)).toBeLessThan(.12);
+    expect(at(2, 50) * 2).toBeCloseTo(.5, 2);
+  });
+  it('saves and draws ink thinner than older versions could', () => {
+    const points = Array.from({ length: 40 }, (_, i): BoardStroke['points'][number] => [i * 5, 0, -.14]);
+    const stroke: BoardStroke = { id: 's', type: 'stroke', color: 'ink', size: 20, pressure: true, points };
+    const [read] = readBoard(writeBoard([stroke]))!;
+    expect(read).toEqual(stroke);
+    const ys = strokePath(read as BoardStroke).match(/-?[\d.]+/g)!.map(Number).filter((_, i) => i % 2);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(2.1, 0);
   });
   it('does not depend on how often a device reports', () => {
     for (const pen of [true, false]) expect(settled(pen, .4, 1, 4)).toBeCloseTo(settled(pen, .4, 1, 16), 2);
@@ -32,11 +70,11 @@ describe('ink', () => {
     expect(settled(true, .5, 3)).toBe(settled(false, .5, 3));
   });
   it('survives readings with the same or an earlier time', () => {
-    const ink = new Ink(true);
+    const ink = new Ink(true, 20);
     for (const time of [5, 5, 3, 5, 6]) expect(ink.add({ x: time, y: 0, pressure: .3, time })).toBeGreaterThan(0);
   });
   it('keeps growing under a pen held still', () => {
-    const ink = new Ink(true), hold = (time: number) => ink.add({ x: 0, y: 0, pressure: .4, time });
+    const ink = new Ink(true, 20), hold = (time: number) => ink.add({ x: 0, y: 0, pressure: .4, time });
     const early = [0, 50, 100].map(hold).at(-1)!, late = [400, 900, 1500].map(hold).at(-1)!;
     expect(late).toBeGreaterThan(early * 1.08);
   });
