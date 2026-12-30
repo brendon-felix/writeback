@@ -198,6 +198,7 @@
         {/each}
       </div>
       {@render check(`Snap angles to ${angleStep}°`, '', options.snapAngle, () => onOption({ snapAngle: !options.snapAngle }))}
+      {@render check('Alignment guides', '', options.guides, () => onOption({ guides: !options.guides }))}
       <p>Hold {mod === '⌘' ? '⌘' : 'Ctrl'} while dragging to ignore snapping.</p>
     </div>
   {/if}

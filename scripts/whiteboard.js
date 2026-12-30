@@ -118,6 +118,27 @@ async (page) => page.evaluate(async () => {
     await undo();
     assert(find('left').width === 100 && near(find(arrow).nodes[0].x, 300), 'One undo did not restore a shape and its arrow');
 
+    // While a line is being attached, its target shows its edges and anchors.
+    await load(shape('left', 200, 100, 100, 80), shape('right', 500, 100, 100, 80));
+    await key('a', { code: 'KeyA' });
+    await drag([298, 141], [505, 125], {}, false);
+    assert(target.querySelectorAll('.attaching').length === 1 && target.querySelectorAll('.anchor').length === 4 && target.querySelector('.attach'), 'The target of a line did not show its anchors');
+    pointer('pointerup', [505, 125]); await settle();
+    assert(!target.querySelector('.attaching, .anchor, .attach'), 'Anchors stayed after a line was drawn');
+    await press('Select');
+
+    // Moving and resizing line up with other items and show where, unless the snapping key is held.
+    await load(shape('still', 200, 100, 100, 80), shape('mover', 500, 300, 60, 50));
+    await drag([500, 325], [304, 325], {}, false);
+    assert(target.querySelectorAll('.guide').length === 1 && target.querySelectorAll('.aligned').length === 1, 'No guide was shown');
+    pointer('pointerup', [304, 325]); await settle();
+    assert(find('mover').x === 300 && !target.querySelector('.guide, .aligned'), 'A moved shape did not line up');
+    await undo(); await drag([500, 325], [304, 325], { ctrlKey: true });
+    assert(find('mover').x === 304, 'The snapping key did not turn guides off');
+    await load(shape('still', 200, 100, 100, 80), shape('mover', 220, 300, 60, 50));
+    await click([220, 325]); await pull(1, 0, 17, 0);
+    assert(find('mover').width === 80, 'A resized edge did not line up');
+
     // Dragging a middle adds a node, and Delete takes only that.
     await load(line('bent', [200, 200], [400, 200]));
     await click([260, 200]);

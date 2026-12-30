@@ -3,7 +3,7 @@ import { gridKinds, gridStyles, type GridKind, type GridStyle } from './board-gr
 
 export type BoardTool = 'select' | 'text' | 'draw' | 'line' | 'shape' | 'erase';
 export type BoardOptions = {
-  grid: boolean; gridKind: GridKind; gridStyle: GridStyle; snap: boolean; snapAngle: boolean;
+  grid: boolean; gridKind: GridKind; gridStyle: GridStyle; snap: boolean; snapAngle: boolean; guides: boolean;
   size: number; shape: ShapeKind; filled: boolean; route: LineRoute; tail: boolean; head: boolean; pattern: InkPattern;
 };
 export const thicknesses = [1, 2, 4, 8, 14, 24, 40, 64, 96] as const;
@@ -11,7 +11,7 @@ export const thicknesses = [1, 2, 4, 8, 14, 24, 40, 64, 96] as const;
 export const defaultSize = 4;
 
 const defaults: BoardOptions = {
-  grid: false, gridKind: 'square', gridStyle: 'lines', snap: false, snapAngle: false,
+  grid: false, gridKind: 'square', gridStyle: 'lines', snap: false, snapAngle: false, guides: true,
   size: defaultSize, shape: 'rectangle', filled: false, route: 'straight', tail: false, head: true, pattern: 'solid',
 };
 const allowed: Partial<Record<keyof BoardOptions, readonly unknown[]>> = {

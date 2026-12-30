@@ -3,12 +3,13 @@
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
-  import { boardBounds, colorStyle, copyItems, followAnchors, handleScales, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapeMarks, shapePath, sidePad, strokePath, textBounds, textPad, textSize, textOffset, tipRadius, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point, type Pattern } from './board';
+  import { boardBounds, colorStyle, copyItems, followAnchors, frameCorners, handleScales, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapeMarks, shapeOutline, shapePath, sidePad, strokePath, textBounds, textPad, textSize, textOffset, tipRadius, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point, type Pattern } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
   import { Eraser, eraserEdge, eraserRadius, type Erasure } from './board-erase';
   import { gridDots, gridLines, gridStep, snapLine, snapRotation, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
-  import { headPath, lineMiddles, linePath, nearestAnchor } from './board-lines';
+  import { alignBox, alignEdge, alignScale, findGuides, type Guide, type GuideTarget } from './board-guides';
+  import { anchorPoint, headPath, lineMiddles, linePath, nearestAnchor } from './board-lines';
   import { isArrow, menuGroups, selectionMenu as itemMenu, type BoardMenu } from './board-menu';
   import { boardShortcut, type BoardShortcut } from './board-shortcuts';
   import { tip, tooltips } from './board-tooltip';
@@ -41,7 +42,8 @@
   type Handle = { type: 'resize'; x: number; y: number } | { type: 'rotate' } | { type: 'node' | 'middle'; index: number };
   type End = { point: Point; anchor?: Anchor };
   let press: { id: number; x: number; y: number; first?: InkSample; contact?: PenContact; text?: string; offset?: number; link?: TextLink; task?: number; mode?: 'move' | 'marquee' | 'erase' | 'handle'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean;
-    handle?: Handle; frame?: Bounds; below?: boolean; eraser?: Eraser; last?: { at: Point; keys: Keys & { shiftKey: boolean } }; start?: End; items?: readonly BoardItem[] } | undefined;
+    handle?: Handle; frame?: Bounds; below?: boolean; eraser?: Eraser; last?: { at: Point; keys: Keys & { shiftKey: boolean } }; start?: End; items?: readonly BoardItem[];
+    /** What a drag can line up with, and the box around what it moves. */ targets?: GuideTarget[]; box?: Bounds } | undefined;
 
   let toolbar = $state<ReturnType<typeof BoardTools>>();
   let options = $state.raw(loadOptions());
@@ -54,7 +56,9 @@
   /** The items as a drag would leave them. Moved ink and text stay put here and are drawn shifted, which is much faster. */
   let dragged = $state.raw<readonly BoardItem[]>();
   let activeNode = $state.raw<{ id: string; index: number }>();
-  let hover = $state.raw<Point>();
+  /** The item a line's end is near, and where it would attach if it is near enough. */
+  let hover = $state.raw<{ id: string; point?: Point }>();
+  let guides = $state.raw<readonly Guide[]>([]);
   let cursor = $state<string>();
   /** The handle under the pointer. */
   let near = $state<string>();
@@ -77,14 +81,19 @@
     if (!box) frames.set(item, box = itemFrame(item, measureText, session.previews));
     return box;
   }
+  /** The upright box around an item. */
+  const boxOf = (item: BoardItem) => rotationOf(item) ? itemBounds(item, measureText, session.previews) : frameOf(item);
+  function around(boxes: readonly Bounds[]): Bounds {
+    const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y));
+    return { x, y, width: Math.max(...boxes.map(box => box.x + box.width)) - x, height: Math.max(...boxes.map(box => box.y + box.height)) - y };
+  }
   const ownAngle = $derived(selected.length === 1 && (selected[0].type === 'text' || selected[0].type === 'shape'));
   const frame = $derived.by(() => {
     if (!selected.length || line) return;
     // Ink and groups have no angle of their own, so their frame turns only for as long as they do.
     if (turning && !ownAngle) return turning.frame;
     const boxes = selected.map(item => { const box = selected.length > 1 && rotationOf(item) ? itemBounds(item, measureText, session.previews) : frameOf(item), by = shifted(item); return { ...box, x: box.x + by.x, y: box.y + by.y }; });
-    const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y));
-    return { x, y, width: Math.max(...boxes.map(box => box.x + box.width)) - x, height: Math.max(...boxes.map(box => box.y + box.height)) - y };
+    return around(boxes);
   });
   /** How far the frame is turned about its middle. A group's frame is always upright. */
   const frameRotation = $derived(ownAngle ? rotationOf(selected[0]) : turning?.by ?? 0);
@@ -154,7 +163,7 @@
     if (options.grid) return true;
     return (live ? [...shown, live] : shown).some(item => {
       if (isBlank(item)) return false;
-      const box = rotationOf(item) ? itemBounds(item, measureText, session.previews) : frameOf(item), by = shifted(item);
+      const box = boxOf(item), by = shifted(item);
       const { x, y, width: across, height: down } = onScreen({ ...box, x: box.x + by.x, y: box.y + by.y }, item.type === 'text' ? 0 : item.size / 2 * session.view.zoom);
       return y < covered && y + down > 0 && x < width && x + across > 0;
     });
@@ -267,19 +276,44 @@
     return near.filter(({ handle, distance }) => distance <= (inside && handle.type === 'resize' ? 4 / zoom : reach)).sort((a, b) => a.distance - b.distance)[0]?.handle;
   }
 
-  /** The edge a line's end would attach to: any close by, or that of the text or filled shape under the pointer. */
-  function attachAt(at: Point, except?: string): End | undefined {
+  /** The edge a line's end would attach to: any close by, or that of the text or filled shape under the pointer. It is shown, as is an item a little further off. */
+  function attachAt(at: Point, event: Keys, except?: string): End | undefined {
+    hover = undefined;
+    if (primaryKey(event)) return;
     const { zoom } = session.view;
-    let best: End | undefined, closest = Infinity;
+    let best: End | undefined, closest = Infinity, beside: string | undefined, nearest = Infinity;
     for (const item of session.items) {
       if (item.id === except || item.type !== 'shape' && item.type !== 'text' || isBlank(item)) continue;
       const box = frameOf(item), turn = rotationOf(item), own = rotatePoint(at, middle(box), -turn);
       const { side, at: along, point, distance } = nearestAnchor(box, item.type === 'shape' ? item.kind : 'rectangle', at, 10 / zoom, turn);
-      const inside = (item.type === 'text' || item.filled) && own.x >= box.x && own.x <= box.x + box.width && own.y >= box.y && own.y <= box.y + box.height;
+      const within = own.x >= box.x && own.x <= box.x + box.width && own.y >= box.y && own.y <= box.y + box.height;
+      const inside = (item.type === 'text' || item.filled) && within;
+      if (distance <= nearest && (within || distance <= 28 / zoom)) { beside = item.id; nearest = distance; }
       if (distance <= closest && (inside || distance <= 12 / zoom)) { best = { point, anchor: { id: item.id, side, at: along, ...(turn ? { turn } : {}) } }; closest = distance; }
     }
+    const id = best?.anchor?.id ?? beside;
+    if (id) hover = { id, point: best?.point };
     return best;
   }
+
+  /** The outline of a shape, or the frame of text or an embed, as points on screen. */
+  function edgesOf(item: BoardItem) {
+    const points = item.type === 'shape' ? shapeOutline(item) : frameCorners(frameOf(item), rotationOf(item));
+    return points.map(({ x, y }) => `${(x - session.view.x) * session.view.zoom},${(y - session.view.y) * session.view.zoom}`).join(' ');
+  }
+  /** The middles of an item's sides, which pull on the ends of lines. */
+  const anchorsOf = (item: BoardItem) => (['top', 'right', 'bottom', 'left'] as const)
+    .map(side => onScreen({ ...anchorPoint(frameOf(item), item.type === 'shape' ? item.kind : 'rectangle', { side, at: .5 }, rotationOf(item)), width: 0, height: 0 }));
+
+  /** What a drag can line up with: shapes, text and embeds in view that it doesn't move. */
+  function guideTargets(event: Keys): GuideTarget[] {
+    if (!options.guides || primaryKey(event)) return [];
+    press!.targets ??= session.items.filter(item => (item.type === 'shape' || item.type === 'text') && !chosen.has(item.id) && !isBlank(item)).map(item => ({ id: item.id, box: boxOf(item) }));
+    const { x, y, zoom } = session.view, right = x + width / zoom, bottom = y + height / zoom, top = y + covered / zoom;
+    return press!.targets.filter(({ box }) => box.x <= right && box.x + box.width >= x && box.y <= bottom && box.y + box.height >= top);
+  }
+  /** How far guides pull. The grid, if it is on, decides instead, and guides only show what it lines up. */
+  const guideReach = (event: Keys) => snapping(event) ? 0 : 6 / session.view.zoom;
 
   /** Where a line's end lands when it isn't attached. Only straight lines keep to an angle. */
   function lineEnd(start: Point, at: Point, event: Keys, straight: boolean) {
@@ -517,7 +551,10 @@
     if (!item) return;
     const start = item.type === 'line' ? item.nodes[0] : frameOf(item);
     const end = onGrid({ x: start.x + at.x - press!.x, y: start.y + at.y - press!.y }, event);
-    shift = { x: end.x - start.x, y: end.y - start.y };
+    const targets = guideTargets(event), box = press!.box ??= around(session.items.filter(item => chosen.has(item.id)).map(boxOf));
+    const moved = { ...box, x: box.x + end.x - start.x, y: box.y + end.y - start.y }, pull = alignBox(moved, targets, guideReach(event));
+    shift = { x: end.x - start.x + pull.x, y: end.y - start.y + pull.y };
+    guides = findGuides({ ...moved, x: moved.x + pull.x, y: moved.y + pull.y }, targets);
     // Nothing attaches to ink, so its many points needn't be moved until the end.
     const moving = new Set(session.items.filter(item => chosen.has(item.id) && item.type !== 'stroke').map(item => item.id));
     dragged = followAnchors(moveItems(session.items, moving, shift.x, shift.y), measureText, session.previews)
@@ -530,11 +567,10 @@
     const nodes = [...old.nodes], next = { ...old, nodes };
     if (type === 'middle') nodes.splice(++index, 0, at);
     const first = !index, last = index === nodes.length - 1, end = first ? 'from' : 'to';
-    const attached = (first || last) && !primaryKey(event) ? attachAt(at, (first ? old.to : old.from)?.id) : undefined;
+    const attached = first || last ? attachAt(at, event, (first ? old.to : old.from)?.id) : undefined;
     // An inner node belongs to two segments, so the grid places it if there is one.
     nodes[index] = attached?.point ?? (!first && !last && snapping(event) ? onGrid(at) : lineEnd(nodes[index - 1] ?? nodes[1], at, event, old.route === 'straight'));
     if (first || last) { delete next[end]; if (attached) next[end] = attached.anchor; }
-    hover = attached?.point;
     activeNode = { id: old.id, index };
     dragged = session.items.map(item => item === old ? next : item);
   }
@@ -555,14 +591,21 @@
     const turn = items.length === 1 ? rotationOf(only) : 0, grid = turn ? undefined : snapping(event), least = grid?.step ?? 1;
     const by = rotatePoint({ x: at.x - press!.x, y: at.y - press!.y }, { x: 0, y: 0 }, -turn);
     const reached = { x: from.x + from.width * (x + 1) / 2 + by.x, y: from.y + from.height * (y + 1) / 2 + by.y }, edge = turn ? reached : onGrid(reached, event);
+    const targets = turn ? [] : guideTargets(event), pull = guideReach(event);
     const size = (way: number, start: number, length: number, edge: number) => !way ? length : Math.max(Math.min(least, length || least), way > 0 ? edge - start : start + length - edge);
-    let width = size(x, from.x, from.width, edge.x), height = size(y, from.y, from.height, edge.y);
     const text = items.length === 1 && only.type === 'text' ? only : undefined;
     const kind = text && resizeKind(text);
     // Pictures and text would be distorted by stretching, so they and any group they are in keep their proportions.
     const group = !text && items.some(item => item.type === 'text');
-    if (x && y && from.width && from.height && (event.shiftKey || group || kind === 'picture' || kind === 'text')) {
-      const scale = Math.max(width / from.width, height / from.height);
+    const even = x && y && from.width && from.height && (event.shiftKey || group || kind === 'picture' || kind === 'text');
+    if (!even) {
+      if (x) edge.x = alignEdge('x', edge.x, targets, pull);
+      if (y) edge.y = alignEdge('y', edge.y, targets, pull);
+    }
+    let width = size(x, from.x, from.width, edge.x), height = size(y, from.y, from.height, edge.y);
+    if (even) {
+      const still = { x: from.x + (x < 0 ? from.width : 0), y: from.y + (y < 0 ? from.height : 0) };
+      const scale = alignScale(still, { x, y }, from, Math.max(width / from.width, height / from.height), targets, pull);
       width = from.width * scale;
       height = from.height * scale;
     }
@@ -577,6 +620,11 @@
     dragged = followAnchors(session.items.map(item => !chosen.has(item.id) ? item
       : turn && (item.type === 'text' || item.type === 'shape') ? resizeRotated(item, { x, y }, from, to, measureText, session.previews)
       : item === text ? resizeText(text, { x, y }, from, to, measureText, session.previews) : resizeItem(item, from, to, measureText, session.previews)), measureText, session.previews);
+    if (!targets.length) { guides = []; return; }
+    // Text and pictures round their sizes, so they may stop just short.
+    const box = around(dragged.filter(item => chosen.has(item.id)).map(boxOf)), slack = items.some(item => item.type === 'text') ? .6 : .05;
+    const changed = (start: number, length: number, was: number, old: number) => [...Math.abs(start - was) > slack ? [0] : [], ...Math.abs(start + length - was - old) > slack ? [1] : []];
+    guides = findGuides(box, targets, slack, { x: changed(box.x, box.width, from.x, from.width), y: changed(box.y, box.height, from.y, from.height) });
   }
 
   /** An embed has just been laid out at a new size, so put the rest of the drag right. */
@@ -598,29 +646,31 @@
 
   function drawLine(at: Point, event: Keys) {
     const { start } = press!, plain = tool === 'draw';
-    const end: End = !plain && !primaryKey(event) && attachAt(at, start!.anchor?.id) || { point: lineEnd(start!.point, at, event, plain || options.route === 'straight') };
-    hover = end.anchor && end.point;
+    const end: End = !plain && attachAt(at, event, start!.anchor?.id) || { point: lineEnd(start!.point, at, event, plain || options.route === 'straight') };
     live = { id: live?.id ?? crypto.randomUUID(), type: 'line', route: plain ? 'straight' : options.route, color, size: options.size, nodes: [start!.point, end.point],
       tail: !plain && options.tail, head: !plain && options.head, ...pattern, ...(start!.anchor ? { from: start!.anchor } : {}), ...(end.anchor ? { to: end.anchor } : {}) };
   }
 
   /** Shift, once the drag has begun, keeps the sides equal. Alt draws from the middle. */
   function drawShape(at: Point, event: PointerEvent) {
-    const start = press!.start!.point, end = onGrid(at, event);
+    const start = press!.start!.point, end = onGrid(at, event), targets = guideTargets(event), pull = guideReach(event);
+    if (!event.shiftKey) { end.x = alignEdge('x', end.x, targets, pull); end.y = alignEdge('y', end.y, targets, pull); }
     let x = end.x - start.x, y = end.y - start.y;
     if (event.shiftKey) {
-      const side = Math.max(Math.abs(x), Math.abs(y));
+      const side = alignScale(start, { x: x < 0 ? -1 : 1, y: y < 0 ? -1 : 1 }, { width: 1, height: 1 }, Math.max(Math.abs(x), Math.abs(y)), targets, pull);
       x = x < 0 ? -side : side;
       y = y < 0 ? -side : side;
     }
     const from = event.altKey ? { x: start.x - x, y: start.y - y } : start;
-    live = { id: live?.id ?? crypto.randomUUID(), type: 'shape', kind: options.shape, color, size: options.size, filled: options.filled, ...pattern,
-      x: Math.min(from.x, start.x + x), y: Math.min(from.y, start.y + y), width: Math.abs(start.x + x - from.x), height: Math.abs(start.y + y - from.y) };
+    const box = { x: Math.min(from.x, start.x + x), y: Math.min(from.y, start.y + y), width: Math.abs(start.x + x - from.x), height: Math.abs(start.y + y - from.y) };
+    live = { id: live?.id ?? crypto.randomUUID(), type: 'shape', kind: options.shape, color, size: options.size, filled: options.filled, ...pattern, ...box };
+    guides = findGuides(box, targets);
   }
 
   function endDrag() {
     shift = { x: 0, y: 0 };
     dragged = marquee = hover = turning = undefined;
+    guides = [];
     rubbing = false;
     erased = new Map();
   }
@@ -781,7 +831,7 @@
     chosen = new Set();
     const text = tool === 'text' ? target?.closest<HTMLElement>('[data-board-text]')?.dataset.boardText : undefined;
     press = { id: event.pointerId, ...at, first: sampleOf(event), contact, text,
-      start: tool === 'line' && !primaryKey(event) && attachAt(at) || { point: onGrid(at, event) } };
+      start: tool === 'line' && attachAt(at, event) || { point: onGrid(at, event) } };
     if (text) editText(text, at, offset);
     if (tool !== 'draw') return;
     if (pen) begin(true);
@@ -829,7 +879,7 @@
       const handle = tool === 'select' ? handleAt(at) : undefined;
       near = handle && handleKey(handle);
       cursor = !handle ? undefined : handle.type === 'resize' ? resizeCursor(handle) : handle.type === 'rotate' ? 'grab' : 'move';
-      hover = tool === 'line' && !handle && !primaryKey(event) && !(event.target instanceof Element && event.target.closest('.board-tools')) ? attachAt(at)?.point : undefined;
+      if (tool === 'line' && !handle && !(event.target instanceof Element && event.target.closest('.board-tools'))) attachAt(at, event); else hover = undefined;
       return;
     }
     if (event.pointerId !== press.id || outdated()) return;
@@ -876,7 +926,8 @@
     if (press.mode && event.type === 'pointercancel') { abandon(); return; }
     if (press.contact) extend(press.contact.take());
     const { x, y, text, mode, hit, add, moved, link, task, offset, handle, eraser } = press;
-    press = undefined;
+    press = hover = undefined;
+    guides = [];
     if (mode) {
       const by = shift, items = dragged, turned = turning?.by;
       endDrag();
@@ -927,7 +978,7 @@
     }
     if (live) {
       const made = live;
-      live = hover = undefined;
+      live = undefined;
       spot = boardPoint(event);
       if (made.type === 'stroke') { session.add(made); return; }
       const bounds = itemFrame(made);
@@ -1177,6 +1228,14 @@
   </div>
   <!-- Drawn at its real size on screen, so WebKit knows all it has to repaint. -->
   <svg class="overlay" aria-hidden="true">
+    {#if guides.length}
+      {@const met = new Set(guides.flatMap(guide => guide.ids))}
+      {#each shown as item (item.id)}{#if met.has(item.id)}<polygon class="aligned" points={edgesOf(item)} />{/if}{/each}
+      {#each guides as { axis, at, from, to } (`${axis} ${at}`)}
+        {@const start = onScreen(axis === 'x' ? { x: at, y: from, width: 0, height: to - from } : { x: from, y: at, width: to - from, height: 0 })}
+        <line class="guide" x1={start.x} y1={start.y} x2={start.x + start.width} y2={start.y + start.height} />
+      {/each}
+    {/if}
     {#each selected as item (item.id)}
       {#if item !== line && !(turning && item.type !== 'text' && item.type !== 'shape')}
         {@const alone = selected.length === 1}{@const ink = !alone && (item.type === 'stroke' || item.type === 'line')}{@const box = ink ? boardBounds([item])! : frameOf(item)}{@const by = shifted(item)}
@@ -1197,7 +1256,11 @@
         <g class="rotate" class:hot={hot || !!turning} transform={`translate(${x} ${y})`}><circle r="10" /><path transform="scale(.5) translate(-12 -12)" d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5" /></g>
       {:else if handle.type !== 'rotate'}<circle class="handle" class:middle={handle.type === 'middle'} class:active={handle.type === 'node' && activeNode?.id === line?.id && activeNode?.index === handle.index} cx={x} cy={y} r={handle.type === 'node' ? 5 : 3.5} />{/if}
     {/each}
-    {#if hover}{@const { x, y } = onScreen({ ...hover, width: 0, height: 0 })}<circle class="attach" cx={x} cy={y} r="6" />{/if}
+    {#if hover}
+      {@const item = shown.find(item => item.id === hover?.id)}
+      {#if item}<polygon class="attaching" points={edgesOf(item)} />{#each anchorsOf(item) as { x, y }, i (i)}<circle class="anchor" cx={x} cy={y} r="4" />{/each}{/if}
+      {#if hover.point}{@const { x, y } = onScreen({ ...hover.point, width: 0, height: 0 })}<circle class="attach" cx={x} cy={y} r="6" />{/if}
+    {/if}
     {#if marquee}<rect class="marquee" {...onScreen(marquee)} />{/if}
   </svg>
   <div class="ring" class:erase={ringed === 'erase'} hidden={!ringed} aria-hidden="true" bind:this={ring} style:width={`${ringSize}px`} style:height={`${ringSize}px`} style:color={colorStyle(color)}></div>
@@ -1250,7 +1313,7 @@
   .grid.dots path { stroke: color-mix(in srgb, var(--faint) 80%, transparent); stroke-width: 2; stroke-linecap: round; }
   .grid.dots path:last-child { stroke-width: 3; }
   path.line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-  .handle, .attach { fill: var(--paper); stroke: var(--teal); stroke-width: 1.5; }
+  .handle, .attach, .anchor { fill: var(--paper); stroke: var(--teal); stroke-width: 1.5; }
   /* Solid dots scale what is selected; hollow bars and squares only change its box. */
   .handle.scales { fill: var(--teal); stroke: var(--paper); }
   .handle.hot { stroke-width: 2.5; }
@@ -1261,7 +1324,11 @@
   .rotate.hot path { stroke: var(--paper); }
   .handle.middle { opacity: .55; }
   .handle.active { fill: var(--teal); }
-  .attach { fill: var(--teal-wash); stroke-width: 2; }
+  .attach { fill: var(--teal); stroke: var(--paper); stroke-width: 2; }
+  .attaching { fill: none; stroke: var(--teal); stroke-width: 1.5; stroke-linejoin: round; }
+  .aligned, .guide { fill: none; stroke: var(--accent); }
+  .aligned { stroke-width: 1.5; stroke-linejoin: round; }
+  .guide { stroke-width: 1; shape-rendering: crispEdges; }
   .outline.group { stroke-dasharray: 4 3; }
   .outline { fill: none; stroke: var(--ring); stroke-width: 1.5; }
   .marquee { fill: var(--teal-wash); stroke: var(--ring); }
