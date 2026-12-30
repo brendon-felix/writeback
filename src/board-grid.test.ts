@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { lineHeight, textSize } from './board';
-import { angleStep, gridDots, gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
+import { angleStep, gridDots, gridLines, gridStep, snapLine, snapRotation, snapToGrid } from './board-grid';
 
 const degrees = (a: { x: number; y: number }, b: { x: number; y: number }) => (Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI + 360) % 180;
 
@@ -37,6 +37,16 @@ describe('whiteboard grid', () => {
     }
     expect(snapLine({ x: 0, y: 0 }, { x: 52, y: 47 }, true, { kind: 'square', step: 20 })).toMatchObject({ x: expect.closeTo(40), y: expect.closeTo(40) });
     expect(snapLine(start, { x: 50, y: 60 }, false)).toEqual({ x: 50, y: 60 });
+  });
+  it('turns to absolute steps from any start, and otherwise only settles on quarter turns', () => {
+    expect(snapRotation(7, 30, true)).toBe(23);
+    expect(snapRotation(0, -52, true)).toBe(-45);
+    expect(snapRotation(350, 14, true)).toBe(10);
+    expect(snapRotation(7, 30, false)).toBe(30);
+    expect(snapRotation(7, 82, false)).toBe(83);
+    expect(snapRotation(0, -179, false)).toBe(-180);
+    expect(snapRotation(0, 2, false)).toBe(2);
+    expect(snapRotation(20, 0, false)).toBe(0);
   });
   it('draws only the lines in view', () => {
     const { minor, major } = gridLines({ x: 0, y: 0, zoom: 1 }, 100, 100, 'square');

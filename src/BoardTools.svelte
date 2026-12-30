@@ -173,7 +173,7 @@
           <button type="button" aria-pressed={options.gridKind === gridKind} onclick={() => onOption({ gridKind })}>{gridLabels[gridKind]}</button>
         {/each}
       </div>
-      {@render check(`Snap lines to ${angleStep}°`, '', options.snapAngle, () => onOption({ snapAngle: !options.snapAngle }))}
+      {@render check(`Snap angles to ${angleStep}°`, '', options.snapAngle, () => onOption({ snapAngle: !options.snapAngle }))}
       <p>Hold {mod === '⌘' ? '⌘' : 'Ctrl'} while dragging to ignore snapping.</p>
     </div>
   {/if}

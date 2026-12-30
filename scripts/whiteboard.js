@@ -94,7 +94,7 @@ async (page) => page.evaluate(async () => {
     assert(target.querySelector('svg.grid.dots path').getAttribute('d').includes('h.01'), 'The grid did not change to dots');
     await gridStyle('Lines');
     assert(!target.querySelector('svg.grid.dots'), 'The grid did not change back to lines');
-    await press('Snap lines to 15°');
+    await press('Snap angles to 15°');
     await drag([54, 162], [117, 220], { altKey: true });
     let [a, b] = last().nodes;
     assert(near(b.x - a.x, b.y - a.y) && near(b.x / 27, Math.round(b.x / 27), .01), 'A line did not keep to 45 degrees');

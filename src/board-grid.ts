@@ -4,7 +4,7 @@ export const gridKinds = ['square', 'isometric'] as const;
 export type GridKind = (typeof gridKinds)[number];
 export const gridStyles = ['lines', 'dots'] as const;
 export type GridStyle = (typeof gridStyles)[number];
-/** Straight lines can keep to multiples of this many degrees, which include the isometric directions. */
+/** Straight lines and rotated items can keep to multiples of this many degrees, which include the isometric directions. */
 export const angleStep = 15;
 
 /** At actual size, one step is one line of new text. */
@@ -59,6 +59,17 @@ export function snapLine(start: Point, end: Point, angled: boolean, grid?: { kin
     length = best;
   }
   return { x: start.x + along.x * length, y: start.y + along.y * length };
+}
+
+/** How near a quarter turn has to be to hold a free rotation. */
+const quarterPull = 1.5;
+/**
+ * How far to turn something that began at `from` degrees and was dragged round by `by`, so that
+ * it ends on a 15° step. Left free, it only settles on a quarter turn when it is almost there.
+ */
+export function snapRotation(from: number, by: number, stepped: boolean): number {
+  const step = stepped ? angleStep : 90, near = Math.round((from + by) / step) * step - from;
+  return stepped || Math.abs(near - by) <= quarterPull ? near : by;
 }
 
 type View = { x: number; y: number; zoom: number };
