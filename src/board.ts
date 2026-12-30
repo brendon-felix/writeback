@@ -21,8 +21,8 @@ export type ShapeKind = (typeof shapeKinds)[number];
 export type BoardShape = { id: string; type: 'shape'; kind: ShapeKind; color: BoardColor; size: number; filled: boolean; x: number; y: number; width: number; height: number; rotation?: number };
 export const sides = ['top', 'right', 'bottom', 'left'] as const;
 export type Side = (typeof sides)[number];
-/** A place on another item's edge: `at` runs from 0 to 1, left to right or top to bottom. */
-export type Anchor = { id: string; side: Side; at: number };
+/** A place on another item's edge: `at` runs from 0 to 1, left to right or top to bottom. `turn` is how far that item was rotated when last seen, which decides the way a line leaves it. */
+export type Anchor = { id: string; side: Side; at: number; turn?: number };
 export const lineRoutes = ['straight', 'elbow', 'curve'] as const;
 export type LineRoute = (typeof lineRoutes)[number];
 /** A line through two or more nodes. An attached end keeps its anchor, and its node is where that anchor last was. */
@@ -113,8 +113,13 @@ export function strokePath(stroke: BoardStroke): string {
 
 const cornerRadius = ({ width, height }: BoardShape) => Math.min(16, width / 4, height / 4);
 
-/** The corners of a shape's outline, with enough of them on curves to look smooth. */
+/** The corners of a shape's outline as it lies on the board, with enough of them on curves to look smooth. */
 export function shapeOutline(shape: BoardShape): Point[] {
+  const outline = uprightOutline(shape), { rotation } = shape;
+  return rotation ? outline.map(point => rotatePoint(point, middle(shape), rotation)) : outline;
+}
+
+function uprightOutline(shape: BoardShape): Point[] {
   const { kind, x, y, width, height } = shape;
   const right = x + width, bottom = y + height, cx = x + width / 2, cy = y + height / 2;
   if (kind === 'diamond') return [{ x: cx, y }, { x: right, y: cy }, { x: cx, y: bottom }, { x, y: cy }];
@@ -130,6 +135,7 @@ export function shapeOutline(shape: BoardShape): Point[] {
     .flatMap(([cx, cy], corner) => Array.from({ length: 9 }, (_, i) => around(cx, cy, r, r, (corner + i / 8) * Math.PI / 2)));
 }
 
+/** A shape's outline before it is rotated, which is left to a transform. */
 export function shapePath(shape: BoardShape): string {
   const { kind, x, y, width, height } = shape;
   const left = round(x), top = round(y), right = round(x + width), bottom = round(y + height);
@@ -142,7 +148,7 @@ export function shapePath(shape: BoardShape): string {
     const x1 = round(x + r), x2 = round(x + width - r), y1 = round(y + r), y2 = round(y + height - r);
     return `M${x1} ${top}H${x2}${arc} ${right} ${y1}V${y2}${arc} ${x2} ${bottom}H${x1}${arc} ${left} ${y2}V${y1}${arc} ${x1} ${top}Z`;
   }
-  return `M${shapeOutline(shape).map(point => `${round(point.x)} ${round(point.y)}`).join('L')}Z`;
+  return `M${uprightOutline(shape).map(point => `${round(point.x)} ${round(point.y)}`).join('L')}Z`;
 }
 
 const estimate: MeasureText = (text, size) => [...text].reduce((width, char) => width + (char.codePointAt(0)! > 0x2e7f ? 1 : .62), 0) * size;
@@ -250,12 +256,24 @@ function extent(points: readonly Point[]): Bounds {
 /** Turn a point about another, in degrees clockwise. */
 export function rotatePoint({ x, y }: Point, about: Point, degrees: number): Point {
   if (!degrees) return { x, y };
-  const angle = degrees * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle), dx = x - about.x, dy = y - about.y;
+  // Quarter turns are exact.
+  const angle = degrees * Math.PI / 180, exact = degrees % 90 ? (value: number) => value : Math.round;
+  const cos = exact(Math.cos(angle)), sin = exact(Math.sin(angle)), dx = x - about.x, dy = y - about.y;
   return { x: about.x + dx * cos - dy * sin, y: about.y + dx * sin + dy * cos };
 }
 
 export const middle = ({ x, y, width, height }: Bounds): Point => ({ x: x + width / 2, y: y + height / 2 });
 export const rotationOf = (item: BoardItem) => item.type === 'text' || item.type === 'shape' ? item.rotation ?? 0 : 0;
+
+/** An angle from 0 up to 360, without the crumbs that adding angles leaves. */
+const wrapAngle = (degrees: number) => Math.round((degrees % 360 + 360) % 360 * 1000) / 1000 % 360;
+
+/** Leave a rotation or turn of 0 out altogether. */
+function setAngle<K extends 'rotation' | 'turn', T extends { [key in K]?: number }>(value: T, key: K, degrees: number): T {
+  const next = { ...value }, angle = wrapAngle(degrees);
+  if (angle) next[key] = angle as T[K]; else delete next[key];
+  return next;
+}
 
 /** The corners of a frame turned about its middle, clockwise from what was the top left. */
 export function frameCorners(box: Bounds, degrees = 0): Point[] {
@@ -264,13 +282,24 @@ export function frameCorners(box: Bounds, degrees = 0): Point[] {
 }
 
 const extents = new WeakMap<BoardItem, Bounds>();
-/** The box an item is laid out in, leaving out the thickness of its ink. */
+/** The box an item is laid out in before it is rotated, leaving out the thickness of its ink. */
 export function itemFrame(item: BoardItem, measure?: MeasureText, previews?: Previews): Bounds {
   if (item.type === 'text') return textBounds(item, measure, previews);
   if (item.type === 'shape') return { x: item.x, y: item.y, width: item.width, height: item.height };
   let box = extents.get(item);
   if (!box) extents.set(item, box = extent(item.type === 'line' ? lineOutline(item) : item.points.map(([x, y]) => ({ x, y }))));
   return box;
+}
+
+/** The upright box around an item as it lies on the board, leaving out the thickness of its ink. */
+export function itemBounds(item: BoardItem, measure?: MeasureText, previews?: Previews): Bounds {
+  const frame = itemFrame(item, measure, previews), rotation = rotationOf(item);
+  if (!rotation) return frame;
+  if (item.type !== 'shape') return extent(frameCorners(frame, rotation));
+  if (item.kind !== 'ellipse') return extent(shapeOutline(item));
+  const { x, y } = middle(frame), across = rotatePoint({ x: frame.width / 2, y: 0 }, { x: 0, y: 0 }, rotation), down = rotatePoint({ x: 0, y: frame.height / 2 }, { x: 0, y: 0 }, rotation);
+  const rx = Math.hypot(across.x, down.x), ry = Math.hypot(across.y, down.y);
+  return { x: x - rx, y: y - ry, width: rx * 2, height: ry * 2 };
 }
 
 export function boardBounds(items: readonly BoardItem[], measure?: MeasureText, previews?: Previews): Bounds | undefined {
@@ -283,7 +312,7 @@ export function boardBounds(items: readonly BoardItem[], measure?: MeasureText, 
     if (item.type === 'stroke') {
       for (const [x, y] of item.points) { add(x - item.size, y - item.size); add(x + item.size, y + item.size); }
     } else {
-      const { x, y, width, height } = itemFrame(item, measure, previews);
+      const { x, y, width, height } = itemBounds(item, measure, previews);
       const pad = item.type === 'text' ? 0 : item.size / 2;
       add(x - pad, y - pad); add(x + width + pad, y + height + pad);
       // The barbs of an arrowhead reach out to either side of the line.
@@ -394,6 +423,29 @@ export function moveItems(items: readonly BoardItem[], ids: ReadonlySet<string>,
   });
 }
 
+function rotateItem(item: BoardItem, degrees: number, about: Point, measure?: MeasureText, previews?: Previews): BoardItem {
+  if (item.type === 'stroke') return { ...item, points: item.points.map(([x, y, p]): BoardPoint => { const to = rotatePoint({ x, y }, about, degrees); return [to.x, to.y, p]; }) };
+  if (item.type === 'line') return { ...mapAnchors(item, anchor => setAngle(anchor, 'turn', (anchor.turn ?? 0) + degrees)), nodes: item.nodes.map(node => rotatePoint(node, about, degrees)) };
+  const from = middle(itemFrame(item, measure, previews)), to = rotatePoint(from, about, degrees);
+  const next = { ...setAngle<'rotation', BoardText | BoardShape>(item, 'rotation', rotationOf(item) + degrees), x: item.x + (to.x - from.x), y: item.y + (to.y - from.y) };
+  if (item.type === 'text') shareLines(item, next as BoardText);
+  return next;
+}
+
+/**
+ * Turn the chosen items about a point. Lines come loose or go along as they do in `moveItems`.
+ * An elbow line only runs level and upright, so its nodes turn and it finds a new way between them.
+ */
+export function rotateItems(items: readonly BoardItem[], ids: ReadonlySet<string>, degrees: number, about: Point, measure?: MeasureText, previews?: Previews): BoardItem[] {
+  if (!wrapAngle(degrees)) return [...items];
+  const turn = (item: BoardItem) => rotateItem(item, degrees, about, measure, previews);
+  return items.map(item => {
+    if (item.type !== 'line') return ids.has(item.id) ? turn(item) : item;
+    if (ids.has(item.id)) return turn(mapAnchors(item, anchor => ids.has(anchor.id) ? anchor : undefined));
+    return item.from && item.to && ids.has(item.from.id) && ids.has(item.to.id) ? turn(item) : item;
+  });
+}
+
 /** Rounded up, so that text which just fitted still does. */
 const tenth = (value: number) => Math.ceil(value * 10 - 1e-6) / 10;
 
@@ -459,12 +511,45 @@ export function resizeText(item: BoardText, { x, y }: Point, from: Bounds, to: {
   return { ...next, x: place(x, from.x, from.width, width), y: place(y, from.y, from.height, height) };
 }
 
-/** Fit an item to a new frame, given the frame it was in. Ink keeps its thickness. */
+function shiftBy<T extends BoardText | BoardShape>(item: T, dx: number, dy: number): T {
+  if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return item;
+  const next = moveItem(item, dx, dy);
+  if (item.type === 'text') shareLines(item, next as BoardText);
+  return next;
+}
+
+/** Shift an edited item so that its top left corner, as rotated, stays where it was. Its middle moves with its size, and it turns about that. */
+export function keepCorner<T extends BoardText | BoardShape>(before: BoardText | BoardShape, after: T, measure?: MeasureText, previews?: Previews): T {
+  const corner = (item: BoardText | BoardShape) => frameCorners(itemFrame(item, measure, previews), rotationOf(item))[0];
+  const from = corner(before), to = corner(after);
+  return shiftBy(after, from.x - to.x, from.y - to.y);
+}
+
+/** Drag an edge or corner of one item, with both frames in its own axes. The opposite side stays still on the board. */
+export function resizeRotated<T extends BoardText | BoardShape>(item: T, handle: Point, from: Bounds, to: Bounds, measure?: MeasureText, previews?: Previews): T;
+export function resizeRotated(item: BoardText | BoardShape, handle: Point, from: Bounds, to: Bounds, measure?: MeasureText, previews?: Previews): BoardText | BoardShape {
+  const { rotation } = item;
+  const next = item.type === 'text' ? resizeText(item, handle, from, to, measure, previews)
+    : rotation ? { ...item, x: to.x, y: to.y, width: to.width, height: to.height } : resizeItem(item, from, to);
+  if (!rotation) return next;
+  // Whatever stayed still in the item's own axes has moved on the board only because the middle did, so any one point shows by how much.
+  const was = rotatePoint(from, middle(from), rotation), is = rotatePoint(from, middle(itemFrame(next, measure, previews)), rotation);
+  return shiftBy(next, was.x - is.x, was.y - is.y);
+}
+
+/** Fit an item to a new frame, given the frame it was in. Ink keeps its thickness. Rotated shapes can't shear, so they keep their proportions unless they lie square to the frame. */
 export function resizeItem<T extends BoardItem>(item: T, from: Bounds, to: Bounds, measure?: MeasureText, previews?: Previews): T {
   const across = from.width ? to.width / from.width : 1, down = from.height ? to.height / from.height : 1;
   const mapX = (x: number) => to.x + (x - from.x) * across, mapY = (y: number) => to.y + (y - from.y) * down;
   if (item.type === 'stroke') return { ...item, points: item.points.map(([x, y, p]): BoardPoint => [mapX(x), mapY(y), p]) };
   if (item.type === 'line') return { ...item, nodes: item.nodes.map(({ x, y }) => ({ x: mapX(x), y: mapY(y) })) };
+  if (item.rotation) {
+    const { x, y } = middle(itemFrame(item, measure, previews)), least = Math.min(across, down), quarters = item.rotation / 90;
+    const [wide, tall] = quarters % 1 ? [least, least] : quarters % 2 ? [down, across] : [across, down];
+    const next: BoardText | BoardShape = item.type === 'text' ? scaleText(item, least, measure, previews) : { ...item, width: item.width * wide, height: item.height * tall };
+    const now = middle(itemFrame(next, measure, previews));
+    return shiftBy(next, mapX(x) - now.x, mapY(y) - now.y) as T;
+  }
   const x = mapX(item.x), y = mapY(item.y);
   if (item.type === 'shape') return { ...item, x, y, width: item.width * across, height: item.height * down };
   return { ...scaleText(item, Math.min(across, down), measure, previews), x, y } as T;
@@ -478,16 +563,19 @@ export function followAnchors(items: readonly BoardItem[], measure?: MeasureText
   const next = items.map(item => {
     if (item.type !== 'line' || !item.from && !item.to) return item;
     const nodes = [...item.nodes];
-    let moved = false, loose = false;
+    let moved = false, altered = false;
     const line = mapAnchors(item, (anchor, which) => {
       const target = targets.get(anchor.id);
-      if (!target || target.type === 'line' || isBlank(target)) { loose = true; return; }
-      const place = anchorPoint(itemFrame(target, measure, previews), target.type === 'shape' ? target.kind : 'rectangle', anchor);
+      if (!target || target.type === 'line' || isBlank(target)) { altered = true; return; }
+      const turn = rotationOf(target);
+      const place = anchorPoint(itemFrame(target, measure, previews), target.type === 'shape' ? target.kind : 'rectangle', anchor, turn);
       const end = which === 'from' ? 0 : nodes.length - 1;
       if (Math.abs(place.x - nodes[end].x) > .05 || Math.abs(place.y - nodes[end].y) > .05) { nodes[end] = place; moved = true; }
-      return anchor;
+      if ((anchor.turn ?? 0) === turn) return anchor;
+      altered = true;
+      return setAngle(anchor, 'turn', turn);
     });
-    if (!moved && !loose) return item;
+    if (!moved && !altered) return item;
     changed = true;
     return moved ? { ...line, nodes } : line;
   });
@@ -514,6 +602,11 @@ export function xml(text: string) {
 }
 
 const fillOf = ({ color }: BoardItem) => color === 'ink' ? '' : ` fill="${boardColors[color].light}"`;
+
+function spin(item: BoardText | BoardShape, box: Bounds) {
+  const { x, y } = middle(box);
+  return item.rotation ? ` transform="rotate(${item.rotation} ${fine(x)} ${fine(y)})"` : '';
+}
 
 function writeText(item: BoardText, measure: MeasureText = estimate, previews: Previews, ids: ReadonlyMap<string, number>) {
   let top = item.y;
@@ -551,14 +644,15 @@ function writeText(item: BoardText, measure: MeasureText = estimate, previews: P
     }
     top += size * lineHeight;
   }
-  return `${behind.join('')}<text xml:space="preserve"${fillOf(item)}>${spans.join('')}</text>`;
+  const drawn = `${behind.join('')}<text xml:space="preserve"${fillOf(item)}>${spans.join('')}</text>`;
+  return item.rotation ? `<g${spin(item, textBounds(item, measure, previews))}>${drawn}</g>` : drawn;
 }
 
 /** Outlined ink names its colour even when black, so that the dark picture can change it. */
 function writeInk(item: BoardStroke | BoardShape | BoardLine): string {
   if (item.type === 'stroke') return `<path d="${strokePath(item)}"${fillOf(item)}/>`;
   const color = boardColors[item.color].light, pen = `stroke="${color}" stroke-width="${item.size}"`;
-  if (item.type === 'shape') return `<path d="${shapePath(item)}" ${item.filled ? `fill="${color}" fill-opacity="0.14"` : 'fill="none"'} ${pen} stroke-linejoin="round"/>`;
+  if (item.type === 'shape') return `<path d="${shapePath(item)}"${spin(item, item)} ${item.filled ? `fill="${color}" fill-opacity="0.14"` : 'fill="none"'} ${pen} stroke-linejoin="round"/>`;
   return [linePath(item), headPath(item)].filter(Boolean)
     .map(path => `<path d="${path}" fill="none" ${pen} stroke-linecap="round" stroke-linejoin="round"/>`).join('');
 }
@@ -608,27 +702,29 @@ export function writeBoard(all: readonly BoardItem[], measure?: MeasureText, pre
 
 const finite = (...values: unknown[]) => values.every(value => typeof value === 'number' && Number.isFinite(value));
 
-const isAnchor = (value: any) => value === undefined || !!value && typeof value.id === 'string' && sides.includes(value.side) && finite(value.at) && value.at >= 0 && value.at <= 1;
+const isAnchor = (value: any) => value === undefined || !!value && typeof value.id === 'string' && sides.includes(value.side) && finite(value.at) && value.at >= 0 && value.at <= 1 && (value.turn === undefined || finite(value.turn));
 
 function readItem(value: any): BoardItem | undefined {
   if (!value || typeof value.id !== 'string' || typeof value.color !== 'string' || !Object.hasOwn(boardColors, value.color) || !finite(value.size) || value.size <= 0) return;
   const { id, color, size } = value;
+  if ((value.type === 'text' || value.type === 'shape') && value.rotation !== undefined && !finite(value.rotation)) return;
+  const angle = wrapAngle(value.rotation ?? 0), rotation = angle ? { rotation: angle } : {};
   if (value.type === 'text') {
     const { x, y, text, width, height } = value;
     if (!finite(x, y) || typeof text !== 'string' || ![width, height].every(side => side === undefined || finite(side) && side > 0)) return;
-    return { id, type: 'text', color, size, x, y, text, ...(width ? { width } : {}), ...(height ? { height } : {}) };
+    return { id, type: 'text', color, size, x, y, text, ...(width ? { width } : {}), ...(height ? { height } : {}), ...rotation };
   }
   if (value.type === 'shape') {
     const { kind, filled, x, y, width, height } = value;
     return shapeKinds.includes(kind) && typeof filled === 'boolean' && finite(x, y, width, height) && width >= 0 && height >= 0
-      ? { id, type: 'shape', kind, color, size, filled, x, y, width, height } : undefined;
+      ? { id, type: 'shape', kind, color, size, filled, x, y, width, height, ...rotation } : undefined;
   }
   if (value.type === 'line') {
     const { route, nodes, tail, head, from, to } = value;
     if (!lineRoutes.includes(route) || typeof tail !== 'boolean' || typeof head !== 'boolean' || !isAnchor(from) || !isAnchor(to)
       || !Array.isArray(nodes) || nodes.length < 2 || !nodes.every(node => finite(node?.x, node?.y))) return;
     return mapAnchors({ id, type: 'line', route, color, size, nodes: nodes.map(({ x, y }) => ({ x, y })), tail, head, from, to },
-      ({ id, side, at }) => ({ id, side, at }));
+      ({ id, side, at, turn }) => setAngle({ id, side, at } as Anchor, 'turn', turn ?? 0));
   }
   const { pressure, points: flat } = value;
   const step = pressure ? 3 : 2;

@@ -1,4 +1,4 @@
-import type { BoardLine, Bounds, Point, ShapeKind, Side } from './board';
+import { middle, rotatePoint, type Anchor, type BoardLine, type Bounds, type Point, type ShapeKind, type Side } from './board';
 
 type Geometry = { path: string; heads: string; outline: Point[]; middles: Point[] };
 /** 1 is right, -1 left, 2 down and -2 up, so negating one turns it around. */
@@ -10,6 +10,7 @@ const backCost = 1e6;
 const curveSteps = 24;
 const barbSpread = 28 * Math.PI / 180;
 const outward: Record<Side, Way> = { top: -2, right: 1, bottom: 2, left: -1 };
+const clockwise: Way[] = [-2, 1, 2, -1];
 
 const round = (value: number) => Math.round(value * 10) / 10;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
@@ -35,13 +36,16 @@ function along(points: Point[], length: number): Point {
   return points[points.length - 1];
 }
 
+/** The way out of an anchor, to the nearest right angle if its item is rotated. */
+const wayOut = ({ side, turn = 0 }: Anchor): Way => clockwise[(clockwise.indexOf(outward[side]) + Math.round(turn / 90)) % 4];
+
 // The ways out of the first and last node, or 0 where the route is free to choose.
 // A lone pair also leaves its free ends along the longer axis, which balances it.
 function endWays(line: BoardLine, nodes: Point[]): [Way, Way] {
   const last = nodes[nodes.length - 1], lone = nodes.length === 2;
   return [
-    line.from ? outward[line.from.side] : lone ? mainWay(nodes[0], last) : 0,
-    line.to ? outward[line.to.side] : lone ? mainWay(last, nodes[0]) : 0,
+    line.from ? wayOut(line.from) : lone ? mainWay(nodes[0], last) : 0,
+    line.to ? wayOut(line.to) : lone ? mainWay(last, nodes[0]) : 0,
   ];
 }
 
@@ -84,11 +88,14 @@ function elbowLegs(nodes: Point[], [out, into]: [Way, Way]): Point[][] {
   return trails.reduce((a, b) => b.cost < a.cost ? b : a).legs;
 }
 
-function endControl(a: Point, way: Way, b: Point, attached: boolean): Point {
-  const room = ahead(a, way, b);
-  if (!attached) return step(a, way, room / 2);
+function endControl(a: Point, way: Way, b: Point, anchor?: Anchor): Point {
+  const none = { x: 0, y: 0 };
+  // Unlike an elbow, a curve can leave a rotated edge squarely.
+  const aim = anchor ? rotatePoint(step(none, outward[anchor.side], 1), none, anchor.turn ?? 0) : step(none, way, 1);
+  const room = (b.x - a.x) * aim.x + (b.y - a.y) * aim.y, go = (by: number) => ({ x: a.x + aim.x * by, y: a.y + aim.y * by });
+  if (!anchor) return go(room / 2);
   // Handles longer than a small gap would make the curve loop.
-  return step(a, way, clamp(distance(a, b) / 2, room > 0 ? Math.min(stub, room) : stub, 160));
+  return go(clamp(distance(a, b) / 2, room > 0 ? Math.min(stub, room) : stub, 160));
 }
 
 /** The two control points between each pair of nodes. */
@@ -103,9 +110,9 @@ function curveControls(line: BoardLine, nodes: Point[]): [Point, Point][] {
   });
   return nodes.slice(1).map((b, i) => {
     const a = nodes[i], third = Math.sqrt(distance(a, b)) / 3;
-    let c = i ? { x: a.x + slopes[i].x * third, y: a.y + slopes[i].y * third } : out ? endControl(a, out, b, !!line.from) : undefined;
+    let c = i ? { x: a.x + slopes[i].x * third, y: a.y + slopes[i].y * third } : out ? endControl(a, out, b, line.from) : undefined;
     const d = i + 1 < last ? { x: b.x - slopes[i + 1].x * third, y: b.y - slopes[i + 1].y * third }
-      : into ? endControl(b, into, a, !!line.to) : between(b, c!, .5);
+      : into ? endControl(b, into, a, line.to) : between(b, c!, .5);
     c ??= between(a, d, .5);
     return [c, d];
   });
@@ -217,8 +224,8 @@ export function lineInside(line: BoardLine, box: Bounds): boolean {
 
 const cornerOf = (box: Bounds, kind: ShapeKind) => kind === 'rounded' ? Math.min(16, box.width / 4, box.height / 4) : 0;
 
-/** The place on a shape's outline straight in from a point on one side of its frame. */
-export function anchorPoint(box: Bounds, kind: ShapeKind, anchor: { side: Side; at: number }): Point {
+/** The place on a shape's outline straight in from a point on one side of its frame. The frame is unrotated, and `rotation` turns the place with the shape. */
+export function anchorPoint(box: Bounds, kind: ShapeKind, anchor: { side: Side; at: number }, rotation = 0): Point {
   const { side } = anchor, at = clamp(anchor.at, 0, 1), level = side === 'top' || side === 'bottom';
   const length = level ? box.width : box.height, depth = level ? box.height : box.width;
   const corner = cornerOf(box, kind), run = clamp(at * length, corner, length - corner);
@@ -229,7 +236,7 @@ export function anchorPoint(box: Bounds, kind: ShapeKind, anchor: { side: Side; 
   else if (kind === 'diamond') inset = off / 2;
   else if (kind === 'triangle') inset = side === 'top' ? off : side === 'bottom' ? 0 : (1 - at) / 2;
   const deep = (side === 'top' || side === 'left' ? inset : 1 - inset) * depth;
-  return level ? { x: box.x + run, y: box.y + deep } : { x: box.x + deep, y: box.y + run };
+  return rotatePoint(level ? { x: box.x + run, y: box.y + deep } : { x: box.x + deep, y: box.y + run }, middle(box), rotation);
 }
 
 type Place = { side: Side; at: number };
@@ -269,7 +276,11 @@ function edges(box: Bounds, kind: ShapeKind): [Point, Point, (t: number) => Plac
 }
 
 /** The closest place on a shape's outline, drawn to the middle of its side when that is within `magnet`. */
-export function nearestAnchor(box: Bounds, kind: ShapeKind, p: Point, magnet = 0): { side: Side; at: number; point: Point; distance: number } {
+export function nearestAnchor(box: Bounds, kind: ShapeKind, p: Point, magnet = 0, rotation = 0): { side: Side; at: number; point: Point; distance: number } {
+  if (rotation) {
+    const found = nearestAnchor(box, kind, rotatePoint(p, middle(box), -rotation), magnet);
+    return { ...found, point: rotatePoint(found.point, middle(box), rotation) };
+  }
   let best: Place & { distance: number } | undefined;
   if (kind === 'ellipse') best = nearestOnEllipse(box, p);
   else for (const [a, b, place] of edges(box, kind)) {
@@ -277,6 +288,6 @@ export function nearestAnchor(box: Bounds, kind: ShapeKind, p: Point, magnet = 0
     if (!best || distance < best.distance) best = { ...place(t), distance };
   }
   const { side, at, distance: away } = best!;
-  const point = anchorPoint(box, kind, { side, at }), middle = anchorPoint(box, kind, { side, at: .5 });
-  return distance(point, middle) <= magnet ? { side, at: .5, point: middle, distance: away } : { side, at, point, distance: away };
+  const point = anchorPoint(box, kind, { side, at }), centre = anchorPoint(box, kind, { side, at: .5 });
+  return distance(point, centre) <= magnet ? { side, at: .5, point: centre, distance: away } : { side, at, point, distance: away };
 }

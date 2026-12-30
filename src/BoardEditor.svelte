@@ -3,7 +3,7 @@
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
-  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, rotationOf, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
+  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, rotatePoint, rotationOf, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
   import { Eraser, type Erasure } from './board-erase';
   import { gridDots, gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
@@ -208,10 +208,10 @@
     let best: End | undefined, closest = Infinity;
     for (const item of session.items) {
       if (item.id === except || item.type !== 'shape' && item.type !== 'text' || isBlank(item)) continue;
-      const box = frameOf(item);
-      const { side, at: along, point, distance } = nearestAnchor(box, item.type === 'shape' ? item.kind : 'rectangle', at, 10 / zoom);
-      const inside = (item.type === 'text' || item.filled) && at.x >= box.x && at.x <= box.x + box.width && at.y >= box.y && at.y <= box.y + box.height;
-      if (distance <= closest && (inside || distance <= 12 / zoom)) { best = { point, anchor: { id: item.id, side, at: along } }; closest = distance; }
+      const box = frameOf(item), turn = rotationOf(item), own = rotatePoint(at, middle(box), -turn);
+      const { side, at: along, point, distance } = nearestAnchor(box, item.type === 'shape' ? item.kind : 'rectangle', at, 10 / zoom, turn);
+      const inside = (item.type === 'text' || item.filled) && own.x >= box.x && own.x <= box.x + box.width && own.y >= box.y && own.y <= box.y + box.height;
+      if (distance <= closest && (inside || distance <= 12 / zoom)) { best = { point, anchor: { id: item.id, side, at: along, ...(turn ? { turn } : {}) } }; closest = distance; }
     }
     return best;
   }
