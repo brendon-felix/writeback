@@ -3,7 +3,7 @@
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
-  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
+  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, rotationOf, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
   import { Eraser, type Erasure } from './board-erase';
   import { gridDots, gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
@@ -38,7 +38,7 @@
   /** The newest reading of the stroke being drawn, and when it came. */
   let heard: { sample: InkSample; at: number } | undefined;
   let holding = 0;
-  type Handle = { type: 'resize'; x: number; y: number } | { type: 'node' | 'middle'; index: number };
+  type Handle = { type: 'resize'; x: number; y: number } | { type: 'rotate' } | { type: 'node' | 'middle'; index: number };
   type End = { point: Point; anchor?: Anchor };
   let press: { id: number; x: number; y: number; first?: InkSample; contact?: PenContact; text?: string; offset?: number; link?: TextLink; task?: number; embed?: { id: string; at: number; source: string }; mode?: 'move' | 'marquee' | 'erase' | 'handle'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean; grabbed?: boolean;
     handle?: Handle; frame?: Bounds; eraser?: Eraser; last?: { at: Point; keys: Keys & { shiftKey: boolean } }; start?: End; items?: readonly BoardItem[] } | undefined;
@@ -75,6 +75,8 @@
     const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y));
     return { x, y, width: Math.max(...boxes.map(box => box.x + box.width)) - x, height: Math.max(...boxes.map(box => box.y + box.height)) - y };
   });
+  /** How far the frame is turned about its middle. A group's frame is always upright. */
+  const frameRotation = $derived(selected.length === 1 ? rotationOf(selected[0]) : 0);
   /** What can be dragged on the selection: a line's nodes and middles, or the edges and corners of anything else. */
   const handles = $derived.by((): (Handle & { at: Point })[] => {
     if (line) return [...lineMiddles(line).map((at, index) => ({ type: 'middle' as const, index, at })), ...line.nodes.map((at, index) => ({ type: 'node' as const, index, at }))];
@@ -1063,10 +1065,10 @@
         {#if item.type !== 'text' && item !== line}{@const box = boardBounds([item])!}{@const by = shifted(item)}<rect class="outline" x={box.x + by.x} y={box.y + by.y} width={box.width} height={box.height} rx="4" />{/if}
       {/each}
       {#if frame && selected.length > 1}<rect class="outline group" {...frame} />{/if}
-      {#each handles as handle (`${handle.type}:${handle.type === 'resize' ? `${handle.x},${handle.y}` : handle.index}`)}
+      {#each handles as handle (`${handle.type}:${handle.type === 'resize' ? `${handle.x},${handle.y}` : handle.type === 'rotate' ? '' : handle.index}`)}
         {@const { zoom } = session.view}
         {#if handle.type === 'resize'}<rect class="handle" x={handle.at.x - 4 / zoom} y={handle.at.y - 4 / zoom} width={8 / zoom} height={8 / zoom} rx={2 / zoom} />
-        {:else}<circle class="handle" class:middle={handle.type === 'middle'} class:active={handle.type === 'node' && activeNode?.id === line?.id && activeNode?.index === handle.index} cx={handle.at.x} cy={handle.at.y} r={(handle.type === 'node' ? 5 : 3.5) / zoom} />{/if}
+        {:else if handle.type !== 'rotate'}<circle class="handle" class:middle={handle.type === 'middle'} class:active={handle.type === 'node' && activeNode?.id === line?.id && activeNode?.index === handle.index} cx={handle.at.x} cy={handle.at.y} r={(handle.type === 'node' ? 5 : 3.5) / zoom} />{/if}
       {/each}
       {#if hover}<circle class="attach" cx={hover.x} cy={hover.y} r={6 / session.view.zoom} />{/if}
       {#if marquee}<rect class="marquee" {...marquee} />{/if}

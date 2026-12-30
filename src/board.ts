@@ -13,12 +13,12 @@ export type BoardPoint = [x: number, y: number, pressure: number];
 /** `pressure` means the points say how thick the ink is, from a pen's pressure or the speed of the hand. Older strokes without it get theirs from the distance between points. */
 export type BoardStroke = { id: string; type: 'stroke'; color: BoardColor; size: number; pressure: boolean; points: BoardPoint[] };
 /** Text wraps at `width` if it has one. `height` is only for a lone box, such as a note, which scrolls if it holds more. */
-export type BoardText = { id: string; type: 'text'; color: BoardColor; size: number; x: number; y: number; text: string; width?: number; height?: number };
+export type BoardText = { id: string; type: 'text'; color: BoardColor; size: number; x: number; y: number; text: string; width?: number; height?: number; rotation?: number };
 export type Point = { x: number; y: number };
 export const shapeKinds = ['rectangle', 'rounded', 'ellipse', 'diamond', 'triangle'] as const;
 export type ShapeKind = (typeof shapeKinds)[number];
-/** The frame runs along the middle of the outline, so half of `size` lies outside it. */
-export type BoardShape = { id: string; type: 'shape'; kind: ShapeKind; color: BoardColor; size: number; filled: boolean; x: number; y: number; width: number; height: number };
+/** The frame runs along the middle of the outline, so half of `size` lies outside it. `rotation`, here and on text, is in degrees clockwise about the middle of the frame, which is itself kept unrotated. Strokes and lines turn their points instead. */
+export type BoardShape = { id: string; type: 'shape'; kind: ShapeKind; color: BoardColor; size: number; filled: boolean; x: number; y: number; width: number; height: number; rotation?: number };
 export const sides = ['top', 'right', 'bottom', 'left'] as const;
 export type Side = (typeof sides)[number];
 /** A place on another item's edge: `at` runs from 0 to 1, left to right or top to bottom. */
@@ -245,6 +245,22 @@ function extent(points: readonly Point[]): Bounds {
     left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y);
   }
   return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** Turn a point about another, in degrees clockwise. */
+export function rotatePoint({ x, y }: Point, about: Point, degrees: number): Point {
+  if (!degrees) return { x, y };
+  const angle = degrees * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle), dx = x - about.x, dy = y - about.y;
+  return { x: about.x + dx * cos - dy * sin, y: about.y + dx * sin + dy * cos };
+}
+
+export const middle = ({ x, y, width, height }: Bounds): Point => ({ x: x + width / 2, y: y + height / 2 });
+export const rotationOf = (item: BoardItem) => item.type === 'text' || item.type === 'shape' ? item.rotation ?? 0 : 0;
+
+/** The corners of a frame turned about its middle, clockwise from what was the top left. */
+export function frameCorners(box: Bounds, degrees = 0): Point[] {
+  const { x, y, width, height } = box, about = middle(box);
+  return [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }].map(point => rotatePoint(point, about, degrees));
 }
 
 const extents = new WeakMap<BoardItem, Bounds>();
