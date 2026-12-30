@@ -106,8 +106,8 @@
   <!-- Popovers sit beside the bar, not in it: glass inside glass can't blur the board. -->
   <div class="bar glass">
     <button type="button" class="tool" aria-label="Select" {...tip('Select and move', 'V')} aria-pressed={tool === 'select'} onclick={() => pick('select')}><MousePointer2 size={16} /></button>
-    <button type="button" class="tool" aria-label="Text" {...tip('Text', 'T')} aria-pressed={tool === 'text'} onclick={() => pick('text')}><Type size={16} /></button>
     <button type="button" class="tool" aria-label="Pen" {...tip('Pen, or hold Shift for a straight line', 'P')} aria-pressed={tool === 'draw'} onclick={() => pick('draw')}><Pencil size={16} /></button>
+    <button type="button" class="tool" aria-label="Text" {...tip('Text', 'T')} aria-pressed={tool === 'text'} onclick={() => pick('text')}><Type size={16} /></button>
     <!-- One menu serves both, centred on the pair so that it stays put when a line becomes an arrow. -->
     <span class="pair" data-menu="line">
       <button type="button" class="tool" aria-label="Line" {...tip('Line', 'L')} aria-pressed={tool === 'line' && !arrow} aria-expanded={menu === 'line' && !arrow} onclick={event => choose('line', event)}>{@render glyph(routePaths.straight)}</button>
