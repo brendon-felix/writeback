@@ -5,6 +5,7 @@
   import { Minus, Plus } from 'lucide-svelte';
   import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
+  import { Eraser, type Erasure } from './board-erase';
   import { gridDots, gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
   import { headPath, lineMiddles, linePath, nearestAnchor } from './board-lines';
@@ -40,14 +41,14 @@
   type Handle = { type: 'resize'; x: number; y: number } | { type: 'node' | 'middle'; index: number };
   type End = { point: Point; anchor?: Anchor };
   let press: { id: number; x: number; y: number; first?: InkSample; contact?: PenContact; text?: string; offset?: number; link?: TextLink; task?: number; embed?: { id: string; at: number; source: string }; mode?: 'move' | 'marquee' | 'erase' | 'handle'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean; grabbed?: boolean;
-    handle?: Handle; frame?: Bounds; last?: { at: Point; keys: Keys & { shiftKey: boolean } }; start?: End; items?: readonly BoardItem[] } | undefined;
+    handle?: Handle; frame?: Bounds; eraser?: Eraser; last?: { at: Point; keys: Keys & { shiftKey: boolean } }; start?: End; items?: readonly BoardItem[] } | undefined;
 
   let toolbar = $state<ReturnType<typeof BoardTools>>();
   let options = $state.raw(loadOptions());
   let tool = $state<BoardTool>('draw');
   let color = $state<BoardColor>('ink');
   let chosen = $state.raw<ReadonlySet<string>>(new Set());
-  let erased = $state.raw<ReadonlySet<string>>(new Set());
+  let erased = $state.raw<ReadonlyMap<string, Erasure>>(new Map());
   let marquee = $state.raw<Bounds>();
   let shift = $state.raw({ x: 0, y: 0 });
   /** The items as a drag would leave them. Moved ink and text stay put here and are drawn shifted, which is much faster. */
@@ -230,8 +231,9 @@
   }
 
   function erase(from: { x: number; y: number }, to: { x: number; y: number }) {
-    const hit = session.items.filter(item => !erased.has(item.id) && touches(item, from, to, 8));
-    if (hit.length) erased = new Set([...erased, ...hit.map(item => item.id)]);
+    if (!press?.eraser) return;
+    press.eraser.sweep(from, to, 8 / session.view.zoom);
+    erased = press.eraser.erased;
   }
 
   function chooseTool(next: BoardTool) {
@@ -535,7 +537,7 @@
   function endDrag() {
     shift = { x: 0, y: 0 };
     dragged = marquee = hover = undefined;
-    erased = new Set();
+    erased = new Map();
   }
 
   function abandon() {
@@ -656,7 +658,7 @@
     const held = !!hit && chosen.has(hit);
     if (erasing) {
       chosen = new Set();
-      press = { id: event.pointerId, ...at, mode: 'erase', items: session.items };
+      press = { id: event.pointerId, ...at, mode: 'erase', eraser: new Eraser(session.items), items: session.items };
       erase(at, at);
       return;
     }
@@ -772,13 +774,13 @@
     if (!press || event.pointerId !== press.id || outdated()) return;
     if (press.mode && event.type === 'pointercancel') { abandon(); return; }
     if (press.contact) extend(press.contact.take());
-    const { x, y, text, embed, mode, hit, add, moved, grabbed, link, task, offset, handle } = press;
+    const { x, y, text, embed, mode, hit, add, moved, grabbed, link, task, offset, handle, eraser } = press;
     press = undefined;
     if (mode) {
-      const by = shift, gone = erased, items = dragged;
+      const by = shift, items = dragged;
       endDrag();
       spot = boardPoint(event);
-      if (mode === 'erase') { if (gone.size) session.replace(session.items.filter(item => !gone.has(item.id))); }
+      if (mode === 'erase') { if (eraser?.erased.size) session.replace(eraser.result()); }
       else if (handle) {
         if (moved) { if (items) session.replace(items); }
         else if (line && handle.type === 'node') {
@@ -1054,7 +1056,8 @@
       {/if}
     {/each}
     <svg aria-hidden="true">
-      {#each shown as item (item.id)}{#if item.type !== 'text'}{@const by = shifted(item)}<g class:erased={erased.has(item.id)} transform={by.x || by.y ? `translate(${by.x} ${by.y})` : undefined}>{@render drawn(item)}</g>{/if}{/each}
+      {#each shown as item (item.id)}{#if item.type !== 'text'}{@const by = shifted(item)}{@const erasure = erased.get(item.id)}<g transform={by.x || by.y ? `translate(${by.x} ${by.y})` : undefined}>
+        {#if erasure}{#each erasure.kept as part (part.id)}{@render drawn(part)}{/each}<g class="erased">{#each erasure.gone as part (part.id)}{@render drawn(part)}{/each}</g>{:else}{@render drawn(item)}{/if}</g>{/if}{/each}
       {#if live}{@render drawn(live)}{/if}
       {#each selected as item (item.id)}
         {#if item.type !== 'text' && item !== line}{@const box = boardBounds([item])!}{@const by = shifted(item)}<rect class="outline" x={box.x + by.x} y={box.y + by.y} width={box.width} height={box.height} rx="4" />{/if}

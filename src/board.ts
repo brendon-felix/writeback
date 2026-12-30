@@ -52,7 +52,7 @@ const round = (value: number) => Math.round(value * 10) / 10;
 const fine = (value: number) => Math.round(value * 100) / 100;
 
 /** Half the width of the ink at a point. */
-const inkRadius = ({ size, pressure }: BoardStroke, value: number) => size / 2 * (pressure ? inkWidth(value) : 1);
+export const inkRadius = ({ size, pressure }: BoardStroke, value: number) => size / 2 * (pressure ? inkWidth(value) : 1);
 
 /**
  * Where a pen pressed much harder than just before or after, such as a dot or a
@@ -114,7 +114,7 @@ export function strokePath(stroke: BoardStroke): string {
 const cornerRadius = ({ width, height }: BoardShape) => Math.min(16, width / 4, height / 4);
 
 /** The corners of a shape's outline, with enough of them on curves to look smooth. */
-function shapeOutline(shape: BoardShape): Point[] {
+export function shapeOutline(shape: BoardShape): Point[] {
   const { kind, x, y, width, height } = shape;
   const right = x + width, bottom = y + height, cx = x + width / 2, cy = y + height / 2;
   if (kind === 'diamond') return [{ x: cx, y }, { x: right, y: cy }, { x: cx, y: bottom }, { x, y: cy }];

@@ -262,6 +262,19 @@ async (page) => page.evaluate(async () => {
     await press('Erase');
     await drag([tip.x - 20, tip.y - 20], [tip.x + 20, tip.y + 20]);
     assert(!find(arrow), 'The eraser missed an arrow');
+
+    // Lines are trimmed where they cross, in one undo step, with the part to go faded until release.
+    const bar = (id, a, b) => ({ id, type: 'line', route: 'straight', color: 'ink', size: 4, nodes: [a, b], tail: false, head: false });
+    const drawing = session.items;
+    session.replace([bar('across', { x: 200, y: 200 }, { x: 400, y: 200 }), bar('down', { x: 300, y: 100 }, { x: 300, y: 300 })]);
+    await settle();
+    await drag([350, 180], [350, 220], {}, false);
+    assert(target.querySelectorAll('g.erased path').length === 1 && target.querySelectorAll('.board-items path.line').length === 3, 'The part to erase was not shown');
+    pointer('pointerup', [350, 220]); await settle();
+    assert(session.items.length === 2 && near(find('across').nodes[1].x, 300) && find('down').nodes[1].y === 300, 'The eraser did not trim a line at its crossing');
+    session.undo();
+    assert(find('across').nodes[1].x === 400, 'Undo did not restore a trimmed line');
+    session.replace(drawing); await settle();
     assert(JSON.parse(localStorage.getItem('writeback.board')).size === 8, 'Options were not remembered');
 
     // Pictures blend into the paper, as they do in notes, and arrows follow them when dragged.
