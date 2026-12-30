@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { Check, Eraser, Grid3x3, MousePointer2, MoveLeft, MoveRight, MoveUpRight, Pencil, Redo2, Undo2 } from 'lucide-svelte';
+  import { Check, Eraser, Grid3x3, LayoutTemplate, MousePointer2, MoveLeft, MoveRight, MoveUpRight, Pencil, Redo2, Undo2 } from 'lucide-svelte';
   import { boardColors, colorStyle, lineRoutes, shapeKinds, type BoardColor, type LineRoute, type ShapeKind } from './board';
   import { angleStep, gridKinds, gridStyles } from './board-grid';
   import { shapeLabels } from './board-menu';
   import { tip, tooltips } from './board-tooltip';
   import { thicknesses, type BoardOptions, type BoardTool } from './board-options';
 
-  let { tool, arrow, options, mixed, selectionMenu, color, mod, canUndo, canRedo, onTool, onOption, onColor, onUndo, onRedo }: {
+  let { tool, arrow, options, mixed, selectionMenu, color, mod, canUndo, canRedo, onTool, onOption, onColor, onUndo, onRedo, onTemplate }: {
     tool: BoardTool; /** Whether lines have an arrow at either end. */ arrow: boolean; options: BoardOptions; mixed: ReadonlySet<string>; selectionMenu?: Popover; color: BoardColor; mod: string; canUndo: boolean; canRedo: boolean;
     onTool(tool: BoardTool | 'arrow'): void; onOption(patch: Partial<BoardOptions>): void; onColor(color: BoardColor): void;
-    onUndo(): void; onRedo(): void;
+    onUndo(): void; onRedo(): void; onTemplate?(): void;
   } = $props();
 
   type Popover = 'line' | 'shape' | 'colour' | 'thickness' | 'grid';
@@ -121,6 +121,7 @@
       <span class="weight" style:height={`${Math.min(8, options.size)}px`}></span></button>
     <span class="divider"></span>
     <button type="button" class="tool" aria-label="Grid" {...tip('Grid and snapping', `${mod} '`)} aria-pressed={options.grid} data-menu="grid" aria-expanded={menu === 'grid'} onclick={event => toggle('grid', event)}><Grid3x3 size={16} /></button>
+    {#if onTemplate}<button type="button" class="tool" aria-label="Insert template" {...tip('Insert template', `${alt} T`)} onclick={() => { open = undefined; onTemplate(); }}><LayoutTemplate size={16} /></button>{/if}
     <span class="divider"></span>
     <button type="button" class="tool" aria-label="Undo" {...tip('Undo', `${mod} Z`)} disabled={!canUndo} onclick={() => { open = undefined; onUndo(); }}><Undo2 size={16} /></button>
     <button type="button" class="tool" aria-label="Redo" {...tip('Redo', `${mod} Shift Z`)} disabled={!canRedo} onclick={() => { open = undefined; onRedo(); }}><Redo2 size={16} /></button>

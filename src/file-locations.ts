@@ -2,7 +2,8 @@ import { joinPath, parentPath } from './vault-tree';
 
 export type FileLocation = { mode: 'root' | 'specified' | 'current' | 'subfolder'; path: string; subfolder?: string };
 export type TrashDestination = 'system' | 'vault';
-export type FileLocations = { notes: FileLocation; attachments: FileLocation; trash: TrashDestination; archiveFolder: string };
+export type FileLocations = { notes: FileLocation; attachments: FileLocation; trash: TrashDestination; archiveFolder: string; templateFolder: string };
+export const defaultTemplateFolder = 'Templates';
 
 function readLocation(value: unknown, allowSubfolder: boolean): FileLocation {
   const { mode, path, subfolder } = (value ?? {}) as Partial<FileLocation>;
@@ -19,9 +20,10 @@ export function readFileLocations(storageKey: string): FileLocations {
     return {
       notes: readLocation(saved?.notes, false), attachments: readLocation(saved?.attachments, true),
       trash: saved?.trash === 'vault' ? 'vault' : 'system', archiveFolder: typeof saved?.archiveFolder === 'string' ? saved.archiveFolder : '',
+      templateFolder: typeof saved?.templateFolder === 'string' ? saved.templateFolder : '',
     };
   } catch {
-    return { notes: readLocation(null, false), attachments: readLocation(null, true), trash: 'system', archiveFolder: '' };
+    return { notes: readLocation(null, false), attachments: readLocation(null, true), trash: 'system', archiveFolder: '', templateFolder: '' };
   }
 }
 
@@ -42,3 +44,6 @@ export function destinationFolder(location: FileLocation, currentPath?: string):
     default: return '';
   }
 }
+
+/** Where whiteboard templates are kept. They need one place to be found in, so it doesn't depend on the current file. */
+export const templateFolder = ({ templateFolder: path }: FileLocations) => destinationFolder({ mode: 'specified', path }) || defaultTemplateFolder;

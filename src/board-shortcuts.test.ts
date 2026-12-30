@@ -11,6 +11,9 @@ it('chooses whiteboard tools with Alt, whatever Option would type', () => {
   expect(boardShortcut(key({ key: '“', code: 'BracketLeft' }), true)).toBe('thinner');
   expect(boardShortcut(key({ key: '™', code: 'Digit2' }), true)).toEqual({ color: 'red' });
   expect(boardShortcut(key({ key: 'º', code: 'Digit0' }), true)).toBe('fit');
+  expect(boardShortcut(key({ key: '†', code: 'KeyT' }), true)).toBe('template');
+  expect(boardShortcut(key({ key: 'ˇ', code: 'KeyT', shiftKey: true }), true)).toBe('save-template');
+  expect(boardShortcut(key({ key: 'T', code: 'KeyT', shiftKey: true }), false)).toBe('save-template');
 });
 
 it('leaves typing, accents and other chords alone', () => {

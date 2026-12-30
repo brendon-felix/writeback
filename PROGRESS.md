@@ -152,3 +152,5 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 - Gallery previews render callouts with Live Preview's parser, icons and colors, including nested and collapsed ones, and render sanitized, non-interactive HTML. Verify with `scripts/gallery-callouts.js` and `src/gallery-preview.test.ts`.
 
 - The highlight color picker now also opens when `=` wraps selected text; Obsidian only opens it at the caret. A second `=` no longer nests another pair, and a color picked before existing text no longer closes the highlight early. Verify with `scripts/highlight-colors.js` and `src/caret-completions.test.ts`.
+
+- Whiteboard templates are ordinary boards in one per-vault folder (`templateFolder` in `src/file-locations.ts`, `Templates` by default). `src/board-templates.ts` finds and names them and rebases their relative links; `Workspace.svelte` holds the picker and the save dialog (`TemplateName.svelte`), and `insertItems` in `BoardEditor.svelte` copies the items in as one undo step and selects them. Unsaved edits to a template open in another tab are included. Verify with `scripts/board-templates.js` and `src/board-templates.test.ts`.

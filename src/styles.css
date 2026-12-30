@@ -907,3 +907,11 @@ kbd { color: var(--faint); font: 10px/1.2 var(--mono); white-space: nowrap; }
 .picker-items button:hover { background: var(--teal-wash); }
 .picker-items button span { flex: 1; }
 .picker-items button small { max-width: 46%; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-items button .template-thumb { flex: none; width: 60px; height: 40px; border: 1px solid var(--line); border-radius: 5px; }
+.picker-items .template-thumb [data-attachment-kind] > img { object-fit: contain; object-position: center; }
+.picker-items .template-thumb .attachment-placeholder span { display: none; }
+.picker-footer { padding: 6px; border-top: 1px solid var(--line); }
+.picker-footer button { width: 100%; min-height: 34px; padding: 4px 10px; text-align: left; border-radius: 7px; display: flex; align-items: center; gap: 9px; color: var(--muted); }
+.picker-footer button:is(:hover, :focus-visible) { background: var(--teal-wash); color: var(--ink); }
+.picker-footer span { flex: 1; }
+.picker-footer kbd { color: var(--faint); font: inherit; font-size: 12px; }

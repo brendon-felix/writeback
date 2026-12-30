@@ -91,6 +91,17 @@ export class BoardSession extends FileSession {
     this.changed();
   }
 
+  /** Add several items as one undo step, along with how their embeds look. */
+  insert(items: readonly BoardItem[], previews: ReadonlyMap<string, EmbedPreview>) {
+    this.previews = new Map([...previews, ...this.previews]);
+    this.replace([...this.items, ...items]);
+  }
+
+  /** Some of the board's items, or all of them, as the contents of a file. */
+  encode(items = this.items) {
+    return writeBoard(items, measureText, new Map([...this.previews].filter(([, { rough }]) => !rough)));
+  }
+
   /** Note the size of an embed at once, since its picture takes a moment. */
   embedSized(key: string, width: number, height: number) {
     const known = this.previews.get(key);
@@ -162,7 +173,7 @@ export class BoardSession extends FileSession {
   }
 
   protected async write() {
-    const bytes = writeBoard(this.items, measureText, new Map([...this.previews].filter(([, { rough }]) => !rough)));
+    const bytes = this.encode();
     if (this.path) {
       // Reading back a new file may have failed after it was created.
       if (!this.revision) this.revision = (await desktop.readEditable(this.root, this.path)).revision;

@@ -3,7 +3,7 @@
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
-  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type Point } from './board';
+  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
   import { gridDots, gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
@@ -19,9 +19,11 @@
   import { measureText, type BoardSession } from './board-session.svelte';
   import BoardTools from './BoardTools.svelte';
 
-  let { session, mod, embeds, completion, onMenu, onInsertEmbed }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource;
-    onMenu?: (event: MouseEvent | KeyboardEvent, items: BoardMenu, returnTo?: HTMLElement) => void; onInsertEmbed?: () => void } = $props();
-  const dragDistance = 3, minZoom = .1, maxZoom = 4;
+  let { session, mod, embeds, completion, onMenu, onInsertEmbed, onInsertTemplate, onSaveTemplate, hasTemplates = false }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource;
+    onMenu?: (event: MouseEvent | KeyboardEvent, items: BoardMenu, returnTo?: HTMLElement) => void; onInsertEmbed?: () => void;
+    /** `at` is where the middle of the template should go. */ onInsertTemplate?: (at: Point) => void;
+    /** Given the selected items, or nothing for the whole board. */ onSaveTemplate?: (selection?: ReadonlySet<string>) => void; hasTemplates?: boolean } = $props();
+  const toolbarSpace = 80, dragDistance = 3, minZoom = .1, maxZoom = 4;
   let pane: HTMLDivElement;
   let input: ReturnType<typeof boardInput> | undefined;
   // One text editor is always focused, so typing (including IME, dead keys and
@@ -267,6 +269,8 @@
   function useShortcut(shortcut: BoardShortcut) {
     if (typeof shortcut === 'object') { chooseColor(shortcut.color); return; }
     if (shortcut === 'fit') { zoomToFit(); return; }
+    if (shortcut === 'template') { insertTemplate(); return; }
+    if (shortcut === 'save-template') { saveTemplate(selected.length > 0); return; }
     if (shortcut === 'thinner' || shortcut === 'thicker') {
       const { size } = current;
       const next = shortcut === 'thicker' ? thicknesses.find(step => step > size) : thicknesses.filter(step => step < size).at(-1);
@@ -306,6 +310,53 @@
     const zoom = Math.max(minZoom, Math.min(1, (width - 80) / bounds.width, (height - 160) / bounds.height));
     session.view = { x: bounds.x + bounds.width / 2 - width / 2 / zoom, y: bounds.y + bounds.height / 2 - (height - 40) / 2 / zoom, zoom };
     if (!placed && !editing) spot = undefined;
+  }
+
+  const viewCentre = (): Point => ({ x: session.view.x + width / 2 / session.view.zoom, y: session.view.y + (height - toolbarSpace) / 2 / session.view.zoom });
+
+  /** Where a template goes unless a place was chosen: around the pointer, or in the middle of what is showing. */
+  export const templatePoint = () => spot ?? viewCentre();
+
+  function insertTemplate(at = templatePoint()) {
+    finish();
+    onInsertTemplate?.(at);
+  }
+
+  function saveTemplate(selection: boolean) {
+    finish();
+    if (selection ? selected.length : session.items.length) onSaveTemplate?.(selection ? chosen : undefined);
+  }
+
+  /** Bring a part of the board into view, moving and zooming out no more than that takes. */
+  function show(box: Bounds) {
+    const edge = 24, across = width - edge * 2, down = height - toolbarSpace - edge;
+    if (across <= 0 || down <= 0) return;
+    const { view } = session, zoom = Math.max(minZoom, Math.min(view.zoom, across / box.width, down / box.height));
+    if (zoom < view.zoom) {
+      session.view = { x: box.x + box.width / 2 - width / 2 / zoom, y: box.y + box.height / 2 - (edge + down / 2) / zoom, zoom };
+      return;
+    }
+    const place = (start: number, from: number, length: number, room: number) => Math.min(from - edge / zoom, Math.max(start, from + length - (edge + room) / zoom));
+    session.view = { x: place(view.x, box.x, box.width, across), y: place(view.y, box.y, box.height, down), zoom };
+  }
+
+  /** Add copies of items around a point, and select them so they can be moved and resized together. */
+  export function insertItems(items: readonly BoardItem[], previews: ReadonlyMap<string, EmbedPreview>, at: Point) {
+    const bounds = boardBounds(items, measureText, new Map(previews));
+    if (!bounds) return;
+    abandon();
+    finish();
+    // Moving everything by whole grid steps keeps what was on the grid on it.
+    const by = onGrid({ x: at.x - bounds.x - bounds.width / 2, y: at.y - bounds.y - bounds.height / 2 });
+    const copies = copyItems(items, new Set(items.map(item => item.id)), by.x, by.y);
+    session.insert(copies, previews);
+    tool = 'select';
+    activeNode = hover = cursor = undefined;
+    chosen = new Set(copies.map(item => item.id));
+    show({ ...bounds, x: bounds.x + by.x, y: bounds.y + by.y });
+    // The pointer is likely over the dialog's place, so typing goes back to following it once it moves.
+    spot = undefined;
+    focus();
   }
 
   function change(edit: (item: BoardItem) => BoardItem) {
@@ -508,7 +559,10 @@
     return menuGroups([
       { label: 'Add text here', run: () => { finish(); spot = at; placed = true; focus(); } },
       onInsertEmbed && { label: 'Insert embed…', run: () => { finish(); spot = at; onInsertEmbed(); } },
+      onInsertTemplate && { label: 'Insert template…', run: () => insertTemplate(at) },
       !!session.items.length && { label: 'Select all', run: selectAll },
+    ], [
+      onSaveTemplate && !!session.items.length && { label: 'Save as template…', run: () => saveTemplate(false) },
     ], [
       { label: options.grid ? 'Hide grid' : 'Show grid', run: () => chooseOption({ grid: !options.grid }) },
       { label: options.snap ? 'Turn off snapping' : 'Snap to grid', run: () => chooseOption({ snap: !options.snap }) },
@@ -540,6 +594,7 @@
       single && only.type === 'text' && { label: 'Edit text', run: () => { chosen = new Set(); editText(only.id, only, only.text.length); } },
       selected.every(item => item.type === 'text') && { label: 'Copy text', run: () => { void embeds.copy(text); } },
       single && only.type === 'line' && node !== undefined && only.nodes.length > 2 && { label: 'Remove point', run: () => { removeNode(only, node); } },
+      onSaveTemplate && { label: 'Save selection as template…', run: () => saveTemplate(true) },
     ]);
   }
 
@@ -1017,10 +1072,10 @@
       style:left={`${caret.x}px`} style:top={`${caret.y}px`} style:font-size={`${edited?.size ?? textSize}px`} style:width={edited?.width ? `${edited.width}px` : undefined}></div>
   </div>
   {#if !session.items.length && !live && !placed}
-    <p class="board-hint">Drag to draw. Start typing to add text, or drop in a file.</p>
+    <p class="board-hint">Drag to draw. Start typing to add text, or drop in a file.{#if hasTemplates && onInsertTemplate}<br />Press {mod === '⌘' ? '⌥' : 'Alt'} T to start from a template.{/if}</p>
   {/if}
   <BoardTools bind:this={toolbar} {tool} {arrow} options={current} {mixed} {selectionMenu} color={edited?.color ?? (selected[0]?.color ?? color)} {mod} canUndo={session.canUndo} canRedo={session.canRedo}
-    onTool={useShortcut} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} />
+    onTool={useShortcut} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} onTemplate={onInsertTemplate && (() => insertTemplate(viewCentre()))} />
   <!-- svelte-ignore a11y_no_static_element_interactions (keeps toolbar clicks off the canvas and the text focused) -->
   <div class="board-tools zoom glass" use:tooltips onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()}>
     <button type="button" aria-label="Zoom out" {...tip('Zoom out', `${mod} −`)} disabled={session.view.zoom <= minZoom} onclick={() => zoomStep(false)}><Minus size={15} /></button>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { destinationFolder, readFileLocations, storeFileLocations, type FileLocation } from './file-locations';
+import { destinationFolder, readFileLocations, storeFileLocations, templateFolder, type FileLocation } from './file-locations';
 
 afterEach(() => localStorage.clear());
 
@@ -28,13 +28,19 @@ describe('file destinations', () => {
   });
 
   it('persists independent, per-vault settings and handles malformed data', () => {
-    const locations = { notes: { mode: 'current' as const, path: 'Inbox' }, attachments: { mode: 'subfolder' as const, path: 'Central', subfolder: 'Media' }, trash: 'vault' as const, archiveFolder: 'Archive/Processed' };
+    const locations = { notes: { mode: 'current' as const, path: 'Inbox' }, attachments: { mode: 'subfolder' as const, path: 'Central', subfolder: 'Media' }, trash: 'vault' as const, archiveFolder: 'Archive/Processed', templateFolder: 'Boards/Templates' };
     storeFileLocations('vault-a', locations);
     expect(readFileLocations('vault-a')).toEqual(locations);
-    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system', archiveFolder: '' });
+    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system', archiveFolder: '', templateFolder: '' });
     localStorage.setItem('vault-b.file-locations', '{garbled');
-    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system', archiveFolder: '' });
+    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system', archiveFolder: '', templateFolder: '' });
     localStorage.setItem('vault-b.file-locations', JSON.stringify({ notes: { mode: 'subfolder', path: 3 }, trash: 'permanent', archiveFolder: 42 }));
-    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system', archiveFolder: '' });
+    expect(readFileLocations('vault-b')).toEqual({ notes: root, attachments: root, trash: 'system', archiveFolder: '', templateFolder: '' });
+  });
+
+  it('keeps whiteboard templates in one folder, with a default', () => {
+    const locations = readFileLocations('vault-a');
+    expect(templateFolder(locations)).toBe('Templates');
+    expect(templateFolder({ ...locations, templateFolder: ' Boards/Templates/ ' })).toBe('Boards/Templates');
   });
 });

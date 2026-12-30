@@ -10,7 +10,7 @@
   import { gallerySizes, gallerySizePreset, type GallerySize } from './gallery-size';
   import type { PropertyDisplay } from './property-preview';
   import type { WorkspaceInfo } from './native';
-  import type { FileLocation, FileLocations } from './file-locations';
+  import { defaultTemplateFolder, type FileLocation, type FileLocations } from './file-locations';
 
   const sections = [
     { id: 'general', label: 'General', icon: Settings2 },
@@ -63,6 +63,7 @@
     ['Whiteboard: select / draw / erase', `${alt} V`, `${alt} D`, `${alt} X`], ['Whiteboard: line / arrow', `${alt} L`, `${alt} A`],
     ['Whiteboard: shape / rectangle / ellipse', `${alt} S`, `${alt} R`, `${alt} O`], ['Whiteboard: colour', `${alt} 1–6`],
     ['Whiteboard: thinner / thicker', `${alt} [`, `${alt} ]`], ['Whiteboard: grid / snapping', `${mod} '`, `${mod} Shift '`],
+    ['Whiteboard: insert / save template', `${alt} T`, `${alt} Shift T`],
     ['Whiteboard: zoom to fit / actual size', `${alt} 0`, `${mod} 0`],
     ...(mod === '⌘' ? [['Minimize / hide', '⌘ M', '⌘ H']] : []), ['Quit', `${mod} Q`],
   ]);
@@ -169,6 +170,12 @@
           {#if workspace.kind === 'folder'}
             {@render fileLocation('notes')}
             {@render fileLocation('attachments')}
+            <div class="row destination">
+              <div><label for="settings-template-folder"><strong>Whiteboard templates folder</strong></label><small>Path within the vault</small></div>
+              <input class="control" id="settings-template-folder" list="settings-vault-folders" type="text" spellcheck="false"
+                placeholder={defaultTemplateFolder} value={fileLocations.templateFolder}
+                oninput={event => onFileLocationsChange({ ...fileLocations, templateFolder: event.currentTarget.value })} />
+            </div>
             <div class="row destination">
               <div><label for="settings-trash-destination"><strong>Deleted files</strong></label></div>
               <select class="control" id="settings-trash-destination" value={fileLocations.trash}

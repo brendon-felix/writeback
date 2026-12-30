@@ -21,19 +21,22 @@
   import type { EditorState } from '@codemirror/state';
   import { desktop } from './native';
   import type { AliasMention, AttachmentDrop, ContextMenuChoice, ImportedAttachments, Note, NoteHit, NoteSummary, VaultCatalog, KnownVault, WorkspaceInfo } from './native';
-  import { ChevronsUpDown, FolderOpen } from 'lucide-svelte';
+  import { ChevronsUpDown, FolderOpen, LayoutTemplate } from 'lucide-svelte';
   import FilePicker from './FilePicker.svelte';
   import NoteSearch from './NoteSearch.svelte';
   import { literalQuery, readSearchSort, type SearchSort } from './search-options';
   import TagBrowser from './TagBrowser.svelte';
   import AttachmentPicker from './AttachmentPicker.svelte';
   import AttachmentNames from './AttachmentNames.svelte';
+  import GalleryAttachment from './GalleryAttachment.svelte';
+  import TemplateName from './TemplateName.svelte';
   import AttachmentView from './AttachmentView.svelte';
   import DelimitedEditor from './DelimitedEditor.svelte';
   import WorkbookEditor from './WorkbookEditor.svelte';
   import { WorkbookSession } from './workbook-session.svelte';
   import BoardEditor from './BoardEditor.svelte';
-  import { boardName, isBoard } from './board';
+  import { boardName, boardSuffix, copyItems, isBlank, isBoard, readBoard, readPreviews, type BoardItem, type Point } from './board';
+  import { boardTemplates, freeTemplateName, rebaseLinks, templateExists } from './board-templates';
   import { shownName } from './board-picture';
   import type { BoardEmbeds } from './board-embeds';
   import { changeLinks, embedTarget } from './board-text';
@@ -55,7 +58,7 @@
   import { editorPaletteCommands } from './editor-palette-commands';
   import { tablePaletteCommands } from './table-editor';
   import { ancestors, archiveSuccessors, baseName, batchMoveProblem, buildVaultTree, canMove, containsPath, joinPath, noteName, parentPath, relocatedPaths, topLevelTargets, vaultPaths, type VaultEntry, type VaultTarget, type VaultTreeAction } from './vault-tree';
-  import { destinationFolder, readFileLocations, storeFileLocations, type FileLocations, type TrashDestination } from './file-locations';
+  import { destinationFolder, readFileLocations, storeFileLocations, templateFolder, type FileLocations, type TrashDestination } from './file-locations';
   import { dismissBackdrop } from './dismiss-backdrop';
   import { workspaceShortcut } from './shortcuts';
   import type { WorkspaceShortcut } from './shortcuts';
@@ -103,7 +106,7 @@
   type NoteMenu = { items: (MenuAction | null)[]; x: number; y: number; returnTo?: HTMLElement };
   type Session = { identity: { id: string }; path?: string; state: EditorState; text: string; revision: string; saved: string; timer?: ReturnType<typeof setTimeout>; pending?: Promise<boolean>; error?: string };
   type RailView = 'tabs' | 'files';
-  type PickerKind = 'open' | 'open-new' | 'link' | 'embed';
+  type PickerKind = 'open' | 'open-new' | 'link' | 'embed' | 'template';
   type ClosedTab = { history: ViewHistory; pinned: boolean };
   const defaultFontSize = 15;
   const clampFontSize = (size: number) => Number.isFinite(size) ? Math.min(28, Math.max(10, Math.round(size))) : defaultFontSize;
@@ -133,6 +136,7 @@
   const workspaceName = $derived(workspaceInfo.kind === 'folder' ? workspaceInfo.name : workspaceInfo.kind === 'preview' ? 'Workspace' : 'Writeback');
   const groups = ['Workspace', 'Capture', 'Files'] as const;
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
+  const alt = mod === '⌘' ? '⌥' : 'Alt';
   const isWindows = /Windows/i.test(navigator.userAgent);
   const nativeWindow = getCurrentWindow();
   const clampRail = (width: number) => Number.isFinite(width) ? Math.min(310, Math.max(190, width)) : defaultRailWidth;
@@ -250,6 +254,7 @@
   let tagsOpen = $state(false);
   let attachmentPicker = $state<{ root: string; view: EditorView }>();
   const pendingAttachments = new Map<EditorView, InsertRange>();
+  let templateDraft = $state.raw<{ board: BoardSession; items: readonly BoardItem[]; name: string; folder: string; selection?: number }>();
   let attachmentNames = $state.raw<{ names: string[]; resolve: (names: string[] | null) => void }>();
   let settings = $state<HTMLDialogElement>();
   let settingsOpen = $state(false);
@@ -447,7 +452,7 @@
   let readyForFiles = false;
   let picker = $state<'' | PickerKind>('');
   $effect(() => {
-    if (palette || picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || noteNavigator || attachmentPicker || attachmentNames || aliasMentionTarget || vaultAction || switchingWorkspace) stopInlineYouTube();
+    if (palette || picker || noteMenu || nativeMenuOpen || filesVisible || settingsOpen || tagsOpen || noteNavigator || attachmentPicker || attachmentNames || templateDraft || aliasMentionTarget || vaultAction || switchingWorkspace) stopInlineYouTube();
   });
   let query = $state('');
   let choice = $state(0);
@@ -516,7 +521,8 @@
   const recentNotes = $derived(recent.map(card).filter((note): note is NoteSummary => !!note).slice(0, 6));
   const sidebarLimit = 200;
   const noteInsertionPicker = $derived(picker === 'link' || picker === 'embed');
-  const results = $derived(aliasChoices(summaries.filter(note => !noteInsertionPicker || (note.id !== active && note.group !== 'Files' && (picker !== 'embed' || !note.generic))), knownAliases, query, noteInsertionPicker));
+  const templates = $derived(boardTemplates(summaries, templateFolder(fileLocations)));
+  const results = $derived(picker === 'template' ? aliasChoices(templates.filter(note => note.id !== active), new Map(), query, false) : aliasChoices(summaries.filter(note => !noteInsertionPicker || (note.id !== active && note.group !== 'Files' && (picker !== 'embed' || !note.generic))), knownAliases, query, noteInsertionPicker));
 
   function loadAliasCatalog(force = false) {
     const workspace = workspaceInfo;
@@ -1631,8 +1637,11 @@
       { id: 'search-all', label: 'Search All Notes', icon: Search, shortcut: `${mod} Shift F`, keywords: 'text vault workspace', run: showSearch },
       { id: 'new-note', label: 'New Note', icon: Plus, shortcut: `${mod} N`, run: () => { void createNote(); } },
       { id: 'new-board', label: 'New Whiteboard', icon: PenLine, shortcut: `${mod} Shift N`, keywords: 'board canvas draw sketch handwrite', run: () => { void createBoard(); } },
+      ...(templates.length ? [{ id: 'new-board-from-template', label: 'New Whiteboard from Template', icon: LayoutTemplate, keywords: 'board canvas', run: () => { void createBoardFromTemplate(); } }] : []),
       ...(tab ? [{ id: 'new-note-current-tab', label: 'New Note in Current Tab', run: () => { void createNote(true); } }] : []),
-      ...(activeBoard && !galleryVisible ? [{ id: 'insert-embed', label: 'Insert Embed', keywords: 'attachment image pdf note file', run: () => { void showPicker('embed'); } }] : []),
+      ...(activeBoard && !galleryVisible ? [{ id: 'insert-embed', label: 'Insert Embed', keywords: 'attachment image pdf note file', run: () => { void showPicker('embed'); } },
+        { id: 'insert-template', label: 'Insert Template', icon: LayoutTemplate, shortcut: `${alt} T`, keywords: 'whiteboard board reuse', run: () => { void showPicker('template'); } },
+        ...(activeBoard.items.length ? [{ id: 'save-template', label: 'Save Whiteboard as Template', icon: LayoutTemplate, shortcut: `${alt} Shift T`, keywords: 'board reuse', run: () => requestTemplate() }] : [])] : []),
       ...noteCommands,
       ...table.map(command => ({ ...command, run: withView(command.run) })),
       ...editorCommands.map(command => ({ ...command, run: withView(command.run) })),
@@ -1905,6 +1914,67 @@
     if (markup.length) board.add({ id: crypto.randomUUID(), type: 'text', color: 'ink', size: 20, ...at, text: markup.join('\n') });
   }
 
+  /** Copy items so that their links still work on a board at another path. */
+  function rebaseItems(items: readonly BoardItem[], from: string, to: string) {
+    return rebaseLinks(items, from, to, (target, wiki, location) =>
+      vaultPath(card(resolveAttachment(target, location, wiki)?.id ?? resolveWiki(target, boardSource, location) ?? '')));
+  }
+
+  async function insertTemplate(board: BoardSession, template: NoteSummary, at: Point) {
+    const path = vaultPath(template);
+    if (!path || workspaceInfo.kind !== 'folder') return;
+    try {
+      // A template open in another tab may have changes that aren't saved yet.
+      const open = [...fileSessions.values()].find((session): session is BoardSession => session instanceof BoardSession && session.path === path);
+      const bytes = open ? undefined : (await desktop.readEditable(workspaceInfo.root, path)).bytes;
+      const items = open ? open.items.filter(item => !isBlank(item)) : readBoard(bytes!);
+      if (activeBoard !== board || galleryVisible || !boardViewer) return;
+      if (!items) error = `“${template.title}” is not an editable whiteboard.`;
+      else if (!items.length) message = `The template “${template.title}” is empty.`;
+      else boardViewer.insertItems(rebaseItems(items, path, board.location), open?.previews ?? readPreviews(bytes!), at);
+    } catch (reason) { error = `Could not insert the template: ${reason}`; }
+  }
+
+  /** Ask for a name, then save a copy of the open board, or of some of its items, in the templates folder. */
+  function requestTemplate(selection?: ReadonlySet<string>) {
+    const board = activeBoard;
+    if (!board || galleryVisible || templateDraft || workspaceInfo.kind !== 'folder' || switchingWorkspace || vaultChanging || quitting) return;
+    const items = board.items.filter(item => !isBlank(item) && (!selection || selection.has(item.id)));
+    if (!items.length) { message = 'Add something to this whiteboard before saving it as a template.'; return; }
+    if (picker) dismissPicker();
+    const folder = templateFolder(fileLocations);
+    templateDraft = { board, folder, name: freeTemplateName(`${shownName(board.path) || 'Untitled template'}${boardSuffix}`, summaries, folder),
+      items: copyItems(items, new Set(items.map(item => item.id)), 0, 0), selection: selection && items.length };
+  }
+
+  async function saveTemplate(name: string): Promise<string | undefined> {
+    const draft = templateDraft;
+    if (!draft || workspaceInfo.kind !== 'folder') return;
+    const { board, folder } = draft, { root } = workspaceInfo;
+    if (templateExists(name, summaries, folder)) return 'A template with this name already exists.';
+    try {
+      const bytes = board.encode(rebaseItems(draft.items, board.location, joinPath(folder, name)));
+      const path = await desktop.importAttachment(root, name, new File([bytes as Uint8Array<ArrayBuffer>], name), folder);
+      if (workspaceInfo.kind !== 'folder' || workspaceInfo.root !== root) return;
+      dismissTemplate();
+      message = `Saved the template “${shownName(path)}” in ${folder}.`;
+      await refreshCatalog();
+    } catch (reason) { return String(reason instanceof Error ? reason.message : reason); }
+  }
+
+  function dismissTemplate() {
+    if (!templateDraft) return;
+    templateDraft = undefined;
+    void tick().then(() => { if (activeBoard && !galleryVisible) boardViewer?.focus(); });
+  }
+
+  async function createBoardFromTemplate() {
+    const before = activeBoard;
+    await createBoard();
+    await tick();
+    if (activeBoard && activeBoard !== before) void showPicker('template');
+  }
+
   /** The whiteboard under an event, ready to receive files. */
   function boardAt(target: EventTarget | null) {
     return activeBoard && boardViewer && !galleryVisible && !switchingWorkspace && !vaultChanging && !quitting &&
@@ -2125,6 +2195,7 @@
     noteNavigator = undefined;
     attachmentPicker = undefined;
     finishAttachmentNames(null);
+    templateDraft = undefined;
     readyForFiles = false;
     try {
       await tick();
@@ -2957,9 +3028,10 @@
 
   let boardInsertion: { x: number; y: number } | undefined;
 
-  async function showPicker(kind: PickerKind) {
+  async function showPicker(kind: PickerKind, at?: Point) {
+    if (kind === 'template' && (!activeBoard || galleryVisible || workspaceInfo.kind !== 'folder')) return;
     if (!loaded || switchingWorkspace || ((kind === 'link' || kind === 'embed') && !editor && !(kind === 'embed' && activeBoard))) return;
-    boardInsertion = kind === 'embed' && activeBoard ? boardViewer?.insertionPoint() : undefined;
+    boardInsertion = kind === 'template' ? at ?? boardViewer?.templatePoint() : kind === 'embed' && activeBoard ? boardViewer?.insertionPoint() : undefined;
     if ((kind === 'open' || kind === 'open-new') && workspaceInfo.kind === 'none' && !summaries.length) {
       await openWorkspace();
       if (workspaceInfo.kind === 'none') return;
@@ -2985,7 +3057,9 @@
     const { note, alias } = choice;
     const kind = picker;
     dismissPicker();
-    if (kind === 'embed' && activeBoard) {
+    if (kind === 'template') {
+      if (activeBoard && boardInsertion) void insertTemplate(activeBoard, note, boardInsertion);
+    } else if (kind === 'embed' && activeBoard) {
       if (boardInsertion) addToBoard(activeBoard, boardInsertion, [alias ? `!${linkWithAlias(note, alias, active, resolveWiki)}` : embedMarkup(note)]);
     } else if (kind === 'link' || kind === 'embed') {
       if (!editor || editor.state.readOnly) return;
@@ -3471,6 +3545,11 @@
       else if (command === 'quit') void quitAfterSaving();
       return true;
     }
+    if (templateDraft) {
+      if (command === 'close-tab') dismissTemplate();
+      else if (command === 'quit') void quitAfterSaving();
+      return true;
+    }
     if (vaultAction) {
       if (command === 'close-tab') dismissVaultAction();
       else if (command === 'quit') void quitAfterSaving();
@@ -3571,7 +3650,7 @@
     if (command) {
       if (!runShortcut(command)) return;
     } else {
-      if (!help || !loaded || switchingWorkspace || quitting || browsing || palette || vaultAction || attachmentNames || attachmentPicker || aliasMentionTarget || noteNavigator) return;
+      if (!help || !loaded || switchingWorkspace || quitting || browsing || palette || vaultAction || attachmentNames || templateDraft || attachmentPicker || aliasMentionTarget || noteNavigator) return;
       void showSettings('shortcuts');
     }
     event.preventDefault();
@@ -4003,7 +4082,8 @@
       {#key activeBoard}
         <section class="board-pane" aria-label="Whiteboard"><BoardEditor bind:this={boardViewer} session={activeBoard} {mod}
           embeds={boardEmbeds(activeBoard)} completion={boardCompletion(activeBoard)}
-          onMenu={(event, items, returnTo) => { void showContextMenu(event, items, returnTo); }} onInsertEmbed={() => { void showPicker('embed'); }} /></section>
+          onMenu={(event, items, returnTo) => { void showContextMenu(event, items, returnTo); }} onInsertEmbed={() => { void showPicker('embed'); }}
+          onInsertTemplate={at => { void showPicker('template', at); }} onSaveTemplate={requestTemplate} hasTemplates={templates.length > 0} /></section>
       {/key}
     {:else if !galleryVisible && activeWorkbookPath && workspaceInfo.kind === 'folder'}
       {@const id = active}
@@ -4069,6 +4149,10 @@
 
 {#if attachmentNames}
   <AttachmentNames names={attachmentNames.names} onsubmit={finishAttachmentNames} onclose={() => finishAttachmentNames(null)} />
+{/if}
+
+{#if templateDraft}
+  <TemplateName name={templateDraft.name} folder={templateDraft.folder} selection={templateDraft.selection} onsave={saveTemplate} onclose={dismissTemplate} />
 {/if}
 
 {#if tagsOpen}
@@ -4236,16 +4320,24 @@
 {/if}
 
 {#if picker}
-  <dialog class="picker legible" bind:this={pickerDialog} use:dismissBackdrop={dismissPicker} aria-label={picker === 'embed' ? 'Insert embed' : noteInsertionPicker ? 'Insert wikilink' : picker === 'open-new' ? 'Quick open in new tab' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
-      <div class="picker-input"><Search size={18} /><input aria-label="Find a note" bind:this={pickerInput} bind:value={query} placeholder={picker === 'embed' ? 'Find a note or file to embed…' : noteInsertionPicker ? 'Find a note to link…' : 'Find a note…'} oninput={() => choice = 0} onkeydown={pickerKey} aria-controls="picker-items" /><button class="icon-button" aria-label="Close picker" onclick={dismissPicker}><X size={16} /></button></div>
+  <dialog class="picker legible" bind:this={pickerDialog} use:dismissBackdrop={dismissPicker} aria-label={picker === 'template' ? 'Insert template' : picker === 'embed' ? 'Insert embed' : noteInsertionPicker ? 'Insert wikilink' : picker === 'open-new' ? 'Quick open in new tab' : 'Quick open'} oncancel={(event) => { event.preventDefault(); dismissPicker(); }}>
+      <div class="picker-input"><Search size={18} /><input aria-label={picker === 'template' ? 'Find a template' : 'Find a note'} bind:this={pickerInput} bind:value={query} placeholder={picker === 'template' ? 'Find a template to insert…' : picker === 'embed' ? 'Find a note or file to embed…' : noteInsertionPicker ? 'Find a note to link…' : 'Find a note…'} oninput={() => choice = 0} onkeydown={pickerKey} aria-controls="picker-items" /><button class="icon-button" aria-label="Close picker" onclick={dismissPicker}><X size={16} /></button></div>
       <div class="picker-items" id="picker-items">
         {#each results as item, i (JSON.stringify([item.note.id, item.alias]))}
           {@const note = item.note}
           <button id={`choice-${i}`} class:current={i === choice} onclick={(event) => choose(item, mod === '⌘' ? event.metaKey : event.ctrlKey)} onfocus={() => choice = i} onkeydown={pickerKey}>
-            {#if item.alias}<CornerDownRight size={15} /><span>{item.alias}</span><small title={vaultPath(note)}>{vaultPath(note) ?? note.title}</small>
+            {#if picker === 'template'}{@const inner = parentPath(note.path!).slice(templateFolder(fileLocations).length + 1)}<span class="template-thumb"><GalleryAttachment path={note.path!} modifiedMs={note.modifiedMs} read={readGalleryAttachment} compact /></span><span>{note.title}</span>{#if inner}<small title={note.path}>{inner}</small>{/if}
+            {:else if item.alias}<CornerDownRight size={15} /><span>{item.alias}</span><small title={vaultPath(note)}>{vaultPath(note) ?? note.title}</small>
             {:else}<FileText size={15} /><span>{note.title}</span><small title={vaultPath(note)}>{vaultPath(note) ?? note.group}</small>{/if}
           </button>
-        {:else}<p>No matching notes.</p>{/each}
+        {:else}
+          {#if picker !== 'template'}<p>No matching notes.</p>
+          {:else if query.trim()}<p>No matching templates.</p>
+          {:else}<p>No templates in {templateFolder(fileLocations)} yet. Save a whiteboard as a template to reuse it here, or choose another folder in Settings.</p>{/if}
+        {/each}
       </div>
+      {#if picker === 'template' && activeBoard?.items.length}
+        <div class="picker-footer"><button type="button" onclick={() => requestTemplate()}><Plus size={15} /><span>Save this whiteboard as a template…</span><kbd>{alt} Shift T</kbd></button></div>
+      {/if}
   </dialog>
 {/if}
