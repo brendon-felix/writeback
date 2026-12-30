@@ -124,8 +124,12 @@ export function capturePreview(node: HTMLElement): EmbedPreview | undefined {
   // The saved picture shows the top of anything that scrolls.
   const scrolled = [...node.querySelectorAll<HTMLElement>(scrollers)].map(element => ({ element, top: element.scrollTop, left: element.scrollLeft }));
   for (const { element } of scrolled) element.scrollTop = element.scrollLeft = 0;
+  // Nor is it turned, since the saved picture turns the whole item.
+  const turned = node.closest<HTMLElement>('.board-text'), rotate = turned?.style.rotate;
+  if (rotate) turned!.style.rotate = 'none';
   try { return drawPreview(node); }
   finally {
+    if (rotate) turned!.style.rotate = rotate;
     for (const { element, top, left } of scrolled) { element.scrollTop = top; element.scrollLeft = left; }
     node.classList.remove('light-picture');
     void node.offsetWidth; // Settle on the app's colours before transitions come back.

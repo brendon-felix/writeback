@@ -166,6 +166,15 @@ export function resizeKind(item: BoardText): EmbedKind | 'fixed' | 'text' {
   return lone ? embedKind(lone) : 'text';
 }
 
+/** Whether a handle makes what is in the frame larger or smaller, rather than giving it more or less room. */
+export function handleScales(items: readonly BoardItem[], { x, y }: Point): boolean {
+  const [item] = items;
+  // Items in a group grow together. A shape alone is only a box, whose outline keeps its thickness.
+  if (items.length !== 1 || item.type !== 'text') return items.length !== 1 || item.type !== 'shape';
+  const kind = resizeKind(item);
+  return kind === 'picture' || kind === 'text' && !!x && !!y;
+}
+
 const boxHeight = (item: BoardText) => item.height && resizeKind(item) === 'box' ? item.height : undefined;
 const keyOf = (source: string, size?: number, width?: number, height?: number) => {
   const prefix = `${size ?? ''}${width || height ? `:${width ?? ''}:${height ?? ''}` : ''}`;

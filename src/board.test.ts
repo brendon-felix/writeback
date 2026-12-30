@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { namedAttachment } from './attachment-names';
-import { boardBounds, copyItems, darkBoard, followAnchors, isBlank, itemFrame, itemInside, itemTouches, limitScale, lineHeight, lineRoutes, moveItem, moveItems, readBoard, readPreviews, resizeItem, resizeText, shapeKinds, shapePath, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardLine, type BoardShape, type BoardStroke, type BoardText } from './board';
+import { boardBounds, copyItems, darkBoard, followAnchors, isBlank, itemFrame, itemInside, itemTouches, limitScale, lineHeight, lineRoutes, moveItem, moveItems, readBoard, readPreviews, resizeItem, resizeText, shapeKinds, shapePath, strokeInside, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardLine, type BoardShape, type BoardStroke, type BoardText, frameCorners, handleScales, itemBounds, resizeRotated, rotateItems } from './board';
 import { headPath } from './board-lines';
 import { changeLinks, embedKind, embedTarget, readText, sizeEmbed, textRows } from './board-text';
 import { BoardSession } from './board-session.svelte';
@@ -496,5 +496,33 @@ describe('resizing text and embeds', () => {
   it('holds a group to what its text can take', () => {
     expect(limitScale([shape(), box('Hi')], .1)).toBe(.4);
     expect(limitScale([shape()], .1)).toBe(.1);
+  });
+});
+
+describe('rotation', () => {
+  const square: BoardShape = { id: 'square', type: 'shape', kind: 'rectangle', color: 'ink', size: 4, filled: false, x: 0, y: 0, width: 100, height: 40 };
+  const only = new Set(['square']);
+  it('turns items about a point, and back again', () => {
+    const [turned] = rotateItems([square], only, 90, { x: 0, y: 0 }) as BoardShape[];
+    expect(turned).toMatchObject({ rotation: 90, x: -70, y: 30 });
+    expect(rotateItems([turned], only, -90, { x: 0, y: 0 })[0]).toEqual(square);
+    expect(itemBounds(turned)).toMatchObject({ x: expect.closeTo(-40), y: expect.closeTo(0), width: expect.closeTo(40), height: expect.closeTo(100) });
+  });
+  it('survives saving, and draws the turn', () => {
+    const bytes = writeBoard([{ ...square, rotation: 30 }]);
+    expect(readBoard(bytes)).toEqual([{ ...square, rotation: 30 }]);
+    expect(new TextDecoder().decode(bytes)).toContain('rotate(30 50 20)');
+  });
+  it('keeps the opposite side still when resized', () => {
+    const before = { ...square, rotation: 30 }, after = resizeRotated(before, { x: 1, y: 0 }, square, { ...square, width: 160 });
+    const corners = [before, after].map(item => frameCorners(item, 30));
+    for (const i of [0, 3]) { expect(corners[1][i].x).toBeCloseTo(corners[0][i].x); expect(corners[1][i].y).toBeCloseTo(corners[0][i].y); }
+    expect(after.width).toBe(160);
+  });
+  it('knows which handles scale what they hold', () => {
+    const text = (text: string): BoardText => ({ id: 'text', type: 'text', color: 'ink', size: 20, x: 0, y: 0, text });
+    expect([handleScales([text('Words')], { x: 1, y: 1 }), handleScales([text('Words')], { x: 1, y: 0 })]).toEqual([true, false]);
+    expect(handleScales([text('![[A.png]]')], { x: 1, y: 0 })).toBe(true);
+    expect([handleScales([text('![[Note]]')], { x: 1, y: 1 }), handleScales([square], { x: 1, y: 1 }), handleScales([square, text('Words')], { x: 1, y: 0 })]).toEqual([false, false, true]);
   });
 });

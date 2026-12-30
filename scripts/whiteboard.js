@@ -60,7 +60,7 @@ async (page) => page.evaluate(async () => {
   const find = id => session.items.find(item => item.id === id);
   try {
     // Sketching, straight lines and thickness.
-    await press('Thickness'); await press('8 px');
+    await press('Pen'); await press('Thickness'); await press('8 px');
     await drag([40, 40], [140, 60]);
     assert(last().type === 'stroke' && last().size === 8, 'A stroke ignored the thickness');
     await drag([40, 90], [143, 97], { altKey: true });
@@ -102,7 +102,8 @@ async (page) => page.evaluate(async () => {
     assert(last().nodes[0].x === 43 && near(last().nodes[1].y, 197), 'The key to ignore snapping did not work');
 
     // A line of new text is one grid step tall, and its handles are on the grid.
-    pointer('pointermove', [603, 253], { buttons: 0 });
+    await press('Text'); await click([603, 253]);
+    assert(target.querySelector('.board-input:not(.idle)'), 'The text tool did not show a caret');
     document.execCommand('insertText', false, 'One line'); await settle();
     const words = last();
     assert(words.type === 'text' && words.size === 20 && words.x % 27 === 0 && words.y % 27 === 0, 'New text is not on the grid');
@@ -119,10 +120,10 @@ async (page) => page.evaluate(async () => {
     await drag([281, 79], [402, 161]);
     const left = last().id;
     assert(last().type === 'shape' && last().x === 270 && last().y === 81 && last().width === 135 && last().height === 81, 'A rectangle did not snap');
-    await press('Shape'); await press('Ellipse');
+    await press('Ellipse');
     assert(find(left).kind === 'ellipse', 'The menu did not change the selected shape');
     await press('Rectangle');
-    await key('Escape'); await key('Escape');
+    await key('Escape');
     await press('Shape'); await press('Ellipse');
     await drag([560, 100], [650, 130], { shiftKey: true });
     const right = last().id;
@@ -162,20 +163,32 @@ async (page) => page.evaluate(async () => {
     await press('Elbow');
     assert(find(arrow).route === 'elbow' && find(arrow).from, 'Changing the route lost the selection or the attachment');
 
-    // Shortcuts start something new without touching the selection, and leave text being edited alone.
-    const alt = (code, name) => key(name, { code, altKey: true });
+    // Shortcuts start something new without touching the selection, and leave text being written alone.
     const isOn = name => target.querySelector(`.board-tools [aria-label="${name}"]`).getAttribute('aria-pressed') === 'true';
+    const type = async text => { document.execCommand('insertText', false, text); await settle(); };
     await press('Select');
     await click([find(right).x + find(right).width / 2, find(right).y]);
-    await alt('KeyR', 'r');
+    await key('r', { code: 'KeyR' });
     assert(isOn('Shape') && find(right).kind === 'ellipse', 'The rectangle shortcut changed the selected ellipse');
-    for (const [code, name] of [['KeyV', 'Select'], ['KeyX', 'Erase'], ['KeyL', 'Line'], ['KeyA', 'Arrow'], ['KeyD', 'Draw']]) {
-      await alt(code, code.at(-1).toLowerCase());
-      assert(isOn(name), `${code} did not choose ${name}`);
+    for (const [letter, name] of [['v', 'Select'], ['e', 'Erase'], ['l', 'Line'], ['a', 'Arrow'], ['t', 'Text'], ['p', 'Pen']]) {
+      await key(letter, { code: `Key${letter.toUpperCase()}` });
+      assert(isOn(name), `${letter} did not choose ${name}`);
     }
-    await alt('BracketRight', ']');
+    await key(']', { code: 'BracketRight' });
     assert(JSON.parse(localStorage.getItem('writeback.board')).size === 14, 'The thickness shortcut did not work');
-    await alt('BracketLeft', '[');
+    await key('[', { code: 'BracketLeft' });
+    const untyped = session.items.length;
+    await type('p');
+    assert(session.items.length === untyped, 'Typing outside a text box made text');
+    await press('Select');
+    await click([800, 560]); await click([800, 560]);
+    assert(target.querySelector('.board-input:not(.idle)'), 'A double-click did not place a caret');
+    await key('e', { code: 'KeyE' });
+    assert(isOn('Select'), 'A shortcut ran while a caret was placed');
+    await type('erase'); await key('p', { code: 'KeyP' });
+    assert(isOn('Select') && last().text === 'erase', 'A shortcut ran while typing');
+    await key('Escape'); session.undo(); await settle();
+    assert(session.items.length === untyped, 'Text was not one undo step');
 
     // Selecting items of one kind opens their menu, which changes them all.
     const previous = session.items;
@@ -227,20 +240,21 @@ async (page) => page.evaluate(async () => {
     await key('Escape');
     assert(!menu() && !target.querySelector('.outline'), 'Escape did not clear the selection and its menu');
     session.replace(previous);
-    await press('Draw'); await press('Colour'); await press('Black');
+    await press('Pen'); await press('Colour'); await press('Black');
 
     // Tooltips name a control and its keys.
     const erase = target.querySelector('[aria-label="Erase"]');
     erase.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
     await new Promise(resolve => setTimeout(resolve, 550));
     const label = target.querySelector('.board-tip'), box = label?.getBoundingClientRect();
-    assert(label?.textContent === 'EraseAlt X' && box.bottom < erase.getBoundingClientRect().top && box.left >= 0, 'The tooltip is missing or misplaced');
+    assert(label?.textContent === 'EraseE' && box.bottom < erase.getBoundingClientRect().top && box.left >= 0, 'The tooltip is missing or misplaced');
     erase.closest('.board-tools').dispatchEvent(new PointerEvent('pointerleave'));
     assert(!target.querySelector('.board-tip'), 'The tooltip stayed');
 
     // Escape also abandons a line started over text, and typing or undo can't disturb a drag.
     session.add({ id: 'label', type: 'text', color: 'ink', size: 20, x: 600, y: 420, text: 'A label' });
     const amount = session.items.length;
+    await press('Line');
     await drag([610, 432], [760, 500], {}, false);
     await key('Escape');
     pointer('pointerup', [760, 500]); await settle();
@@ -286,7 +300,7 @@ async (page) => page.evaluate(async () => {
     // Pictures blend into the paper, as they do in notes, and arrows follow them when dragged.
     session.replace([{ id: 'picture', type: 'text', color: 'ink', size: 20, x: 200, y: 200, text: '![[A.png]]' },
       { id: 'pointer', type: 'line', route: 'straight', color: 'ink', size: 4, nodes: [{ x: 400, y: 400 }, { x: 200, y: 220 }], tail: false, head: true, to: { id: 'picture', side: 'left', at: .5 } }]);
-    await press('Draw');
+    await press('Pen');
     const image = () => target.querySelector('.board-embed .wb-image img');
     for (let i = 0; i < 80 && !image()?.dataset.imageBackground; i++) await settle();
     const look = getComputedStyle(image());
@@ -295,6 +309,7 @@ async (page) => page.evaluate(async () => {
     const pin = find('pointer').nodes[1].y;
     const at = screen([230, 230]), hit = document.elementFromPoint(at.clientX, at.clientY);
     const pressed = `${hit?.tagName}.${hit?.className} in ${hit?.closest('[data-board-embed]')?.outerHTML.slice(0, 200)}, ${image()?.complete}, ${JSON.stringify(image()?.getBoundingClientRect())}, zoom ${session.view.zoom}`;
+    await press('Select');
     await drag([230, 230], [270, 270]);
     assert(find('picture').x === 243 && find('picture').y === 243 && near(find('pointer').nodes[1].y, pin + 43), `An arrow did not follow a dragged picture (pressed ${pressed})`);
 
@@ -376,6 +391,52 @@ async (page) => page.evaluate(async () => {
     await pull(1, 0, 240, 0);
     const square = find('square');
     assert(find('picture').text === '![[A.png|200]]' && near(square.width, 200, 1) && near(square.height, 200, 1), 'A group with a picture did not scale 1:1');
-    return { resizes: true, blendsPictures: true, drawsStraight: true, snaps: true, shapes: true, arrowsAttachAndFollow: true, editsNodes: true };
+    // Rotating: the handle turns an item, keeps to steps, and is one undo step.
+    session.replace([{ id: 'square', type: 'shape', kind: 'rectangle', color: 'ink', size: 4, filled: false, x: 300, y: 250, width: 200, height: 100 },
+      { id: 'words', type: 'text', color: 'ink', size: 20, x: 600, y: 300, text: 'Some words' }]);
+    await key('Escape'); await wait();
+    const knob = () => { const [, x, y] = /translate\(([-\d.]+)[ ,]+([-\d.]+)/.exec(target.querySelector('.rotate').getAttribute('transform')).map(Number), { view } = session; return [x / view.zoom + view.x, y / view.zoom + view.y]; };
+    await click([300, 300]);
+    const grip = knob();
+    assert(near(grip[0], 400, 1) && grip[1] < 240, 'The rotate handle is not above the top edge');
+    await drag(grip, [500, 302], { ctrlKey: true }, false);
+    assert(target.querySelector('.angle')?.textContent.endsWith('°'), 'No angle is shown while turning');
+    pointer('pointerup', [500, 302], { ctrlKey: true }); await settle();
+    assert(near(find('square').rotation, 91, 1.5) && find('square').x === 300, 'A shape did not turn about its middle');
+    await key('z', { ctrlKey: true });
+    assert(!find('square').rotation, 'One undo did not undo a rotation');
+    await wait();
+    await drag(knob(), [452, 215], { shiftKey: true });
+    assert(find('square').rotation % 15 === 0 && find('square').rotation > 0, 'Shift did not keep to steps');
+    await wait();
+    const turnedBox = target.querySelector('.outline').getBoundingClientRect();
+    assert(turnedBox.height > 110, 'The outline did not turn');
+    await wait(); await click(knob()); await click(knob());
+    assert(!find('square').rotation, 'Double-clicking the rotate handle did not straighten the shape');
+    await key('Escape'); await wait();
+    await drag([260, 220], [760, 400], { ctrlKey: true });
+    await drag(knob(), [knob()[0] + 300, knob()[1] + 100], { ctrlKey: true });
+    assert(find('square').rotation && near(find('square').rotation, find('words').rotation, .01), 'A group did not turn together');
+
+    // The eraser takes text and embeds whole, but ink before the text under it.
+    session.replace([bar('over', { x: 200, y: 212 }, { x: 420, y: 212 }), { id: 'words', type: 'text', color: 'ink', size: 20, x: 200, y: 200, text: 'Words under a line' },
+      { id: 'note', type: 'text', color: 'ink', size: 20, x: 200, y: 320, text: '![[Plan]]' }]);
+    await wait(); await wait(); await press('Erase');
+    pointer('pointermove', [600, 500], { buttons: 0 }); await settle();
+    const ring = target.querySelector('.ring');
+    assert(!ring.hidden && near(ring.getBoundingClientRect().width, 20) && getComputedStyle(board).cursor === 'none', 'The eraser has no ring');
+    await click([250, 212]);
+    assert(!find('over') && find('words'), 'Erasing ink took the text under it');
+    await drag([250, 212], [252, 212], {}, false);
+    assert(target.querySelector('.board-text.erased'), 'Text to erase was not faded');
+    pointer('pointerup', [252, 212]); await settle();
+    await click([230, 335]);
+    assert(!session.items.length, 'The eraser left text or an embed');
+    await key('z', { ctrlKey: true });
+    assert(find('note'), 'Undo did not restore an embed');
+    await press('Pen'); await press('Thickness'); await press('24 px');
+    pointer('pointermove', [600, 500], { buttons: 0 }); await settle();
+    assert(near(ring.getBoundingClientRect().width, 24 * session.view.zoom), 'The ring does not match the thickness');
+    return { resizes: true, rotates: true, erasesAnything: true, blendsPictures: true, drawsStraight: true, snaps: true, shapes: true, arrowsAttachAndFollow: true, editsNodes: true };
   } finally { if (!globalThis.keepBoard) await unmount(app); localStorage.removeItem('writeback.board'); }
 })

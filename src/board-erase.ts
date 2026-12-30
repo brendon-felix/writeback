@@ -1,5 +1,8 @@
-import { inkRadius, itemFrame, itemTouches, shapeOutline, type BoardItem, type BoardLine, type BoardPoint, type BoardStroke, type Point } from './board';
+import { inkRadius, isBlank, itemBounds, itemFrame, itemTouches, middle, rotatePoint, rotationOf, shapeOutline, type BoardItem, type BoardLine, type BoardPoint, type BoardStroke, type Bounds, type MeasureText, type Point, type Previews } from './board';
 import { lineOutline } from './board-lines';
+
+/** How far the eraser reaches around the pointer, in pixels on screen. */
+export const eraserRadius = 10;
 
 type Ink = Exclude<BoardItem, { type: 'text' }>;
 type Trimmed = BoardStroke | BoardLine;
@@ -64,10 +67,10 @@ function meetings(trace: Trace, other: Trace, reach: number): number[] {
 function cutsOf(item: Ink, items: readonly BoardItem[]): number[] {
   const trace = traceOf(item), { total } = trace;
   if (item.type === 'shape') return [0, total];
-  const box = itemFrame(item), found: { at: number; reach: number }[] = [];
+  const box = itemBounds(item), found: { at: number; reach: number }[] = [];
   for (const other of items) {
     if (other.id === item.id || other.type === 'text') continue;
-    const reach = (item.size + other.size) / 2, by = itemFrame(other);
+    const reach = (item.size + other.size) / 2, by = itemBounds(other);
     if (by.x > box.x + box.width + reach || by.x + by.width < box.x - reach || by.y > box.y + box.height + reach || by.y + by.height < box.y - reach) continue;
     for (const at of meetings(trace, traceOf(other), reach)) found.push({ at, reach });
   }
@@ -130,12 +133,16 @@ function partOf(item: Trimmed, from: number, to: number, id: string): Trimmed {
 export class Eraser {
   private readonly cuts = new Map<string, number[]>();
   private readonly hit = new Map<string, Set<number>>();
+  private readonly frames = new Map<string, Bounds>();
   /** What the pass has done so far, by item. */
   erased: ReadonlyMap<string, Erasure> = new Map();
 
-  constructor(private readonly items: readonly BoardItem[]) {}
+  constructor(private readonly items: readonly BoardItem[], private readonly measure?: MeasureText, private readonly previews?: Previews) {}
 
-  /** Erase along a straight sweep. Each place on it takes only the closest piece, so its neighbours at a crossing stay. */
+  /**
+   * Erase along a straight sweep everything within `reach` of it. Ink goes before the text or
+   * fill it lies on, and a piece met only beside a crossing stays if another is closer.
+   */
   sweep(from: Point, to: Point, reach: number) {
     const near = this.items.flatMap(item => {
       const outlined = item.type === 'shape' && item.filled ? { ...item, filled: false } : item;
@@ -144,27 +151,50 @@ export class Eraser {
       if (!cuts) this.cuts.set(item.id, cuts = cutsOf(item, this.items));
       return [{ item, cuts, trace: traceOf(item) }];
     });
-    if (!near.length) return;
-    const changed = new Set<Ink>(), steps = Math.max(1, Math.ceil(distance(from, to) / (reach / 4)));
-    for (let step = 0; step <= steps; step++) {
-      const p = { x: mix(from.x, to.x, step / steps), y: mix(from.y, to.y, step / steps) };
-      let best: { item: Ink; cuts: number[]; at: number } | undefined, closest = Infinity;
-      for (const { item, cuts, trace: { points } } of near) for (let i = 0; i < points.length; i++) {
-        const a = points[i], b = points[Math.min(i + 1, points.length - 1)], { t, distance } = nearestOn(a, b, p), gap = distance - Math.max(a.r, b.r);
-        if (gap <= reach && gap < closest) { closest = gap; best = { item, cuts, at: mix(a.at, b.at, t) }; }
-      }
-      if (!best) continue;
-      const { item, cuts, at } = best, next = cuts.findIndex((cut, i) => i > 0 && at <= cut), piece = (next < 0 ? cuts.length - 1 : next) - 1;
+    const changed = new Set<BoardItem>(), steps = Math.max(1, Math.ceil(distance(from, to) / (reach / 4)));
+    const take = (item: BoardItem, piece = 0) => {
       let hit = this.hit.get(item.id);
       if (!hit) this.hit.set(item.id, hit = new Set());
       if (!hit.has(piece)) { hit.add(piece); changed.add(item); }
+    };
+    for (let step = 0; step <= steps; step++) {
+      const p = { x: mix(from.x, to.x, step / steps), y: mix(from.y, to.y, step / steps) };
+      const found: { item: Ink; piece: number; gap: number; beside: boolean }[] = [];
+      for (const { item, cuts, trace: { points } } of near) {
+        const pieces = new Map<number, { gap: number; at: number }>();
+        for (let i = 0; i < points.length; i++) {
+          const a = points[i], b = points[Math.min(i + 1, points.length - 1)], { t, distance } = nearestOn(a, b, p), gap = distance - Math.max(a.r, b.r);
+          if (gap > reach) continue;
+          const at = mix(a.at, b.at, t), next = cuts.findIndex((cut, i) => i > 0 && at <= cut), piece = (next < 0 ? cuts.length - 1 : next) - 1;
+          if (gap < (pieces.get(piece)?.gap ?? Infinity)) pieces.set(piece, { gap, at });
+        }
+        for (const [piece, { gap, at }] of pieces) found.push({ item, piece, gap, beside: cuts.slice(1, -1).some(cut => Math.abs(cut - at) <= reach + item.size) });
+      }
+      if (found.length) {
+        const closest = found.reduce((a, b) => b.gap < a.gap ? b : a);
+        for (const each of found) if (each === closest || !each.beside) take(each.item, each.piece);
+        continue;
+      }
+      const under = this.items.filter(item => item.type === 'text' && this.covers(item, p, reach)).at(-1)
+        ?? this.items.filter(item => item.type === 'shape' && item.filled && itemTouches(item, p, p, 0)).at(-1);
+      if (under) take(under);
     }
     if (changed.size) this.erased = new Map([...this.erased, ...[...changed].map((item): [string, Erasure] => [item.id, this.split(item)])]);
   }
 
-  private split(item: Ink): Erasure {
+  /** Whether the eraser touches the box that text or an embed is laid out in. */
+  private covers(item: BoardItem, p: Point, reach: number) {
+    if (isBlank(item)) return false;
+    let box = this.frames.get(item.id);
+    if (!box) this.frames.set(item.id, box = itemFrame(item, this.measure, this.previews));
+    const { x, y } = rotatePoint(p, middle(box), -rotationOf(item));
+    return Math.hypot(Math.max(box.x - x, 0, x - box.x - box.width), Math.max(box.y - y, 0, y - box.y - box.height)) <= reach;
+  }
+
+  private split(item: BoardItem): Erasure {
+    if (item.type === 'text' || item.type === 'shape') return { kept: [], gone: [item] };
     const cuts = this.cuts.get(item.id)!, hit = this.hit.get(item.id)!, pieces = cuts.length - 1;
-    if (item.type === 'shape' || hit.size === pieces) return { kept: [], gone: [item] };
+    if (hit.size === pieces) return { kept: [], gone: [item] };
     const kept: BoardItem[] = [], gone: BoardItem[] = [];
     for (let i = 0, start = 0; i < pieces; i++) {
       if (i + 1 < pieces && hit.has(i) === hit.has(i + 1)) continue;

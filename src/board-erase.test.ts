@@ -82,3 +82,25 @@ describe('erasing', () => {
     expect(erase([stroke('a', [[10, 10, .5]])], [0, 10], [20, 10])).toEqual([]);
   });
 });
+
+describe('erasing anything', () => {
+  const words = (more = {}): BoardItem => ({ id: 'words', type: 'text', color: 'ink', size: 20, x: 0, y: 0, width: 200, text: 'Words', ...more });
+  it('takes text whole, within its radius', () => {
+    expect(erase([words()], [100, 34])).toEqual([]);
+    expect(erase([words()], [100, 40])).toHaveLength(1);
+  });
+  it('follows rotated text', () => {
+    expect(erase([words({ rotation: 90 })], [100, 90])).toEqual([]);
+    expect(erase([words({ rotation: 90 })], [20, 13])).toHaveLength(1);
+  });
+  it('takes ink before the text or fill under it', () => {
+    const over = line('over', [[0, 13], [200, 13]]);
+    expect(erase([words(), over], [100, 13]).map(item => item.id)).toEqual(['words']);
+    const filled: BoardShape = { ...box, filled: true, x: 0, y: -50, width: 100, height: 100 };
+    expect(erase([filled, across], [50, 0]).map(item => item.id)).toEqual(['box']);
+    expect(erase([filled], [50, 0])).toEqual([]);
+  });
+  it('takes every separate mark inside its radius', () => {
+    expect(erase([across, line('b', [[0, 6], [100, 6]])], [50, 3])).toEqual([]);
+  });
+});

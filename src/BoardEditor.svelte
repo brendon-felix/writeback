@@ -3,10 +3,10 @@
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
-  import { boardBounds, colorStyle, copyItems, followAnchors, isBlank, isDrawn, itemFrame, itemInside, itemTouches, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeText, rotatePoint, rotationOf, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
+  import { boardBounds, colorStyle, copyItems, followAnchors, handleScales, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
-  import { Eraser, type Erasure } from './board-erase';
-  import { gridDots, gridLines, gridStep, snapLine, snapToGrid } from './board-grid';
+  import { Eraser, eraserRadius, type Erasure } from './board-erase';
+  import { gridDots, gridLines, gridStep, snapLine, snapRotation, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
   import { headPath, lineMiddles, linePath, nearestAnchor } from './board-lines';
   import { isArrow, menuGroups, selectionMenu as itemMenu, type BoardMenu } from './board-menu';
@@ -24,7 +24,7 @@
     onMenu?: (event: MouseEvent | KeyboardEvent, items: BoardMenu, returnTo?: HTMLElement) => void; onInsertEmbed?: () => void;
     /** `at` is where the middle of the template should go. */ onInsertTemplate?: (at: Point) => void;
     /** Given the selected items, or nothing for the whole board. */ onSaveTemplate?: (selection?: ReadonlySet<string>) => void; hasTemplates?: boolean } = $props();
-  const toolbarSpace = 80, dragDistance = 3, minZoom = .1, maxZoom = 4;
+  const rotateStem = 26, toolbarSpace = 80, dragDistance = 3, minZoom = .1, maxZoom = 4;
   let pane: HTMLDivElement;
   let input: ReturnType<typeof boardInput> | undefined;
   // One text editor is always focused, for shortcuts and paste. It takes typing
@@ -41,7 +41,7 @@
   type Handle = { type: 'resize'; x: number; y: number } | { type: 'rotate' } | { type: 'node' | 'middle'; index: number };
   type End = { point: Point; anchor?: Anchor };
   let press: { id: number; x: number; y: number; first?: InkSample; contact?: PenContact; text?: string; offset?: number; link?: TextLink; task?: number; mode?: 'move' | 'marquee' | 'erase' | 'handle'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean;
-    handle?: Handle; frame?: Bounds; eraser?: Eraser; last?: { at: Point; keys: Keys & { shiftKey: boolean } }; start?: End; items?: readonly BoardItem[] } | undefined;
+    handle?: Handle; frame?: Bounds; below?: boolean; eraser?: Eraser; last?: { at: Point; keys: Keys & { shiftKey: boolean } }; start?: End; items?: readonly BoardItem[] } | undefined;
 
   let toolbar = $state<ReturnType<typeof BoardTools>>();
   let options = $state.raw(loadOptions());
@@ -56,6 +56,12 @@
   let activeNode = $state.raw<{ id: string; index: number }>();
   let hover = $state.raw<Point>();
   let cursor = $state<string>();
+  /** The handle under the pointer. */
+  let near = $state<string>();
+  /** A rotation under way: how far it has gone, where the pointer is, and the frame it began with. */
+  let turning = $state.raw<{ by: number; angle: number; at: Point; frame: Bounds; below: boolean }>();
+  let ring: HTMLDivElement;
+  let over = $state(false), rubbing = $state(false);
   let width = $state(0), height = $state(0);
   const shown = $derived(dragged ?? session.items);
   const selected = $derived(shown.filter(item => chosen.has(item.id)));
@@ -69,14 +75,19 @@
     if (!box) frames.set(item, box = itemFrame(item, measureText, session.previews));
     return box;
   }
+  const ownAngle = $derived(selected.length === 1 && (selected[0].type === 'text' || selected[0].type === 'shape'));
   const frame = $derived.by(() => {
     if (!selected.length || line) return;
-    const boxes = selected.map(item => { const box = frameOf(item), by = shifted(item); return { ...box, x: box.x + by.x, y: box.y + by.y }; });
+    // Ink and groups have no angle of their own, so their frame turns only for as long as they do.
+    if (turning && !ownAngle) return turning.frame;
+    const boxes = selected.map(item => { const box = selected.length > 1 && rotationOf(item) ? itemBounds(item, measureText, session.previews) : frameOf(item), by = shifted(item); return { ...box, x: box.x + by.x, y: box.y + by.y }; });
     const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y));
     return { x, y, width: Math.max(...boxes.map(box => box.x + box.width)) - x, height: Math.max(...boxes.map(box => box.y + box.height)) - y };
   });
   /** How far the frame is turned about its middle. A group's frame is always upright. */
-  const frameRotation = $derived(selected.length === 1 ? rotationOf(selected[0]) : 0);
+  const frameRotation = $derived(ownAngle ? rotationOf(selected[0]) : turning?.by ?? 0);
+  /** Turn a box on screen about its middle. */
+  const spun = (box: Bounds, degrees: number) => degrees ? `rotate(${degrees} ${middle(box).x} ${middle(box).y})` : undefined;
   /** A box as the overlay draws it: in pixels on screen, with room to spare around it. */
   function onScreen({ x, y, width, height }: Bounds, room = 0): Bounds {
     const { view } = session;
@@ -88,13 +99,20 @@
     // An embed's size isn't known until it is drawn.
     if (!frame || selected.some(item => item.type === 'text' && !isDrawn(item, session.previews))) return [];
     const kinds = selected.map(item => item.type === 'text' ? resizeKind(item) : 'shape'), only = kinds.length === 1 ? kinds[0] : undefined;
-    if (kinds.every(kind => kind === 'fixed')) return [];
     // Text has its corner handles right on its corners, so they meet the grid when it does. Its side handles keep clear of the letters.
     const { zoom } = session.view, gap = (x: number, y: number) => only === 'text' && x && y ? 0 : 6 / zoom;
-    return [-1, 0, 1].flatMap(y => [-1, 0, 1].map(x => ({ type: 'resize' as const, x, y, at: {
+    const turned = (at: Point) => rotatePoint(at, middle(frame), frameRotation);
+    // The rotate handle goes under the frame when there is no room above it.
+    const stem = (way: number) => turned({ x: frame.x + frame.width / 2, y: (way < 0 ? frame.y : frame.y + frame.height) + way * rotateStem / zoom });
+    const above = stem(-1), below = stem(1), fits = ({ y }: Point) => (y - session.view.y) * zoom > 14 && (y - session.view.y) * zoom < height - 14;
+    const under = turning ? turning.below : !fits(above) && fits(below);
+    const rotate = { type: 'rotate' as const, at: under ? below : above };
+    if (kinds.every(kind => kind === 'fixed')) return [rotate];
+    return [rotate, ...[-1, 0, 1].flatMap(y => [-1, 0, 1].map(x => ({ type: 'resize' as const, x, y, at: {
       x: frame.x + frame.width * (x + 1) / 2 + x * gap(x, y), y: frame.y + frame.height * (y + 1) / 2 + y * gap(x, y) } })))
       // Text is as tall as its rows, and a sound player as tall as its controls.
-      .filter(({ x, y }) => x && y ? only !== 'bar' : x ? only === 'text' || only === 'bar' || frame.height * zoom > 36 : y && only !== 'text' && only !== 'bar' && frame.width * zoom > 36);
+      .filter(({ x, y }) => x && y ? only !== 'bar' : x ? only === 'text' || only === 'bar' || frame.height * zoom > 36 : y && only !== 'text' && only !== 'bar' && frame.width * zoom > 36)
+      .map(handle => ({ ...handle, at: turned(handle.at) }))];
   });
   /** The toolbar describes what is selected, or else what comes next. */
   const current = $derived.by((): BoardOptions => {
@@ -152,8 +170,17 @@
     return { x: (event.clientX - rect.left) / session.view.zoom + session.view.x, y: (event.clientY - rect.top) / session.view.zoom + session.view.y };
   }
 
+  /** The text as it was when its editing began. */
+  let before: BoardText | undefined;
+
   function finish() {
-    const item = edited;
+    let item = edited;
+    // Rotated text turns about its middle, which moves as it grows, so hold on to its corner instead.
+    if (item?.rotation && before?.id === item.id && before.text !== item.text && !isBlank(item)) {
+      item = keepCorner(before, item, measureText, session.previews);
+      session.type(item);
+    }
+    before = undefined;
     // The text tool writes one text at a time.
     if (tool === 'text' && (editing || placed)) tool = 'select';
     editing = undefined;
@@ -180,9 +207,11 @@
   function editText(id: string, at: { x: number; y: number }, offset?: number) {
     const item = session.items.find(item => item.id === id);
     if (item?.type !== 'text') return;
-    // Set the anchor on the formatted text, before its syntax appears and shifts it.
-    input?.load(item.text, offset ?? textOffset(item, at.x, at.y, measureText, session.previews));
+    // Set the anchor on the formatted text, before its syntax appears and shifts it. Rotated text is upright while it is edited.
+    const own = rotatePoint(at, middle(frameOf(item)), -rotationOf(item));
+    input?.load(item.text, offset ?? textOffset(item, own.x, own.y, measureText, session.previews));
     editing = id;
+    before = item;
     flushSync();
     focus();
   }
@@ -215,8 +244,9 @@
   function handleAt(at: Point, touch = false) {
     const { zoom } = session.view, reach = (touch ? 18 : 8) / zoom;
     // Inside the frame only the handle itself counts, so small text can still be moved and edited.
-    const inside = frame && at.x > frame.x && at.x < frame.x + frame.width && at.y > frame.y && at.y < frame.y + frame.height;
-    const near = handles.map(handle => ({ handle, distance: Math.hypot(handle.at.x - at.x, handle.at.y - at.y) - (handle.type === 'node' ? reach / 4 : 0) }));
+    const own = frame && rotatePoint(at, middle(frame), -frameRotation);
+    const inside = frame && own && own.x > frame.x && own.x < frame.x + frame.width && own.y > frame.y && own.y < frame.y + frame.height;
+    const near = handles.map(handle => ({ handle, distance: Math.hypot(handle.at.x - at.x, handle.at.y - at.y) - (handle.type === 'node' ? reach / 4 : handle.type === 'rotate' ? 6 / zoom : 0) }));
     return near.filter(({ handle, distance }) => distance <= (inside && handle.type === 'resize' ? 4 / zoom : reach)).sort((a, b) => a.distance - b.distance)[0]?.handle;
   }
 
@@ -252,7 +282,7 @@
 
   function erase(from: { x: number; y: number }, to: { x: number; y: number }) {
     if (!press?.eraser) return;
-    press.eraser.sweep(from, to, 8 / session.view.zoom);
+    press.eraser.sweep(from, to, eraserRadius / session.view.zoom);
     erased = press.eraser.erased;
   }
 
@@ -491,13 +521,25 @@
     dragged = session.items.map(item => item === old ? next : item);
   }
 
+  function dragRotate(at: Point, event: Keys & { shiftKey: boolean }) {
+    const from = press!.frame!, about = middle(from), start = ownAngle ? rotationOf(selected[0]) : 0;
+    const angle = (p: Point) => Math.atan2(p.y - about.y, p.x - about.x) * 180 / Math.PI;
+    let by = ((angle(at) - angle(press!)) % 360 + 540) % 360 - 180;
+    if (!primaryKey(event)) by = snapRotation(start, by, options.snapAngle || event.shiftKey);
+    turning = { by, angle: ownAngle ? ((start + by) % 360 + 360) % 360 : by, at, frame: from, below: press!.below! };
+    dragged = followAnchors(rotateItems(session.items, chosen, by, about, measureText, session.previews), measureText, session.previews);
+  }
+
   function dragResize({ x, y }: Handle & { type: 'resize' }, at: Point, event: Keys & { shiftKey: boolean }) {
     press!.last = { at, keys: { metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey } };
-    const from = press!.frame!, grid = snapping(event), least = grid?.step ?? 1;
-    const edge = onGrid({ x: from.x + from.width * (x + 1) / 2 + at.x - press!.x, y: from.y + from.height * (y + 1) / 2 + at.y - press!.y }, event);
+    const from = press!.frame!, items = session.items.filter(item => chosen.has(item.id)), [only] = items;
+    // A rotated item resizes along its own sides, which the grid doesn't follow.
+    const turn = items.length === 1 ? rotationOf(only) : 0, grid = turn ? undefined : snapping(event), least = grid?.step ?? 1;
+    const by = rotatePoint({ x: at.x - press!.x, y: at.y - press!.y }, { x: 0, y: 0 }, -turn);
+    const reached = { x: from.x + from.width * (x + 1) / 2 + by.x, y: from.y + from.height * (y + 1) / 2 + by.y }, edge = turn ? reached : onGrid(reached, event);
     const size = (way: number, start: number, length: number, edge: number) => !way ? length : Math.max(Math.min(least, length || least), way > 0 ? edge - start : start + length - edge);
     let width = size(x, from.x, from.width, edge.x), height = size(y, from.y, from.height, edge.y);
-    const items = session.items.filter(item => chosen.has(item.id)), [only] = items, text = items.length === 1 && only.type === 'text' ? only : undefined;
+    const text = items.length === 1 && only.type === 'text' ? only : undefined;
     const kind = text && resizeKind(text);
     // Pictures and text would be distorted by stretching, so they and any group they are in keep their proportions.
     const group = !text && items.some(item => item.type === 'text');
@@ -515,6 +557,7 @@
       to = { x: place(x, from.x, from.width, width), y: place(y, from.y, from.height, height), width, height };
     }
     dragged = followAnchors(session.items.map(item => !chosen.has(item.id) ? item
+      : turn && (item.type === 'text' || item.type === 'shape') ? resizeRotated(item, { x, y }, from, to, measureText, session.previews)
       : item === text ? resizeText(text, { x, y }, from, to, measureText, session.previews) : resizeItem(item, from, to, measureText, session.previews)), measureText, session.previews);
   }
 
@@ -528,8 +571,8 @@
   function freeSize({ x }: { x: number }) {
     const [item] = selected;
     if (selected.length > 1 || item?.type !== 'text' || !item.width && !item.height || resizeKind(item) === 'text' && !x) return false;
-    const { width, height, ...next } = item;
-    session.replace(session.items.map(old => old === item ? next : old));
+    const { width, height, ...next } = item, freed = item.rotation ? keepCorner(item, next, measureText, session.previews) : next;
+    session.replace(session.items.map(old => old === item ? freed : old));
     return true;
   }
 
@@ -557,11 +600,13 @@
 
   function endDrag() {
     shift = { x: 0, y: 0 };
-    dragged = marquee = hover = undefined;
+    dragged = marquee = hover = turning = undefined;
+    rubbing = false;
     erased = new Map();
   }
 
   function abandon() {
+    cursor = undefined;
     if (press?.mode === 'marquee') chosen = press.before ?? new Set();
     if (press?.mode === 'handle') activeNode = undefined;
     press = live = undefined;
@@ -575,7 +620,18 @@
     return true;
   }
 
-  const resizeCursor = ({ x, y }: { x: number; y: number }) => !x ? 'ns-resize' : !y ? 'ew-resize' : x === y ? 'nwse-resize' : 'nesw-resize';
+  const resizeCursor = ({ x, y }: { x: number; y: number }) =>
+    ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][Math.round((Math.atan2(y, x) * 180 / Math.PI + frameRotation + 360) / 45) % 4];
+  const handleKey = (handle: Handle) => `${handle.type}:${handle.type === 'resize' ? `${handle.x},${handle.y}` : handle.type === 'rotate' ? '' : handle.index}`;
+
+  /** The ring shows what the pen or eraser will mark. It is moved directly, so that it keeps up with the pointer. */
+  const ringed = $derived(!over ? undefined : tool === 'erase' || rubbing ? 'erase' : tool === 'draw' ? 'draw' : undefined);
+  const ringSize = $derived(ringed === 'erase' ? eraserRadius * 2 : Math.max(4, options.size * session.view.zoom));
+  function moveRing(event: PointerEvent) {
+    const rect = pane.getBoundingClientRect();
+    ring.style.translate = `calc(${event.clientX - rect.left}px - 50%) calc(${event.clientY - rect.top}px - 50%)`;
+    over = event.pointerType !== 'touch' && (!!press || !(event.target instanceof Element && event.target.closest('.board-tools, .board-problem')));
+  }
 
   function boardMenu(at: Point): BoardMenu {
     return menuGroups([
@@ -640,10 +696,14 @@
     onMenu(event, selected.length ? chosenMenu(target, node) : boardMenu(at), input?.view.contentDOM);
   }
 
+  /** Whether the rotate handle being pressed is the one under the frame. */
+  function belowFrame(at: Point) { return rotatePoint(at, middle(frame!), -frameRotation).y > middle(frame!).y; }
+
   let clicked: { hit?: string; time: number; at?: Point } = { time: 0 };
 
   function down(event: PointerEvent) {
     const contact = tablet.press(event);
+    moveRing(event);
     const rubber = event.button === 5 || !!contact?.eraser; // The other end of some pens.
     if (press || event.button !== 0 && !rubber || editing && event.target instanceof Node && input?.view.dom.contains(event.target)) return;
     if (mod === '⌘' && event.ctrlKey && event.pointerType === 'mouse') return; // A right-click on a Mac.
@@ -672,7 +732,8 @@
     hover = undefined;
     const handle = erasing || tool !== 'select' ? undefined : handleAt(at, event.pointerType === 'touch');
     if (handle) {
-      press = { id: event.pointerId, ...at, mode: 'handle', handle, frame, items: session.items };
+      if (handle.type === 'rotate') cursor = 'grabbing';
+      press = { id: event.pointerId, ...at, mode: 'handle', handle, frame, below: handle.type === 'rotate' && belowFrame(at), items: session.items };
       return;
     }
     activeNode = undefined;
@@ -680,7 +741,8 @@
     const held = !!hit && chosen.has(hit);
     if (erasing) {
       chosen = new Set();
-      press = { id: event.pointerId, ...at, mode: 'erase', eraser: new Eraser(session.items), items: session.items };
+      press = { id: event.pointerId, ...at, mode: 'erase', eraser: new Eraser(session.items, measureText, session.previews), items: session.items };
+      rubbing = true;
       erase(at, at);
       return;
     }
@@ -735,11 +797,13 @@
   }
 
   function move(event: PointerEvent) {
+    moveRing(event);
     if (!press) {
       const at = boardPoint(event);
       if (!editing && !placed) spot = at;
       const handle = tool === 'select' ? handleAt(at) : undefined;
-      cursor = !handle ? undefined : handle.type === 'resize' ? resizeCursor(handle) : 'move';
+      near = handle && handleKey(handle);
+      cursor = !handle ? undefined : handle.type === 'resize' ? resizeCursor(handle) : handle.type === 'rotate' ? 'grab' : 'move';
       hover = tool === 'line' && !handle && !primaryKey(event) && !(event.target instanceof Element && event.target.closest('.board-tools')) ? attachAt(at)?.point : undefined;
       return;
     }
@@ -757,6 +821,7 @@
       if (press.mode === 'move') dragMove(at, event);
       else if (press.mode === 'marquee') surround(press, at);
       else if (press.handle?.type === 'resize') dragResize(press.handle, at, event);
+      else if (press.handle?.type === 'rotate') dragRotate(at, event);
       else if (press.handle) dragNode(press.handle as Handle & { type: 'node' }, at, event);
       return;
     }
@@ -788,12 +853,19 @@
     const { x, y, text, mode, hit, add, moved, link, task, offset, handle, eraser } = press;
     press = undefined;
     if (mode) {
-      const by = shift, items = dragged;
+      const by = shift, items = dragged, turned = turning?.by;
       endDrag();
       spot = boardPoint(event);
       if (mode === 'erase') { if (eraser?.erased.size) session.replace(eraser.result()); }
       else if (handle) {
-        if (moved) { if (items) session.replace(items); }
+        if (handle.type === 'rotate') {
+          cursor = 'grab';
+          if (moved) { if (items && turned) session.replace(items); }
+          else if (event.timeStamp - clicked.time < 400 && clicked.hit === 'rotate') {
+            clicked = { time: 0 };
+            if (ownAngle && frame && frameRotation) session.replace(rotateItems(session.items, chosen, -frameRotation, middle(frame), measureText, session.previews));
+          } else clicked = { hit: 'rotate', time: event.timeStamp };
+        } else if (moved) { if (items) session.replace(items); }
         else if (line && handle.type === 'node') {
           const node = `${line.id}:${handle.index}`;
           activeNode = { id: line.id, index: handle.index };
@@ -1038,19 +1110,19 @@
 
 {#snippet drawn(item: BoardItem)}
   {#if item.type === 'stroke'}<path d={strokePath(item)} style:fill={colorStyle(item.color)} />
-  {:else if item.type === 'shape'}<path d={shapePath(item)} style:fill={item.filled ? colorStyle(item.color) : 'none'} fill-opacity=".14" style:stroke={colorStyle(item.color)} stroke-width={item.size} stroke-linejoin="round" />
+  {:else if item.type === 'shape'}<path d={shapePath(item)} transform={item.rotation ? `rotate(${item.rotation} ${middle(item).x} ${middle(item).y})` : undefined} style:fill={item.filled ? colorStyle(item.color) : 'none'} fill-opacity=".14" style:stroke={colorStyle(item.color)} stroke-width={item.size} stroke-linejoin="round" />
   {:else if item.type === 'line'}<path class="line" d={linePath(item)} style:stroke={colorStyle(item.color)} stroke-width={item.size} />
     {#if item.head || item.tail}<path class="line" d={headPath(item)} style:stroke={colorStyle(item.color)} stroke-width={item.size} />{/if}
   {/if}
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the text input inside is the keyboard target) -->
-<div class="board" style:--board-line={lineHeight} class:selecting={tool === 'select'} class:writing={tool === 'text'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={contextMenu} onpointerleave={() => { if (!press) hover = undefined; }}>
+<div class="board" style:--board-line={lineHeight} class:selecting={tool === 'select'} class:writing={tool === 'text'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={contextMenu} onpointerleave={() => { if (!press) { hover = undefined; over = false; } }} class:ringed={!!ringed}>
   {#if grid}<svg class="grid" class:dots={options.gridStyle === 'dots'} aria-hidden="true"><path d={grid.minor} style:opacity={grid.fade * (options.gridStyle === 'dots' ? .8 : .45)} /><path d={grid.major} style:opacity=".9" /></svg>{/if}
   <div class="board-items" style:transform={`scale(${session.view.zoom}) translate(${-session.view.x}px, ${-session.view.y}px)`}>
     {#each shown as item (item.id)}
       {#if item.type === 'text' && item.id !== editing}
-        <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`} style:width={item.width ? `${item.width}px` : undefined}>
+        <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} class:erased={erased.has(item.id)} style:rotate={item.rotation ? `${item.rotation}deg` : undefined} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`} style:width={item.width ? `${item.width}px` : undefined}>
           {#each textRows(item, measureText) as { key, line, indent, pieces } (key)}
             {#if line.embed}
               {@const box = fit(item, line)}
@@ -1077,17 +1149,30 @@
   <!-- Drawn at its real size on screen, so WebKit knows all it has to repaint. -->
   <svg class="overlay" aria-hidden="true">
     {#each selected as item (item.id)}
-      {#if item !== line}{@const text = item.type === 'text'}{@const box = text ? frameOf(item) : boardBounds([item])!}{@const by = shifted(item)}<rect class="outline" {...onScreen({ ...box, x: box.x + by.x, y: box.y + by.y }, text && resizeKind(item) !== 'text' ? 4 : 0)} rx="4" />{/if}
+      {#if item !== line && !(turning && item.type !== 'text' && item.type !== 'shape')}
+        {@const alone = selected.length === 1}{@const ink = !alone && (item.type === 'stroke' || item.type === 'line')}{@const box = ink ? boardBounds([item])! : frameOf(item)}{@const by = shifted(item)}
+        {@const room = item.type === 'text' && resizeKind(item) === 'text' || ink ? 0 : alone ? 6 : item.type === 'shape' ? item.size / 2 * session.view.zoom : 4}
+        {@const place = onScreen({ ...box, x: box.x + by.x, y: box.y + by.y }, room)}
+        <rect class="outline" {...place} rx="4" transform={spun(place, rotationOf(item))} />
+      {/if}
     {/each}
-    {#if frame && selected.length > 1}<rect class="outline group" {...onScreen(frame)} />{/if}
-    {#each handles as handle (`${handle.type}:${handle.type === 'resize' ? `${handle.x},${handle.y}` : handle.type === 'rotate' ? '' : handle.index}`)}
-      {@const { x, y } = onScreen({ ...handle.at, width: 0, height: 0 })}
-      {#if handle.type === 'resize'}<rect class="handle" x={x - 4} y={y - 4} width="8" height="8" rx="2" />
+    {#if frame && (selected.length > 1 || turning && !ownAngle)}{@const place = onScreen(frame, 6)}<rect class="outline group" {...place} transform={spun(place, frameRotation)} />{/if}
+    {#each handles as handle (handleKey(handle))}
+      {@const { x, y } = onScreen({ ...handle.at, width: 0, height: 0 })}{@const hot = near === handleKey(handle)}
+      {#if handle.type === 'resize'}
+        {@const scales = handleScales(selected, handle)}{@const wide = scales ? 9 : !handle.x ? 16 : !handle.y ? 6 : 8}{@const tall = scales ? 9 : !handle.y ? 16 : !handle.x ? 6 : 8}
+        <rect class="handle" class:scales class:hot x={x - wide / 2} y={y - tall / 2} width={wide} height={tall} rx={scales ? 4.5 : handle.x && handle.y ? 2 : 3} transform={frameRotation ? `rotate(${frameRotation} ${x} ${y})` : undefined} />
+      {:else if handle.type === 'rotate' && frame}
+        {@const from = onScreen({ ...middle(frame), width: 0, height: 0 })}{@const far = Math.hypot(x - from.x, y - from.y) || 1}{@const base = (far - rotateStem) / far}
+        <line class="stem" x1={from.x + (x - from.x) * base} y1={from.y + (y - from.y) * base} x2={x} y2={y} />
+        <g class="rotate" class:hot={hot || !!turning} transform={`translate(${x} ${y})`}><circle r="10" /><path transform="scale(.5) translate(-12 -12)" d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5" /></g>
       {:else if handle.type !== 'rotate'}<circle class="handle" class:middle={handle.type === 'middle'} class:active={handle.type === 'node' && activeNode?.id === line?.id && activeNode?.index === handle.index} cx={x} cy={y} r={handle.type === 'node' ? 5 : 3.5} />{/if}
     {/each}
     {#if hover}{@const { x, y } = onScreen({ ...hover, width: 0, height: 0 })}<circle class="attach" cx={x} cy={y} r="6" />{/if}
     {#if marquee}<rect class="marquee" {...onScreen(marquee)} />{/if}
   </svg>
+  <div class="ring" class:erase={ringed === 'erase'} hidden={!ringed} aria-hidden="true" bind:this={ring} style:width={`${ringSize}px`} style:height={`${ringSize}px`} style:color={colorStyle(color)}></div>
+  {#if turning}{@const { x, y } = onScreen({ ...turning.at, width: 0, height: 0 })}<div class="angle glass" aria-hidden="true" style:left={`${x + 18}px`} style:top={`${y + 18}px`}>{Math.round(turning.angle) || 0}°</div>{/if}
   {#if !session.items.length && !live && !placed}
     <p class="board-hint">Double-click to add text, pick a tool to draw, or drop in a file.{#if hasTemplates && onInsertTemplate}<br />Press {mod === '⌘' ? '⌥' : 'Alt'} T to start from a template.{/if}</p>
   {/if}
@@ -1121,9 +1206,14 @@
   /* Other tools draw over players, web pages and links. */
   .board:not(.selecting, .writing) .board-embed { cursor: inherit; }
   .board:not(.selecting, .writing) .board-embed :global(*) { pointer-events: none; }
-  .board.erasing, .board.erasing :global(*) { cursor: cell; }
+  .board.ringed, .board.ringed :global(*) { cursor: none; }
   .board-text.chosen { cursor: move; }
-  g.erased { opacity: .25; }
+  g.erased, .board-text.erased { opacity: .25; }
+  /* The ring is drawn just outside the area it marks, with a halo that shows on any colour. */
+  .ring { position: absolute; z-index: 1; inset: 0 auto auto 0; border-radius: 50%; box-shadow: 0 0 0 1.5px currentColor, 0 0 0 2.5px var(--paper); pointer-events: none; }
+  .ring[hidden] { display: none; }
+  .ring.erase { color: var(--muted) !important; background: color-mix(in srgb, var(--muted) 12%, transparent); }
+  .angle { position: absolute; z-index: 2; padding: 3px 7px; border-radius: 7px; color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
   svg.grid, svg.overlay { position: absolute; pointer-events: none; inset: 0; width: 100%; height: 100%; }
   .grid path { fill: none; stroke: var(--line); }
   /* Dots cover far less than lines, so they need a stronger colour. */
@@ -1131,6 +1221,14 @@
   .grid.dots path:last-child { stroke-width: 3; }
   path.line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
   .handle, .attach { fill: var(--paper); stroke: var(--teal); stroke-width: 1.5; }
+  /* Solid dots scale what is selected; hollow bars and squares only change its box. */
+  .handle.scales { fill: var(--teal); stroke: var(--paper); }
+  .handle.hot { stroke-width: 2.5; }
+  .stem { stroke: var(--ring); stroke-width: 1.5; }
+  .rotate circle { fill: var(--paper); stroke: var(--ring); stroke-width: 1.5; }
+  .rotate path { fill: none; stroke: var(--teal); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+  .rotate.hot circle { fill: var(--teal); stroke: var(--teal); }
+  .rotate.hot path { stroke: var(--paper); }
   .handle.middle { opacity: .55; }
   .handle.active { fill: var(--teal); }
   .attach { fill: var(--teal-wash); stroke-width: 2; }
