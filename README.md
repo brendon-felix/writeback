@@ -122,6 +122,14 @@ These are Markdown markers, not scheduling actions. Unknown markers remain plain
 - **Browse…** or `⌘⇧O` / `Ctrl+Shift+O` opens the OS file chooser. Writeback opens source and plain-text files up to 2 MiB in Source mode, with no Markdown formatting. Files with an unknown or missing extension open as plain text if their contents are text; the same applies to the vault’s file tree and Gallery. UTF-8, UTF-16 and common legacy encodings (Windows and ISO 8859 code pages, KOI8, Shift_JIS, EUC, GBK/GB18030, Big5) are detected and kept when saving. A save is refused if the file’s encoding cannot store a character you added. Common languages and configuration formats are listed in `src/source-formats.json`; formats without a parser remain editable as plain text. The macOS **File → Open File…** menu opens the same chooser. Packaged apps register Markdown and plain text for the file manager’s **Open With** action.
 - Supported files open in place. Files outside the vault appear in the sidebar’s **Files** section. Edits save to the original path, and Writeback refuses to save over a changed revision. Tabs for files outside the selected vault are session-only.
 
+### Whiteboard smoke test
+
+A quick check in real WebKit on macOS. With `npm run dev` running:
+
+```sh
+swift scripts/webkit-smoke.swift scripts/whiteboard.js scripts/board-templates.js scripts/titlebar-underlap.js
+```
+
 ### Desktop smoke test
 
 On a logged-in macOS desktop, grant your terminal Accessibility permission and leave the desktop idle while the test runs:

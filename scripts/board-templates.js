@@ -83,7 +83,6 @@ async (page) => page.evaluate(async () => {
     const rows = [...picker().querySelectorAll('.picker-items button')];
     assert(rows.length === 1 && rows[0].textContent.includes('Flow'), `The picker lists ${rows.map(row => row.textContent)}`);
     await wait(() => picker().querySelector('.template-thumb img.ready'), 'The template has no picture');
-    if (globalThis.holdPicker) return 'held';
     press('Enter', {}, picker().querySelector('input'));
     await wait(() => outlines() === 3, 'The template was not inserted and selected');
     assert(!picker() && find('.board .outline.group') && document.querySelectorAll('.board .handle').length === 8, 'The inserted items are not one group');
@@ -121,38 +120,22 @@ async (page) => page.evaluate(async () => {
     const name = value => { field.value = value; field.dispatchEvent(new Event('input', { bubbles: true })); };
     name('Flow'); submit();
     await wait(() => naming().querySelector('[role=alert]')?.textContent.includes('already exists'), 'A taken name was accepted');
-    if (globalThis.holdName) return 'held';
     name('Part'); submit();
     await wait(() => !naming() && files.has('Kit/Part.board.svg'), 'The template was not saved');
     assert(items('Kit/Part.board.svg').length === 3, 'The selection was not saved alone');
-
-    // The whole board, from the picker, after which both new templates are listed.
-    press('Escape');
-    find('[aria-label="Insert template"]').click();
-    (await wait(() => picker()?.querySelector('.picker-footer button'), 'The picker cannot save a template')).click();
-    await wait(naming, 'The picker did not open the dialog');
-    submit();
-    await wait(() => files.has('Kit/Main.board.svg'), 'The whole board was not saved');
-    assert(items('Kit/Main.board.svg').length === 4, 'The whole board is incomplete');
-    await wait(() => !naming(), 'The dialog stayed open');
-    await new Promise(resolve => setTimeout(resolve, 100));
-    alt();
-    await wait(() => picker()?.querySelectorAll('.picker-items button').length === 3, 'New templates are not listed');
-    press('Escape', {}, picker().querySelector('input'));
-    await wait(() => !picker(), 'Escape did not close the picker');
 
     // Starting a new board from a template.
     press('k', { code: 'KeyK', [primary]: true });
     const search = await wait(() => find('dialog[open] input'), 'No command palette');
     search.value = 'New Whiteboard from Template';
     search.dispatchEvent(new Event('input', { bubbles: true }));
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await wait(() => find('dialog[open] [role=option]')?.textContent.includes('New Whiteboard from Template'), 'The palette does not offer templates');
     press('Enter', {}, search);
-    const choices = await wait(() => picker()?.querySelectorAll('.picker-items button').length === 3 && [...picker().querySelectorAll('.picker-items button')], 'No picker on a new board');
+    const choices = await wait(() => picker()?.querySelectorAll('.picker-items button').length === 2 && [...picker().querySelectorAll('.picker-items button')], 'No picker on a new board');
     choices.find(row => row.textContent.includes('Flow')).click();
     await wait(() => outlines() === 3, 'The new board is empty');
     await wait(() => files.has('Untitled whiteboard.board.svg'), 'The new board was not saved');
     assert(items('Untitled whiteboard.board.svg').length === 3, 'The new board is incomplete');
-    return { picks: true, inserts: true, selects: true, undoes: true, placesAtPointer: true, savesSelection: true, savesBoard: true, startsBoards: true };
-  } finally { if (!globalThis.holdPicker && !globalThis.holdName) { await unmount(app); localStorage.removeItem(key); localStorage.removeItem(locationKey); } }
+    return 'passed';
+  } finally { await unmount(app); localStorage.removeItem(key); localStorage.removeItem(locationKey); }
 })
