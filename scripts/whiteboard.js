@@ -150,6 +150,15 @@ async (page) => page.evaluate(async () => {
     shownMenu.find(item => item?.label === 'Remove arrow at end').run(); await settle();
     assert(!find('one').head && !find('two').head, 'The context menu did not change the group');
 
+    // Dotted changes everything selected in one undo step, keeps its popover open, and applies to what is drawn next.
+    await press('Thickness'); await press('Dotted');
+    assert(find('one').dotted && find('two').dotted && target.querySelector('.popover [aria-label="Dotted"][aria-pressed="true"]'), 'Lines did not become dotted');
+    await undo();
+    assert(!find('one').dotted && !find('two').dotted, 'One undo did not make lines solid');
+    await press('Pen'); await drag([100, 400], [300, 420]);
+    assert(last().type === 'stroke' && last().dotted, 'A new stroke was not dotted');
+    await press('Thickness'); await press('Dotted'); await press('Thickness'); await undo(); await press('Select');
+
     // Escape abandons a drag, and undo waits for one to end.
     const kept = session.items;
     await drag([200, 100], [240, 140], {}, false);
@@ -173,7 +182,7 @@ async (page) => page.evaluate(async () => {
     await load(line('across', [200, 200], [400, 200]), line('down', [300, 100], [300, 300]), line('over', [500, 212], [700, 212]), text('under', 500, 200, 'Words under a line'));
     await press('Erase');
     await drag([350, 180], [350, 220], {}, false);
-    assert(near(target.querySelector('.ring:not([hidden])')?.getBoundingClientRect().width, 20) && target.querySelectorAll('g.erased path').length === 1, 'The ring or the part to erase was not shown');
+    assert(near(target.querySelector('.ring:not([hidden])')?.getBoundingClientRect().width, 16 + JSON.parse(localStorage.getItem('writeback.board')).size) && target.querySelectorAll('g.erased path').length === 1, 'The ring or the part to erase was not shown');
     pointer('pointerup', [350, 220]); await settle();
     assert(near(find('across').nodes[1].x, 300) && find('down').nodes[1].y === 300, 'The eraser did not trim a line at its crossing');
     await click([550, 212]);

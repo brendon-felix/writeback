@@ -1,4 +1,5 @@
 import { getStroke } from 'perfect-freehand';
+import { discPath, outlineDots, placeDots } from './board-dots';
 import { boardColors, highlightColors, type BoardColor } from './board-picture';
 import { anchorPoint, headPath, lineInside, lineOutline, linePath, lineTouches } from './board-lines';
 import { inkWidth } from './pen-ink';
@@ -11,14 +12,14 @@ export { boardColors, colorStyle, darkBoard, isBoard, type BoardColor } from './
 // strokes and text; the drawing around it is regenerated on every save.
 export type BoardPoint = [x: number, y: number, pressure: number];
 /** `pressure` means the points say how thick the ink is, from a pen's pressure or the speed of the hand. Older strokes without it get theirs from the distance between points. */
-export type BoardStroke = { id: string; type: 'stroke'; color: BoardColor; size: number; pressure: boolean; points: BoardPoint[] };
+export type BoardStroke = { id: string; type: 'stroke'; color: BoardColor; size: number; pressure: boolean; points: BoardPoint[]; dotted?: true };
 /** Text wraps at `width` if it has one. `height` is only for a lone box, such as a note, which scrolls if it holds more. */
 export type BoardText = { id: string; type: 'text'; color: BoardColor; size: number; x: number; y: number; text: string; width?: number; height?: number; rotation?: number };
 export type Point = { x: number; y: number };
 export const shapeKinds = ['rectangle', 'rounded', 'ellipse', 'diamond', 'triangle'] as const;
 export type ShapeKind = (typeof shapeKinds)[number];
 /** The frame runs along the middle of the outline, so half of `size` lies outside it. `rotation`, here and on text, is in degrees clockwise about the middle of the frame, which is itself kept unrotated. Strokes and lines turn their points instead. */
-export type BoardShape = { id: string; type: 'shape'; kind: ShapeKind; color: BoardColor; size: number; filled: boolean; x: number; y: number; width: number; height: number; rotation?: number };
+export type BoardShape = { id: string; type: 'shape'; kind: ShapeKind; color: BoardColor; size: number; filled: boolean; x: number; y: number; width: number; height: number; rotation?: number; dotted?: true };
 export const sides = ['top', 'right', 'bottom', 'left'] as const;
 export type Side = (typeof sides)[number];
 /** A place on another item's edge: `at` runs from 0 to 1, left to right or top to bottom. `turn` is how far that item was rotated when last seen, which decides the way a line leaves it. */
@@ -26,7 +27,7 @@ export type Anchor = { id: string; side: Side; at: number; turn?: number };
 export const lineRoutes = ['straight', 'elbow', 'curve'] as const;
 export type LineRoute = (typeof lineRoutes)[number];
 /** A line through two or more nodes. An attached end keeps its anchor, and its node is where that anchor last was. */
-export type BoardLine = { id: string; type: 'line'; route: LineRoute; color: BoardColor; size: number; nodes: Point[]; tail: boolean; head: boolean; from?: Anchor; to?: Anchor };
+export type BoardLine = { id: string; type: 'line'; route: LineRoute; color: BoardColor; size: number; nodes: Point[]; tail: boolean; head: boolean; from?: Anchor; to?: Anchor; dotted?: true };
 export type BoardItem = BoardStroke | BoardText | BoardShape | BoardLine;
 /** How an embed last looked, by its source. It gives the saved picture something to show and is redrawn while the board is open. */
 export type EmbedPreview = { width: number; height: number; svg: string; /** Drawn by an older version or at another size, so worth saving again. */ stale?: boolean; /** Only measured so far. */ rough?: boolean };
@@ -95,6 +96,11 @@ const outlines = new WeakMap<BoardStroke, string>();
 export function strokePath(stroke: BoardStroke): string {
   const known = outlines.get(stroke);
   if (known) return known;
+  if (stroke.dotted) {
+    const dots = discPath(placeDots(stroke.points.map(([x, y, value]) => ({ x, y, r: Math.max(.25, inkRadius(stroke, value)) }))));
+    outlines.set(stroke, dots);
+    return dots;
+  }
   // With a thinning of 1, a pressure is half the width to draw. The library ignores pressures below 0.
   const points = stroke.pressure ? stroke.points.map(([x, y, value]) => [x, y, inkWidth(value) / 2]) : stroke.points;
   const outline = getStroke(points, {
@@ -149,6 +155,24 @@ export function shapePath(shape: BoardShape): string {
     return `M${x1} ${top}H${x2}${arc} ${right} ${y1}V${y2}${arc} ${x2} ${bottom}H${x1}${arc} ${left} ${y2}V${y1}${arc} ${x1} ${top}Z`;
   }
   return `M${uprightOutline(shape).map(point => `${round(point.x)} ${round(point.y)}`).join('L')}Z`;
+}
+
+const dottedOutlines = new WeakMap<BoardShape, string>();
+/** The outline of a dotted shape before it is rotated, to be stroked with round caps. */
+export function shapeDots(shape: BoardShape): string {
+  let dots = dottedOutlines.get(shape);
+  if (dots === undefined) {
+    const outline = uprightOutline(shape);
+    dottedOutlines.set(shape, dots = outlineDots([...outline, outline[0]], shape.size, shape.kind !== 'ellipse' && shape.kind !== 'rounded'));
+  }
+  return dots;
+}
+
+/** Make ink dotted or solid. Text has neither. */
+export function setDotted(item: BoardItem, on: boolean): BoardItem {
+  if (item.type === 'text') return item;
+  const { dotted, ...solid } = item;
+  return on ? { ...solid, dotted: true } : solid;
 }
 
 const estimate: MeasureText = (text, size) => [...text].reduce((width, char) => width + (char.codePointAt(0)! > 0x2e7f ? 1 : .62), 0) * size;
@@ -661,6 +685,8 @@ function writeText(item: BoardText, measure: MeasureText = estimate, previews: P
 function writeInk(item: BoardStroke | BoardShape | BoardLine): string {
   if (item.type === 'stroke') return `<path d="${strokePath(item)}"${fillOf(item)}/>`;
   const color = boardColors[item.color].light, pen = `stroke="${color}" stroke-width="${item.size}"`;
+  if (item.type === 'shape' && item.dotted) return (item.filled ? `<path d="${shapePath(item)}"${spin(item, item)} fill="${color}" fill-opacity="0.14"/>` : '')
+    + `<path d="${shapeDots(item)}"${spin(item, item)} fill="none" ${pen} stroke-linecap="round"/>`;
   if (item.type === 'shape') return `<path d="${shapePath(item)}"${spin(item, item)} ${item.filled ? `fill="${color}" fill-opacity="0.14"` : 'fill="none"'} ${pen} stroke-linejoin="round"/>`;
   return [linePath(item), headPath(item)].filter(Boolean)
     .map(path => `<path d="${path}" fill="none" ${pen} stroke-linecap="round" stroke-linejoin="round"/>`).join('');
@@ -723,16 +749,18 @@ function readItem(value: any): BoardItem | undefined {
     if (!finite(x, y) || typeof text !== 'string' || ![width, height].every(side => side === undefined || finite(side) && side > 0)) return;
     return { id, type: 'text', color, size, x, y, text, ...(width ? { width } : {}), ...(height ? { height } : {}), ...rotation };
   }
+  if (value.dotted !== undefined && value.dotted !== true) return;
+  const dots: { dotted?: true } = value.dotted ? { dotted: true } : {};
   if (value.type === 'shape') {
     const { kind, filled, x, y, width, height } = value;
     return shapeKinds.includes(kind) && typeof filled === 'boolean' && finite(x, y, width, height) && width >= 0 && height >= 0
-      ? { id, type: 'shape', kind, color, size, filled, x, y, width, height, ...rotation } : undefined;
+      ? { id, type: 'shape', kind, color, size, filled, x, y, width, height, ...rotation, ...dots } : undefined;
   }
   if (value.type === 'line') {
     const { route, nodes, tail, head, from, to } = value;
     if (!lineRoutes.includes(route) || typeof tail !== 'boolean' || typeof head !== 'boolean' || !isAnchor(from) || !isAnchor(to)
       || !Array.isArray(nodes) || nodes.length < 2 || !nodes.every(node => finite(node?.x, node?.y))) return;
-    return mapAnchors({ id, type: 'line', route, color, size, nodes: nodes.map(({ x, y }) => ({ x, y })), tail, head, from, to },
+    return mapAnchors({ id, type: 'line', route, color, size, nodes: nodes.map(({ x, y }) => ({ x, y })), tail, head, from, to, ...dots },
       ({ id, side, at, turn }) => setAngle({ id, side, at } as Anchor, 'turn', turn ?? 0));
   }
   const { pressure, points: flat } = value;
@@ -740,7 +768,7 @@ function readItem(value: any): BoardItem | undefined {
   if (value.type !== 'stroke' || typeof pressure !== 'boolean' || !Array.isArray(flat) || !flat.length || flat.length % step || !flat.every(n => finite(n))) return;
   const points: BoardPoint[] = [];
   for (let i = 0; i < flat.length; i += step) points.push([flat[i], flat[i + 1], pressure ? flat[i + 2] : .5]);
-  return { id, type: 'stroke', color, size, pressure, points };
+  return { id, type: 'stroke', color, size, pressure, points, ...dots };
 }
 
 /** The editable items, or nothing if this SVG has no board data that this version fully understands. */

@@ -158,6 +158,9 @@
         <button type="button" class="tool" aria-label={`${size} px`} {...tip(`${size} px`)} aria-pressed={!mixed.has('size') && options.size === size} onclick={() => { open = undefined; onOption({ size }); }}>
           <span class="weight" style:height={`${weight(size)}px`}></span></button>
       {/each}
+      <span class="divider"></span>
+      <button type="button" class="tool" aria-label="Dotted" {...tip('Dotted')} aria-pressed={mixed.has('dotted') ? 'mixed' : options.dotted} onclick={() => onOption({ dotted: !options.dotted })}>
+        <svg width="24" height="16" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" aria-hidden="true"><path d="M4 8h.01M12 8h.01M20 8h.01" /></svg></button>
     </div>
   {:else if menu === 'grid'}
     <div class="popover menu legible" role="group" aria-label="Grid options" use:place={'grid'}>

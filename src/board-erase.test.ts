@@ -78,6 +78,14 @@ describe('erasing', () => {
       }))).toBeLessThan(.6);
     }
   });
+  it('leaves the rest of dotted ink dotted', () => {
+    const pen: BoardStroke = { ...stroke('a', [[0, 0, .5], [100, 0, .5]]), dotted: true };
+    for (const item of [pen, ...(['straight', 'elbow', 'curve'] as const).map(route => line('a', [[0, 0], [100, 0]], { route, dotted: true }))]) {
+      const [left] = erase([item, down], [80, 0]);
+      expect(left).toMatchObject({ dotted: true });
+      expect(ends(left)[1][0]).toBeCloseTo(50);
+    }
+  });
   it('erases a dot', () => {
     expect(erase([stroke('a', [[10, 10, .5]])], [0, 10], [20, 10])).toEqual([]);
   });

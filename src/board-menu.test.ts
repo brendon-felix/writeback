@@ -28,6 +28,16 @@ it('offers only what applies', () => {
   expect(open([shape('a'), shape('b', { filled: true })]).choose('Fill')).toMatchObject([{ filled: true }, { filled: true }]);
 });
 
+it('makes ink dotted or solid, but not text', () => {
+  const mixed = [line('a', { dotted: true }), shape('b')];
+  const dotted = open(mixed).choose('Make dotted');
+  expect(dotted).toMatchObject([{ dotted: true }, { dotted: true }]);
+  const solid = open(dotted).choose('Make solid');
+  for (const item of solid) expect(item).not.toHaveProperty('dotted');
+  const words: BoardItem = { id: 't', type: 'text', color: 'ink', size: 20, x: 0, y: 0, text: 'Hi' };
+  for (const items of [[words], [...mixed, words]]) for (const label of ['Make dotted', 'Make solid']) expect(open(items).labels).not.toContain(label);
+});
+
 it('narrows a mixed selection by kind, within the native menu limit', () => {
   const { labels, actions, choose } = open([line('a'), line('b'), shape('c')]);
   expect(labels.slice(0, 2)).toEqual(['Select only 2 lines', 'Select only 1 shape']);
