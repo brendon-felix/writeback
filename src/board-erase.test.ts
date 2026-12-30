@@ -79,10 +79,10 @@ describe('erasing', () => {
     }
   });
   it('leaves the rest of dotted ink dotted', () => {
-    const pen: BoardStroke = { ...stroke('a', [[0, 0, .5], [100, 0, .5]]), dotted: true };
-    for (const item of [pen, ...(['straight', 'elbow', 'curve'] as const).map(route => line('a', [[0, 0], [100, 0]], { route, dotted: true }))]) {
+    const pen: BoardStroke = { ...stroke('a', [[0, 0, .5], [100, 0, .5]]), pattern: 'dotted' };
+    for (const item of [pen, ...(['straight', 'elbow', 'curve'] as const).map(route => line('a', [[0, 0], [100, 0]], { route, pattern: 'dotted' }))]) {
       const [left] = erase([item, down], [80, 0]);
-      expect(left).toMatchObject({ dotted: true });
+      expect(left).toMatchObject({ pattern: 'dotted' });
       expect(ends(left)[1][0]).toBeCloseTo(50);
     }
   });

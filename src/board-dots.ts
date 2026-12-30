@@ -1,4 +1,4 @@
-import type { Point } from './board';
+import type { Pattern, Point } from './board';
 
 type Dot = Point & { r: number };
 
@@ -16,7 +16,7 @@ const mostDots = 50_000;
  * The spacing gives a little so that dots fall on both ends, and on every corner
  * unless some are too close together. A closed outline ends where it starts.
  */
-export function outlineDots(outline: readonly Point[], size: number, cornered: boolean): string {
+function outlineDots(outline: readonly Point[], size: number, cornered: boolean): string {
   const gap = gapOf(size), first = outline[0], last = outline[outline.length - 1];
   const legs = outline.slice(1).map((point, i) => [outline[i], point]);
   const runs = cornered && legs.length && legs.every(([a, b]) => distance(a, b) >= gap * .75) ? legs : [outline];
@@ -63,6 +63,70 @@ export function placeDots([start, ...rest]: readonly Dot[]): Dot[] {
     from = to;
   }
   return dots;
+}
+
+/** Along the middle of a dash, and from there to the next. Round caps add the ink's width to one and take it from the other. */
+const dashOf = (width: number) => ({ on: width * 2.5 + 3, off: width * 2.25 + 2 });
+
+/** Cut a trail wherever `ends` says, given how far along each point is. Every other piece is left out. */
+function cut<T extends Point>(trail: readonly T[], along: readonly number[], ends: Iterator<number>, blend: (a: T, b: T, t: number) => T): T[][] {
+  const pieces: T[][] = [[trail[0]]];
+  let on = true, end: number = ends.next().value;
+  for (let i = 1; i < trail.length; i++) {
+    while (end < along[i]) {
+      const at = blend(trail[i - 1], trail[i], (end - along[i - 1]) / (along[i] - along[i - 1]));
+      if (on) pieces[pieces.length - 1].push(at); else pieces.push([at]);
+      on = !on;
+      end = ends.next().value;
+    }
+    if (on) pieces[pieces.length - 1].push(trail[i]);
+  }
+  return pieces;
+}
+
+/**
+ * Dashes along an outline, to be stroked with round caps. Their length gives a little so
+ * that open ends get a whole dash, and corners the middle of one unless some are too close.
+ */
+function outlineDashes(outline: readonly Point[], size: number, cornered: boolean): string {
+  const { on, off } = dashOf(size);
+  const legs = outline.slice(1).map((point, i) => [outline[i], point]);
+  const runs = cornered && legs.length && legs.every(([a, b]) => distance(a, b) >= on + off) ? legs : [outline];
+  const closed = outline.length > 2 && distance(outline[0], outline[outline.length - 1]) < 1e-6;
+  return runs.flatMap((run, i) => {
+    let total = 0;
+    const along = run.map((point, i) => total += i ? distance(run[i - 1], point) : 0);
+    const first = closed || i ? on / 2 : on, last = closed || i < runs.length - 1 ? on / 2 : on;
+    const gaps = Math.min(mostDots, Math.round((total - first - last + on) / (on + off)));
+    if (gaps < 1) return [run];
+    const scale = total / (first + last + gaps * off + (gaps - 1) * on);
+    return cut(run, along, function* () {
+      let end = first * scale;
+      for (let gap = 0; gap < gaps; gap++) { yield end; yield end += off * scale; end += on * scale; }
+      for (;;) yield Infinity;
+    }(), (a, b, t) => ({ x: mix(a.x, b.x, t), y: mix(a.y, b.y, t) }));
+  }).map(dash => `M${dash.map(({ x, y }) => `${fine(x)} ${fine(y)}`).join('L')}${dash.length === 1 ? 'h.01' : ''}`).join('');
+}
+
+export const outlineMarks = (pattern: Pattern, ...outline: Parameters<typeof outlineDots>) => (pattern === 'dotted' ? outlineDots : outlineDashes)(...outline);
+
+/**
+ * The pieces of a pen's trail that are inked when dashed. They are as long as suits the chosen
+ * thickness, not the width at each place, and are measured from the start, so those already
+ * drawn stay put as a stroke grows. A hand trembling in one place gets no further along.
+ */
+export function cutDashes(trail: readonly Dot[], size: number): Dot[][] {
+  const { on, off } = dashOf(size);
+  let still = trail[0], total = 0;
+  const along = trail.map(spot => {
+    const away = distance(still, spot);
+    if (away >= .5) { total += away; still = spot; }
+    return total;
+  });
+  return cut(trail, along, function* () {
+    for (let i = 0; i < mostDots; i++) { yield i * (on + off) + on; yield (i + 1) * (on + off); }
+    for (;;) yield Infinity;
+  }(), (a, b, t) => ({ x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), r: mix(a.r, b.r, t) }));
 }
 
 /** Discs to be filled. */

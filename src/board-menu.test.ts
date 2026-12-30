@@ -28,14 +28,16 @@ it('offers only what applies', () => {
   expect(open([shape('a'), shape('b', { filled: true })]).choose('Fill')).toMatchObject([{ filled: true }, { filled: true }]);
 });
 
-it('makes ink dotted or solid, but not text', () => {
-  const mixed = [line('a', { dotted: true }), shape('b')];
+it('makes ink dotted, dashed or solid, but not text', () => {
+  const mixed = [line('a', { pattern: 'dotted' }), shape('b')];
   const dotted = open(mixed).choose('Make dotted');
-  expect(dotted).toMatchObject([{ dotted: true }, { dotted: true }]);
+  expect(dotted).toMatchObject([{ pattern: 'dotted' }, { pattern: 'dotted' }]);
+  expect(open(dotted).labels).not.toContain('Make dotted');
+  expect(open(dotted).choose('Make dashed')).toMatchObject([{ pattern: 'dashed' }, { pattern: 'dashed' }]);
   const solid = open(dotted).choose('Make solid');
-  for (const item of solid) expect(item).not.toHaveProperty('dotted');
+  for (const item of solid) expect(item).not.toHaveProperty('pattern');
   const words: BoardItem = { id: 't', type: 'text', color: 'ink', size: 20, x: 0, y: 0, text: 'Hi' };
-  for (const items of [[words], [...mixed, words]]) for (const label of ['Make dotted', 'Make solid']) expect(open(items).labels).not.toContain(label);
+  for (const items of [[words], [...mixed, words]]) for (const label of ['Make dotted', 'Make dashed', 'Make solid']) expect(open(items).labels).not.toContain(label);
 });
 
 it('narrows a mixed selection by kind, within the native menu limit', () => {

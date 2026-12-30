@@ -40,6 +40,8 @@ export class BoardSession extends FileSession {
   private future = $state.raw<(readonly BoardItem[])[]>([]);
   previews = $state.raw<Map<string, EmbedPreview>>(new Map());
   private typing?: string;
+  /** What the last undo step came from, if more of it may follow. */
+  private gesture?: object;
   private timer?: ReturnType<typeof setTimeout>;
 
   constructor(root: string, path: string, modifiedMs: number, revision: string, items: readonly BoardItem[],
@@ -71,6 +73,7 @@ export class BoardSession extends FileSession {
   private remember() {
     this.past = [...this.past.slice(-199), this.items];
     this.future = [];
+    this.gesture = undefined;
   }
 
   add(item: BoardItem) {
@@ -79,9 +82,10 @@ export class BoardSession extends FileSession {
     this.changed();
   }
 
-  /** Change several items as one undo step. */
-  replace(items: readonly BoardItem[]) {
-    this.remember();
+  /** Change several items as one undo step, along with earlier changes from the same gesture. */
+  replace(items: readonly BoardItem[], gesture?: object) {
+    if (!gesture || gesture !== this.gesture) this.remember();
+    this.gesture = gesture;
     // A resize leaves a size for every step of the way.
     if ([...this.previews.values()].some(({ rough }) => rough)) {
       const used = new Set(items.flatMap(item => item.type === 'text' ? textLines(item).flatMap(line => line.embed === undefined ? [] : [previewKey(line, item)]) : []));
@@ -142,6 +146,7 @@ export class BoardSession extends FileSession {
   undo() {
     const items = this.past.at(-1);
     if (!items) return;
+    this.gesture = undefined;
     this.past = this.past.slice(0, -1);
     this.future = [...this.future, this.items];
     this.items = this.follow(items);
@@ -151,6 +156,7 @@ export class BoardSession extends FileSession {
   redo() {
     const items = this.future.at(-1);
     if (!items) return;
+    this.gesture = undefined;
     this.future = this.future.slice(0, -1);
     this.past = [...this.past, this.items];
     this.items = this.follow(items);

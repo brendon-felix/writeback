@@ -1,4 +1,4 @@
-import { outlineDots } from './board-dots';
+import { outlineMarks } from './board-dots';
 import { middle, rotatePoint, type Anchor, type BoardLine, type Bounds, type Point, type ShapeKind, type Side } from './board';
 
 type Geometry = { path: string; heads: string; outline: Point[]; middles: Point[] };
@@ -166,7 +166,7 @@ function derive(line: BoardLine): Geometry {
   const outline = legs.length ? tidy(legs.flat(), line.route === 'elbow') : [nodes[0]];
   // A line without length is still drawn as a dot by its round caps.
   path ||= `M${outline.map(write).join('L')}${outline.length === 1 ? `L${write(outline[0])}` : ''}`;
-  if (line.dotted) path = outlineDots(outline, line.size, line.route !== 'curve');
+  if (line.pattern) path = outlineMarks(line.pattern, outline, line.size, line.route !== 'curve');
   let leg = 0;
   const middles = all.slice(1).map((node, i) => {
     if (same(all[i], node)) return node;

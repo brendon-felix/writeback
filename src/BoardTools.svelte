@@ -1,18 +1,18 @@
 <script lang="ts">
   import { Check, Eraser, Grid3x3, LayoutTemplate, MousePointer2, MoveLeft, MoveRight, Pencil, Redo2, Type, Undo2 } from 'lucide-svelte';
-  import { boardColors, colorStyle, lineRoutes, shapeKinds, type BoardColor, type LineRoute, type ShapeKind } from './board';
+  import { boardColors, colorStyle, inkPatterns, lineRoutes, shapeKinds, type BoardColor, type InkPattern, type LineRoute, type ShapeKind } from './board';
   import { angleStep, gridKinds, gridStyles } from './board-grid';
   import { shapeLabels } from './board-menu';
   import { tip, tooltips } from './board-tooltip';
   import { thicknesses, type BoardOptions, type BoardTool } from './board-options';
 
-  let { tool, arrow, options, mixed, selectionMenu, color, mod, canUndo, canRedo, onTool, onOption, onColor, onUndo, onRedo, onTemplate }: {
-    tool: BoardTool; /** Whether lines have an arrow at either end. */ arrow: boolean; options: BoardOptions; mixed: ReadonlySet<string>; selectionMenu?: Popover; color: BoardColor; mod: string; canUndo: boolean; canRedo: boolean;
-    onTool(tool: BoardTool | 'arrow'): void; onOption(patch: Partial<BoardOptions>): void; onColor(color: BoardColor): void;
+  let { tool, arrow, options, mixed, selectionMenu, color, wordy, mod, canUndo, canRedo, onFocus, onTool, onOption, onColor, onUndo, onRedo, onTemplate }: {
+    tool: BoardTool; /** Whether lines have an arrow at either end. */ arrow: boolean; options: BoardOptions; mixed: ReadonlySet<string>; selectionMenu?: Popover; color: BoardColor; /** Only text is selected, which has a colour but no ink. */ wordy: boolean; mod: string; canUndo: boolean; canRedo: boolean;
+    /** Return the focus to the board. */ onFocus(): void; onTool(tool: BoardTool | 'arrow'): void; onOption(patch: Partial<BoardOptions>, gesture?: object): void; onColor(color: BoardColor): void;
     onUndo(): void; onRedo(): void; onTemplate?(): void;
   } = $props();
 
-  type Popover = 'line' | 'shape' | 'colour' | 'thickness' | 'grid';
+  type Popover = 'line' | 'shape' | 'style' | 'grid';
   const routeLabels: Record<LineRoute, string> = { straight: 'Straight', elbow: 'Elbow', curve: 'Curve' };
   const routePaths: Record<LineRoute, string> = { straight: 'M4 19 20 5', elbow: 'M3 19h9V5h9', curve: 'M3 19C14 19 10 5 21 5' };
   const shapePaths: Record<ShapeKind, string> = {
@@ -24,11 +24,19 @@
   };
   const gridLabels = { square: 'Square', isometric: 'Isometric', lines: 'Lines', dots: 'Dots' } as const;
   const edge = 12, gap = 8;
-  /** How tall a thickness is drawn on its button, which has no room for the real size of most. */
-  const weight = (size: number) => 2 * Math.sqrt(size);
+  const patternLabels: Record<InkPattern, string> = { solid: 'Solid', dotted: 'Dotted', dashed: 'Dashed' };
+  /** Dashes for a line drawn this thick with round caps. */
+  const dashes = (pattern: InkPattern, width: number) => pattern === 'solid' ? undefined : pattern === 'dotted' ? `.01 ${width * 2}` : `${width * 1.5} ${width * 2.25}`;
+  /** How thick the sample on the button is, which has no room for the real size of most. */
+  const weight = $derived(Math.min(options.pattern === 'solid' ? 7 : 2.4, 1.6 + Math.sqrt(options.size) * .6));
+  /** The step nearest to a thickness, which another app may have chosen. */
+  const step = $derived(thicknesses.reduce<number>((best, size, i) => Math.abs(size - options.size) < Math.abs(thicknesses[best] - options.size) ? i : best, 0));
+  const shownSize = $derived(mixed.has('size') ? 'Mixed' : `${options.size} px`);
 
   let root: HTMLDivElement;
   let anchor: HTMLElement | undefined;
+  /** The drag of the slider under way. */
+  let sliding: object | undefined;
   let open = $state<Popover>();
   // A menu opened by hand comes before the selection's own, which stays until the selection goes.
   const menu = $derived(open ?? selectionMenu);
@@ -61,6 +69,15 @@
   function pick(next: BoardTool) {
     open = undefined;
     onTool(next);
+  }
+
+  const slide = (event: Event) => onOption({ size: thicknesses[Number((event.currentTarget as HTMLInputElement).value)] }, sliding);
+
+  function slid(event: PointerEvent) {
+    // A press on the thumb changes nothing by itself, but should still even out a mixed selection.
+    if (mixed.has('size')) slide(event);
+    sliding = undefined;
+    onFocus();
   }
 
   function keydown(event: KeyboardEvent) {
@@ -116,10 +133,8 @@
     <button type="button" class="tool" aria-label="Shape" {...tip('Shape', 'S')} aria-pressed={tool === 'shape'} data-menu="shape" aria-expanded={menu === 'shape'} onclick={event => choose('shape', event)}>{@render glyph(shapePaths[options.shape])}</button>
     <button type="button" class="tool" aria-label="Erase" {...tip('Erase', 'E')} aria-pressed={tool === 'erase'} onclick={() => pick('erase')}><Eraser size={16} /></button>
     <span class="divider"></span>
-    <button type="button" class="tool" aria-label="Colour" {...tip('Colour', '1–6')} data-menu="colour" aria-expanded={menu === 'colour'} onclick={event => toggle('colour', event)}>
-      <span class="swatch" style:background={colorStyle(color)}></span></button>
-    <button type="button" class="tool" aria-label="Thickness" {...tip('Thickness', '[', ']')} data-menu="thickness" aria-expanded={menu === 'thickness'} onclick={event => toggle('thickness', event)}>
-      <span class="weight" style:height={`${weight(options.size) * .6}px`}></span></button>
+    <button type="button" class="tool" aria-label="Colour and stroke" {...tip('Colour and stroke', '1–6', '[', ']')} data-menu="style" aria-expanded={menu === 'style'} onclick={event => toggle('style', event)}>
+      <svg width="22" height="18" viewBox="0 0 22 18" fill="none" stroke-width={weight} stroke-dasharray={dashes(options.pattern, weight)} stroke-linecap="round" style:stroke={colorStyle(color)} aria-hidden="true"><path d="M4 12C7 3 10 5 11 9S15 15 18 6" /></svg></button>
     <span class="divider"></span>
     <button type="button" class="tool" aria-label="Grid" {...tip('Grid and snapping', `${mod} '`)} aria-pressed={options.grid} data-menu="grid" aria-expanded={menu === 'grid'} onclick={event => toggle('grid', event)}><Grid3x3 size={16} /></button>
     {#if onTemplate}<button type="button" class="tool" aria-label="Insert template" {...tip('Insert template', `${alt} T`)} onclick={() => { open = undefined; onTemplate(); }}><LayoutTemplate size={16} /></button>{/if}
@@ -145,22 +160,28 @@
       <span class="divider"></span>
       <button type="button" class="tool" aria-label="Fill" {...tip('Fill')} aria-pressed={mixed.has('filled') ? 'mixed' : options.filled} onclick={() => onOption({ filled: !options.filled })}>{@render glyph(shapePaths[options.shape], true)}</button>
     </div>
-  {:else if menu === 'colour'}
-    <div class="popover palette glass" role="group" aria-label="Colours" use:place={'colour'}>
-      {#each Object.entries(boardColors) as [name, { label }], i (name)}
-        <button type="button" class="tool" aria-label={label} {...tip(label, `${i + 1}`)} aria-pressed={!mixed.has('color') && color === name} onclick={() => { open = undefined; onColor(name as BoardColor); }}>
-          <span class="swatch" style:background={colorStyle(name as BoardColor)}></span></button>
-      {/each}
-    </div>
-  {:else if menu === 'thickness'}
-    <div class="popover palette glass" role="group" aria-label="Thickness" use:place={'thickness'}>
-      {#each thicknesses as size (size)}
-        <button type="button" class="tool" aria-label={`${size} px`} {...tip(`${size} px`)} aria-pressed={!mixed.has('size') && options.size === size} onclick={() => { open = undefined; onOption({ size }); }}>
-          <span class="weight" style:height={`${weight(size)}px`}></span></button>
-      {/each}
-      <span class="divider"></span>
-      <button type="button" class="tool" aria-label="Dotted" {...tip('Dotted')} aria-pressed={mixed.has('dotted') ? 'mixed' : options.dotted} onclick={() => onOption({ dotted: !options.dotted })}>
-        <svg width="24" height="16" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" aria-hidden="true"><path d="M4 8h.01M12 8h.01M20 8h.01" /></svg></button>
+  {:else if menu === 'style'}
+    <div class="popover style glass" role="group" aria-label="Colour and stroke" use:place={'style'}>
+      {#if !wordy}
+        <div class="slider">
+          <!-- The bar keeps the focus on the board by cancelling presses, which would stop this from dragging. -->
+          <input type="range" min="0" max={thicknesses.length - 1} step="1" value={step} aria-label="Thickness" aria-valuetext={shownSize} {...tip('Thickness', '[', ']')}
+            onmousedown={event => event.stopPropagation()} onpointerdown={() => { sliding = {}; }} onpointerup={slid} onpointercancel={slid} oninput={slide} />
+          <output>{shownSize}</output>
+        </div>
+        <div class="choices" role="group" aria-label="Stroke">
+          {#each inkPatterns as pattern (pattern)}
+            <button type="button" class="tool" aria-label={patternLabels[pattern]} {...tip(patternLabels[pattern])} aria-pressed={!mixed.has('pattern') && options.pattern === pattern} onclick={() => onOption({ pattern })}>
+              <svg width="42" height="16" viewBox="0 0 42 16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray={pattern === 'solid' ? undefined : pattern === 'dotted' ? '.01 7.6' : '7 8.5'} aria-hidden="true"><path d="M2 8h38.1" /></svg></button>
+          {/each}
+        </div>
+      {/if}
+      <div class="choices" role="group" aria-label="Colours">
+        {#each Object.entries(boardColors) as [name, { label }], i (name)}
+          <button type="button" class="tool" aria-label={label} {...tip(label, `${i + 1}`)} aria-pressed={!mixed.has('color') && color === name} onclick={() => onColor(name as BoardColor)}>
+            <span class="swatch" style:background={colorStyle(name as BoardColor)}></span></button>
+        {/each}
+      </div>
     </div>
   {:else if menu === 'grid'}
     <div class="popover menu legible" role="group" aria-label="Grid options" use:place={'grid'}>
@@ -192,8 +213,16 @@
   button[aria-pressed='true']:enabled:hover { background: color-mix(in srgb, var(--teal) 24%, transparent); color: var(--teal); }
   .divider { width: 1px; margin: 4px; background: var(--line); }
   .swatch { width: 16px; height: 16px; border-radius: 50%; }
-  .weight { width: 18px; border-radius: 3px; background: currentColor; }
-  .palette .weight { width: 24px; }
+  .style { display: grid; gap: 4px; padding: 6px; border-radius: 12px; }
+  .choices { display: flex; gap: 2px; }
+  .choices .tool { flex: 1 0 32px; }
+  .slider { position: relative; display: flex; align-items: center; gap: 8px; padding-inline: 4px; }
+  /* The track widens like the ink does. */
+  .slider::before { content: ''; position: absolute; inset: 9px 60px 9px 8px; border-radius: 5px; background: color-mix(in srgb, var(--muted) 45%, transparent); clip-path: polygon(0 40%, 100% 0, 100% 100%, 0 60%); }
+  .slider input { appearance: none; position: relative; flex: 1; min-width: 0; height: 28px; margin: 0; border-radius: 8px; background: none; touch-action: none; }
+  .slider input::-webkit-slider-runnable-track { height: 16px; background: none; }
+  .slider input::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border: 2px solid var(--paper); border-radius: 50%; background: var(--teal); box-shadow: 0 1px 3px var(--shadow); }
+  .slider output { flex: none; width: 40px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: end; }
   .popover { position: absolute; bottom: calc(100% + 8px); left: 0; width: max-content; overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y; }
   .menu { min-width: 224px; padding: 6px; border-radius: 12px; font-size: 13px; }
   .row { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 8px 0 6px; border-radius: 7px; color: var(--ink); text-align: start; }

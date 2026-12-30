@@ -3,7 +3,7 @@
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
-  import { boardBounds, colorStyle, copyItems, followAnchors, handleScales, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapeDots, shapePath, strokePath, textBounds, textSize, textOffset, tipRadius, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
+  import { boardBounds, colorStyle, copyItems, followAnchors, handleScales, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapeMarks, shapePath, strokePath, textBounds, textSize, textOffset, tipRadius, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point, type Pattern } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
   import { Eraser, eraserEdge, eraserRadius, type Erasure } from './board-erase';
   import { gridDots, gridLines, gridStep, snapLine, snapRotation, snapToGrid } from './board-grid';
@@ -120,7 +120,7 @@
   const current = $derived.by((): BoardOptions => {
     const inked = selected.find(item => item.type !== 'text'), shapes = selected.filter(item => item.type === 'shape'), lines = selected.filter(item => item.type === 'line');
     // A toggle is on only if it is for all of them, so using it on a mixed group turns the rest on.
-    return { ...options, ...(inked ? { size: inked.size, dotted: selected.every(item => item.type === 'text' || item.dotted) } : {}), ...(shapes.length ? { shape: shapes[0].kind, filled: shapes.every(item => item.filled) } : {}),
+    return { ...options, ...(inked ? { size: inked.size, pattern: inked.pattern ?? 'solid' } : {}), ...(shapes.length ? { shape: shapes[0].kind, filled: shapes.every(item => item.filled) } : {}),
       ...(lines.length ? { route: lines[0].route, tail: lines.every(item => item.tail), head: lines.every(item => item.head) } : {}) } as BoardOptions;
   });
   /** A line is an arrow while either end has one, so there is no arrow without any. */
@@ -134,7 +134,7 @@
     const add = (name: string, value: unknown) => values.set(name, (values.get(name) ?? new Set()).add(value));
     for (const item of selected) {
       add('color', item.color);
-      if (item.type !== 'text') { add('size', item.size); add('dotted', !!item.dotted); }
+      if (item.type !== 'text') { add('size', item.size); add('pattern', item.pattern ?? 'solid'); }
       if (item.type === 'shape') { add('shape', item.kind); add('filled', item.filled); }
       if (item.type === 'line') { add('route', item.route); add('tail', item.tail); add('head', item.head); }
     }
@@ -144,7 +144,7 @@
   const selectionMenu = $derived.by(() => {
     const type = selected[0]?.type;
     if (!type || dragged || marquee || selected.some(item => item.type !== type) || selected.every(hasEmbed)) return;
-    return ({ line: 'line', shape: 'shape', stroke: 'thickness', text: 'colour' } as const)[type];
+    return ({ line: 'line', shape: 'shape', stroke: 'style', text: 'style' } as const)[type];
   });
   const grid = $derived(options.grid ? (options.gridStyle === 'dots' ? gridDots : gridLines)(session.view, width, height, options.gridKind) : undefined);
 
@@ -317,18 +317,19 @@
     focus();
   }
 
-  /** Change an option for what comes next, and for anything selected that it describes. */
-  function chooseOption(patch: Partial<BoardOptions>) {
+  /** Change an option for what comes next, and for anything selected that it describes. Changes in one gesture are one undo step. */
+  function chooseOption(patch: Partial<BoardOptions>, gesture?: object) {
     options = { ...options, ...patch };
     saveOptions(options);
-    const { size, shape, filled, route, tail, head, dotted } = patch;
-    // Solid ink has no `dotted` at all, so turning it off is a change to nothing.
-    const changes = (item: BoardItem): object => ({ ...(item.type === 'text' || dotted === undefined ? {} : { dotted: dotted || undefined }), ...Object.fromEntries(Object.entries({
+    const { size, shape, filled, route, tail, head, pattern } = patch;
+    // Solid ink has no `pattern` at all, so making it solid is a change to nothing.
+    const changes = (item: BoardItem): object => ({ ...(item.type === 'text' || !pattern ? {} : { pattern: pattern === 'solid' ? undefined : pattern }), ...Object.fromEntries(Object.entries({
       ...(item.type === 'text' ? {} : { size }), ...(item.type === 'shape' ? { kind: shape, filled } : {}), ...(item.type === 'line' ? { route, tail, head } : {}),
     }).filter(([, value]) => value !== undefined)) });
     const applies = selected.flatMap(item => Object.entries(changes(item)).map(([name, value]) => item[name as keyof BoardItem] !== value));
-    if (applies.length) { if (applies.includes(true)) change(item => ({ ...item, ...changes(item) }) as BoardItem); }
-    focus();
+    if (applies.length) { if (applies.includes(true)) change(item => ({ ...item, ...changes(item) }) as BoardItem, gesture); }
+    // A slider keeps the focus while it is dragged or used from the keyboard.
+    if (!patch.size) focus();
   }
 
   /** Use a tool or another shortcut. Tools start something new; the menus change what is selected. */
@@ -425,8 +426,8 @@
     focus();
   }
 
-  function change(edit: (item: BoardItem) => BoardItem) {
-    session.replace(session.items.map(item => chosen.has(item.id) ? edit(item) : item));
+  function change(edit: (item: BoardItem) => BoardItem, gesture?: object) {
+    session.replace(session.items.map(item => chosen.has(item.id) ? edit(item) : item), gesture);
   }
 
   function duplicate() {
@@ -590,14 +591,14 @@
     return true;
   }
 
-  const dots = $derived<{ dotted?: true }>(options.dotted ? { dotted: true } : {});
+  const pattern = $derived<{ pattern?: Pattern }>(options.pattern === 'solid' ? {} : { pattern: options.pattern });
 
   function drawLine(at: Point, event: Keys) {
     const { start } = press!, plain = tool === 'draw';
     const end: End = !plain && !primaryKey(event) && attachAt(at, start!.anchor?.id) || { point: lineEnd(start!.point, at, event, plain || options.route === 'straight') };
     hover = end.anchor && end.point;
     live = { id: live?.id ?? crypto.randomUUID(), type: 'line', route: plain ? 'straight' : options.route, color, size: options.size, nodes: [start!.point, end.point],
-      tail: !plain && options.tail, head: !plain && options.head, ...dots, ...(start!.anchor ? { from: start!.anchor } : {}), ...(end.anchor ? { to: end.anchor } : {}) };
+      tail: !plain && options.tail, head: !plain && options.head, ...pattern, ...(start!.anchor ? { from: start!.anchor } : {}), ...(end.anchor ? { to: end.anchor } : {}) };
   }
 
   /** Shift, once the drag has begun, keeps the sides equal. Alt draws from the middle. */
@@ -610,7 +611,7 @@
       y = y < 0 ? -side : side;
     }
     const from = event.altKey ? { x: start.x - x, y: start.y - y } : start;
-    live = { id: live?.id ?? crypto.randomUUID(), type: 'shape', kind: options.shape, color, size: options.size, filled: options.filled, ...dots,
+    live = { id: live?.id ?? crypto.randomUUID(), type: 'shape', kind: options.shape, color, size: options.size, filled: options.filled, ...pattern,
       x: Math.min(from.x, start.x + x), y: Math.min(from.y, start.y + y), width: Math.abs(start.x + x - from.x), height: Math.abs(start.y + y - from.y) };
   }
 
@@ -795,7 +796,7 @@
 
   function begin(pen: boolean) {
     ink = new Ink(pen, options.size);
-    live = { id: crypto.randomUUID(), type: 'stroke', color, size: options.size, pressure: true, ...dots, points: inked(press!.contact?.take() ?? [press!.first!]) };
+    live = { id: crypto.randomUUID(), type: 'stroke', color, size: options.size, pressure: true, ...pattern, points: inked(press!.contact?.take() ?? [press!.first!]) };
     cancelAnimationFrame(holding);
     holding = requestAnimationFrame(hold);
   }
@@ -1133,8 +1134,8 @@
 {#snippet drawn(item: BoardItem)}
   {#if item.type === 'stroke'}<path d={strokePath(item)} style:fill={colorStyle(item.color)} />
   {:else if item.type === 'shape'}{@const turned = item.rotation ? `rotate(${item.rotation} ${middle(item).x} ${middle(item).y})` : undefined}
-    <path d={shapePath(item)} transform={turned} style:fill={item.filled ? colorStyle(item.color) : 'none'} fill-opacity=".14" style:stroke={item.dotted ? 'none' : colorStyle(item.color)} stroke-width={item.size} stroke-linejoin="round" />
-    {#if item.dotted}<path class="line" d={shapeDots(item)} transform={turned} style:stroke={colorStyle(item.color)} stroke-width={item.size} />{/if}
+    <path d={shapePath(item)} transform={turned} style:fill={item.filled ? colorStyle(item.color) : 'none'} fill-opacity=".14" style:stroke={item.pattern ? 'none' : colorStyle(item.color)} stroke-width={item.size} stroke-linejoin="round" />
+    {#if item.pattern}<path class="line" d={shapeMarks(item)} transform={turned} style:stroke={colorStyle(item.color)} stroke-width={item.size} />{/if}
   {:else if item.type === 'line'}<path class="line" d={linePath(item)} style:stroke={colorStyle(item.color)} stroke-width={item.size} />
     {#if item.head || item.tail}<path class="line" d={headPath(item)} style:stroke={colorStyle(item.color)} stroke-width={item.size} />{/if}
   {/if}
@@ -1201,7 +1202,7 @@
     <p class="board-hint">Double-click to add text, pick a tool to draw, or drop in a file.{#if hasTemplates && onInsertTemplate}<br />Press {mod === '⌘' ? '⌥' : 'Alt'} T to start from a template.{/if}</p>
   {/if}
   <BoardTools bind:this={toolbar} {tool} {arrow} options={current} {mixed} {selectionMenu} color={edited?.color ?? (selected[0]?.color ?? color)} {mod} canUndo={session.canUndo} canRedo={session.canRedo}
-    onTool={useShortcut} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} onTemplate={onInsertTemplate && (() => insertTemplate(viewCentre()))} />
+    wordy={selected.length ? selected.every(item => item.type === 'text') : !!edited} onFocus={focus} onTool={useShortcut} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} onTemplate={onInsertTemplate && (() => insertTemplate(viewCentre()))} />
   <!-- svelte-ignore a11y_no_static_element_interactions (keeps toolbar clicks off the canvas and the text focused) -->
   <div class="board-tools zoom glass" use:tooltips onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()}>
     <button type="button" aria-label="Zoom out" {...tip('Zoom out', `${mod} −`)} disabled={session.view.zoom <= minZoom} onclick={() => zoomStep(false)}><Minus size={15} /></button>

@@ -57,6 +57,13 @@ async (page) => page.evaluate(async () => {
   };
   const click = async at => { pointer('pointerdown', at); pointer('pointerup', at); await settle(); };
   const press = async name => { target.querySelector(`.board-tools [aria-label="${name}"]`).click(); await settle(); };
+  /** Drag the thickness slider through some of its steps. */
+  const slide = async (...steps) => {
+    const slider = target.querySelector('.popover [aria-label="Thickness"]');
+    slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    for (const step of steps) { slider.value = step; slider.dispatchEvent(new Event('input', { bubbles: true })); await settle(); }
+    slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await settle();
+  };
   const key = async (name, keys = {}) => {
     target.querySelector('.board-input .cm-content').dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...keys }));
     await settle();
@@ -86,9 +93,9 @@ async (page) => page.evaluate(async () => {
   const find = id => session.items.find(item => item.id === id);
   try {
     // The toolbar and shortcuts choose what is drawn, and drawing snaps to the grid.
-    await press('Pen'); await press('Thickness'); await press('8 px');
+    await press('Pen'); await press('Colour and stroke'); await slide(3); await press('Red');
     await drag([40, 40], [140, 60]);
-    assert(last().type === 'stroke' && last().size === 8, 'A stroke ignored the thickness');
+    assert(last().type === 'stroke' && last().size === 8 && last().color === 'red', 'A stroke ignored the colour or thickness');
     await key("'", { code: 'Quote', ctrlKey: true }); await key("'", { code: 'Quote', ctrlKey: true, shiftKey: true });
     assert(target.querySelector('svg.grid path'), 'The grid did not appear');
     await key('r', { code: 'KeyR' });
@@ -150,14 +157,19 @@ async (page) => page.evaluate(async () => {
     shownMenu.find(item => item?.label === 'Remove arrow at end').run(); await settle();
     assert(!find('one').head && !find('two').head, 'The context menu did not change the group');
 
-    // Dotted changes everything selected in one undo step, keeps its popover open, and applies to what is drawn next.
-    await press('Thickness'); await press('Dotted');
-    assert(find('one').dotted && find('two').dotted && target.querySelector('.popover [aria-label="Dotted"][aria-pressed="true"]'), 'Lines did not become dotted');
+    // The style menu changes everything selected, stays open, and applies to what is drawn next.
+    const both = (name, value) => find('one')[name] === value && find('two')[name] === value;
+    await press('Colour and stroke'); await press('Dashed');
+    assert(both('pattern', 'dashed') && target.querySelector('.popover [aria-label="Dashed"][aria-pressed="true"]'), 'Lines did not become dashed');
     await undo();
-    assert(!find('one').dotted && !find('two').dotted, 'One undo did not make lines solid');
+    assert(both('pattern', undefined), 'One undo did not make lines solid');
+    await slide(4, 5, 6);
+    assert(both('size', 40), 'The slider did not change the selection');
+    await undo();
+    assert(both('size', 4), 'One undo did not take back a whole drag of the slider');
     await press('Pen'); await drag([100, 400], [300, 420]);
-    assert(last().type === 'stroke' && last().dotted, 'A new stroke was not dotted');
-    await press('Thickness'); await press('Dotted'); await press('Thickness'); await undo(); await press('Select');
+    assert(last().type === 'stroke' && last().pattern === 'dashed' && last().size === 40, 'A new stroke ignored the style menu');
+    await press('Colour and stroke'); await press('Solid'); await slide(2); await press('Black'); await undo(); await press('Select');
 
     // Escape abandons a drag, and undo waits for one to end.
     const kept = session.items;

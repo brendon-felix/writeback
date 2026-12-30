@@ -1,4 +1,4 @@
-import { setDotted, shapeKinds, type BoardItem, type BoardLine, type BoardShape, type LineRoute, type ShapeKind } from './board';
+import { inkPatterns, setPattern, shapeKinds, type BoardItem, type BoardLine, type BoardShape, type LineRoute, type ShapeKind } from './board';
 
 export type BoardMenuItem = { label: string; run: () => void; danger?: boolean };
 /** Nothing stands for a separator. */
@@ -56,8 +56,8 @@ export function selectionMenu(items: readonly BoardItem[], actions: SelectionAct
     const matching = items.filter(item => item.type === type).length;
     return { label: `Select only ${matching} ${kinds[type][matching > 1 ? 1 : 0]}`, run: () => actions.only(type) };
   })] : types[0] === 'line' ? lineItems(items as BoardLine[], actions.change) : types[0] === 'shape' ? shapeItems(items as BoardShape[], actions.change) : [];
-  const dotted = items.every(item => item.type !== 'text' && item.dotted);
-  return menuGroups(extra, ...own, [items.every(item => item.type !== 'text') && { label: dotted ? 'Make solid' : 'Make dotted', run: () => actions.change(item => setDotted(item, !dotted)) }], [
+  const patterns = items.some(item => item.type === 'text') ? [] : inkPatterns.filter(pattern => items.some(item => item.type !== 'text' && (item.pattern ?? 'solid') !== pattern));
+  return menuGroups(extra, ...own, patterns.map(pattern => ({ label: `Make ${pattern}`, run: () => actions.change(item => setPattern(item, pattern)) })), [
     { label: `Duplicate${count}`, run: actions.duplicate },
     { label: 'Bring to front', run: () => actions.order(true) },
     { label: 'Send to back', run: () => actions.order(false) },

@@ -1,19 +1,19 @@
-import { lineRoutes, shapeKinds, type LineRoute, type ShapeKind } from './board';
+import { inkPatterns, lineRoutes, shapeKinds, type InkPattern, type LineRoute, type ShapeKind } from './board';
 import { gridKinds, gridStyles, type GridKind, type GridStyle } from './board-grid';
 
 export type BoardTool = 'select' | 'text' | 'draw' | 'line' | 'shape' | 'erase';
 export type BoardOptions = {
   grid: boolean; gridKind: GridKind; gridStyle: GridStyle; snap: boolean; snapAngle: boolean;
-  size: number; shape: ShapeKind; filled: boolean; route: LineRoute; tail: boolean; head: boolean; dotted: boolean;
+  size: number; shape: ShapeKind; filled: boolean; route: LineRoute; tail: boolean; head: boolean; pattern: InkPattern;
 };
 export const thicknesses = [1, 2, 4, 8, 14, 24, 40, 64, 96] as const;
 
 const defaults: BoardOptions = {
   grid: false, gridKind: 'square', gridStyle: 'lines', snap: false, snapAngle: false,
-  size: 4, shape: 'rectangle', filled: false, route: 'straight', tail: false, head: true, dotted: false,
+  size: 4, shape: 'rectangle', filled: false, route: 'straight', tail: false, head: true, pattern: 'solid',
 };
 const allowed: Partial<Record<keyof BoardOptions, readonly unknown[]>> = {
-  gridKind: gridKinds, gridStyle: gridStyles, size: thicknesses, shape: shapeKinds, route: lineRoutes,
+  gridKind: gridKinds, gridStyle: gridStyles, size: thicknesses, shape: shapeKinds, route: lineRoutes, pattern: inkPatterns,
 };
 const key = 'writeback.board';
 

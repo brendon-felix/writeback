@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { namedAttachment } from './attachment-names';
-import { boardBounds, copyItems, darkBoard, followAnchors, isBlank, itemFrame, itemInside, itemTouches, limitScale, lineHeight, lineRoutes, moveItem, moveItems, readBoard, readPreviews, resizeItem, resizeText, setDotted, shapeDots, shapeKinds, shapePath, strokeInside, strokePath, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardLine, type BoardShape, type BoardStroke, type BoardText, frameCorners, handleScales, itemBounds, resizeRotated, rotateItems } from './board';
+import { boardBounds, copyItems, darkBoard, followAnchors, isBlank, itemFrame, itemInside, itemTouches, limitScale, lineHeight, lineRoutes, moveItem, moveItems, readBoard, readPreviews, resizeItem, resizeText, setPattern, shapeOutline, shapeMarks, shapeKinds, shapePath, strokeInside, strokePath, strokeTouches, textBounds, textOffset, writeBoard, type BoardItem, type BoardLine, type BoardShape, type BoardStroke, type BoardText, frameCorners, handleScales, itemBounds, resizeRotated, rotateItems, type BoardPoint } from './board';
 import { headPath, linePath } from './board-lines';
 import { changeLinks, embedKind, embedTarget, readText, sizeEmbed, textRows } from './board-text';
 import { BoardSession } from './board-session.svelte';
@@ -316,41 +316,82 @@ describe('shapes and lines', () => {
   });
 });
 
+describe('dashed ink', () => {
+  const dashes = (path: string) => path.split('M').slice(1).map(dash => dash.split('L').map(point => point.split(' ').map(Number)));
+  const lengthOf = (dash: number[][]) => dash.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - dash[i][0], y - dash[i][1]), 0);
+  it('has whole dashes at open ends, and gaps wider than the ink', () => {
+    for (const size of [1, 4, 24, 96]) for (const route of lineRoutes) {
+      const all = dashes(linePath(line({ route, size, pattern: 'dashed', nodes: [{ x: 0, y: 0 }, { x: 1500, y: 900 }] })));
+      expect([all[0][0], all.at(-1)!.at(-1)]).toEqual([[0, 0], [1500, 900]]);
+      for (const end of [all[0], all.at(-1)!]) expect(lengthOf(end)).toBeGreaterThan(size * 1.8);
+      for (let i = 1; i < all.length; i++) {
+        const gap = Math.hypot(all[i][0][0] - all[i - 1].at(-1)![0], all[i][0][1] - all[i - 1].at(-1)![1]);
+        if (gap) expect(gap).toBeGreaterThan(size * 1.5);
+      }
+    }
+  });
+  it('covers every corner of a shape, and stays whole when too short to break', () => {
+    for (const kind of ['rectangle', 'diamond', 'triangle'] as const) {
+      const box = shape('a', { kind, width: 400, height: 300, pattern: 'dashed' }), ends = dashes(shapeMarks(box)).flatMap(dash => [dash[0], dash.at(-1)!]);
+      for (const { x, y } of shapeOutline(box)) expect(ends.filter(end => Math.hypot(end[0] - x, end[1] - y) < .1)).toHaveLength(2);
+    }
+    expect(dashes(linePath(line({ pattern: 'dashed', nodes: [{ x: 0, y: 0 }, { x: 9, y: 0 }] })))).toEqual([[[0, 0], [9, 0]]]);
+    expect(linePath(line({ pattern: 'dashed', nodes: [{ x: 5, y: 5 }, { x: 5, y: 5 }] }))).toMatch(/^M5 5/);
+  });
+  it('never moves the dashes before the last two as a stroke grows, nor counts trembling', () => {
+    const pen = (points: BoardPoint[]): BoardStroke => ({ id: 'p', type: 'stroke', color: 'ink', size: 4, pressure: true, pattern: 'dashed', points });
+    const points = Array.from({ length: 200 }, (_, i): BoardPoint => [i * 2, Math.sin(i / 15) * 40, .5]);
+    let before: string[] = [];
+    for (let i = 1; i <= points.length; i++) {
+      const now = strokePath(pen(points.slice(0, i))).split('M').slice(1);
+      expect(now.slice(0, Math.max(0, before.length - 2))).toEqual(before.slice(0, -2));
+      before = now;
+    }
+    expect(before.length).toBeGreaterThan(12);
+    const still = Array.from({ length: 300 }, (_, i): BoardPoint => [10 + i % 2 * .3, 10, .5]);
+    expect(strokePath(pen(still)).split('M')).toHaveLength(2);
+  });
+});
+
 describe('dotted ink', () => {
-  const pen = (points: [number, number, number][]): BoardStroke => ({ id: 'p', type: 'stroke', color: 'ink', size: 4, pressure: true, dotted: true, points });
+  const pen = (points: [number, number, number][]): BoardStroke => ({ id: 'p', type: 'stroke', color: 'ink', size: 4, pressure: true, pattern: 'dotted', points });
   const places = (path: string) => [...path.matchAll(/M(-?[\d.]+) (-?[\d.]+)/g)].map(([, x, y]) => [Number(x), Number(y)]);
   /** The middle and radius of each disc. */
   const discs = (path: string) => [...path.matchAll(/M(-?[\d.]+) (-?[\d.]+)a([\d.]+)/g)].map(([, x, y, r]) => [Number(x) + Number(r), Number(y), Number(r)]);
   const gaps = (dots: number[][]) => dots.slice(1).map(([x, y], i) => Math.hypot(x - dots[i][0], y - dots[i][1]));
 
   it('round-trips, and is left out of solid items', () => {
-    const solid = [stroke(), shape(), line()], dotted = solid.map(item => setDotted(item, true));
+    const solid = [stroke(), shape(), line()], dotted = solid.map(item => setPattern(item, 'dotted'));
     expect(readBoard(writeBoard(dotted))).toEqual(dotted);
-    expect(writeBoard(dotted.map(item => setDotted(item, false)))).toEqual(writeBoard(solid));
-    expect(source(writeBoard(solid))).not.toContain('dotted');
-    for (const wrong of ['false', '1', 'null', '"yes"']) for (const item of dotted)
-      expect(readBoard(new TextEncoder().encode(source(writeBoard([item])).replace('"dotted":true', () => `"dotted":${wrong}`)))).toBeUndefined();
+    expect(writeBoard(dotted.map(item => setPattern(item, 'solid')))).toEqual(writeBoard(solid));
+    expect(source(writeBoard(solid))).not.toContain('pattern');
+    const swapped = (item: BoardItem, saved: string) => readBoard(new TextEncoder().encode(source(writeBoard([item])).replace('"pattern":"dotted"', () => saved)));
+    for (const item of dotted) {
+      expect(swapped(item, '"dotted":true')).toEqual([item]);
+      expect(swapped(item, '"pattern":"dashed"')).toEqual([setPattern(item, 'dashed')]);
+      for (const wrong of ['"dotted":false', '"dotted":1', '"pattern":null', '"pattern":"solid"', '"pattern":"wavy"']) expect(swapped(item, wrong)).toBeUndefined();
+    }
   });
   it('stays when items change', () => {
-    const items = [stroke(), shape(), line()].map(item => setDotted(item, true)), ids = new Set(items.map(item => item.id)), box = { x: 0, y: 0, width: 100, height: 100 };
+    const items = [stroke(), shape(), line()].map(item => setPattern(item, 'dotted')), ids = new Set(items.map(item => item.id)), box = { x: 0, y: 0, width: 100, height: 100 };
     for (const changed of [moveItems(items, ids, 5, 5), rotateItems(items, ids, 30, { x: 0, y: 0 }), copyItems(items, ids, 5, 5), items.map(item => resizeItem(item, box, { ...box, width: 50 }))])
-      expect(changed.map(item => item.type !== 'text' && item.dotted)).toEqual([true, true, true]);
+      expect(changed.map(item => item.type !== 'text' && item.pattern)).toEqual(['dotted', 'dotted', 'dotted']);
   });
   it('fits whole gaps to lines and closed shapes at every thickness', () => {
     for (const size of [1, 4, 24, 96]) {
-      const all = [...shapeKinds.map(kind => { const dots = places(shapeDots(shape('a', { kind, size, width: 1200, height: 900 }))); return [...dots, dots[0]]; }),
-        ...lineRoutes.map(route => places(linePath(line({ route, size, dotted: true, nodes: [{ x: 0, y: 0 }, { x: 1200, y: 900 }] }))))];
+      const all = [...shapeKinds.map(kind => { const dots = places(shapeMarks(shape('a', { pattern: 'dotted', kind, size, width: 1200, height: 900 }))); return [...dots, dots[0]]; }),
+        ...lineRoutes.map(route => places(linePath(line({ route, size, pattern: 'dotted', nodes: [{ x: 0, y: 0 }, { x: 1200, y: 900 }] }))))];
       // Straight across a tight corner is shorter than along it.
       for (const dots of all) for (const gap of gaps(dots)) { expect(gap).toBeGreaterThan(size * 1.4); expect(gap).toBeLessThan(size * 2.6 + 1.5); }
     }
   });
   it('puts dots on corners and ends, and one where there is no length', () => {
-    expect(places(shapeDots(shape()))).toEqual(expect.arrayContaining([[0, 0], [100, 0], [100, 60], [0, 60]]));
-    const ends = places(linePath(line({ dotted: true })));
+    expect(places(shapeMarks(shape('a', { pattern: 'dotted' })))).toEqual(expect.arrayContaining([[0, 0], [100, 0], [100, 60], [0, 60]]));
+    const ends = places(linePath(line({ pattern: 'dotted' })));
     expect([ends[0], ends.at(-1)]).toEqual([[100, 30], [200, 30]]);
-    expect(places(linePath(line({ dotted: true, nodes: [{ x: 5, y: 5 }, { x: 5, y: 5 }] })))).toEqual([[5, 5]]);
-    expect(places(shapeDots(shape('a', { width: 0, height: 0 })))).toEqual([[0, 0]]);
-    expect(headPath(line({ dotted: true }))).toBe(headPath(line()));
+    expect(places(linePath(line({ pattern: 'dotted', nodes: [{ x: 5, y: 5 }, { x: 5, y: 5 }] })))).toEqual([[5, 5]]);
+    expect(places(shapeMarks(shape('a', { pattern: 'dotted', width: 0, height: 0 })))).toEqual([[0, 0]]);
+    expect(headPath(line({ pattern: 'dotted' }))).toBe(headPath(line()));
   });
   it('draws pen ink as discs as wide as it is, spaced to match', () => {
     expect(discs(strokePath(pen([[10, 10, .5]])))).toEqual([[10, 10, 2]]);
@@ -371,14 +412,14 @@ describe('dotted ink', () => {
     expect(before.length).toBeGreaterThan(20);
   });
   it('is found and erased as if solid', () => {
-    const solid = line({ size: 14 }), dotted = setDotted(solid, true);
+    const solid = line({ size: 14 }), dotted = setPattern(solid, 'dotted');
     for (let x = 95; x < 205; x += 2) expect(itemTouches(dotted, { x, y: 36 }, { x, y: 36 }, 1)).toBe(itemTouches(solid, { x, y: 36 }, { x, y: 36 }, 1));
   });
   it('is saved as the board draws it, over a fill, and can darken', () => {
-    const [box, ink, arrow] = [shape('a', { filled: true, rotation: 30, color: 'red' }), stroke(), line()].map(item => setDotted(item, true)) as [BoardShape, BoardStroke, BoardLine];
+    const [box, ink, arrow] = [shape('a', { filled: true, rotation: 30, color: 'red' }), stroke(), line()].map(item => setPattern(item, 'dotted')) as [BoardShape, BoardStroke, BoardLine];
     const svg = sanitizedSvg(writeBoard([box, ink, arrow]).buffer as ArrayBuffer);
     const paths = [...new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll('path')];
-    expect(paths.map(path => path.getAttribute('d'))).toEqual([shapePath(box), shapeDots(box), strokePath(ink), linePath(arrow), headPath(arrow)]);
+    expect(paths.map(path => path.getAttribute('d'))).toEqual([shapePath(box), shapeMarks(box), strokePath(ink), linePath(arrow), headPath(arrow)]);
     expect(paths[0].getAttribute('stroke')).toBeNull();
     expect(paths[1].getAttribute('stroke-linecap')).toBe('round');
     expect(paths[1].getAttribute('transform')).toBe(paths[0].getAttribute('transform'));
