@@ -5,7 +5,7 @@
   import { Minus, Plus } from 'lucide-svelte';
   import { boardBounds, colorStyle, copyItems, followAnchors, handleScales, inkRadius, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
-  import { Eraser, eraserRadius, type Erasure } from './board-erase';
+  import { Eraser, eraserEdge, eraserRadius, type Erasure } from './board-erase';
   import { gridDots, gridLines, gridStep, snapLine, snapRotation, snapToGrid } from './board-grid';
   import { boardInput } from './board-input';
   import { headPath, lineMiddles, linePath, nearestAnchor } from './board-lines';
@@ -296,7 +296,7 @@
 
   function erase(from: { x: number; y: number }, to: { x: number; y: number }) {
     if (!press?.eraser) return;
-    press.eraser.sweep(from, to, eraserRadius / session.view.zoom);
+    press.eraser.sweep(from, to, eraserRadius(options.size) / session.view.zoom, eraserEdge / session.view.zoom);
     erased = press.eraser.erased;
   }
 
@@ -327,7 +327,6 @@
     }).filter(([, value]) => value !== undefined));
     const applies = selected.flatMap(item => Object.entries(changes(item)).map(([name, value]) => item[name as keyof BoardItem] !== value));
     if (applies.length) { if (applies.includes(true)) change(item => ({ ...item, ...changes(item) }) as BoardItem); }
-    else if (size && tool === 'erase') tool = 'draw';
     focus();
   }
 
@@ -641,7 +640,7 @@
   /** The ring shows what the pen or eraser will mark. It is moved directly, so that it keeps up with the pointer. */
   const ringed = $derived(!over ? undefined : tool === 'erase' || rubbing ? 'erase' : tool === 'draw' ? 'draw' : undefined);
   const ringSize = $derived.by(() => {
-    if (ringed === 'erase') return eraserRadius * 2;
+    if (ringed === 'erase') return eraserRadius(options.size) * 2;
     // While drawing, it is as wide as the newest ink, which pressure and speed change.
     if (live?.type === 'stroke') return Math.max(1, inkRadius(live, live.points.at(-1)![2]) * 2 * session.view.zoom);
     return Math.max(4, options.size * session.view.zoom);

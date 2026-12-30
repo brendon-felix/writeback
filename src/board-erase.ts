@@ -1,8 +1,10 @@
 import { inkRadius, isBlank, itemBounds, itemFrame, itemTouches, middle, rotatePoint, rotationOf, shapeOutline, type BoardItem, type BoardLine, type BoardPoint, type BoardStroke, type Bounds, type MeasureText, type Point, type Previews } from './board';
 import { lineOutline } from './board-lines';
 
-/** How far the eraser reaches around the pointer, in pixels on screen. */
-export const eraserRadius = 10;
+/** How far the eraser reaches around the pointer, in pixels on screen, for a chosen thickness. Even the thinnest is easy to aim. */
+export const eraserRadius = (size: number) => 8 + size / 2;
+/** How near its edge, in pixels on screen, the eraser spares what it meets beside a crossing. */
+export const eraserEdge = 10;
 
 type Ink = Exclude<BoardItem, { type: 'text' }>;
 type Trimmed = BoardStroke | BoardLine;
@@ -141,9 +143,10 @@ export class Eraser {
 
   /**
    * Erase along a straight sweep everything within `reach` of it. Ink goes before the text or
-   * fill it lies on, and a piece met only beside a crossing stays if another is closer.
+   * fill it lies on, and a piece met only beside a crossing stays if another is closer,
+   * unless it is further in than `edge`, as it can be with a large eraser.
    */
-  sweep(from: Point, to: Point, reach: number) {
+  sweep(from: Point, to: Point, reach: number, edge = reach) {
     const near = this.items.flatMap(item => {
       const outlined = item.type === 'shape' && item.filled ? { ...item, filled: false } : item;
       if (item.type === 'text' || !itemTouches(outlined, from, to, reach)) return [];
@@ -172,7 +175,7 @@ export class Eraser {
       }
       if (found.length) {
         const closest = found.reduce((a, b) => b.gap < a.gap ? b : a);
-        for (const each of found) if (each === closest || !each.beside) take(each.item, each.piece);
+        for (const each of found) if (each === closest || !each.beside || reach > edge && each.gap < reach - edge) take(each.item, each.piece);
         continue;
       }
       const under = this.items.filter(item => item.type === 'text' && this.covers(item, p, reach)).at(-1)

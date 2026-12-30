@@ -6,7 +6,7 @@ export type BoardOptions = {
   grid: boolean; gridKind: GridKind; gridStyle: GridStyle; snap: boolean; snapAngle: boolean;
   size: number; shape: ShapeKind; filled: boolean; route: LineRoute; tail: boolean; head: boolean;
 };
-export const thicknesses = [1, 2, 4, 8, 14, 24] as const;
+export const thicknesses = [1, 2, 4, 8, 14, 24, 40, 64, 96] as const;
 
 const defaults: BoardOptions = {
   grid: false, gridKind: 'square', gridStyle: 'lines', snap: false, snapAngle: false,

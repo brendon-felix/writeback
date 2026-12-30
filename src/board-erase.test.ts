@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardItem, BoardLine, BoardShape, BoardStroke } from './board';
-import { Eraser } from './board-erase';
+import { Eraser, eraserRadius } from './board-erase';
 import { lineOutline } from './board-lines';
 
 const line = (id: string, nodes: [number, number][], more: Partial<BoardLine> = {}): BoardLine =>
@@ -102,5 +102,20 @@ describe('erasing anything', () => {
   });
   it('takes every separate mark inside its radius', () => {
     expect(erase([across, line('b', [[0, 6], [100, 6]])], [50, 3])).toEqual([]);
+  });
+});
+
+describe('a larger eraser', () => {
+  it('grows with the thickness', () => {
+    expect([1, 4, 96].map(eraserRadius)).toEqual([8.5, 10, 56]);
+  });
+  it('takes what is well inside it at a crossing, and trims with its edge', () => {
+    const left = (x: number, y: number) => {
+      const eraser = new Eraser([across, down]);
+      eraser.sweep({ x, y }, { x, y }, 40, 10);
+      return eraser.result().map(ends);
+    };
+    expect(left(35, 0)).not.toContainEqual([[50, -50], [50, 50]]);
+    expect(left(15, 0)).toEqual([[[50, 0], [100, 0]], [[50, -50], [50, 50]]]);
   });
 });

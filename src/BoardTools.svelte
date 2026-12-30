@@ -24,6 +24,8 @@
   };
   const gridLabels = { square: 'Square', isometric: 'Isometric', lines: 'Lines', dots: 'Dots' } as const;
   const edge = 12, gap = 8;
+  /** How tall a thickness is drawn on its button, which has no room for the real size of most. */
+  const weight = (size: number) => 2 * Math.sqrt(size);
 
   let root: HTMLDivElement;
   let anchor: HTMLElement | undefined;
@@ -117,7 +119,7 @@
     <button type="button" class="tool" aria-label="Colour" {...tip('Colour', '1–6')} data-menu="colour" aria-expanded={menu === 'colour'} onclick={event => toggle('colour', event)}>
       <span class="swatch" style:background={colorStyle(color)}></span></button>
     <button type="button" class="tool" aria-label="Thickness" {...tip('Thickness', '[', ']')} data-menu="thickness" aria-expanded={menu === 'thickness'} onclick={event => toggle('thickness', event)}>
-      <span class="weight" style:height={`${Math.min(8, options.size)}px`}></span></button>
+      <span class="weight" style:height={`${weight(options.size) * .6}px`}></span></button>
     <span class="divider"></span>
     <button type="button" class="tool" aria-label="Grid" {...tip('Grid and snapping', `${mod} '`)} aria-pressed={options.grid} data-menu="grid" aria-expanded={menu === 'grid'} onclick={event => toggle('grid', event)}><Grid3x3 size={16} /></button>
     {#if onTemplate}<button type="button" class="tool" aria-label="Insert template" {...tip('Insert template', `${alt} T`)} onclick={() => { open = undefined; onTemplate(); }}><LayoutTemplate size={16} /></button>{/if}
@@ -154,7 +156,7 @@
     <div class="popover palette glass" role="group" aria-label="Thickness" use:place={'thickness'}>
       {#each thicknesses as size (size)}
         <button type="button" class="tool" aria-label={`${size} px`} {...tip(`${size} px`)} aria-pressed={!mixed.has('size') && options.size === size} onclick={() => { open = undefined; onOption({ size }); }}>
-          <span class="weight" style:height={`${Math.min(16, size)}px`}></span></button>
+          <span class="weight" style:height={`${weight(size)}px`}></span></button>
       {/each}
     </div>
   {:else if menu === 'grid'}
