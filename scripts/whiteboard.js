@@ -167,6 +167,11 @@ async (page) => page.evaluate(async () => {
     assert(both('size', 40), 'The slider did not change the selection');
     await undo();
     assert(both('size', 4), 'One undo did not take back a whole drag of the slider');
+    await slide(6); await press('Reset thickness');
+    assert(both('size', 4), 'The thickness label did not reset the selection');
+    await undo();
+    assert(both('size', 40), 'Resetting the thickness was not one undo step');
+    await slide(6);
     await press('Pen'); await drag([100, 400], [300, 420]);
     assert(last().type === 'stroke' && last().pattern === 'dashed' && last().size === 40, 'A new stroke ignored the style menu');
     await press('Colour and stroke'); await press('Solid'); await slide(2); await press('Black'); await undo(); await press('Select');

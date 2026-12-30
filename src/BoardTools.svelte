@@ -4,7 +4,7 @@
   import { angleStep, gridKinds, gridStyles } from './board-grid';
   import { shapeLabels } from './board-menu';
   import { tip, tooltips } from './board-tooltip';
-  import { thicknesses, type BoardOptions, type BoardTool } from './board-options';
+  import { defaultSize, thicknesses, type BoardOptions, type BoardTool } from './board-options';
 
   let { tool, arrow, options, mixed, selectionMenu, color, wordy, mod, canUndo, canRedo, onFocus, onTool, onOption, onColor, onUndo, onRedo, onTemplate }: {
     tool: BoardTool; /** Whether lines have an arrow at either end. */ arrow: boolean; options: BoardOptions; mixed: ReadonlySet<string>; selectionMenu?: Popover; color: BoardColor; /** Only text is selected, which has a colour but no ink. */ wordy: boolean; mod: string; canUndo: boolean; canRedo: boolean;
@@ -167,7 +167,7 @@
           <!-- The bar keeps the focus on the board by cancelling presses, which would stop this from dragging. -->
           <input type="range" min="0" max={thicknesses.length - 1} step="1" value={step} aria-label="Thickness" aria-valuetext={shownSize} {...tip('Thickness', '[', ']')}
             onmousedown={event => event.stopPropagation()} onpointerdown={() => { sliding = {}; }} onpointerup={slid} onpointercancel={slid} oninput={slide} />
-          <output>{shownSize}</output>
+          <button type="button" class="size" aria-label="Reset thickness" {...tip(`Reset to ${defaultSize} px`)} onclick={() => { onOption({ size: defaultSize }); onFocus(); }}>{shownSize}</button>
         </div>
         <div class="choices" role="group" aria-label="Stroke">
           {#each inkPatterns as pattern (pattern)}
@@ -219,11 +219,11 @@
   .choices .tool { flex: 1 0 32px; }
   .slider { position: relative; display: flex; align-items: center; gap: 8px; padding-inline: 4px; }
   /* The track widens like the ink does. */
-  .slider::before { content: ''; position: absolute; inset: 9px 60px 9px 8px; border-radius: 5px; background: color-mix(in srgb, var(--muted) 45%, transparent); clip-path: polygon(0 40%, 100% 0, 100% 100%, 0 60%); }
+  .slider::before { content: ''; position: absolute; inset: 9px 64px 9px 8px; border-radius: 5px; background: color-mix(in srgb, var(--muted) 45%, transparent); clip-path: polygon(0 40%, 100% 0, 100% 100%, 0 60%); }
   .slider input { appearance: none; position: relative; flex: 1; min-width: 0; height: 28px; margin: 0; border-radius: 8px; background: none; touch-action: none; }
   .slider input::-webkit-slider-runnable-track { height: 16px; background: none; }
   .slider input::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border: 2px solid var(--paper); border-radius: 50%; background: var(--teal); box-shadow: 0 1px 3px var(--shadow); }
-  .slider output { flex: none; width: 40px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: end; }
+  .size { flex: none; width: 48px; height: 24px; margin-inline-end: -4px; padding-inline-end: 4px; border-radius: 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: end; }
   .popover { position: absolute; bottom: calc(100% + 8px); left: 0; width: max-content; overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y; }
   .menu { min-width: 224px; padding: 6px; border-radius: 12px; font-size: 13px; }
   .row { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 8px 0 6px; border-radius: 7px; color: var(--ink); text-align: start; }
