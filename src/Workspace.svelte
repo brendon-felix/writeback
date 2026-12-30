@@ -2799,6 +2799,7 @@
   }
 
   function scrollUnderHeader(event: WheelEvent) {
+    if (activeBoard && boardViewer && !galleryVisible) { boardViewer.wheel(event); return; }
     if (editor && !galleryVisible) { scrollEditorHeader(editor, event); return; }
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || !event.cancelable) return;
     const scroller = (event.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>('[data-main-scroll]');

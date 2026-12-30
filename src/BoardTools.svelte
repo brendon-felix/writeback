@@ -73,9 +73,10 @@
   function place(node: HTMLElement, name: Popover) {
     const pane = root.parentElement!;
     const update = () => {
+      const covered = parseFloat(getComputedStyle(pane).paddingTop) || 0; // By the titlebar.
       const around = pane.getBoundingClientRect(), bar = root.getBoundingClientRect(), button = root.querySelector(`[data-menu=${name}]`)!.getBoundingClientRect();
       node.style.maxWidth = `${Math.max(0, around.width - edge * 2)}px`;
-      node.style.maxHeight = `${Math.max(0, bar.top - around.top - gap - edge)}px`;
+      node.style.maxHeight = `${Math.max(0, bar.top - around.top - covered - gap - edge)}px`;
       const width = node.offsetWidth;
       const left = Math.max(around.left + edge, Math.min(around.right - edge - width, button.left + button.width / 2 - width / 2));
       node.style.left = `${left - bar.left}px`;

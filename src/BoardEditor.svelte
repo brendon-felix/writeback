@@ -63,6 +63,8 @@
   let ring: HTMLDivElement;
   let over = $state(false), rubbing = $state(false);
   let width = $state(0), height = $state(0);
+  /** How much of the top lies under the titlebar. */
+  let covered = $state(0);
   const shown = $derived(dragged ?? session.items);
   const selected = $derived(shown.filter(item => chosen.has(item.id)));
   const line = $derived(selected.length === 1 && selected[0].type === 'line' ? selected[0] : undefined);
@@ -104,7 +106,7 @@
     const turned = (at: Point) => rotatePoint(at, middle(frame), frameRotation);
     // The rotate handle goes under the frame when there is no room above it.
     const stem = (way: number) => turned({ x: frame.x + frame.width / 2, y: (way < 0 ? frame.y : frame.y + frame.height) + way * rotateStem / zoom });
-    const above = stem(-1), below = stem(1), fits = ({ y }: Point) => (y - session.view.y) * zoom > 14 && (y - session.view.y) * zoom < height - 14;
+    const above = stem(-1), below = stem(1), fits = ({ y }: Point) => (y - session.view.y) * zoom > covered + 14 && (y - session.view.y) * zoom < height - 14;
     const under = turning ? turning.below : !fits(above) && fits(below);
     const rotate = { type: 'rotate' as const, at: under ? below : above };
     if (kinds.every(kind => kind === 'fixed')) return [rotate];
@@ -146,8 +148,20 @@
   });
   const grid = $derived(options.grid ? (options.gridStyle === 'dots' ? gridDots : gridLines)(session.view, width, height, options.gridKind) : undefined);
 
+  /** Whether anything shows through the titlebar, which then turns to glass. The grid always does. */
+  const underlaps = $derived.by(() => {
+    if (!covered) return false;
+    if (options.grid) return true;
+    return (live ? [...shown, live] : shown).some(item => {
+      if (isBlank(item)) return false;
+      const box = rotationOf(item) ? itemBounds(item, measureText, session.previews) : frameOf(item), by = shifted(item);
+      const { x, y, width: across, height: down } = onScreen({ ...box, x: box.x + by.x, y: box.y + by.y }, item.type === 'text' ? 0 : item.size / 2 * session.view.zoom);
+      return y < covered && y + down > 0 && x < width && x + across > 0;
+    });
+  });
+
   const edited = $derived(session.items.find((item): item is BoardText => item.id === editing && item.type === 'text'));
-  const caret = $derived(edited ?? onGrid({ x: spot?.x ?? session.view.x + 80 / session.view.zoom, y: (spot?.y ?? session.view.y + 80 / session.view.zoom) - textSize * lineHeight / 2 }));
+  const caret = $derived(edited ?? onGrid({ x: spot?.x ?? session.view.x + 80 / session.view.zoom, y: (spot?.y ?? session.view.y + (covered + 80) / session.view.zoom) - textSize * lineHeight / 2 }));
 
   type Keys = { metaKey: boolean; ctrlKey: boolean };
   const primaryKey = (event: Keys) => mod === '⌘' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
@@ -341,7 +355,7 @@
     const rect = pane.getBoundingClientRect();
     const { x, y, zoom: old } = session.view;
     const zoom = Math.min(maxZoom, Math.max(minZoom, next));
-    const left = client ? client.clientX - rect.left : rect.width / 2, top = client ? client.clientY - rect.top : rect.height / 2;
+    const left = client ? client.clientX - rect.left : rect.width / 2, top = client ? client.clientY - rect.top : (covered + rect.height) / 2;
     const still = { x: x + left / old, y: y + top / old };
     session.view = { x: still.x - left / zoom, y: still.y - top / zoom, zoom };
     // The pointer didn't move, so it is now over another part of the board.
@@ -359,12 +373,12 @@
     const bounds = boardBounds(session.items, measureText, session.previews);
     if (press || !bounds) return;
     const { width, height } = pane.getBoundingClientRect();
-    const zoom = Math.max(minZoom, Math.min(1, (width - 80) / bounds.width, (height - 160) / bounds.height));
-    session.view = { x: bounds.x + bounds.width / 2 - width / 2 / zoom, y: bounds.y + bounds.height / 2 - (height - 40) / 2 / zoom, zoom };
+    const zoom = Math.max(minZoom, Math.min(1, (width - 80) / bounds.width, (height - covered - 160) / bounds.height));
+    session.view = { x: bounds.x + bounds.width / 2 - width / 2 / zoom, y: bounds.y + bounds.height / 2 - (covered + height - 40) / 2 / zoom, zoom };
     if (!placed && !editing) spot = undefined;
   }
 
-  const viewCentre = (): Point => ({ x: session.view.x + width / 2 / session.view.zoom, y: session.view.y + (height - toolbarSpace) / 2 / session.view.zoom });
+  const viewCentre = (): Point => ({ x: session.view.x + width / 2 / session.view.zoom, y: session.view.y + (covered + height - toolbarSpace) / 2 / session.view.zoom });
 
   /** Where a template goes unless a place was chosen: around the pointer, or in the middle of what is showing. */
   export const templatePoint = () => spot ?? viewCentre();
@@ -381,15 +395,15 @@
 
   /** Bring a part of the board into view, moving and zooming out no more than that takes. */
   function show(box: Bounds) {
-    const edge = 24, across = width - edge * 2, down = height - toolbarSpace - edge;
+    const edge = 24, top = covered + edge, across = width - edge * 2, down = height - toolbarSpace - top;
     if (across <= 0 || down <= 0) return;
     const { view } = session, zoom = Math.max(minZoom, Math.min(view.zoom, across / box.width, down / box.height));
     if (zoom < view.zoom) {
-      session.view = { x: box.x + box.width / 2 - width / 2 / zoom, y: box.y + box.height / 2 - (edge + down / 2) / zoom, zoom };
+      session.view = { x: box.x + box.width / 2 - width / 2 / zoom, y: box.y + box.height / 2 - (top + down / 2) / zoom, zoom };
       return;
     }
-    const place = (start: number, from: number, length: number, room: number) => Math.min(from - edge / zoom, Math.max(start, from + length - (edge + room) / zoom));
-    session.view = { x: place(view.x, box.x, box.width, across), y: place(view.y, box.y, box.height, down), zoom };
+    const place = (start: number, from: number, length: number, room: number, edge: number) => Math.min(from - edge / zoom, Math.max(start, from + length - (edge + room) / zoom));
+    session.view = { x: place(view.x, box.x, box.width, across, edge), y: place(view.y, box.y, box.height, down, top), zoom };
   }
 
   /** Add copies of items around a point, and select them so they can be moved and resized together. */
@@ -1007,7 +1021,7 @@
     return !fits;
   }
 
-  function wheel(event: WheelEvent) {
+  export function wheel(event: WheelEvent) {
     if (!press && !event.ctrlKey && !event.metaKey && scrolling(event)) return;
     event.preventDefault();
     if (press) return;
@@ -1030,7 +1044,7 @@
     const rect = pane.getBoundingClientRect();
     const past = (start: number, end: number, low: number, high: number) => start < low ? start - low : Math.max(0, end - high);
     const dx = past(caret.left, caret.left, rect.left + 24, rect.right - 48);
-    const dy = past(caret.top, caret.bottom, rect.top + 16, rect.bottom - 80);
+    const dy = past(caret.top, caret.bottom, rect.top + covered + 16, rect.bottom - 80);
     const { x, y, zoom } = session.view;
     if (dx || dy) session.view = { x: x + dx / zoom, y: y + dy / zoom, zoom };
   }
@@ -1104,6 +1118,7 @@
   // The prop is already empty when the tab closes. A mounted editor keeps one session.
   const opened = untrack(() => session);
   onMount(() => {
+    covered = parseFloat(getComputedStyle(pane).paddingTop) || 0;
     if (!opened.shown) zoomToFit();
     opened.shown = true;
     // Outside the desktop app there is nothing to listen to.
@@ -1122,7 +1137,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the text input inside is the keyboard target) -->
-<div class="board" style:--board-line={lineHeight} class:selecting={tool === 'select'} class:writing={tool === 'text'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={contextMenu} onpointerleave={() => { if (!press) { hover = undefined; over = false; } }} class:ringed={!!ringed}>
+<div class="board" style:--board-line={lineHeight} class:selecting={tool === 'select'} class:writing={tool === 'text'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={contextMenu} onpointerleave={() => { if (!press) { hover = undefined; over = false; } }} class:ringed={!!ringed} class:underlaps>
   {#if grid}<svg class="grid" class:dots={options.gridStyle === 'dots'} aria-hidden="true"><path d={grid.minor} style:opacity={grid.fade * (options.gridStyle === 'dots' ? .8 : .45)} /><path d={grid.major} style:opacity=".9" /></svg>{/if}
   <div class="board-items" style:transform={`scale(${session.view.zoom}) translate(${-session.view.x}px, ${-session.view.y}px)`}>
     {#each shown as item (item.id)}
@@ -1201,7 +1216,8 @@
 </div>
 
 <style>
-  .board { position: absolute; inset: 0; overflow: clip; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+  /* The padding moves nothing. It tells the script how much the titlebar covers. */
+  .board { position: absolute; inset: 0; padding-top: var(--workspace-top-edge, 0px); overflow: clip; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
   .board-items { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0; }
   .board-items > svg { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
   .board-text, .board-input { position: absolute; margin: 0; padding: 0; border: 0; font-family: var(--font); line-height: var(--board-line); letter-spacing: normal; white-space: pre; }
@@ -1283,13 +1299,13 @@
   .board-input.idle { opacity: 0; }
   .board :global(.board-tip) { position: absolute; z-index: 2; display: flex; align-items: center; gap: 6px; width: max-content; max-width: calc(100% - 16px); padding: 5px 8px; border-radius: 7px; color: var(--ink); font-size: 12px; pointer-events: none; }
   .board :global(.board-tip kbd) { padding: 2px 4px; border-radius: 4px; background: var(--teal-wash); color: var(--muted); }
-  .board-hint { position: absolute; inset: 45% 0 auto; margin: 0; text-align: center; color: var(--faint); font-size: 14px; pointer-events: none; }
+  .board-hint { position: absolute; inset: calc(45% + var(--workspace-top-edge, 0px) * .55) 0 auto; margin: 0; text-align: center; color: var(--faint); font-size: 14px; pointer-events: none; }
   .board-tools { position: absolute; bottom: 20px; left: 50%; translate: -50%; display: flex; gap: 2px; padding: 4px; border-radius: 12px; cursor: default; }
   .board-tools button { display: grid; place-items: center; width: 32px; height: 28px; border-radius: 8px; color: var(--muted); }
   .board-tools.zoom { left: 20px; translate: none; }
   .board-tools.zoom button { width: 26px; }
   .board-tools.zoom .percent { width: 44px; font-size: 12px; font-variant-numeric: tabular-nums; }
   .board-tools button:enabled:hover { background: var(--teal-wash); color: var(--ink); }
-  .board-problem { position: absolute; inset: 12px 12px auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 24px); margin-inline: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--danger); cursor: default; }
+  .board-problem { position: absolute; inset: calc(var(--workspace-top-edge, 0px) + 12px) 12px auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 24px); margin-inline: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--danger); cursor: default; }
   .board-problem button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); }
 </style>

@@ -153,4 +153,6 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - The highlight color picker now also opens when `=` wraps selected text; Obsidian only opens it at the caret. A second `=` no longer nests another pair, and a color picked before existing text no longer closes the highlight early. Verify with `scripts/highlight-colors.js` and `src/caret-completions.test.ts`.
 
+- Whiteboards run under the titlebar, which is clear until an item or the grid passes beneath it (`underlaps` in `BoardEditor.svelte`). Fitting, carets, menus and messages keep clear of it (`covered`), and scrolling over it pans the board. Verify with `scripts/board-templates.js`.
+
 - Whiteboard templates are ordinary boards in one per-vault folder (`templateFolder` in `src/file-locations.ts`, `Templates` by default). `src/board-templates.ts` finds and names them and rebases their relative links; `Workspace.svelte` holds the picker and the save dialog (`TemplateName.svelte`), and `insertItems` in `BoardEditor.svelte` copies the items in as one undo step and selects them. Unsaved edits to a template open in another tab are included. Verify with `scripts/board-templates.js` and `src/board-templates.test.ts`.

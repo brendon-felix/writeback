@@ -32,6 +32,7 @@ async (page) => page.evaluate(async () => {
   const { default: Workspace } = await import('/src/Workspace.svelte');
   const key = `writeback.layout.1.vault:${vault.root}`, locationKey = `${key}.file-locations`;
   localStorage.removeItem(key);
+  localStorage.removeItem('writeback.board');
   localStorage.setItem(locationKey, JSON.stringify({ templateFolder: 'Kit' }));
   const app = mount(Workspace, { target: document.getElementById('app') });
   const find = selector => document.querySelector(selector);
@@ -59,6 +60,22 @@ async (page) => page.evaluate(async () => {
     (await wait(() => [...document.querySelectorAll('.rail button')].find(button => button.textContent.trim() === 'Main'), 'The board is not listed')).click();
     await wait(board, 'The board did not open');
     await wait(() => find('[data-board-text]'), 'The board is empty');
+
+    // The board runs under the titlebar, which is clear until something on the board passes beneath it.
+    const bar = find('.window-bar'), edge = find('.top-edge'), text = () => find('[data-board-text]').getBoundingClientRect();
+    const covered = edge.getBoundingClientRect().bottom, clear = () => getComputedStyle(edge).backgroundColor === 'rgba(0, 0, 0, 0)';
+    const pan = (target, deltaY) => target.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY }));
+    assert(board().getBoundingClientRect().top === find('.note-pane').getBoundingClientRect().top, 'The board does not reach under the titlebar');
+    assert(text().top >= covered && !find('.board.underlaps'), 'The board opened with its text under the titlebar');
+    const hovered = bar.matches(':hover');
+    if (!hovered) assert(clear(), 'The titlebar is not clear at rest');
+    const start = text().top, distance = start - 20;
+    pan(bar, distance);
+    await wait(() => find('.board.underlaps') && Math.abs(text().top - 20) < 1, 'Scrolling over the titlebar did not pan the board under it');
+    assert(!clear(), 'The titlebar is not glass over the board');
+    pan(board(), -distance);
+    await wait(() => !find('.board.underlaps'), 'The titlebar did not clear');
+    if (!hovered) assert(clear(), 'The titlebar kept its glass');
 
     // The shortcut opens a picker with only templates and pictures of them.
     alt();
