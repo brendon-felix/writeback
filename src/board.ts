@@ -10,7 +10,7 @@ export { boardColors, colorStyle, darkBoard, isBoard, type BoardColor } from './
 
 // A board is an ordinary SVG picture. Its <metadata> holds the editable
 // strokes and text; the drawing around it is regenerated on every save.
-export const inkPatterns = ['solid', 'dotted', 'dashed'] as const;
+export const inkPatterns = ['solid', 'dashed', 'dotted'] as const;
 export type InkPattern = (typeof inkPatterns)[number];
 /** Solid ink has no pattern at all. */
 export type Pattern = Exclude<InkPattern, 'solid'>;

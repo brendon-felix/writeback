@@ -24,11 +24,11 @@
   };
   const gridLabels = { square: 'Square', isometric: 'Isometric', lines: 'Lines', dots: 'Dots' } as const;
   const edge = 12, gap = 8;
-  const patternLabels: Record<InkPattern, string> = { solid: 'Solid', dotted: 'Dotted', dashed: 'Dashed' };
-  /** Dashes for a line drawn this thick with round caps. */
-  const dashes = (pattern: InkPattern, width: number) => pattern === 'solid' ? undefined : pattern === 'dotted' ? `.01 ${width * 2}` : `${width * 1.5} ${width * 2.25}`;
+  const patternLabels: Record<InkPattern, string> = { solid: 'Solid', dashed: 'Dashed', dotted: 'Dotted' };
   /** How thick the sample on the button is, which has no room for the real size of most. */
-  const weight = $derived(Math.min(options.pattern === 'solid' ? 7 : 2.4, 1.6 + Math.sqrt(options.size) * .6));
+  const weight = $derived(Math.min(options.pattern === 'solid' ? 5.5 : 2.6, 1.3 + Math.sqrt(options.size) * .5));
+  /** Whole dashes or dots along the sample, as shares of its length. */
+  const sampleDashes = $derived(options.pattern === 'solid' ? undefined : options.pattern === 'dashed' ? '20 20' : `.01 ${100 / Math.round(15 / weight) - .01}`);
   /** The step nearest to a thickness, which another app may have chosen. */
   const step = $derived(thicknesses.reduce<number>((best, size, i) => Math.abs(size - options.size) < Math.abs(thicknesses[best] - options.size) ? i : best, 0));
   const shownSize = $derived(mixed.has('size') ? 'Mixed' : `${options.size} px`);
@@ -133,8 +133,8 @@
     <button type="button" class="tool" aria-label="Shape" {...tip('Shape', 'S')} aria-pressed={tool === 'shape'} data-menu="shape" aria-expanded={menu === 'shape'} onclick={event => choose('shape', event)}>{@render glyph(shapePaths[options.shape])}</button>
     <button type="button" class="tool" aria-label="Erase" {...tip('Erase', 'E')} aria-pressed={tool === 'erase'} onclick={() => pick('erase')}><Eraser size={16} /></button>
     <span class="divider"></span>
-    <button type="button" class="tool" aria-label="Colour and stroke" {...tip('Colour and stroke', '1–6', '[', ']')} data-menu="style" aria-expanded={menu === 'style'} onclick={event => toggle('style', event)}>
-      <svg width="22" height="18" viewBox="0 0 22 18" fill="none" stroke-width={weight} stroke-dasharray={dashes(options.pattern, weight)} stroke-linecap="round" style:stroke={colorStyle(color)} aria-hidden="true"><path d="M4 12C7 3 10 5 11 9S15 15 18 6" /></svg></button>
+    <button type="button" class="tool sample" aria-label="Colour and stroke" {...tip('Colour and stroke', '1–6', '[', ']')} data-menu="style" aria-expanded={menu === 'style'} onclick={event => toggle('style', event)}>
+      <svg width="30" height="16" viewBox="0 0 30 16" fill="none" stroke-width={weight} stroke-dasharray={sampleDashes} stroke-linecap="round" style:stroke={colorStyle(color)} aria-hidden="true"><path pathLength="100" d="M3 9.5C8 5.5 11.5 6.3 15 8S22 10.5 27 6.5" /></svg></button>
     <span class="divider"></span>
     <button type="button" class="tool" aria-label="Grid" {...tip('Grid and snapping', `${mod} '`)} aria-pressed={options.grid} data-menu="grid" aria-expanded={menu === 'grid'} onclick={event => toggle('grid', event)}><Grid3x3 size={16} /></button>
     {#if onTemplate}<button type="button" class="tool" aria-label="Insert template" {...tip('Insert template', `${alt} T`)} onclick={() => { open = undefined; onTemplate(); }}><LayoutTemplate size={16} /></button>{/if}
@@ -213,6 +213,7 @@
   button[aria-pressed='true']:enabled:hover { background: color-mix(in srgb, var(--teal) 24%, transparent); color: var(--teal); }
   .divider { width: 1px; margin: 4px; background: var(--line); }
   .swatch { width: 16px; height: 16px; border-radius: 50%; }
+  .sample { width: 38px; }
   .style { display: grid; gap: 4px; padding: 6px; border-radius: 12px; }
   .choices { display: flex; gap: 2px; }
   .choices .tool { flex: 1 0 32px; }
