@@ -8,6 +8,7 @@
   import { dismissBackdrop } from './dismiss-backdrop';
   import { snippetLimit } from './html-style';
   import { gallerySizes, gallerySizePreset, type GallerySize } from './gallery-size';
+  import { themePreference, type ThemePreference } from './theme.svelte';
   import type { PropertyDisplay } from './property-preview';
   import type { WorkspaceInfo } from './native';
   import { defaultTemplateFolder, type FileLocation, type FileLocations } from './file-locations';
@@ -27,6 +28,7 @@
     fileLocations: FileLocations; vaultFolders: string[]; onFileLocationsChange: (locations: FileLocations) => void;
     live: boolean; modal: boolean; lineNumbers: boolean; spellcheck: boolean; propertiesMode: PropertyDisplay;
     editorFontSize: number; defaultFontSize: number; readableWidth: boolean; canResetWidth: boolean; focusMode: boolean;
+    theme: ThemePreference; onTheme: (value: ThemePreference) => void;
     imageBackgroundBlending: boolean; onImageBackgroundBlending: () => void;
     gallerySize: GallerySize; onGallerySize: (size: GallerySize) => void;
     snippetDraft: string; snippetMessage: string; vaults: readonly { root: string; label: string }[];
@@ -40,7 +42,7 @@
     dialog = $bindable(), section = $bindable(), mod, workspace, fileLocations, vaultFolders, onFileLocationsChange,
     live, modal, lineNumbers, spellcheck, propertiesMode,
     editorFontSize, defaultFontSize, readableWidth, canResetWidth, focusMode, snippetDraft = $bindable(), snippetMessage,
-    imageBackgroundBlending, onImageBackgroundBlending,
+    theme, onTheme, imageBackgroundBlending, onImageBackgroundBlending,
     gallerySize, onGallerySize, vaults, onClose, onLive, onVim, onLineNumbers, onSpellcheck, onPropertiesMode, onFontSize,
     onReadableWidth, onResetWidth, onFocusMode, onOpenVault, onOpenPreview, onSwitchVault, onApplySnippet, aiPanel, syncPanel,
   }: Props = $props();
@@ -206,6 +208,11 @@
             </select>
           </div>
         {:else if section === 'appearance'}
+          <div class="row"><div><label for="settings-theme"><strong>Theme</strong></label><small>Applies to every vault</small></div>
+            <select class="control" id="settings-theme" value={theme} onchange={(event) => onTheme(themePreference(event.currentTarget.value))}>
+              <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+            </select>
+          </div>
           <div class="row"><div><label for="settings-font-size"><strong>Text size</strong></label></div>
             <div class="size-control">
               {#if editorFontSize !== defaultFontSize}<button class="control" onclick={() => reset(() => onFontSize(defaultFontSize), '#settings-font-size')}>Reset text size</button>{/if}

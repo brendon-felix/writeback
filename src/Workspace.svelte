@@ -84,6 +84,7 @@
   import { insertMarkdownLink } from './markdown-link';
   import { scrollEditorHeader } from './smooth-scroll';
   import { htmlSnippet } from './html-style';
+  import { chooseTheme, darkMode, theme, type ThemePreference } from './theme.svelte';
   import Settings, { type SettingsSection } from './Settings.svelte';
   import SyncOnboarding from './SyncOnboarding.svelte';
   import EncryptedSyncSetup from './EncryptedSyncSetup.svelte';
@@ -397,6 +398,9 @@
     });
     return () => { current = false; };
   });
+  function setAppTheme(preference: ThemePreference) {
+    void chooseTheme(preference).catch(() => { error = 'Could not change the theme.'; });
+  }
   const imageBackgroundBlendingKey = 'writeback.image-background-blending';
   function readImageBackgroundBlending() {
     try { return localStorage.getItem(imageBackgroundBlendingKey) !== 'false'; }
@@ -1650,6 +1654,8 @@
       { id: 'vim-mode', label: modal ? 'Disable Vim Editing' : 'Enable Vim Editing', run: toggleVim },
       { id: 'line-numbers', label: 'Toggle Line Numbers', run: toggleLineNumbers },
       { id: 'spellcheck', label: spellcheck ? 'Disable Spellcheck' : 'Enable Spellcheck', run: toggleSpellcheck },
+      { id: 'toggle-light-dark', label: darkMode.current ? 'Switch to Light Mode' : 'Switch to Dark Mode', keywords: 'toggle light dark mode theme appearance', run: () => setAppTheme(darkMode.current ? 'light' : 'dark') },
+      ...(theme.preference !== 'system' ? [{ id: 'system-theme', label: 'Use System Theme', keywords: 'light dark mode appearance automatic', run: () => setAppTheme('system') }] : []),
       { id: 'readable-width', label: readableWidth ? 'Use Full Editor Width' : 'Use Readable Editor Width', keywords: 'toggle readable line length', run: toggleReadableWidth },
       ...(editorFontSize < 28 ? [{ id: 'font-larger', label: 'Increase Editor Font Size', run: () => setEditorFont(editorFontSize + 1) }] : []),
       ...(editorFontSize > 10 ? [{ id: 'font-smaller', label: 'Decrease Editor Font Size', run: () => setEditorFont(editorFontSize - 1) }] : []),
@@ -4225,6 +4231,7 @@
   <Settings bind:dialog={settings} bind:section={settingsSection} {mod} workspace={workspaceInfo}
     {fileLocations} {vaultFolders} onFileLocationsChange={setFileLocations}
     {live} {modal} {lineNumbers} {spellcheck} {propertiesMode} {editorFontSize} {defaultFontSize} {readableWidth} {focusMode}
+    theme={theme.preference} onTheme={setAppTheme}
     {imageBackgroundBlending} onImageBackgroundBlending={toggleImageBackgroundBlending}
     {gallerySize} onGallerySize={(size) => { gallerySize = size; persistLayout(); }}
     canResetWidth={editorWidth !== defaultEditorWidth} bind:snippetDraft {snippetMessage}

@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:event:default",
+    "core:app:allow-set-app-theme",
     "clipboard-manager:allow-write-text",
     "core:window:allow-start-dragging",
     "core:window:allow-toggle-maximize",

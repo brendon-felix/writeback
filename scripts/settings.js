@@ -10,13 +10,16 @@ async (page) => page.evaluate(async () => {
   const layout = vault => JSON.parse(localStorage.getItem(key(vault)));
   const initial = { active: note.id, tabs: [note.id], live: true, modal: false, lineNumbers: false, spellcheck: false, rail: true };
   const blendingKey = 'writeback.image-background-blending';
-  const keys = [key(a), key(b), `${key(a)}.properties-mode`, `${key(b)}.properties-mode`, `${key(a)}.file-locations`, `${key(b)}.file-locations`, blendingKey];
+  const themeKey = 'writeback.theme';
+  const themes = [];
+  const keys = [themeKey, key(a), key(b), `${key(a)}.properties-mode`, `${key(b)}.properties-mode`, `${key(a)}.file-locations`, `${key(b)}.file-locations`, blendingKey];
   const backup = new Map(keys.map(key => [key, localStorage.getItem(key)]));
   for (const storageKey of keys) localStorage.removeItem(storageKey);
   for (const vault of [a, b]) localStorage.setItem(key(vault), JSON.stringify(initial));
   let workspace = a;
   const creations = [];
   mockIPC((command, args) => {
+    if (command === 'plugin:app|set_app_theme') { themes.push(args.theme); return; }
     if (command === 'get_workspace') return workspace;
     if (command === 'choose_workspace') return workspace = workspace === a ? b : a;
     if (command === 'vault_catalog') return { notes: [note], folders: ['Inbox'] };
@@ -97,6 +100,9 @@ async (page) => page.evaluate(async () => {
     assert(blending().getAttribute('aria-checked') === 'true' && rootBlending() === null, 'Image background blending was not on by default');
     blending().click();
     await wait(() => blending().getAttribute('aria-checked') === 'false' && rootBlending() === 'off', 'Disabling blending did not update the document root');
+    assert(setting('theme').value === 'system', 'Theme did not follow the system by default');
+    for (const value of ['dark', 'light', 'system']) input('theme', value, 'change');
+    assert(JSON.stringify(themes) === '["dark","light",null]' && localStorage.getItem(themeKey) === 'system', 'Theme choices were not applied and saved');
     const size = dialog().querySelector('input[type=number]');
     size.value = '99';
     size.dispatchEvent(new Event('change', { bubbles: true }));
@@ -107,6 +113,13 @@ async (page) => page.evaluate(async () => {
     assert(layout(a).readableWidth === false, 'Readable width preference did not save');
     dialog().querySelector('[aria-label="Close settings"]').click();
     await wait(() => !dialog() && document.activeElement === launcher, 'Closing did not return focus to the sidebar');
+    keypress('k', { [accel]: true });
+    const themeCommand = await wait(() => [...document.querySelectorAll('.command-palette [role="option"]')].find(item => /Switch to (Light|Dark) Mode/.test(item.textContent)), 'Palette has no light/dark command');
+    const target = themeCommand.textContent.includes('Dark') ? 'dark' : 'light';
+    themeCommand.click();
+    await wait(() => themes.at(-1) === target && localStorage.getItem(themeKey) === target, 'Palette did not switch the theme');
+    await wait(() => !document.querySelector('.command-palette'), 'Palette did not close');
+    launcher.focus();
     keypress('?');
     await wait(() => selected('shortcuts') && document.activeElement === tab('shortcuts'), '? did not land directly in Shortcuts');
     dialog().dispatchEvent(new Event('cancel', { cancelable: true }));

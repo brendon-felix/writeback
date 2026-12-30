@@ -61,7 +61,7 @@ Use the **Back / Forward** arrows beside the breadcrumbs to revisit notes, headi
 
 ### Settings
 
-Open **Settings** from the sidebar, the command palette, or `⌘,` / `Ctrl+,`. **General** shows the current workspace and lets you switch vaults. **Editor** and **Appearance** control Live Preview, Vim, line numbers, spellcheck, Properties, text size, and readable width. These preferences are saved per workspace; **Image background blending** in **Appearance** is app-wide and on by default. Focus Mode is temporary. Press `?` outside text fields to open **Shortcuts** directly. **Advanced** holds the workspace’s HTML CSS snippet.
+Open **Settings** from the sidebar, the command palette, or `⌘,` / `Ctrl+,`. **General** shows the current workspace and lets you switch vaults. **Editor** and **Appearance** control Live Preview, Vim, line numbers, spellcheck, Properties, text size, and readable width. These preferences are saved per workspace; **Theme** (System, Light or Dark) and **Image background blending** in **Appearance** are app-wide. The command palette can also switch between light and dark mode. Focus Mode is temporary. Press `?` outside text fields to open **Shortcuts** directly. **Advanced** holds the workspace’s HTML CSS snippet.
 
 ### AI completion
 
