@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, Eraser, Grid3x3, LayoutTemplate, MousePointer2, MoveLeft, MoveRight, MoveUpRight, Pencil, Redo2, Type, Undo2 } from 'lucide-svelte';
+  import { Check, Eraser, Grid3x3, LayoutTemplate, MousePointer2, MoveLeft, MoveRight, Pencil, Redo2, Type, Undo2 } from 'lucide-svelte';
   import { boardColors, colorStyle, lineRoutes, shapeKinds, type BoardColor, type LineRoute, type ShapeKind } from './board';
   import { angleStep, gridKinds, gridStyles } from './board-grid';
   import { shapeLabels } from './board-menu';
@@ -47,12 +47,13 @@
     open = open === name ? undefined : name;
   }
 
-  function choose(next: 'line' | 'arrow' | 'shape', event: MouseEvent) {
-    if (next === 'shape' ? tool !== next : tool !== 'line' || arrow !== (next === 'arrow')) {
-      onTool(next);
+  function choose(next: 'line' | 'shape', event: MouseEvent) {
+    if (tool !== next) {
+      // Lines keep the arrows they last had.
+      onTool(next === 'line' && arrow ? 'arrow' : next);
       open = undefined;
     }
-    toggle(next === 'arrow' ? 'line' : next, event);
+    toggle(next, event);
   }
 
   function pick(next: BoardTool) {
@@ -108,11 +109,7 @@
     <button type="button" class="tool" aria-label="Select" {...tip('Select and move', 'V')} aria-pressed={tool === 'select'} onclick={() => pick('select')}><MousePointer2 size={16} /></button>
     <button type="button" class="tool" aria-label="Pen" {...tip('Pen, or hold Shift for a straight line', 'P')} aria-pressed={tool === 'draw'} onclick={() => pick('draw')}><Pencil size={16} /></button>
     <button type="button" class="tool" aria-label="Text" {...tip('Text', 'T')} aria-pressed={tool === 'text'} onclick={() => pick('text')}><Type size={16} /></button>
-    <!-- One menu serves both, centred on the pair so that it stays put when a line becomes an arrow. -->
-    <span class="pair" data-menu="line">
-      <button type="button" class="tool" aria-label="Line" {...tip('Line', 'L')} aria-pressed={tool === 'line' && !arrow} aria-expanded={menu === 'line' && !arrow} onclick={event => choose('line', event)}>{@render glyph(routePaths.straight)}</button>
-      <button type="button" class="tool" aria-label="Arrow" {...tip('Arrow', 'A')} aria-pressed={tool === 'line' && arrow} aria-expanded={menu === 'line' && arrow} onclick={event => choose('arrow', event)}><MoveUpRight size={16} /></button>
-    </span>
+    <button type="button" class="tool" aria-label="Line or arrow" {...tip('Line or arrow', 'L', 'A')} aria-pressed={tool === 'line'} data-menu="line" aria-expanded={menu === 'line'} onclick={event => choose('line', event)}>{@render glyph('M3 13 13 3M9 21 21 9M13 9h8v8')}</button>
     <button type="button" class="tool" aria-label="Shape" {...tip('Shape', 'S')} aria-pressed={tool === 'shape'} data-menu="shape" aria-expanded={menu === 'shape'} onclick={event => choose('shape', event)}>{@render glyph(shapePaths[options.shape])}</button>
     <button type="button" class="tool" aria-label="Erase" {...tip('Erase', 'E')} aria-pressed={tool === 'erase'} onclick={() => pick('erase')}><Eraser size={16} /></button>
     <span class="divider"></span>
@@ -182,7 +179,6 @@
 <style>
   .board-tools { position: absolute; z-index: 1; bottom: 20px; left: 50%; translate: -50%; width: max-content; max-width: calc(100% - 24px); cursor: default; }
   .bar, .palette { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 4px; border-radius: 12px; }
-  .pair { display: flex; gap: 2px; }
   .tool { display: grid; place-items: center; width: 32px; height: 28px; border-radius: 8px; color: var(--muted); }
   button[aria-pressed='true'] { background: var(--teal-wash); color: var(--teal); }
   button[aria-pressed='mixed'] { box-shadow: inset 0 0 0 1px var(--ring); color: var(--teal); }

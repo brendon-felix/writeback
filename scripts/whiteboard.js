@@ -130,7 +130,7 @@ async (page) => page.evaluate(async () => {
     assert(last().width === last().height && last().width > 0, 'Shift did not keep the sides equal');
 
     // Arrows that attach, and follow.
-    await press('Arrow'); await press('Curve');
+    await press('Line or arrow'); await press('Curve');
     await drag([403, 141], [558, 146]);
     const arrow = last().id;
     assert(last().type === 'line' && last().from?.id === left && last().to?.id === right && last().from.side === 'right' && last().to.side === 'left' && last().head, 'An arrow did not attach at both ends');
@@ -170,9 +170,10 @@ async (page) => page.evaluate(async () => {
     await click([find(right).x + find(right).width / 2, find(right).y]);
     await key('r', { code: 'KeyR' });
     assert(isOn('Shape') && find(right).kind === 'ellipse', 'The rectangle shortcut changed the selected ellipse');
-    for (const [letter, name] of [['v', 'Select'], ['e', 'Erase'], ['l', 'Line'], ['a', 'Arrow'], ['t', 'Text'], ['p', 'Pen']]) {
+    for (const [letter, name] of [['v', 'Select'], ['e', 'Erase'], ['l', 'Line or arrow'], ['a', 'Line or arrow'], ['t', 'Text'], ['p', 'Pen']]) {
       await key(letter, { code: `Key${letter.toUpperCase()}` });
       assert(isOn(name), `${letter} did not choose ${name}`);
+      if ('la'.includes(letter)) assert(JSON.parse(localStorage.getItem('writeback.board')).head === (letter === 'a'), `${letter} chose the wrong kind of line`);
     }
     await key(']', { code: 'BracketRight' });
     assert(JSON.parse(localStorage.getItem('writeback.board')).size === 14, 'The thickness shortcut did not work');
@@ -209,12 +210,11 @@ async (page) => page.evaluate(async () => {
     await press('Colour'); await press('Red');
     assert(['one', 'two'].every(id => find(id).color === 'red') && menu() === 'Line options', 'Colouring lost the group or its menu');
     // An arrow without arrows is a line, for what comes next as well as the selection.
-    const expanded = name => target.querySelector(`.board-tools [aria-label="${name}"]`).getAttribute('aria-expanded') === 'true';
     if (find('one').head) await press('Arrow at end');
     if (find('one').tail) await press('Arrow at start');
-    assert(expanded('Line') && !expanded('Arrow'), 'Removing both arrows did not make plain lines');
+    assert(!find('one').head && !find('one').tail && menu() === 'Line options', 'Removing both arrows did not make plain lines');
     await press('Arrow at end');
-    assert(expanded('Arrow') && !expanded('Line'), 'Adding an arrow did not make arrows');
+    assert(find('one').head && menu() === 'Line options', 'Adding an arrow did not make arrows');
 
     // Context menus suit what is under the pointer and the whole selection.
     const context = async at => { shownMenu = undefined; pointer('contextmenu', at, { button: 2 }); await settle(); return shownMenu?.map(item => item?.label); };
@@ -254,7 +254,7 @@ async (page) => page.evaluate(async () => {
     // Escape also abandons a line started over text, and typing or undo can't disturb a drag.
     session.add({ id: 'label', type: 'text', color: 'ink', size: 20, x: 600, y: 420, text: 'A label' });
     const amount = session.items.length;
-    await press('Line');
+    await press('Line or arrow');
     await drag([610, 432], [760, 500], {}, false);
     await key('Escape');
     pointer('pointerup', [760, 500]); await settle();
@@ -437,6 +437,11 @@ async (page) => page.evaluate(async () => {
     await press('Pen'); await press('Thickness'); await press('24 px');
     pointer('pointermove', [600, 500], { buttons: 0 }); await settle();
     assert(near(ring.getBoundingClientRect().width, 24 * session.view.zoom), 'The ring does not match the thickness');
+    await drag([300, 500], [700, 560], {}, false);
+    const size = ring.getBoundingClientRect().width;
+    assert(size < 23 * session.view.zoom, `The ring ignored the speed of the pen at ${size}`);
+    pointer('pointerup', [700, 560]); await settle();
+    assert(near(ring.getBoundingClientRect().width, 24 * session.view.zoom), 'The ring did not go back to the chosen thickness');
     return { resizes: true, rotates: true, erasesAnything: true, blendsPictures: true, drawsStraight: true, snaps: true, shapes: true, arrowsAttachAndFollow: true, editsNodes: true };
   } finally { if (!globalThis.keepBoard) await unmount(app); localStorage.removeItem('writeback.board'); }
 })

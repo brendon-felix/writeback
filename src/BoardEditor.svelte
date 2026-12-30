@@ -3,7 +3,7 @@
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
-  import { boardBounds, colorStyle, copyItems, followAnchors, handleScales, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
+  import { boardBounds, colorStyle, copyItems, followAnchors, handleScales, inkRadius, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapePath, strokePath, textBounds, textSize, textOffset, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
   import { Eraser, eraserRadius, type Erasure } from './board-erase';
   import { gridDots, gridLines, gridStep, snapLine, snapRotation, snapToGrid } from './board-grid';
@@ -626,7 +626,12 @@
 
   /** The ring shows what the pen or eraser will mark. It is moved directly, so that it keeps up with the pointer. */
   const ringed = $derived(!over ? undefined : tool === 'erase' || rubbing ? 'erase' : tool === 'draw' ? 'draw' : undefined);
-  const ringSize = $derived(ringed === 'erase' ? eraserRadius * 2 : Math.max(4, options.size * session.view.zoom));
+  const ringSize = $derived.by(() => {
+    if (ringed === 'erase') return eraserRadius * 2;
+    // While drawing, it is as wide as the newest ink, which pressure and speed change.
+    if (live?.type === 'stroke') return Math.max(1, inkRadius(live, live.points.at(-1)![2]) * 2 * session.view.zoom);
+    return Math.max(4, options.size * session.view.zoom);
+  });
   function moveRing(event: PointerEvent) {
     const rect = pane.getBoundingClientRect();
     ring.style.translate = `calc(${event.clientX - rect.left}px - 50%) calc(${event.clientY - rect.top}px - 50%)`;
