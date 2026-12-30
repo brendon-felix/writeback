@@ -8,6 +8,8 @@ mod chrome;
 mod desktop_files;
 mod known_vaults;
 mod local_files;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod pen;
 mod rename_links;
 mod search;
 mod search_query;
@@ -1383,6 +1385,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(main) = app.get_webview_window("main") {
                 chrome::apply(&main)?;
+            }
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if let Some(main) = app.get_webview_window("main") {
+                pen::watch(&main)?;
             }
             let data = app.path().app_local_data_dir()?;
             let workspace = Workspace::load(&data).map_err(std::io::Error::other)?;

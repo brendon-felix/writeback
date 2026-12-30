@@ -9,6 +9,7 @@ export { boardColors, colorStyle, darkBoard, isBoard, type BoardColor } from './
 // A board is an ordinary SVG picture. Its <metadata> holds the editable
 // strokes and text; the drawing around it is regenerated on every save.
 export type BoardPoint = [x: number, y: number, pressure: number];
+/** `pressure` means the points say how thick the ink is, from a pen's pressure or the speed of the hand. Older strokes without it get theirs from the distance between points. */
 export type BoardStroke = { id: string; type: 'stroke'; color: BoardColor; size: number; pressure: boolean; points: BoardPoint[] };
 /** Text wraps at `width` if it has one. `height` is only for a lone box, such as a note, which scrolls if it holds more. */
 export type BoardText = { id: string; type: 'text'; color: BoardColor; size: number; x: number; y: number; text: string; width?: number; height?: number };
@@ -47,21 +48,62 @@ export const isBlank = (item: BoardItem) => item.type === 'text' && textLines(it
 
 const round = (value: number) => Math.round(value * 10) / 10;
 
-const outlines = new WeakMap<BoardStroke, string>();
-export function strokePath(stroke: BoardStroke, last = true): string {
-  const known = last && outlines.get(stroke);
-  if (known) return known;
-  const outline = getStroke(stroke.points, {
-    size: stroke.size, thinning: .55, smoothing: .5, streamline: .4, simulatePressure: !stroke.pressure, last,
+const thinning = .7;
+/** Half the width of the ink at a point. */
+const inkRadius = ({ size, pressure }: BoardStroke, value: number) => pressure ? size * (.5 - thinning * (.5 - value)) : size / 2;
+
+/**
+ * Where a pen pressed much harder than just before or after, such as a dot or a
+ * pause. An outline only follows movement, so it would forget that ink.
+ */
+function pools(stroke: BoardStroke): { x: number; y: number; r: number }[] {
+  const spots: { x: number; y: number; r: number; along: number }[] = [];
+  for (const [x, y, value] of stroke.points) {
+    const r = inkRadius(stroke, value), last = spots.at(-1), moved = last ? Math.hypot(x - last.x, y - last.y) : 0;
+    // Readings in one place leave the widest mark any of them made.
+    if (last && moved < stroke.size * .05) last.r = Math.max(last.r, r);
+    else spots.push({ x, y, r, along: (last?.along ?? 0) + moved });
+  }
+  const found: typeof spots = [];
+  spots.forEach((spot, i) => {
+    const bare = (step: number) => {
+      for (let j = i + step; spots[j] && Math.abs(spots[j].along - spot.along) < spot.r; j += step)
+        if (spots[j].r < Math.sqrt(spot.r ** 2 - (spots[j].along - spot.along) ** 2) - spot.r * .1) return true;
+      return false;
+    };
+    if (spots.length > 1 && !bare(1) && !bare(-1)) return;
+    const covers = (a: typeof spot, b: typeof spot) => Math.hypot(a.x - b.x, a.y - b.y) + b.r <= a.r + .05;
+    if (found.length && covers(found.at(-1)!, spot)) return;
+    while (found.length && covers(spot, found.at(-1)!)) found.pop();
+    found.push(spot);
   });
-  if (!outline.length) return '';
-  // Join the midpoints of the outline with quadratic curves.
+  return found;
+}
+
+/** Join the midpoints of an outline with quadratic curves. */
+function smooth(outline: number[][]): string {
   const mid = (i: number) => {
     const [ax, ay] = outline[i], [bx, by] = outline[(i + 1) % outline.length];
     return `${round((ax + bx) / 2)} ${round((ay + by) / 2)}`;
   };
-  const path = `M${mid(outline.length - 1)}${outline.map(([x, y], i) => `Q${round(x)} ${round(y)} ${mid(i)}`).join('')}Z`;
-  if (last) outlines.set(stroke, path);
+  return `M${mid(outline.length - 1)}${outline.map(([x, y], i) => `Q${round(x)} ${round(y)} ${mid(i)}`).join('')}Z`;
+}
+
+const outlines = new WeakMap<BoardStroke, string>();
+export function strokePath(stroke: BoardStroke): string {
+  const known = outlines.get(stroke);
+  if (known) return known;
+  const outline = getStroke(stroke.points, {
+    // `last` keeps the tip under the pen while drawing, rather than trailing behind it.
+    size: stroke.size, thinning: stroke.pressure ? thinning : .55, smoothing: .5, streamline: .4, simulatePressure: !stroke.pressure, last: true,
+  });
+  if (!outline.length) return '';
+  const spots = stroke.pressure ? pools(stroke) : [];
+  // They turn the same way as the outline, so that overlaps stay filled.
+  const discs = spots.map(({ x, y, r }) => smooth(Array.from({ length: 16 }, (_, i) => [x + r * 1.01 * Math.cos(i * Math.PI / 8), y + r * 1.01 * Math.sin(i * Math.PI / 8)])));
+  const dot = spots.length === 1 && stroke.points.every(([x, y, value]) => Math.hypot(x - spots[0].x, y - spots[0].y) + inkRadius(stroke, value) <= spots[0].r + stroke.size * .05);
+  const path = (dot ? '' : smooth(outline)) + discs.join('');
+  outlines.set(stroke, path);
   return path;
 }
 
@@ -234,7 +276,6 @@ export function boardBounds(items: readonly BoardItem[], measure?: MeasureText, 
 
 /** Whether a stroke's ink comes within `reach` of the line from a to b. */
 export function strokeTouches(stroke: BoardStroke, a: { x: number; y: number }, b: { x: number; y: number }, reach: number): boolean {
-  const limit = reach + stroke.size / 2;
   const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / Math.max(1, reach)));
   const { points } = stroke;
   for (let step = 0; step <= steps; step++) {
@@ -243,7 +284,7 @@ export function strokeTouches(stroke: BoardStroke, a: { x: number; y: number }, 
       const [px, py] = points[i], [qx, qy] = points[Math.min(i + 1, points.length - 1)];
       const dx = qx - px, dy = qy - py;
       const t = Math.max(0, Math.min(1, ((x - px) * dx + (y - py) * dy) / (dx * dx + dy * dy || 1)));
-      if (Math.hypot(x - px - t * dx, y - py - t * dy) <= limit) return true;
+      if (Math.hypot(x - px - t * dx, y - py - t * dy) <= reach + inkRadius(stroke, Math.max(points[i][2], points[Math.min(i + 1, points.length - 1)][2]))) return true;
     }
   }
   return false;
@@ -507,7 +548,7 @@ function saved(item: BoardItem) {
   if (item.type === 'shape') return { ...item, x: round(item.x), y: round(item.y), width: round(item.width), height: round(item.height) };
   if (item.type === 'line') return mapAnchors({ ...item, nodes: item.nodes.map(({ x, y }) => ({ x: round(x), y: round(y) })) },
     anchor => ({ ...anchor, at: Math.round(anchor.at * 1e4) / 1e4 }));
-  // Points are flat [x, y, pressure, …] lists; pressure is left out unless a pen supplied it.
+  // Points are flat [x, y, pressure, …] lists; pressure is left out of older strokes that have none.
   return { ...item, points: item.points.flatMap(([x, y, p]) => item.pressure ? [round(x), round(y), Math.round(p * 100) / 100] : [round(x), round(y)]) };
 }
 

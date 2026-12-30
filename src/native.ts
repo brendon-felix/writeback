@@ -2,6 +2,7 @@ import type { SearchSort } from './search-options';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { WorkspaceShortcut } from './shortcuts';
+import type { PenSample } from './pen-ink';
 import type { TrashDestination } from './file-locations';
 
 export type NoteSummary = { id: string; title: string; group: 'Workspace' | 'Capture' | 'Files'; modifiedMs: number; createdMs?: number; path?: string; attachment?: boolean; generic?: boolean };
@@ -78,6 +79,7 @@ export const desktop = {
   browseFile: (relativeTo: string | null) => invoke<Note | null>('browse_local_file', { relativeTo }),
   pendingFiles: () => invoke<{ notes: Note[]; errors: string[] }>('pending_local_files'),
   onFilesOpened: (receive: () => void) => listen('local-files-opened', receive),
+  onPenSample: (receive: (sample: PenSample) => void) => listen<PenSample>('pen-sample', ({ payload }) => receive(payload)),
   onVaultFilesChanged: (receive: (root: string) => void) => listen<string>('vault-files-changed', ({ payload }) => receive(payload)),
   onBrowseRequested: (receive: () => void) => listen('browse-file-requested', receive),
   onShortcut: (receive: (shortcut: WorkspaceShortcut) => void) => listen<WorkspaceShortcut>('workspace-shortcut', ({ payload }) => receive(payload)),

@@ -13,6 +13,8 @@
   import { tip, tooltips } from './board-tooltip';
   import { loadOptions, saveOptions, thicknesses, type BoardOptions, type BoardTool } from './board-options';
   import { embedKind, embedPicture, embedTarget, styleClass, textLines, textRows, type TextLine, type TextLink, type TextRun } from './board-text';
+  import { Ink, TabletPen, type InkSample, type PenContact } from './pen-ink';
+  import { desktop } from './native';
   import { taskAppearance } from './tasks';
   import { measureText, type BoardSession } from './board-session.svelte';
   import BoardTools from './BoardTools.svelte';
@@ -28,9 +30,14 @@
   let placed = $state(false);
   let spot = $state.raw<{ x: number; y: number }>();
   let live = $state.raw<BoardItem>();
+  let ink = new Ink(false);
+  const tablet = new TabletPen();
+  /** The newest reading of the stroke being drawn, and when it came. */
+  let heard: { sample: InkSample; at: number } | undefined;
+  let holding = 0;
   type Handle = { type: 'resize'; x: number; y: number } | { type: 'node' | 'middle'; index: number };
   type End = { point: Point; anchor?: Anchor };
-  let press: { id: number; x: number; y: number; text?: string; offset?: number; link?: TextLink; task?: number; embed?: { id: string; at: number; source: string }; mode?: 'move' | 'marquee' | 'erase' | 'handle'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean; grabbed?: boolean;
+  let press: { id: number; x: number; y: number; first?: InkSample; contact?: PenContact; text?: string; offset?: number; link?: TextLink; task?: number; embed?: { id: string; at: number; source: string }; mode?: 'move' | 'marquee' | 'erase' | 'handle'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean; grabbed?: boolean;
     handle?: Handle; frame?: Bounds; last?: { at: Point; keys: Keys & { shiftKey: boolean } }; start?: End; items?: readonly BoardItem[] } | undefined;
 
   let toolbar = $state<ReturnType<typeof BoardTools>>();
@@ -558,10 +565,11 @@
   let clicked: { hit?: string; time: number } = { time: 0 };
 
   function down(event: PointerEvent) {
-    const rubber = event.button === 5; // The other end of some pens.
+    const contact = tablet.press(event);
+    const rubber = event.button === 5 || !!contact?.eraser; // The other end of some pens.
     if (press || event.button !== 0 && !rubber || editing && event.target instanceof Node && input?.view.dom.contains(event.target)) return;
     if (mod === '⌘' && event.ctrlKey && event.pointerType === 'mouse') return; // A right-click on a Mac.
-    const pen = event.pointerType === 'pen';
+    const pen = event.pointerType === 'pen' || !!contact;
     const target = event.target instanceof Element ? event.target : undefined;
     const erasing = rubber || tool === 'erase';
     const block = pen && tool !== 'select' || erasing ? undefined : target?.closest<HTMLElement>('[data-board-embed]');
@@ -607,18 +615,47 @@
     chosen = new Set();
     const text = target?.closest<HTMLElement>('[data-board-text]')?.dataset.boardText;
     // A pen writes over text; a mouse or finger selects it.
-    press = { id: event.pointerId, ...at, text: pen || embed ? undefined : text, offset, link: run?.link, task: run?.task?.at,
+    press = { id: event.pointerId, ...at, first: sampleOf(event), contact, text: pen || embed ? undefined : text, offset, link: run?.link, task: run?.task?.at,
       embed: embed && text ? { id: text, at: Number(embed.dataset.end), source: embed.dataset.boardEmbed! } : undefined,
       start: tool === 'line' && !primaryKey(event) && attachAt(at) || { point: onGrid(at, event) } };
     if (tool !== 'draw') return;
     // A link or checkbox acts on release, unless the pointer moves to select text.
     if (press.text && !press.link && press.task === undefined) editText(press.text, at, offset);
-    if (pen) begin(event, at);
+    if (pen) begin(true);
   }
 
-  function begin(event: PointerEvent, at: { x: number; y: number }) {
-    const pressure = event.pointerType === 'pen';
-    live = { id: crypto.randomUUID(), type: 'stroke', color, size: options.size, pressure, points: [[at.x, at.y, pressure ? Math.min(1, event.pressure) : .5]] };
+  const sampleOf = (event: PointerEvent): InkSample => ({ x: event.clientX, y: event.clientY, pressure: event.pressure, time: event.timeStamp });
+
+  function inked(samples: InkSample[]) {
+    if (samples.length) heard = { sample: samples.at(-1)!, at: performance.now() };
+    return samples.map((sample): BoardPoint => {
+      const { x, y } = boardPoint({ clientX: sample.x, clientY: sample.y });
+      return [x, y, ink.add(sample)];
+    });
+  }
+
+  function begin(pen: boolean) {
+    ink = new Ink(pen);
+    live = { id: crypto.randomUUID(), type: 'stroke', color, size: options.size, pressure: true, points: inked(press!.contact?.take() ?? [press!.first!]) };
+    cancelAnimationFrame(holding);
+    holding = requestAnimationFrame(hold);
+  }
+
+  /** A pen held still sends no moves, and maybe nothing at all, but its ink still responds to pressure and time. */
+  function hold() {
+    if (!press || live?.type !== 'stroke' || !heard) return;
+    const waiting = press.contact?.take() ?? [], still = performance.now() - heard.at;
+    if (waiting.length) extend(waiting);
+    else if (still > 30) {
+      const { sample } = heard, value = ink.add({ ...sample, time: sample.time + still });
+      const [x, y, before] = live.points.at(-1)!;
+      if (Math.abs(value - before) >= .01) live = { ...live, points: [...live.points, [x, y, value]] };
+    }
+    holding = requestAnimationFrame(hold);
+  }
+
+  function extend(samples: InkSample[]) {
+    if (live?.type === 'stroke' && samples.length) live = { ...live, points: [...live.points, ...inked(samples)] };
   }
 
   function move(event: PointerEvent) {
@@ -669,20 +706,17 @@
         view?.dispatch({ selection: { anchor: view.state.selection.main.anchor, head: view.posAtCoords({ x: event.clientX, y: event.clientY }, false) } });
         return;
       }
-      begin(event, press);
+      begin(false);
     }
-    const stroke = live as BoardStroke;
+    if (press.contact) { extend(press.contact.take()); return; }
     const samples = event.getCoalescedEvents?.() ?? [];
-    const points = (samples.length ? samples : [event]).map((sample): BoardPoint => {
-      const { x, y } = boardPoint(sample);
-      return [x, y, stroke.pressure ? Math.min(1, sample.pressure) : .5];
-    });
-    live = { ...stroke, points: [...stroke.points, ...points] };
+    extend((samples.length ? samples : [event]).map(sampleOf));
   }
 
   function up(event: PointerEvent) {
     if (!press || event.pointerId !== press.id || outdated()) return;
     if (press.mode && event.type === 'pointercancel') { abandon(); return; }
+    if (press.contact) extend(press.contact.take());
     const { x, y, text, embed, mode, hit, add, moved, grabbed, link, task, offset, handle } = press;
     press = undefined;
     if (mode) {
@@ -927,12 +961,15 @@
   onMount(() => {
     if (!opened.shown) zoomToFit();
     opened.shown = true;
+    // Outside the desktop app there is nothing to listen to.
+    const listening = desktop.onPenSample(sample => tablet.receive(sample)).catch(() => undefined);
+    return () => { void listening.then(stop => stop?.()); };
   });
-  onDestroy(() => opened.stopTyping());
+  onDestroy(() => { cancelAnimationFrame(holding); opened.stopTyping(); });
 </script>
 
-{#snippet ink(item: BoardItem, unfinished = false)}
-  {#if item.type === 'stroke'}<path d={strokePath(item, !unfinished)} style:fill={colorStyle(item.color)} />
+{#snippet drawn(item: BoardItem)}
+  {#if item.type === 'stroke'}<path d={strokePath(item)} style:fill={colorStyle(item.color)} />
   {:else if item.type === 'shape'}<path d={shapePath(item)} style:fill={item.filled ? colorStyle(item.color) : 'none'} fill-opacity=".14" style:stroke={colorStyle(item.color)} stroke-width={item.size} stroke-linejoin="round" />
   {:else if item.type === 'line'}<path class="line" d={linePath(item)} style:stroke={colorStyle(item.color)} stroke-width={item.size} />
     {#if item.head || item.tail}<path class="line" d={headPath(item)} style:stroke={colorStyle(item.color)} stroke-width={item.size} />{/if}
@@ -962,8 +999,8 @@
       {/if}
     {/each}
     <svg aria-hidden="true">
-      {#each shown as item (item.id)}{#if item.type !== 'text'}{@const by = shifted(item)}<g class:erased={erased.has(item.id)} transform={by.x || by.y ? `translate(${by.x} ${by.y})` : undefined}>{@render ink(item)}</g>{/if}{/each}
-      {#if live}{@render ink(live, true)}{/if}
+      {#each shown as item (item.id)}{#if item.type !== 'text'}{@const by = shifted(item)}<g class:erased={erased.has(item.id)} transform={by.x || by.y ? `translate(${by.x} ${by.y})` : undefined}>{@render drawn(item)}</g>{/if}{/each}
+      {#if live}{@render drawn(live)}{/if}
       {#each selected as item (item.id)}
         {#if item.type !== 'text' && item !== line}{@const box = boardBounds([item])!}{@const by = shifted(item)}<rect class="outline" x={box.x + by.x} y={box.y + by.y} width={box.width} height={box.height} rx="4" />{/if}
       {/each}
