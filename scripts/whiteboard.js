@@ -33,6 +33,12 @@ async (page) => page.evaluate(async () => {
     const rect = board.getBoundingClientRect(), { view } = session;
     return { clientX: rect.left + (x - view.x) * view.zoom, clientY: rect.top + (y - view.y) * view.zoom };
   };
+  /** Where the middle of a handle is on the board. The overlay is drawn in screen pixels. */
+  const spotOf = node => {
+    const number = name => Number(node.getAttribute(name) ?? 0), { view } = session;
+    const [x, y] = node.localName === 'circle' ? [number('cx'), number('cy')] : [number('x') + number('width') / 2, number('y') + number('height') / 2];
+    return [x / view.zoom + view.x, y / view.zoom + view.y];
+  };
   const pointer = (type, at, keys = {}) => {
     const point = screen(at);
     const under = document.elementFromPoint(point.clientX, point.clientY);
@@ -103,7 +109,7 @@ async (page) => page.evaluate(async () => {
     await key('Escape');
     await press('Select');
     await click([words.x + 30, words.y + 10]);
-    const tops = [...target.querySelectorAll('rect.handle')].map(node => Number(node.getAttribute('y')) + 4);
+    const tops = [...target.querySelectorAll('rect.handle')].map(node => spotOf(node)[1]);
     assert(tops.length === 6 && near(Math.min(...tops), words.y, .01) && near(Math.max(...tops), words.y + 27, .01), `Text handles are off the grid at ${tops}`);
     assert(near(target.querySelector(`[data-board-text="${words.id}"]`).getBoundingClientRect().height, 27, .05), 'A line of text is not one step tall');
     await key('Delete');
@@ -140,7 +146,7 @@ async (page) => page.evaluate(async () => {
 
     // Editing nodes: slide an attached end, add one, remove it, let go of an end.
     await press('Select');
-    const middle = () => { const node = target.querySelector('.handle.middle'); return [Number(node.getAttribute('cx')), Number(node.getAttribute('cy'))]; };
+    const middle = () => spotOf(target.querySelector('.handle.middle'));
     const from = find(arrow).nodes[0], to = find(arrow).nodes.at(-1);
     await click([(from.x + to.x) / 2, (from.y + to.y) / 2]);
     assert(target.querySelector('.handle.middle'), 'A selected arrow has no node handles');
@@ -295,7 +301,7 @@ async (page) => page.evaluate(async () => {
     // Handles: pictures and text keep their proportions, text rewraps from its sides, and notes stretch.
     await press('Select');
     const handle = (x, y) => {
-      const nodes = [...target.querySelectorAll('rect.handle')].map(node => [Number(node.getAttribute('x')) + Number(node.getAttribute('width')) / 2, Number(node.getAttribute('y')) + Number(node.getAttribute('height')) / 2]);
+      const nodes = [...target.querySelectorAll('rect.handle')].map(spotOf);
       const pick = (axis, way) => { const all = nodes.map(node => node[axis]), low = Math.min(...all), high = Math.max(...all); return way < 0 ? low : way ? high : (low + high) / 2; };
       const want = [pick(0, x), pick(1, y)];
       // The side handles of text stand a little further out than its corners.

@@ -77,6 +77,11 @@
   });
   /** How far the frame is turned about its middle. A group's frame is always upright. */
   const frameRotation = $derived(selected.length === 1 ? rotationOf(selected[0]) : 0);
+  /** A box as the overlay draws it: in pixels on screen, with room to spare around it. */
+  function onScreen({ x, y, width, height }: Bounds, room = 0): Bounds {
+    const { view } = session;
+    return { x: (x - view.x) * view.zoom - room, y: (y - view.y) * view.zoom - room, width: width * view.zoom + room * 2, height: height * view.zoom + room * 2 };
+  }
   /** What can be dragged on the selection: a line's nodes and middles, or the edges and corners of anything else. */
   const handles = $derived.by((): (Handle & { at: Point })[] => {
     if (line) return [...lineMiddles(line).map((at, index) => ({ type: 'middle' as const, index, at })), ...line.nodes.map((at, index) => ({ type: 'node' as const, index, at }))];
@@ -1041,7 +1046,7 @@
   <div class="board-items" style:transform={`scale(${session.view.zoom}) translate(${-session.view.x}px, ${-session.view.y}px)`}>
     {#each shown as item (item.id)}
       {#if item.type === 'text' && item.id !== editing}
-        <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} class:flush={resizeKind(item) === 'text'} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`} style:width={item.width ? `${item.width}px` : undefined}>
+        <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`} style:width={item.width ? `${item.width}px` : undefined}>
           {#each textRows(item, measureText) as { key, line, indent, pieces } (key)}
             {#if line.embed}
               {@const box = fit(item, line)}
@@ -1061,21 +1066,24 @@
       {#each shown as item (item.id)}{#if item.type !== 'text'}{@const by = shifted(item)}{@const erasure = erased.get(item.id)}<g transform={by.x || by.y ? `translate(${by.x} ${by.y})` : undefined}>
         {#if erasure}{#each erasure.kept as part (part.id)}{@render drawn(part)}{/each}<g class="erased">{#each erasure.gone as part (part.id)}{@render drawn(part)}{/each}</g>{:else}{@render drawn(item)}{/if}</g>{/if}{/each}
       {#if live}{@render drawn(live)}{/if}
-      {#each selected as item (item.id)}
-        {#if item.type !== 'text' && item !== line}{@const box = boardBounds([item])!}{@const by = shifted(item)}<rect class="outline" x={box.x + by.x} y={box.y + by.y} width={box.width} height={box.height} rx="4" />{/if}
-      {/each}
-      {#if frame && selected.length > 1}<rect class="outline group" {...frame} />{/if}
-      {#each handles as handle (`${handle.type}:${handle.type === 'resize' ? `${handle.x},${handle.y}` : handle.type === 'rotate' ? '' : handle.index}`)}
-        {@const { zoom } = session.view}
-        {#if handle.type === 'resize'}<rect class="handle" x={handle.at.x - 4 / zoom} y={handle.at.y - 4 / zoom} width={8 / zoom} height={8 / zoom} rx={2 / zoom} />
-        {:else if handle.type !== 'rotate'}<circle class="handle" class:middle={handle.type === 'middle'} class:active={handle.type === 'node' && activeNode?.id === line?.id && activeNode?.index === handle.index} cx={handle.at.x} cy={handle.at.y} r={(handle.type === 'node' ? 5 : 3.5) / zoom} />{/if}
-      {/each}
-      {#if hover}<circle class="attach" cx={hover.x} cy={hover.y} r={6 / session.view.zoom} />{/if}
-      {#if marquee}<rect class="marquee" {...marquee} />{/if}
     </svg>
     <div class="board-input" style:color={colorStyle(edited?.color ?? color)} class:idle={!editing && !placed} class:editing={!!editing} use:textInput onkeydowncapture={keydown} onfocusout={blurred}
       style:left={`${caret.x}px`} style:top={`${caret.y}px`} style:font-size={`${edited?.size ?? textSize}px`} style:width={edited?.width ? `${edited.width}px` : undefined}></div>
   </div>
+  <!-- Drawn at its real size on screen, so WebKit knows all it has to repaint. -->
+  <svg class="overlay" aria-hidden="true">
+    {#each selected as item (item.id)}
+      {#if item !== line}{@const text = item.type === 'text'}{@const box = text ? frameOf(item) : boardBounds([item])!}{@const by = shifted(item)}<rect class="outline" {...onScreen({ ...box, x: box.x + by.x, y: box.y + by.y }, text && resizeKind(item) !== 'text' ? 4 : 0)} rx="4" />{/if}
+    {/each}
+    {#if frame && selected.length > 1}<rect class="outline group" {...onScreen(frame)} />{/if}
+    {#each handles as handle (`${handle.type}:${handle.type === 'resize' ? `${handle.x},${handle.y}` : handle.type === 'rotate' ? '' : handle.index}`)}
+      {@const { x, y } = onScreen({ ...handle.at, width: 0, height: 0 })}
+      {#if handle.type === 'resize'}<rect class="handle" x={x - 4} y={y - 4} width="8" height="8" rx="2" />
+      {:else if handle.type !== 'rotate'}<circle class="handle" class:middle={handle.type === 'middle'} class:active={handle.type === 'node' && activeNode?.id === line?.id && activeNode?.index === handle.index} cx={x} cy={y} r={handle.type === 'node' ? 5 : 3.5} />{/if}
+    {/each}
+    {#if hover}{@const { x, y } = onScreen({ ...hover, width: 0, height: 0 })}<circle class="attach" cx={x} cy={y} r="6" />{/if}
+    {#if marquee}<rect class="marquee" {...onScreen(marquee)} />{/if}
+  </svg>
   {#if !session.items.length && !live && !placed}
     <p class="board-hint">Drag to draw. Start typing to add text, or drop in a file.{#if hasTemplates && onInsertTemplate}<br />Press {mod === '⌘' ? '⌥' : 'Alt'} T to start from a template.{/if}</p>
   {/if}
@@ -1106,22 +1114,21 @@
   .board-text { cursor: text; }
   .board.selecting, .board.selecting .board-text { cursor: default; }
   .board.erasing, .board.erasing :global(*) { cursor: cell; }
-  .board-text.chosen { outline: 1.5px solid var(--ring); outline-offset: 4px; border-radius: 3px; cursor: move; }
-  .board-text.chosen.flush { outline-offset: 0; }
+  .board-text.chosen { cursor: move; }
   g.erased { opacity: .25; }
-  svg.grid { position: absolute; pointer-events: none; inset: 0; width: 100%; height: 100%; }
+  svg.grid, svg.overlay { position: absolute; pointer-events: none; inset: 0; width: 100%; height: 100%; }
   .grid path { fill: none; stroke: var(--line); }
   /* Dots cover far less than lines, so they need a stronger colour. */
   .grid.dots path { stroke: color-mix(in srgb, var(--faint) 80%, transparent); stroke-width: 2; stroke-linecap: round; }
   .grid.dots path:last-child { stroke-width: 3; }
   path.line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-  .handle, .attach { fill: var(--paper); stroke: var(--teal); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .handle, .attach { fill: var(--paper); stroke: var(--teal); stroke-width: 1.5; }
   .handle.middle { opacity: .55; }
   .handle.active { fill: var(--teal); }
   .attach { fill: var(--teal-wash); stroke-width: 2; }
   .outline.group { stroke-dasharray: 4 3; }
-  .outline { fill: none; stroke: var(--ring); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-  .marquee { fill: var(--teal-wash); stroke: var(--ring); vector-effect: non-scaling-stroke; }
+  .outline { fill: none; stroke: var(--ring); stroke-width: 1.5; }
+  .marquee { fill: var(--teal-wash); stroke: var(--ring); }
   .board-embed { --wb-editor-font-size: 16px; width: max-content; max-width: 640px; padding-block: 4px; color: var(--ink); white-space: normal; cursor: default; }
   .board-embed.sized { max-width: none; }
   .board-embed.rich { max-width: 800px; padding-block: 0; cursor: text; }
