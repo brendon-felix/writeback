@@ -55,32 +55,93 @@ const fine = (value: number) => Math.round(value * 100) / 100;
 /** Half the width of the ink at a point. */
 export const inkRadius = ({ size, pressure }: BoardStroke, value: number) => size / 2 * (pressure ? inkWidth(value) : 1);
 
+/** How fast ink can narrow along a stroke: this much of its radius for each pixel. */
+const narrowing = .3;
+type InkSpot = Point & { r: number };
+
 /**
- * Where a pen pressed much harder than just before or after, such as a dot or a
- * pause. An outline only follows movement, so it would forget that ink.
+ * A pen rests as it lands and lifts, which would leave a blob on the end of a line. Hold
+ * each end to the width of the line beside it, the more so the further the line goes on.
+ * A dot goes nowhere, so it keeps all its ink.
  */
-function pools(stroke: BoardStroke): { x: number; y: number; r: number }[] {
-  const spots: { x: number; y: number; r: number; along: number }[] = [];
-  for (const [x, y, value] of stroke.points) {
-    const r = inkRadius(stroke, value), last = spots.at(-1), moved = last ? Math.hypot(x - last.x, y - last.y) : 0;
-    // Readings in one place leave the widest mark any of them made.
-    if (last && moved < stroke.size * .05) last.r = Math.max(last.r, r);
-    else spots.push({ x, y, r, along: (last?.along ?? 0) + moved });
-  }
-  const found: typeof spots = [];
-  spots.forEach((spot, i) => {
-    const bare = (step: number) => {
-      for (let j = i + step; spots[j] && Math.abs(spots[j].along - spot.along) < spot.r; j += step)
-        if (spots[j].r < Math.sqrt(spot.r ** 2 - (spots[j].along - spot.along) ** 2) - spot.r * .1) return true;
-      return false;
-    };
-    if (spots.length > 1 && !bare(1) && !bare(-1)) return;
-    const covers = (a: typeof spot, b: typeof spot) => Math.hypot(a.x - b.x, a.y - b.y) + b.r <= a.r + .05;
-    if (found.length && covers(found.at(-1)!, spot)) return;
-    while (found.length && covers(spot, found.at(-1)!)) found.pop();
-    found.push(spot);
+function trimEnd(spots: InkSpot[]) {
+  let along = 0, widest = spots[0].r;
+  const far = spots.map((spot, i) => along += i ? Math.hypot(spot.x - spots[i - 1].x, spot.y - spots[i - 1].y) : 0);
+  spots.forEach((spot, i) => { if (far[i] <= widest) widest = Math.max(widest, spot.r); });
+  const end = widest * 1.5, reach = Math.max(...spots.map(spot => Math.hypot(spot.x - spots[0].x, spot.y - spots[0].y)));
+  const share = Math.max(0, Math.min(1, (reach - end) / (widest * 2)));
+  const beside = Math.max(0, ...spots.filter((_, i) => far[i] >= end && far[i] <= widest * 4).map(({ r }) => r));
+  if (!share || !beside) return;
+  spots.forEach((spot, i) => { if (far[i] < end && spot.r > beside) spot.r += (beside - spot.r) * share; });
+}
+
+/**
+ * The middle of a pen's ink and how far it reaches there. Readings in one place leave
+ * the widest mark any of them made, and it narrows gradually to either side, so a pause
+ * swells the line without a neck.
+ */
+function inkSpots(stroke: BoardStroke): InkSpot[] {
+  const spots: InkSpot[] = [], { points } = stroke;
+  let at: Point | undefined;
+  points.forEach(([x, y, value], i) => {
+    // Follow slightly behind the hand to steady it, but always reach the tip.
+    at = at && i < points.length - 1 ? { x: at.x + (x - at.x) * .66, y: at.y + (y - at.y) * .66 } : { x, y };
+    spots.push({ ...at, r: Math.max(.25, inkRadius(stroke, value)) });
   });
-  return found;
+  trimEnd(spots);
+  trimEnd(spots.reverse());
+  spots.reverse();
+  const ease = (i: number, from: number) => { spots[i].r = Math.max(spots[i].r, spots[from].r - narrowing * Math.hypot(spots[i].x - spots[from].x, spots[i].y - spots[from].y)); };
+  for (let i = 1; i < spots.length; i++) ease(i, i - 1);
+  for (let i = spots.length - 2; i >= 0; i--) ease(i, i + 1);
+  // Directions between readings that nearly touch are only noise.
+  const kept: InkSpot[] = [];
+  spots.forEach((spot, i) => {
+    const last = kept.at(-1), near = !!last && Math.hypot(spot.x - last.x, spot.y - last.y) < Math.max(.2, spot.r * .15);
+    if (!near) kept.push(spot);
+    else if (i === spots.length - 1) { if (kept.length > 1) kept[kept.length - 1] = spot; else last!.r = Math.max(last!.r, spot.r); }
+  });
+  return kept;
+}
+
+/** How far the ink reaches around the tip of a stroke. */
+export const tipRadius = (stroke: BoardStroke) => stroke.dotted ? inkRadius(stroke, stroke.points.at(-1)![2]) : inkSpots(stroke).at(-1)!.r;
+
+/**
+ * Outlines around ink of varying width, with round ends. Where it turns tighter than it is
+ * wide, one outline would fold over itself and leave holes, so another starts there.
+ */
+function inkOutlines(spots: readonly InkSpot[]): number[][][] {
+  const arc = ({ x, y, r }: InkSpot, from: number, by: number) => {
+    const steps = Math.max(2, Math.ceil(Math.abs(by) / (Math.PI / 8)));
+    return Array.from({ length: steps + 1 }, (_, i) => [x + r * Math.cos(from + by * i / steps), y + r * Math.sin(from + by * i / steps)]);
+  };
+  if (spots.length === 1) return [arc(spots[0], 0, Math.PI * 2).slice(1).map(([x, y]) => [x, y])];
+  const legs = spots.slice(1).map((spot, i) => Math.atan2(spot.y - spots[i].y, spot.x - spots[i].x));
+  const side = ({ x, y, r }: InkSpot, way: number, hand: number) => [x - Math.sin(way) * r * hand, y + Math.cos(way) * r * hand];
+  const outlines: number[][][] = [];
+  let left: number[][] = [], right: number[][] = [], start = 0;
+  const close = (end: number) => {
+    // Both ends turn the same way as the sides, so that overlaps stay filled.
+    outlines.push([...right, ...arc(spots[end], legs[end - 1] - Math.PI / 2, Math.PI).slice(1, -1), ...left.reverse(), ...arc(spots[start], legs[start] + Math.PI / 2, Math.PI).slice(1, -1)]);
+  };
+  const open = (i: number) => { start = i; left = [side(spots[i], legs[i], 1)]; right = [side(spots[i], legs[i], -1)]; };
+  open(0);
+  for (let i = 1; i < spots.length; i++) {
+    const way = legs[i - 1], ahead = legs[i];
+    if (ahead !== undefined) {
+      const turn = Math.atan2(Math.sin(ahead - way), Math.cos(ahead - way)), mid = way + turn / 2;
+      const room = Math.min(Math.hypot(spots[i].x - spots[i - 1].x, spots[i].y - spots[i - 1].y), Math.hypot(spots[i + 1].x - spots[i].x, spots[i + 1].y - spots[i].y));
+      if (Math.abs(turn) < 1 && Math.tan(Math.abs(turn) / 2) * spots[i].r < room * .5) {
+        left.push(side(spots[i], mid, 1)); right.push(side(spots[i], mid, -1));
+        continue;
+      }
+    }
+    left.push(side(spots[i], way, 1)); right.push(side(spots[i], way, -1));
+    close(i);
+    if (ahead !== undefined) open(i);
+  }
+  return outlines;
 }
 
 /** Join the midpoints of an outline with quadratic curves. */
@@ -101,18 +162,11 @@ export function strokePath(stroke: BoardStroke): string {
     outlines.set(stroke, dots);
     return dots;
   }
-  // With a thinning of 1, a pressure is half the width to draw. The library ignores pressures below 0.
-  const points = stroke.pressure ? stroke.points.map(([x, y, value]) => [x, y, inkWidth(value) / 2]) : stroke.points;
-  const outline = getStroke(points, {
+  const drawn = stroke.pressure ? inkOutlines(inkSpots(stroke)) : [getStroke(stroke.points, {
     // `last` keeps the tip under the pen while drawing, rather than trailing behind it.
-    size: stroke.size, thinning: stroke.pressure ? 1 : .55, smoothing: .5, streamline: .4, simulatePressure: !stroke.pressure, last: true,
-  });
-  if (!outline.length) return '';
-  const spots = stroke.pressure ? pools(stroke) : [];
-  // They turn the same way as the outline, so that overlaps stay filled.
-  const discs = spots.map(({ x, y, r }) => smooth(Array.from({ length: 16 }, (_, i) => [x + r * 1.01 * Math.cos(i * Math.PI / 8), y + r * 1.01 * Math.sin(i * Math.PI / 8)])));
-  const dot = spots.length === 1 && stroke.points.every(([x, y, value]) => Math.hypot(x - spots[0].x, y - spots[0].y) + inkRadius(stroke, value) <= spots[0].r + stroke.size * .05);
-  const path = (dot ? '' : smooth(outline)) + discs.join('');
+    size: stroke.size, thinning: .55, smoothing: .5, streamline: .4, simulatePressure: true, last: true,
+  })];
+  const path = drawn.map(outline => outline.length ? smooth(outline) : '').join('');
   outlines.set(stroke, path);
   return path;
 }

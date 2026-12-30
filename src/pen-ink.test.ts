@@ -86,8 +86,8 @@ describe('ink', () => {
     expect(held).toBeGreaterThan(16);
     expect(tall(drawn([...press, [.3, .1, .6], [.3, .1, .2], [.3, .1, .02]]))).toBeCloseTo(held, 0);
   });
-  it('keeps a hard pause at the start, middle or end of a light line, without holes', () => {
-    for (const at of [0, 20, 39]) for (const way of [1, -1]) {
+  it('keeps a hard pause within a light line, without holes', () => {
+    for (const at of [12, 20, 27]) for (const way of [1, -1]) {
       const points = Array.from({ length: 40 }, (_, i) => [i * 3 * way, 0, .1]) as BoardStroke['points'];
       points.splice(at, 0, [at * 3 * way, 0, .6], [at * 3 * way, 0, 1], [at * 3 * way, 0, .5]);
       const path = drawn(points);
@@ -103,6 +103,13 @@ describe('ink', () => {
         });
         expect(turns).not.toBe(0);
       }
+    }
+  });
+  it('leaves no blob where a pen rests at either end of a line', () => {
+    for (const rest of [.6, 1]) {
+      const line = Array.from({ length: 40 }, (_, i) => [i * 3, 0, .3]) as BoardStroke['points'];
+      const plain = tall(drawn(line));
+      expect(tall(drawn([[0, 0, rest], [.1, 0, rest], ...line, [117, 0, rest], [117.1, 0, rest]]))).toBeCloseTo(plain, 1);
     }
   });
   it('adds nothing to a line whose pressure changes gently', () => {
