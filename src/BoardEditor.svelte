@@ -3,7 +3,7 @@
   import { EditorView } from '@codemirror/view';
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
-  import { boardBounds, colorStyle, copyItems, followAnchors, handleScales, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapeMarks, shapePath, strokePath, textBounds, textSize, textOffset, tipRadius, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point, type Pattern } from './board';
+  import { boardBounds, colorStyle, copyItems, followAnchors, handleScales, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapeMarks, shapePath, sidePad, strokePath, textBounds, textPad, textSize, textOffset, tipRadius, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point, type Pattern } from './board';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
   import { Eraser, eraserEdge, eraserRadius, type Erasure } from './board-erase';
   import { gridDots, gridLines, gridStep, snapLine, snapRotation, snapToGrid } from './board-grid';
@@ -161,7 +161,6 @@
   });
 
   const edited = $derived(session.items.find((item): item is BoardText => item.id === editing && item.type === 'text'));
-  const caret = $derived(edited ?? onGrid({ x: spot?.x ?? session.view.x + 80 / session.view.zoom, y: (spot?.y ?? session.view.y + (covered + 80) / session.view.zoom) - textSize * lineHeight / 2 }));
 
   type Keys = { metaKey: boolean; ctrlKey: boolean };
   const primaryKey = (event: Keys) => mod === '⌘' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
@@ -171,6 +170,10 @@
     const grid = snapping(event);
     return grid ? snapToGrid(at, grid.kind, grid.step) : at;
   }
+  /** Where new content goes. */
+  const place = $derived(onGrid({ x: spot?.x ?? session.view.x + 80 / session.view.zoom, y: (spot?.y ?? session.view.y + (covered + 80) / session.view.zoom) - textSize * lineHeight / 2 }));
+  // It is the frame of new text that meets the grid, as when text is dragged.
+  const caret = $derived(edited ?? { x: place.x + (snapping() ? textSize * sidePad : 0), y: place.y });
   /** The shortest moves right and down that stay on the grid. */
   function nudge() {
     const grid = snapping();
@@ -202,8 +205,8 @@
     input?.load('');
     // Typing again without moving the pointer continues on the next line.
     if (item && !isBlank(item)) {
-      const bottom = item.y + textBounds(item, measureText, session.previews).height, step = snapping()?.step;
-      spot = { x: item.x, y: (step ? Math.ceil(bottom / step - 1e-6) * step : bottom) + textSize * lineHeight / 2 };
+      const box = textBounds(item, measureText, session.previews), bottom = box.y + box.height, step = snapping()?.step;
+      spot = { x: step ? box.x : item.x, y: (step ? Math.ceil(bottom / step - 1e-6) * step : bottom) + textSize * lineHeight / 2 };
     }
     session.stopTyping();
   }
@@ -1096,7 +1099,7 @@
   /** Where to put new content: a point on screen, or wherever typing would go. */
   export function insertionPoint(client?: { clientX: number; clientY: number }) {
     finish();
-    return client ? onGrid(boardPoint(client)) : { x: caret.x, y: caret.y };
+    return client ? onGrid(boardPoint(client)) : { x: place.x, y: place.y };
   }
 
   // Svelte's wheel handlers are passive; panning must stop the page's own scrolling.
@@ -1147,7 +1150,8 @@
   <div class="board-items" style:transform={`scale(${session.view.zoom}) translate(${-session.view.x}px, ${-session.view.y}px)`}>
     {#each shown as item (item.id)}
       {#if item.type === 'text' && item.id !== editing}
-        <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} class:erased={erased.has(item.id)} style:rotate={item.rotation ? `${item.rotation}deg` : undefined} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x}px`} style:top={`${item.y}px`} style:font-size={`${item.size}px`} style:width={item.width ? `${item.width}px` : undefined}>
+        {@const pad = textPad(item)}
+        <div class="board-text" style:color={colorStyle(item.color)} class:chosen={chosen.has(item.id)} class:erased={erased.has(item.id)} style:rotate={item.rotation ? `${item.rotation}deg` : undefined} style:translate={chosen.has(item.id) ? `${shift.x}px ${shift.y}px` : undefined} data-board-text={item.id} style:left={`${item.x - pad}px`} style:top={`${item.y}px`} style:padding-inline={pad ? `${pad}px` : undefined} style:font-size={`${item.size}px`} style:width={item.width ? `${item.width + pad * 2}px` : undefined}>
           {#each textRows(item, measureText) as { key, line, indent, pieces } (key)}
             {#if line.embed}
               {@const box = fit(item, line)}

@@ -314,9 +314,16 @@ function rowWidth({ line, pieces }: TextRow, item: BoardText, measure: MeasureTe
     .reduce((width, { run, text }) => width + measure(text, item.size * line.scale, run.style), 0);
 }
 
+/** The room left and right of text, like that which its line height leaves above capitals and below the baseline. */
+export const sidePad = .3;
+/** How far an item's frame reaches past each side of its text. Lone embeds have none. */
+export const textPad = (item: BoardText) => resizeKind(item) !== 'text' ? 0
+  : item.size * sidePad * Math.max(...textLines(item).map(line => line.embed === undefined ? line.scale : 1));
+
+/** The frame around a text item. Its `x` and `width` are those of the text itself, inside the padding. */
 export function textBounds(item: BoardText, measure: MeasureText = estimate, previews = noPreviews): Bounds {
-  const rows = textRows(item, measure);
-  return { x: item.x, y: item.y, width: item.width ?? Math.max(...rows.map(row => rowWidth(row, item, measure, previews))),
+  const rows = textRows(item, measure), pad = textPad(item);
+  return { x: item.x - pad, y: item.y, width: (item.width ?? Math.max(...rows.map(row => rowWidth(row, item, measure, previews)))) + pad * 2,
     height: rows.reduce((height, row) => height + rowTall(row, item, previews), 0) };
 }
 
@@ -600,14 +607,14 @@ export function resizeText(item: BoardText, { x, y }: Point, from: Bounds, to: {
   let next: BoardText;
   if (whole) next = scaleText(item, limitScale([item], x ? to.width / from.width : to.height / from.height, previews), measure, previews);
   else {
-    next = { ...item, width: tenth(Math.max(kind === 'text' ? item.size * 2 : 80, x ? to.width : from.width)) };
+    next = { ...item, width: tenth(Math.max(kind === 'text' ? item.size * 2 : 80, (x ? to.width : from.width) - textPad(item) * 2)) };
     if (kind === 'box' && y) next.height = tenth(Math.max(40, to.height - from.height + (preview(loneEmbed(item)!, item, previews)?.height ?? from.height)));
     shareLines(item, next);
   }
   // Keep the opposite side where it was, whatever size this came to.
   const { width, height } = textBounds(next, measure, previews);
   const place = (way: number, start: number, old: number, length: number) => way < 0 ? start + old - length : way || !whole ? start : start + (old - length) / 2;
-  return { ...next, x: place(x, from.x, from.width, width), y: place(y, from.y, from.height, height) };
+  return { ...next, x: place(x, from.x, from.width, width) + textPad(next), y: place(y, from.y, from.height, height) };
 }
 
 function shiftBy<T extends BoardText | BoardShape>(item: T, dx: number, dy: number): T {

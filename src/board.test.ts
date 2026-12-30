@@ -539,7 +539,7 @@ it('keeps a preview for each size of rendered Markdown', () => {
   const table = '| a |\n| - |\n| b |';
   const items = [text(table, 'small'), { ...text(table, 'large'), size: 40 }] as BoardText[];
   const small = new Map([[table, { width: 50, height: 60, svg: '<g/>' }]]);
-  expect(textBounds(items[1], undefined, small)).toMatchObject({ width: 100, height: 120 });
+  expect(textBounds(items[1], undefined, small)).toMatchObject({ width: 124, height: 120 });
   const both = new Map([...small, [`40|${table}`, { width: 90, height: 130, svg: '<g/>' }]]);
   const read = readPreviews(writeBoard(items, undefined, both));
   expect(items.map(item => textBounds(item, undefined, read).height)).toEqual([60, 130]);
@@ -562,12 +562,20 @@ describe('resizing text and embeds', () => {
   });
   it('uses the same rows for bounds, caret offsets and the saved picture', () => {
     const item = box('one two three', { width: 80 });
-    expect(textBounds(item, measure)).toEqual({ x: 5, y: 50, width: 80, height: 2 * 20 * lineHeight });
+    expect(textBounds(item, measure)).toEqual({ x: -1, y: 50, width: 92, height: 2 * 20 * lineHeight });
     expect(textOffset(item, 5, 50 + 30, measure)).toBe(8);
     expect(textOffset(item, 900, 55, measure)).toBe(7);
     const file = writeBoard([item], measure);
     expect(source(file).replace(/<metadata.*<\/metadata>/, '').match(/<tspan/g)).toHaveLength(2);
     expect(readBoard(file)).toEqual([item]);
+  });
+  it('leaves room beside text in proportion to its largest line, but none beside a lone embed', () => {
+    expect(textBounds(box('Hi'), measure)).toMatchObject({ x: -1, width: 32 });
+    expect(textBounds(box('Hi', { size: 40 }), measure)).toMatchObject({ x: -7, width: 64 });
+    expect(textBounds(box('# Hi'), measure).x).toBeLessThan(-1);
+    expect(textBounds(box('![[A.png]]'), measure, drawn('![[A.png]]', 200, 108))).toMatchObject({ x: 5, width: 200 });
+    const tied: BoardLine = { id: 'l', type: 'line', route: 'straight', color: 'ink', size: 4, nodes: [{ x: 200, y: 60 }, { x: 25, y: 60 }], head: true, tail: false, to: { id: 't', side: 'right', at: .5 } };
+    expect((followAnchors([box('Hi'), tied], measure)[1] as BoardLine).nodes[1].x).toBe(31);
   });
   it('rejects malformed sizes', () => {
     const file = source(writeBoard([box('Hi', { width: 80 })]));
@@ -575,9 +583,9 @@ describe('resizing text and embeds', () => {
   });
   it('rewraps from the sides and scales from the corners', () => {
     const item = box('one two three'), from = textBounds(item, measure);
-    const side = resizeText(item, { x: -1, y: 0 }, from, { width: 80, height: from.height }, measure);
-    expect(side).toMatchObject({ size: 20, width: 80, x: from.x + from.width - 80, y: 50 });
-    const corner = resizeText(side, { x: 1, y: 1 }, textBounds(side, measure), { width: 160, height: 108 }, measure);
+    const side = resizeText(item, { x: -1, y: 0 }, from, { width: 92, height: from.height }, measure);
+    expect(side).toMatchObject({ size: 20, width: 80, x: from.x + from.width - 86, y: 50 });
+    const corner = resizeText(side, { x: 1, y: 1 }, textBounds(side, measure), { width: 184, height: 108 }, measure);
     expect(corner).toMatchObject({ size: 40, width: 160 });
     expect(shown(corner)).toEqual(shown(side));
   });
