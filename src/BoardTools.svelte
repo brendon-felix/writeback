@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, Eraser, Grid3x3, LayoutTemplate, MousePointer2, MoveLeft, MoveRight, MoveUpRight, Pencil, Redo2, Undo2 } from 'lucide-svelte';
+  import { Check, Eraser, Grid3x3, LayoutTemplate, MousePointer2, MoveLeft, MoveRight, MoveUpRight, Pencil, Redo2, Type, Undo2 } from 'lucide-svelte';
   import { boardColors, colorStyle, lineRoutes, shapeKinds, type BoardColor, type LineRoute, type ShapeKind } from './board';
   import { angleStep, gridKinds, gridStyles } from './board-grid';
   import { shapeLabels } from './board-menu';
@@ -105,19 +105,20 @@
 <div class="board-tools" bind:this={root} use:tooltips onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()} onkeydown={keydown}>
   <!-- Popovers sit beside the bar, not in it: glass inside glass can't blur the board. -->
   <div class="bar glass">
-    <button type="button" class="tool" aria-label="Draw" {...tip(`Draw, or hold ${alt} for a straight line`, `${alt} D`)} aria-pressed={tool === 'draw'} onclick={() => pick('draw')}><Pencil size={16} /></button>
+    <button type="button" class="tool" aria-label="Select" {...tip('Select and move', 'V')} aria-pressed={tool === 'select'} onclick={() => pick('select')}><MousePointer2 size={16} /></button>
+    <button type="button" class="tool" aria-label="Text" {...tip('Text', 'T')} aria-pressed={tool === 'text'} onclick={() => pick('text')}><Type size={16} /></button>
+    <button type="button" class="tool" aria-label="Pen" {...tip('Pen, or hold Shift for a straight line', 'P')} aria-pressed={tool === 'draw'} onclick={() => pick('draw')}><Pencil size={16} /></button>
     <!-- One menu serves both, centred on the pair so that it stays put when a line becomes an arrow. -->
     <span class="pair" data-menu="line">
-      <button type="button" class="tool" aria-label="Line" {...tip('Line', `${alt} L`)} aria-pressed={tool === 'line' && !arrow} aria-expanded={menu === 'line' && !arrow} onclick={event => choose('line', event)}>{@render glyph(routePaths.straight)}</button>
-      <button type="button" class="tool" aria-label="Arrow" {...tip('Arrow', `${alt} A`)} aria-pressed={tool === 'line' && arrow} aria-expanded={menu === 'line' && arrow} onclick={event => choose('arrow', event)}><MoveUpRight size={16} /></button>
+      <button type="button" class="tool" aria-label="Line" {...tip('Line', 'L')} aria-pressed={tool === 'line' && !arrow} aria-expanded={menu === 'line' && !arrow} onclick={event => choose('line', event)}>{@render glyph(routePaths.straight)}</button>
+      <button type="button" class="tool" aria-label="Arrow" {...tip('Arrow', 'A')} aria-pressed={tool === 'line' && arrow} aria-expanded={menu === 'line' && arrow} onclick={event => choose('arrow', event)}><MoveUpRight size={16} /></button>
     </span>
-    <button type="button" class="tool" aria-label="Shape" {...tip('Shape', `${alt} S`)} aria-pressed={tool === 'shape'} data-menu="shape" aria-expanded={menu === 'shape'} onclick={event => choose('shape', event)}>{@render glyph(shapePaths[options.shape])}</button>
-    <button type="button" class="tool" aria-label="Select" {...tip('Select and move, or Shift-drag with any tool', `${alt} V`)} aria-pressed={tool === 'select'} onclick={() => pick('select')}><MousePointer2 size={16} /></button>
-    <button type="button" class="tool" aria-label="Erase" {...tip('Erase', `${alt} X`)} aria-pressed={tool === 'erase'} onclick={() => pick('erase')}><Eraser size={16} /></button>
+    <button type="button" class="tool" aria-label="Shape" {...tip('Shape', 'S')} aria-pressed={tool === 'shape'} data-menu="shape" aria-expanded={menu === 'shape'} onclick={event => choose('shape', event)}>{@render glyph(shapePaths[options.shape])}</button>
+    <button type="button" class="tool" aria-label="Erase" {...tip('Erase', 'E')} aria-pressed={tool === 'erase'} onclick={() => pick('erase')}><Eraser size={16} /></button>
     <span class="divider"></span>
-    <button type="button" class="tool" aria-label="Colour" {...tip('Colour', `${alt} 1–6`)} data-menu="colour" aria-expanded={menu === 'colour'} onclick={event => toggle('colour', event)}>
+    <button type="button" class="tool" aria-label="Colour" {...tip('Colour', '1–6')} data-menu="colour" aria-expanded={menu === 'colour'} onclick={event => toggle('colour', event)}>
       <span class="swatch" style:background={colorStyle(color)}></span></button>
-    <button type="button" class="tool" aria-label="Thickness" {...tip('Thickness', `${alt} [`, `${alt} ]`)} data-menu="thickness" aria-expanded={menu === 'thickness'} onclick={event => toggle('thickness', event)}>
+    <button type="button" class="tool" aria-label="Thickness" {...tip('Thickness', '[', ']')} data-menu="thickness" aria-expanded={menu === 'thickness'} onclick={event => toggle('thickness', event)}>
       <span class="weight" style:height={`${Math.min(8, options.size)}px`}></span></button>
     <span class="divider"></span>
     <button type="button" class="tool" aria-label="Grid" {...tip('Grid and snapping', `${mod} '`)} aria-pressed={options.grid} data-menu="grid" aria-expanded={menu === 'grid'} onclick={event => toggle('grid', event)}><Grid3x3 size={16} /></button>
@@ -139,7 +140,7 @@
   {:else if menu === 'shape'}
     <div class="popover palette glass" role="group" aria-label="Shape options" use:place={'shape'}>
       {#each shapeKinds as shape (shape)}
-        <button type="button" class="tool" aria-label={shapeLabels[shape]} {...tip(shapeLabels[shape], ...(shape === 'rectangle' ? [`${alt} R`] : shape === 'ellipse' ? [`${alt} O`] : []))} aria-pressed={!mixed.has('shape') && options.shape === shape} onclick={() => onOption({ shape })}>{@render glyph(shapePaths[shape])}</button>
+        <button type="button" class="tool" aria-label={shapeLabels[shape]} {...tip(shapeLabels[shape], ...(shape === 'rectangle' ? ['R'] : shape === 'ellipse' ? ['O'] : []))} aria-pressed={!mixed.has('shape') && options.shape === shape} onclick={() => onOption({ shape })}>{@render glyph(shapePaths[shape])}</button>
       {/each}
       <span class="divider"></span>
       <button type="button" class="tool" aria-label="Fill" {...tip('Fill')} aria-pressed={mixed.has('filled') ? 'mixed' : options.filled} onclick={() => onOption({ filled: !options.filled })}>{@render glyph(shapePaths[options.shape], true)}</button>
@@ -147,7 +148,7 @@
   {:else if menu === 'colour'}
     <div class="popover palette glass" role="group" aria-label="Colours" use:place={'colour'}>
       {#each Object.entries(boardColors) as [name, { label }], i (name)}
-        <button type="button" class="tool" aria-label={label} {...tip(label, `${alt} ${i + 1}`)} aria-pressed={!mixed.has('color') && color === name} onclick={() => { open = undefined; onColor(name as BoardColor); }}>
+        <button type="button" class="tool" aria-label={label} {...tip(label, `${i + 1}`)} aria-pressed={!mixed.has('color') && color === name} onclick={() => { open = undefined; onColor(name as BoardColor); }}>
           <span class="swatch" style:background={colorStyle(name as BoardColor)}></span></button>
       {/each}
     </div>

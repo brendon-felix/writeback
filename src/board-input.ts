@@ -38,13 +38,15 @@ const theme = EditorView.theme({
 });
 
 export function boardInput(parent: HTMLElement, typed: (text: string) => void,
-  reveal: (caret: { left: number; top: number; bottom: number }) => void, completion?: CompletionSource) {
+  reveal: (caret: { left: number; top: number; bottom: number }) => void, writing: () => boolean, completion?: CompletionSource) {
   const wrapping = new Compartment();
   let wraps = false;
   const extensions = () => [
     markdownLanguage, caretCompletions(completion), history(), listEditing, tabIndentation,
     keymap.of([{ key: 'Shift-Tab', run: indentLess }, ...defaultKeymap, ...historyKeymap]), styling, theme, wrapping.of(wraps ? EditorView.lineWrapping : []),
     EditorState.lineSeparator.of('\n'),
+    // The input keeps the focus for its shortcuts, so while no text is being written only a paste may add any.
+    EditorState.transactionFilter.of(change => change.docChanged && !writing() && !change.isUserEvent('input.paste') ? [] : change),
     EditorView.contentAttributes.of({ 'aria-label': 'Whiteboard text' }),
     EditorView.updateListener.of(update => {
       if (update.docChanged) typed(update.state.sliceDoc());

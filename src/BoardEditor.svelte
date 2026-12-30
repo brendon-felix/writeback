@@ -27,8 +27,8 @@
   const toolbarSpace = 80, dragDistance = 3, minZoom = .1, maxZoom = 4;
   let pane: HTMLDivElement;
   let input: ReturnType<typeof boardInput> | undefined;
-  // One text editor is always focused, so typing (including IME, dead keys and
-  // paste) starts a text box wherever the pointer is.
+  // One text editor is always focused, for shortcuts and paste. It takes typing
+  // only while text is being edited or `placed` has put a caret on the board.
   let editing = $state<string>();
   let placed = $state(false);
   let spot = $state.raw<{ x: number; y: number }>();
@@ -40,12 +40,12 @@
   let holding = 0;
   type Handle = { type: 'resize'; x: number; y: number } | { type: 'rotate' } | { type: 'node' | 'middle'; index: number };
   type End = { point: Point; anchor?: Anchor };
-  let press: { id: number; x: number; y: number; first?: InkSample; contact?: PenContact; text?: string; offset?: number; link?: TextLink; task?: number; embed?: { id: string; at: number; source: string }; mode?: 'move' | 'marquee' | 'erase' | 'handle'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean; grabbed?: boolean;
+  let press: { id: number; x: number; y: number; first?: InkSample; contact?: PenContact; text?: string; offset?: number; link?: TextLink; task?: number; mode?: 'move' | 'marquee' | 'erase' | 'handle'; hit?: string; add?: boolean; before?: ReadonlySet<string>; moved?: boolean;
     handle?: Handle; frame?: Bounds; eraser?: Eraser; last?: { at: Point; keys: Keys & { shiftKey: boolean } }; start?: End; items?: readonly BoardItem[] } | undefined;
 
   let toolbar = $state<ReturnType<typeof BoardTools>>();
   let options = $state.raw(loadOptions());
-  let tool = $state<BoardTool>('draw');
+  let tool = $state<BoardTool>('select');
   let color = $state<BoardColor>('ink');
   let chosen = $state.raw<ReadonlySet<string>>(new Set());
   let erased = $state.raw<ReadonlyMap<string, Erasure>>(new Map());
@@ -154,6 +154,8 @@
 
   function finish() {
     const item = edited;
+    // The text tool writes one text at a time.
+    if (tool === 'text' && (editing || placed)) tool = 'select';
     editing = undefined;
     placed = false;
     input?.load('');
@@ -168,6 +170,7 @@
   function typed(text: string) {
     if (edited) session.type({ ...edited, text });
     else if (text) {
+      if (tool !== 'text') tool = 'select';
       chosen = new Set();
       editing = crypto.randomUUID();
       session.type({ id: editing, type: 'text', color, size: textSize, x: caret.x, y: caret.y, text });
@@ -181,6 +184,16 @@
     input?.load(item.text, offset ?? textOffset(item, at.x, at.y, measureText, session.previews));
     editing = id;
     flushSync();
+    focus();
+  }
+
+  /** Put a caret on an empty part of the board, ready to type. */
+  function placeText(at: Point) {
+    finish();
+    if (tool !== 'text') tool = 'select';
+    chosen = new Set();
+    spot = at;
+    placed = true;
     focus();
   }
 
@@ -385,6 +398,7 @@
   }
 
   function selectAll() {
+    finish();
     tool = 'select';
     chosen = new Set(session.items.map(item => item.id));
   }
@@ -396,8 +410,8 @@
       selectAll();
       return true;
     }
-    if (key === 'escape' && !primary && (selected.length || tool !== 'draw')) {
-      if (selected.length) chosen = new Set(); else tool = 'draw';
+    if (key === 'escape' && !primary && (selected.length || tool !== 'select')) {
+      if (selected.length) chosen = new Set(); else chooseTool('select');
       return true;
     }
     if (!selected.length) return false;
@@ -549,7 +563,6 @@
 
   function abandon() {
     if (press?.mode === 'marquee') chosen = press.before ?? new Set();
-    if (press?.grabbed) chosen = new Set();
     if (press?.mode === 'handle') activeNode = undefined;
     press = live = undefined;
     endDrag();
@@ -566,7 +579,7 @@
 
   function boardMenu(at: Point): BoardMenu {
     return menuGroups([
-      { label: 'Add text here', run: () => { finish(); spot = at; placed = true; focus(); } },
+      { label: 'Add text here', run: () => placeText(at) },
       onInsertEmbed && { label: 'Insert embed…', run: () => { finish(); spot = at; onInsertEmbed(); } },
       onInsertTemplate && { label: 'Insert template…', run: () => insertTemplate(at) },
       !!session.items.length && { label: 'Select all', run: selectAll },
@@ -622,11 +635,12 @@
     const hit = handle && line ? line.id : itemAt(at, target);
     const within = selected.length > 1 && frame && at.x >= frame.x && at.x <= frame.x + frame.width && at.y >= frame.y && at.y <= frame.y + frame.height;
     if (hit ? !chosen.has(hit) : !within) chosen = new Set(hit ? [hit] : []);
+    if (selected.length && tool !== 'select') tool = 'select';
     focus();
     onMenu(event, selected.length ? chosenMenu(target, node) : boardMenu(at), input?.view.contentDOM);
   }
 
-  let clicked: { hit?: string; time: number } = { time: 0 };
+  let clicked: { hit?: string; time: number; at?: Point } = { time: 0 };
 
   function down(event: PointerEvent) {
     const contact = tablet.press(event);
@@ -636,17 +650,18 @@
     const pen = event.pointerType === 'pen' || !!contact;
     const target = event.target instanceof Element ? event.target : undefined;
     const erasing = rubber || tool === 'erase';
-    const block = pen && tool !== 'select' || erasing ? undefined : target?.closest<HTMLElement>('[data-board-embed]');
+    // The other tools draw over whatever is there.
+    const reads = !erasing && (tool === 'select' || tool === 'text');
+    const block = !reads ? undefined : target?.closest<HTMLElement>('[data-board-embed]');
     // Pictures and diagrams are dragged. Rendered text is selected like any other.
     const embed = block?.dataset.object === undefined ? undefined : block;
     if (block && target?.closest(controls)) return;
     event.preventDefault();
     toolbar?.close();
     const primary = mod === '⌘' ? event.metaKey : event.ctrlKey;
-    // While drawing lines and shapes this key ignores snapping, so links wait for a click without a drag.
-    const opens = primary && tool !== 'line' && tool !== 'shape';
+    const opens = primary && tool === 'select';
     if (embed && opens) { embeds.open(embed.dataset.boardEmbed!); return; }
-    const shown = erasing || pen && tool !== 'select' ? undefined : target?.closest('[data-run]');
+    const shown = reads ? target?.closest('[data-run]') : undefined;
     const run = shown ? shownRun.get(shown) : undefined;
     if (run?.link && opens) { finish(); embeds.follow(run.link, true); return; }
     const offset = block && !embed ? blockOffset(block, event) : undefined;
@@ -655,7 +670,7 @@
     const at = boardPoint(event);
     if (event.isTrusted) pane.setPointerCapture(event.pointerId);
     hover = undefined;
-    const handle = erasing ? undefined : handleAt(at, event.pointerType === 'touch');
+    const handle = erasing || tool !== 'select' ? undefined : handleAt(at, event.pointerType === 'touch');
     if (handle) {
       press = { id: event.pointerId, ...at, mode: 'handle', handle, frame, items: session.items };
       return;
@@ -669,22 +684,19 @@
       erase(at, at);
       return;
     }
-    if (tool === 'select' || event.shiftKey || held) {
+    if (tool === 'select') {
       const add = event.shiftKey;
       const mode = hit && (held || !add) ? 'move' : 'marquee';
       if (!add && !held) chosen = new Set(hit ? [hit] : []);
-      press = { id: event.pointerId, ...at, mode, hit, add, before: chosen, items: session.items };
+      press = { id: event.pointerId, ...at, mode, hit, add, before: chosen, items: session.items, offset, link: run?.link, task: run?.task?.at };
       return;
     }
     chosen = new Set();
-    const text = target?.closest<HTMLElement>('[data-board-text]')?.dataset.boardText;
-    // A pen writes over text; a mouse or finger selects it.
-    press = { id: event.pointerId, ...at, first: sampleOf(event), contact, text: pen || embed ? undefined : text, offset, link: run?.link, task: run?.task?.at,
-      embed: embed && text ? { id: text, at: Number(embed.dataset.end), source: embed.dataset.boardEmbed! } : undefined,
+    const text = tool === 'text' ? target?.closest<HTMLElement>('[data-board-text]')?.dataset.boardText : undefined;
+    press = { id: event.pointerId, ...at, first: sampleOf(event), contact, text,
       start: tool === 'line' && !primaryKey(event) && attachAt(at) || { point: onGrid(at, event) } };
+    if (text) editText(text, at, offset);
     if (tool !== 'draw') return;
-    // A link or checkbox acts on release, unless the pointer moves to select text.
-    if (press.text && !press.link && press.task === undefined) editText(press.text, at, offset);
     if (pen) begin(true);
   }
 
@@ -726,7 +738,7 @@
     if (!press) {
       const at = boardPoint(event);
       if (!editing && !placed) spot = at;
-      const handle = tool === 'erase' ? undefined : handleAt(at);
+      const handle = tool === 'select' ? handleAt(at) : undefined;
       cursor = !handle ? undefined : handle.type === 'resize' ? resizeCursor(handle) : 'move';
       hover = tool === 'line' && !handle && !primaryKey(event) && !(event.target instanceof Element && event.target.closest('.board-tools')) ? attachAt(at)?.point : undefined;
       return;
@@ -748,7 +760,7 @@
       else if (press.handle) dragNode(press.handle as Handle & { type: 'node' }, at, event);
       return;
     }
-    if (tool === 'line' || tool === 'shape' || tool === 'draw' && !press.text && (event.altKey || live?.type === 'line')) {
+    if (tool === 'line' || tool === 'shape' || tool === 'draw' && (event.altKey || event.shiftKey || live?.type === 'line')) {
       if (!press.moved && Math.hypot(at.x - press.x, at.y - press.y) < dragDistance / session.view.zoom) return;
       press.moved = true;
       if (tool === 'shape') drawShape(at, event); else drawLine(at, event);
@@ -756,18 +768,10 @@
     }
     if (!live) {
       if (!press.moved && Math.hypot(at.x - press.x, at.y - press.y) < dragDistance / session.view.zoom) return;
-      if (press.embed) {
-        // Dragging a picture moves it rather than drawing over it.
-        chosen = new Set([press.embed.id]);
-        press = { ...press, mode: 'move', hit: press.embed.id, moved: true, grabbed: true, items: session.items };
-        dragMove(at, event);
-        return;
-      }
-      if (press.text && !editing) editText(press.text, press, press.offset);
       press.moved = true;
-      if (press.text) {
-        const view = input?.view;
-        view?.dispatch({ selection: { anchor: view.state.selection.main.anchor, head: view.posAtCoords({ x: event.clientX, y: event.clientY }, false) } });
+      if (tool === 'text') {
+        const view = press.text && input?.view;
+        if (view) view.dispatch({ selection: { anchor: view.state.selection.main.anchor, head: view.posAtCoords({ x: event.clientX, y: event.clientY }, false) } });
         return;
       }
       begin(false);
@@ -781,7 +785,7 @@
     if (!press || event.pointerId !== press.id || outdated()) return;
     if (press.mode && event.type === 'pointercancel') { abandon(); return; }
     if (press.contact) extend(press.contact.take());
-    const { x, y, text, embed, mode, hit, add, moved, grabbed, link, task, offset, handle, eraser } = press;
+    const { x, y, text, mode, hit, add, moved, link, task, offset, handle, eraser } = press;
     press = undefined;
     if (mode) {
       const by = shift, items = dragged;
@@ -803,7 +807,6 @@
         return;
       } else if (moved) {
         if (mode === 'move' && (by.x || by.y)) session.replace(moveItems(session.items, chosen, by.x, by.y));
-        if (grabbed) chosen = new Set();
       }
       else if (add && hit) {
         const next = new Set(chosen);
@@ -813,10 +816,16 @@
         const item = session.items.find(item => item.id === hit);
         if (item?.type === 'text') {
           chosen = new Set();
-          editText(hit, { x, y });
+          editText(hit, { x, y }, offset);
         }
+      } else if (hit && link) embeds.follow(link, primaryKey(event));
+      else if (hit && task !== undefined) toggleTask(hit, task);
+      else if (!hit && !add && !clicked.hit && clicked.at && event.timeStamp - clicked.time < 400 && Math.hypot(x - clicked.at.x, y - clicked.at.y) < 8 / session.view.zoom) {
+        placeText({ x, y });
+        clicked = { time: 0 };
+        return;
       } else if (hit) chosen = new Set([hit]); // A plain click on one of a group picks just that one.
-      clicked = { hit, time: event.timeStamp };
+      clicked = moved ? { time: 0 } : { hit, time: event.timeStamp, at: { x, y } };
       return;
     }
     if (live) {
@@ -828,14 +837,9 @@
       if (event.type === 'pointercancel' || (made.type === 'shape' ? Math.min(bounds.width, bounds.height) : Math.max(bounds.width, bounds.height)) < 1) return;
       session.add(made);
       // Its handles are ready at once, except while sketching.
-      if (tool !== 'draw') chosen = new Set([made.id]);
+      if (tool !== 'draw') { tool = 'select'; chosen = new Set([made.id]); }
     } else if (event.type === 'pointercancel') return;
-    else if (text && !moved && link) embeds.follow(link, primaryKey(event));
-    else if (text && !moved && task !== undefined) toggleTask(text, task);
-    else if (embed && primaryKey(event)) embeds.open(embed.source);
-    else if (embed) editText(embed.id, { x, y }, embed.at);
-    else if (text) { if (tool !== 'draw') editText(text, { x, y }, offset); }
-    else { spot = { x, y }; placed = true; }
+    else if (tool === 'text' && !text) placeText({ x, y });
   }
 
   function history(redo: boolean) {
@@ -858,7 +862,7 @@
       event.stopPropagation();
       return;
     }
-    if (press && (!press.text || tool !== 'draw')) {
+    if (press && !press.text) {
       // Nothing may change under a drag.
       event.preventDefault();
       event.stopPropagation();
@@ -891,7 +895,7 @@
       onMenu(event, selected.length ? chosenMenu() : boardMenu({ x: caret.x, y: caret.y + textSize * lineHeight / 2 }), input?.view.contentDOM);
       return;
     }
-    const shortcut = boardShortcut(event, mod === '⌘');
+    const shortcut = placed ? undefined : boardShortcut(event, mod === '⌘');
     if (shortcut) {
       event.preventDefault();
       event.stopPropagation();
@@ -913,7 +917,7 @@
     } else if (primary && !event.altKey && (key === 'z' || key === 'y' && mod !== '⌘')) {
       event.preventDefault();
       history(key === 'y' || event.shiftKey);
-    } else if (event.key === ' ' || event.key === 'Enter') event.preventDefault();
+    } else if (event.key === ' ' || event.key === 'Enter' || !placed && !event.ctrlKey && !event.metaKey && (event.key.length === 1 || event.key === 'Dead')) event.preventDefault();
   }
 
   let wheeled: { box?: Element | null; time: number } = { time: -Infinity };
@@ -955,7 +959,7 @@
   }
 
   function textInput(node: HTMLElement) {
-    const created = input = boardInput(node, typed, reveal, completion);
+    const created = input = boardInput(node, typed, reveal, () => !!editing || placed, completion);
     return { destroy: () => { input = undefined; created.view.destroy(); } };
   }
 
@@ -1041,7 +1045,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions (the text input inside is the keyboard target) -->
-<div class="board" style:--board-line={lineHeight} class:selecting={tool === 'select'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={contextMenu} onpointerleave={() => { if (!press) hover = undefined; }}>
+<div class="board" style:--board-line={lineHeight} class:selecting={tool === 'select'} class:writing={tool === 'text'} class:erasing={tool === 'erase'} bind:this={pane} bind:clientWidth={width} bind:clientHeight={height} style:cursor={cursor} use:pannable onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={contextMenu} onpointerleave={() => { if (!press) hover = undefined; }}>
   {#if grid}<svg class="grid" class:dots={options.gridStyle === 'dots'} aria-hidden="true"><path d={grid.minor} style:opacity={grid.fade * (options.gridStyle === 'dots' ? .8 : .45)} /><path d={grid.major} style:opacity=".9" /></svg>{/if}
   <div class="board-items" style:transform={`scale(${session.view.zoom}) translate(${-session.view.x}px, ${-session.view.y}px)`}>
     {#each shown as item (item.id)}
@@ -1085,14 +1089,14 @@
     {#if marquee}<rect class="marquee" {...onScreen(marquee)} />{/if}
   </svg>
   {#if !session.items.length && !live && !placed}
-    <p class="board-hint">Drag to draw. Start typing to add text, or drop in a file.{#if hasTemplates && onInsertTemplate}<br />Press {mod === '⌘' ? '⌥' : 'Alt'} T to start from a template.{/if}</p>
+    <p class="board-hint">Double-click to add text, pick a tool to draw, or drop in a file.{#if hasTemplates && onInsertTemplate}<br />Press {mod === '⌘' ? '⌥' : 'Alt'} T to start from a template.{/if}</p>
   {/if}
   <BoardTools bind:this={toolbar} {tool} {arrow} options={current} {mixed} {selectionMenu} color={edited?.color ?? (selected[0]?.color ?? color)} {mod} canUndo={session.canUndo} canRedo={session.canRedo}
     onTool={useShortcut} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} onTemplate={onInsertTemplate && (() => insertTemplate(viewCentre()))} />
   <!-- svelte-ignore a11y_no_static_element_interactions (keeps toolbar clicks off the canvas and the text focused) -->
   <div class="board-tools zoom glass" use:tooltips onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()}>
     <button type="button" aria-label="Zoom out" {...tip('Zoom out', `${mod} −`)} disabled={session.view.zoom <= minZoom} onclick={() => zoomStep(false)}><Minus size={15} /></button>
-    <button type="button" class="percent" aria-label={session.view.zoom === 1 ? 'Zoom to fit' : 'Actual size'} {...session.view.zoom === 1 ? tip('Zoom to fit', `${mod === '⌘' ? '⌥' : 'Alt'} 0`) : tip('Actual size', `${mod} 0`)}
+    <button type="button" class="percent" aria-label={session.view.zoom === 1 ? 'Zoom to fit' : 'Actual size'} {...session.view.zoom === 1 ? tip('Zoom to fit', 'Shift 1') : tip('Actual size', `${mod} 0`)}
       onclick={() => session.view.zoom === 1 ? zoomToFit() : zoomTo(1)}>{Math.round(session.view.zoom * 100)}%</button>
     <button type="button" aria-label="Zoom in" {...tip('Zoom in', `${mod} +`)} disabled={session.view.zoom >= maxZoom} onclick={() => zoomStep(true)}><Plus size={15} /></button>
   </div>
@@ -1111,8 +1115,12 @@
   .board-items { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0; }
   .board-items > svg { position: absolute; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
   .board-text, .board-input { position: absolute; margin: 0; padding: 0; border: 0; font-family: var(--font); line-height: var(--board-line); letter-spacing: normal; white-space: pre; }
-  .board-text { cursor: text; }
-  .board.selecting, .board.selecting .board-text { cursor: default; }
+  .board-text { cursor: inherit; }
+  .board.selecting { cursor: default; }
+  .board.writing, .board.writing .board-embed { cursor: text; }
+  /* Other tools draw over players, web pages and links. */
+  .board:not(.selecting, .writing) .board-embed { cursor: inherit; }
+  .board:not(.selecting, .writing) .board-embed :global(*) { pointer-events: none; }
   .board.erasing, .board.erasing :global(*) { cursor: cell; }
   .board-text.chosen { cursor: move; }
   g.erased { opacity: .25; }
@@ -1162,9 +1170,9 @@
   .board :global(.bt-highlight[class*='wb-highlight-']) { background: color-mix(in srgb, var(--wb-highlight-color) 40%, transparent); }
   .board :global(.bt-link) { color: var(--teal); text-decoration: underline; text-decoration-color: var(--ring); text-underline-offset: .19em; }
   .board :global(.bt-link.bt-strike) { text-decoration-line: underline line-through; }
-  .board-text .bt-link { cursor: pointer; }
+  .board.selecting .bt-link, .board.selecting .bt-task { cursor: pointer; }
   .bt-link.missing { opacity: .75; }
-  .bt-task { position: relative; cursor: pointer; -webkit-text-fill-color: transparent; }
+  .bt-task { position: relative; -webkit-text-fill-color: transparent; }
   .bt-task .wb-task-box { --task-box-size: .95em; position: absolute; inset: 50% auto auto 0; translate: 0 -50%; }
   .board :global(.bt-mark) { color: var(--faint); }
   .board-input:not(.editing), .board-input:not(.editing) :global(*) { pointer-events: none; }

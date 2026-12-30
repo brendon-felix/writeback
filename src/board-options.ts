@@ -1,7 +1,7 @@
 import { lineRoutes, shapeKinds, type LineRoute, type ShapeKind } from './board';
 import { gridKinds, gridStyles, type GridKind, type GridStyle } from './board-grid';
 
-export type BoardTool = 'draw' | 'line' | 'shape' | 'select' | 'erase';
+export type BoardTool = 'select' | 'text' | 'draw' | 'line' | 'shape' | 'erase';
 export type BoardOptions = {
   grid: boolean; gridKind: GridKind; gridStyle: GridStyle; snap: boolean; snapAngle: boolean;
   size: number; shape: ShapeKind; filled: boolean; route: LineRoute; tail: boolean; head: boolean;
