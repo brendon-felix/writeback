@@ -60,6 +60,8 @@ export const desktop = {
   showVaultTrash: (root: string) => invoke<void>('show_vault_trash', { root }),
   openWeb: (url: string) => invoke<void>('open_web_link', { url }),
   copyText: (text: string) => invoke<void>('plugin:clipboard-manager|write_text', { text }),
+  /** Fails if the clipboard holds no text. */
+  readText: () => invoke<string>('plugin:clipboard-manager|read_text'),
   importAttachment,
   importDrop: (root: string, token: string, names: string[], folder: string) =>
     invoke<ImportedAttachments>('import_dropped_attachments', { root, token, names, ...(folder ? { folder } : {}) }),

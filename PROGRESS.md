@@ -155,6 +155,8 @@ One cross-platform Tauri notes workspace, using synthetic Markdown only. Capture
 
 - Whiteboard text uses the note editor's delimiter pairing (`src/auto-pair.ts`) and its heading shortcuts, except `Mod-0`, which stays the board's zoom. Verify with `src/board-input.test.ts` and `scripts/whiteboard.js`.
 
+- Whiteboard items copy, cut and paste through the system clipboard (`src/board-clipboard.ts`): a small board file under a private type, plus their text for other apps. Menus can only write text, so the last copy is also kept in memory and used while the clipboard's text still matches it. `paste` in `BoardEditor.svelte` runs before attachment pasting in `Workspace.svelte`, and links are rebased between folders as for templates. Verify with `src/board-clipboard.test.ts` and `scripts/whiteboard.js`.
+
 - Whiteboards run under the titlebar, which is clear until an item or the grid passes beneath it (`underlaps` in `BoardEditor.svelte`). Fitting, carets, menus and messages keep clear of it (`covered`), and scrolling over it pans the board. Verify with `scripts/board-templates.js`.
 
 - Whiteboard templates are ordinary boards in one per-vault folder (`templateFolder` in `src/file-locations.ts`, `Templates` by default). `src/board-templates.ts` finds and names them and rebases their relative links; `Workspace.svelte` holds the picker and the save dialog (`TemplateName.svelte`), and `insertItems` in `BoardEditor.svelte` copies the items in as one undo step and selects them. Unsaved edits to a template open in another tab are included. Verify with `scripts/board-templates.js` and `src/board-templates.test.ts`.

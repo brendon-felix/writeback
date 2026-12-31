@@ -1849,6 +1849,7 @@
       },
       missing: link => 'note' in link && !!link.note && !boardFile(board, link.note, !link.relative),
       copy: text => writeClipboard(text).catch(reason => { error = String(reason); }),
+      clipboard: () => (isTauri() ? desktop.readText() : navigator.clipboard.readText()).catch(() => ''),
       open: source => {
         const { link } = embedded(source);
         if (link?.remote) void desktop.openWeb(link.target).catch(reason => { error = String(reason); });
@@ -3221,6 +3222,7 @@
   function pasteAttachment(event: ClipboardEvent) {
     if (event.target instanceof Element && event.target.closest('.wb-table-editor')) return;
     const board = boardAt(event.target);
+    if (board && boardViewer?.paste(event)) return;
     const view = editorAt(event.target);
     if (!board && (!view || !vaultEditor(view) || switchingWorkspace)) return;
     const add = (load: (root: string, folder: string) => Promise<ImportedAttachments>) => {
@@ -4090,7 +4092,7 @@
         <section class="board-pane" aria-label="Whiteboard"><BoardEditor bind:this={boardViewer} session={activeBoard} {mod}
           embeds={boardEmbeds(activeBoard)} completion={boardCompletion(activeBoard)}
           onMenu={(event, items, returnTo) => { void showContextMenu(event, items, returnTo); }} onInsertEmbed={() => { void showPicker('embed'); }}
-          onInsertTemplate={at => { void showPicker('template', at); }} onSaveTemplate={requestTemplate} hasTemplates={templates.length > 0} /></section>
+          onInsertTemplate={at => { void showPicker('template', at); }} onSaveTemplate={requestTemplate} rebase={(items, from) => rebaseItems(items, from, activeBoard.location)} hasTemplates={templates.length > 0} /></section>
       {/key}
     {:else if !galleryVisible && activeWorkbookPath && workspaceInfo.kind === 'folder'}
       {@const id = active}

@@ -65,6 +65,7 @@
     ['Whiteboard: select / text', 'V', 'T'], ['Whiteboard: pen / erase', 'P', 'E'], ['Whiteboard: line / arrow', 'L', 'A'],
     ['Whiteboard: shape / rectangle / ellipse', 'S', 'R', 'O'], ['Whiteboard: colour', '1–6'],
     ['Whiteboard: thinner / thicker', '[', ']'], ['Whiteboard: grid / snapping', `${mod} '`, `${mod} Shift '`],
+    ['Whiteboard: cut / copy / paste', `${mod} X`, `${mod} C`, `${mod} V`], ['Whiteboard: duplicate', `${mod} D`],
     ['Whiteboard: insert / save template', `${alt} T`, `${alt} Shift T`],
     ['Whiteboard: zoom to fit / actual size', 'Shift 1', `${mod} 0`],
     ...(mod === '⌘' ? [['Minimize / hide', '⌘ M', '⌘ H']] : []), ['Quit', `${mod} Q`],

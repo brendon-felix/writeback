@@ -7,6 +7,7 @@
     "core:event:default",
     "core:app:allow-set-app-theme",
     "clipboard-manager:allow-write-text",
+    "clipboard-manager:allow-read-text",
     "core:window:allow-start-dragging",
     "core:window:allow-toggle-maximize",
     "core:window:allow-is-maximized",

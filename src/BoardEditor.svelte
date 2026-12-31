@@ -4,6 +4,7 @@
   import { flushSync, onDestroy, onMount, untrack } from 'svelte';
   import { Minus, Plus } from 'lucide-svelte';
   import { boardBounds, colorStyle, copyItems, followAnchors, frameCorners, handleScales, isBlank, isDrawn, itemBounds, itemFrame, itemInside, itemTouches, keepCorner, limitScale, lineHeight, middle, moveItem, moveItems, previewKey, resizeItem, resizeKind, resizeRotated, resizeText, rotateItems, rotatePoint, rotationOf, shapeMarks, shapeOutline, shapePath, sidePad, strokePath, textBounds, textPad, textSize, textOffset, tipRadius, type Anchor, type BoardColor, type BoardItem, type BoardLine, type BoardPoint, type BoardShape, type BoardStroke, type BoardText, type Bounds, type EmbedPreview, type Point, type Pattern } from './board';
+  import { boardMime, copiedBoard, copyBoard, type BoardCopy } from './board-clipboard';
   import { embedHost, scrollers, type BoardEmbeds } from './board-embeds';
   import { Eraser, eraserEdge, eraserRadius, type Erasure } from './board-erase';
   import { gridDots, gridLines, gridStep, snapLine, snapRotation, snapToGrid } from './board-grid';
@@ -21,10 +22,11 @@
   import { measureText, type BoardSession } from './board-session.svelte';
   import BoardTools from './BoardTools.svelte';
 
-  let { session, mod, embeds, completion, onMenu, onInsertEmbed, onInsertTemplate, onSaveTemplate, hasTemplates = false }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource;
+  let { session, mod, embeds, completion, onMenu, onInsertEmbed, onInsertTemplate, onSaveTemplate, rebase, hasTemplates = false }: { session: BoardSession; mod: string; embeds: BoardEmbeds; completion?: CompletionSource;
     onMenu?: (event: MouseEvent | KeyboardEvent, items: BoardMenu, returnTo?: HTMLElement) => void; onInsertEmbed?: () => void;
     /** `at` is where the middle of the template should go. */ onInsertTemplate?: (at: Point) => void;
-    /** Given the selected items, or nothing for the whole board. */ onSaveTemplate?: (selection?: ReadonlySet<string>) => void; hasTemplates?: boolean } = $props();
+    /** Given the selected items, or nothing for the whole board. */ onSaveTemplate?: (selection?: ReadonlySet<string>) => void;
+    /** Keep links right on items from a board at another path. */ rebase?: (items: readonly BoardItem[], from: string) => BoardItem[]; hasTemplates?: boolean } = $props();
   const rotateStem = 26, toolbarSpace = 80, dragDistance = 3, minZoom = .1, maxZoom = 4;
   let pane: HTMLDivElement;
   let input: ReturnType<typeof boardInput> | undefined;
@@ -457,7 +459,7 @@
   }
 
   /** Add copies of items around a point, and select them so they can be moved and resized together. */
-  export function insertItems(items: readonly BoardItem[], previews: ReadonlyMap<string, EmbedPreview>, at: Point) {
+  export function insertItems(items: readonly BoardItem[], previews: ReadonlyMap<string, EmbedPreview>, at: Point, reveal = true) {
     const bounds = boardBounds(items, measureText, new Map(previews));
     if (!bounds) return;
     abandon();
@@ -469,7 +471,7 @@
     tool = 'select';
     activeNode = hover = cursor = undefined;
     chosen = new Set(copies.map(item => item.id));
-    show({ ...bounds, x: bounds.x + by.x, y: bounds.y + by.y });
+    if (reveal) show({ ...bounds, x: bounds.x + by.x, y: bounds.y + by.y });
     // The pointer is likely over the dialog's place, so typing goes back to following it once it moves.
     spot = undefined;
     focus();
@@ -479,11 +481,79 @@
     session.replace(session.items.map(item => chosen.has(item.id) ? edit(item) : item), gesture);
   }
 
+  /** How far a copy goes from what it was copied from. */
+  function copyStep(): Point {
+    const grid = snapping();
+    return !grid ? { x: 24, y: 24 } : grid.kind === 'square' ? nudge() : { x: nudge().x / 2, y: grid.step / 2 };
+  }
+
   function duplicate() {
-    const grid = snapping(), { x, y } = !grid ? { x: 24, y: 24 } : grid.kind === 'square' ? nudge() : { x: nudge().x / 2, y: grid.step / 2 };
+    const { x, y } = copyStep();
     const copies = copyItems(session.items, chosen, x, y);
     session.replace([...session.items, ...copies]);
     chosen = new Set(copies.map(item => item.id));
+  }
+
+  /** Copy or cut the selection from a menu, where there is no event to give the items to. */
+  function copyChosen(cut: boolean) {
+    void embeds.copy(copyBoard(session, selected, cut).text);
+    if (cut) removeChosen();
+  }
+
+  function copyEvent(event: ClipboardEvent) {
+    if (editing) return;
+    // With nothing to copy, the empty input must not clear the clipboard.
+    event.stopPropagation();
+    if (placed || press || !selected.length) return;
+    // WebKit only offers to copy without selected text if this is cancelled.
+    event.preventDefault();
+    if (event.type.startsWith('before') || !event.clipboardData) return;
+    const cut = event.type === 'cut', { data, text } = copyBoard(session, selected, cut);
+    event.clipboardData.setData(boardMime, data);
+    event.clipboardData.setData('text/plain', text);
+    if (cut) removeChosen();
+  }
+
+  /** How often the newest copy has been pasted, so that each goes clear of the one before. */
+  let pasted = { id: '', times: 0 };
+
+  function pasteItems(copy: BoardCopy, at?: Point) {
+    const bounds = boardBounds(copy.items, measureText, copy.previews);
+    if (!bounds) return;
+    if (pasted.id !== copy.id) pasted = { id: copy.id, times: 0 };
+    const times = pasted.times++ + (copy.cut ? 0 : 1), step = copyStep(), { view } = session;
+    const items = copy.root === session.root && rebase ? rebase(copy.items, copy.path) : copy.items;
+    at ??= placed ? spot : undefined;
+    // Beside the original, as when duplicating, unless that is on another board or out of sight.
+    const own = middle(bounds), beside = { x: own.x + step.x * times, y: own.y + step.y * times };
+    const near = !at && copy.root === session.root && copy.path === session.location
+      && beside.x > view.x && beside.x < view.x + width / view.zoom && beside.y > view.y + covered / view.zoom && beside.y < view.y + height / view.zoom;
+    const centre = viewCentre(), again = pasted.times - 1;
+    insertItems(items, copy.previews, at ?? (near ? beside : { x: centre.x + step.x * again, y: centre.y + step.y * again }), !near);
+  }
+
+  /** Paste copied items, or return false to leave the event to the text input and attachments. */
+  export function paste(event: ClipboardEvent) {
+    const data = event.clipboardData;
+    if (!data || data.files.length) return false;
+    const text = data.getData('text/plain'), own = data.getData(boardMime);
+    // Text being written takes only text.
+    if (editing && (text || !own)) return false;
+    const copy = own || !data.getData('text/html') && !data.getData('text/uri-list') ? copiedBoard(text, own) : undefined;
+    if (!copy) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!editing && !press) pasteItems(copy);
+    return true;
+  }
+
+  async function pasteAt(at: Point) {
+    const text = await embeds.clipboard(), copy = copiedBoard(text);
+    if (!input || press) return;
+    if (copy) { pasteItems(copy, at); return; }
+    if (!text) return;
+    placeText(at);
+    input.view.dispatch(input.view.state.replaceSelection(text), { userEvent: 'input.paste' });
   }
 
   function removeChosen() {
@@ -723,6 +793,7 @@
   function boardMenu(at: Point): BoardMenu {
     return menuGroups([
       { label: 'Add text here', run: () => placeText(at) },
+      { label: 'Paste here', run: () => { void pasteAt(at); } },
       onInsertEmbed && { label: 'Insert embed…', run: () => { finish(); spot = at; onInsertEmbed(); } },
       onInsertTemplate && { label: 'Insert template…', run: () => insertTemplate(at) },
       !!session.items.length && { label: 'Select all', run: selectAll },
@@ -747,7 +818,7 @@
     const run = target?.closest('[data-run]'), link = run ? shownRun.get(run)?.link : undefined;
     const text = selected.flatMap(item => item.type === 'text' ? [item.text] : []).join('\n\n');
     return itemMenu(selected, {
-      change, duplicate, remove: removeChosen,
+      change, duplicate, remove: removeChosen, copy: () => copyChosen(false), cut: () => copyChosen(true),
       only: type => { chosen = new Set(selected.filter(item => item.type === type).map(item => item.id)); },
       order: front => {
         const moved = session.items.filter(item => chosen.has(item.id)), rest = session.items.filter(item => !chosen.has(item.id));
@@ -1126,6 +1197,8 @@
 
   function textInput(node: HTMLElement) {
     const created = input = boardInput(node, typed, reveal, () => !!editing || placed, completion);
+    const copying = ['beforecopy', 'beforecut', 'copy', 'cut'] as const;
+    for (const type of copying) node.addEventListener(type, copyEvent as EventListener, true);
     return { destroy: () => { input = undefined; created.view.destroy(); } };
   }
 

@@ -6,6 +6,8 @@ export type BoardMenu = (BoardMenuItem | null)[];
 export type SelectionActions = {
   change(edit: (item: BoardItem) => BoardItem): void;
   only(type: BoardItem['type']): void;
+  cut(): void;
+  copy(): void;
   duplicate(): void;
   order(front: boolean): void;
   remove(): void;
@@ -58,6 +60,8 @@ export function selectionMenu(items: readonly BoardItem[], actions: SelectionAct
   })] : types[0] === 'line' ? lineItems(items as BoardLine[], actions.change) : types[0] === 'shape' ? shapeItems(items as BoardShape[], actions.change) : [];
   const patterns = items.some(item => item.type === 'text') ? [] : inkPatterns.filter(pattern => items.some(item => item.type !== 'text' && (item.pattern ?? 'solid') !== pattern));
   return menuGroups(extra, ...own, patterns.map(pattern => ({ label: `Make ${pattern}`, run: () => actions.change(item => setPattern(item, pattern)) })), [
+    { label: `Cut${count}`, run: actions.cut },
+    { label: `Copy${count}`, run: actions.copy },
     { label: `Duplicate${count}`, run: actions.duplicate },
     { label: 'Bring to front', run: () => actions.order(true) },
     { label: 'Send to back', run: () => actions.order(false) },

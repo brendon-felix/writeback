@@ -165,6 +165,35 @@ async (page) => page.evaluate(async () => {
     await key('Escape'); await undo();
     assert(!session.items.length, 'Paired text was not one undo step');
 
+    // Copies paste beside the original and then clear of each other, keeping their lines, and text pastes elsewhere as text.
+    const clip = async (type, clipboardData) => {
+      const event = new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true });
+      if (type === 'paste') app.paste(event); else target.querySelector('.board-input .cm-content').dispatchEvent(event);
+      await settle();
+      return event;
+    };
+    await load(shape('left', 200, 100, 100, 80), text('words', 400, 100, 'Words'), { ...line('join', [300, 140], [400, 114], true), from: { id: 'left', side: 'right', at: .5 }, to: { id: 'words', side: 'left', at: .5 } });
+    const copied = new DataTransfer();
+    await clip('copy', copied);
+    assert(!copied.types.length, 'Copying nothing changed the clipboard');
+    await key('a', { ctrlKey: true });
+    assert((await clip('beforecopy', new DataTransfer())).defaultPrevented, 'WebKit would not offer to copy items');
+    await clip('copy', copied);
+    assert(copied.getData('text/plain') === 'Words', 'Copied items had no text for other apps');
+    await clip('paste', copied); await clip('paste', copied);
+    const [, , , first, , joined, second] = session.items;
+    assert(session.items.length === 9 && near(first.x, 224) && near(first.y, 124) && near(second.x, 248) && joined.from.id === first.id, 'Pasted items were misplaced or lost their lines');
+    assert(target.querySelectorAll('.board-text.chosen').length === 1, 'Only the newest paste should be selected');
+    await undo();
+    assert(session.items.length === 6, 'A paste was not one undo step');
+    await load(shape('left', 200, 100, 100, 80));
+    await click([200, 140]);
+    const moved = new DataTransfer();
+    await clip('cut', moved);
+    assert(!session.items.length, 'Cutting left the item');
+    await clip('paste', moved);
+    assert(session.items.length === 1 && near(last().x, 200) && last().id !== 'left', 'Cut items did not return to their place');
+
     // Pressing a tool's key twice, or double-clicking its button, keeps it on until Escape.
     const using = name => target.querySelector(`.board-tools [aria-label="${name}"]`).getAttribute('aria-pressed') === 'true';
     await load();

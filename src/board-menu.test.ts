@@ -6,7 +6,7 @@ const line = (id: string, more: Partial<BoardLine> = {}): BoardLine => ({ id, ty
 const shape = (id: string, more: Partial<BoardShape> = {}): BoardShape => ({ id, type: 'shape', kind: 'ellipse', color: 'ink', size: 4, filled: false, x: 0, y: 0, width: 9, height: 9, ...more });
 
 function open(items: BoardItem[]) {
-  const actions = { change: vi.fn((edit: (item: BoardItem) => BoardItem) => { items = items.map(edit); }), only: vi.fn(), duplicate: vi.fn(), order: vi.fn(), remove: vi.fn() };
+  const actions = { change: vi.fn((edit: (item: BoardItem) => BoardItem) => { items = items.map(edit); }), only: vi.fn(), cut: vi.fn(), copy: vi.fn(), duplicate: vi.fn(), order: vi.fn(), remove: vi.fn() };
   const menu = selectionMenu(items, actions);
   return { actions, menu, labels: menu.map(item => item?.label), choose: (label: string) => { menu.find(item => item?.label === label)!.run(); return items; } };
 }

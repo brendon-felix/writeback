@@ -266,6 +266,8 @@ export type BoardEmbeds = {
   stamp(source: string): string;
   open(source: string): void;
   copy(text: string): Promise<void>;
+  /** The text on the clipboard, or nothing if it holds none. */
+  clipboard(): Promise<string>;
   follow(link: TextLink, inNewTab: boolean): void;
   missing(link: TextLink): boolean;
 };
