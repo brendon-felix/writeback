@@ -156,6 +156,15 @@ async (page) => page.evaluate(async () => {
     await key('Escape'); await undo();
     assert(!session.items.length, 'Text was not one undo step');
 
+    // Brackets pair as in a note, from the first character of a new text on.
+    await load();
+    await key('t', { code: 'KeyT' }); await click([600, 350]);
+    await until(() => target.querySelector('.board-input:not(.idle)'), 'The text tool did not show a caret');
+    await type('('); await type('a'); await type(')'); await type('b');
+    assert(last()?.text === '(a)b', 'A bracket did not pair or step past its closer');
+    await key('Escape'); await undo();
+    assert(!session.items.length, 'Paired text was not one undo step');
+
     // Pressing a tool's key twice, or double-clicking its button, keeps it on until Escape.
     const using = name => target.querySelector(`.board-tools [aria-label="${name}"]`).getAttribute('aria-pressed') === 'true';
     await load();

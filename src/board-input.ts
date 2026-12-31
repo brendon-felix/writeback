@@ -1,10 +1,12 @@
 import { defaultKeymap, history, historyKeymap, indentLess } from '@codemirror/commands';
 import type { CompletionSource } from '@codemirror/autocomplete';
+import { autoPair } from './auto-pair';
 import { caretCompletions } from './caret-completions';
 import { Compartment, EditorState, RangeSetBuilder } from '@codemirror/state';
 import { Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { readText, styleClass } from './board-text';
 import { markdownLanguage } from './editor';
+import { setHeadingLevel } from './editor-palette-commands';
 import { tabIndentation } from './indentation';
 import { listEditing } from './lists';
 
@@ -42,8 +44,12 @@ export function boardInput(parent: HTMLElement, typed: (text: string) => void,
   const wrapping = new Compartment();
   let wraps = false;
   const extensions = () => [
-    markdownLanguage, caretCompletions(completion), history(), listEditing, tabIndentation,
-    keymap.of([{ key: 'Shift-Tab', run: indentLess }, ...defaultKeymap, ...historyKeymap]), styling, theme, wrapping.of(wraps ? EditorView.lineWrapping : []),
+    markdownLanguage, caretCompletions(completion), history(), listEditing, tabIndentation, autoPair,
+    keymap.of([
+      // As in a note, but Mod-0 stays the board's zoom.
+      ...[1, 2, 3, 4, 5, 6].map(level => ({ key: `Mod-${level}`, run: (view: EditorView) => setHeadingLevel(view, level), preventDefault: true })),
+      { key: 'Shift-Tab', run: indentLess }, ...defaultKeymap, ...historyKeymap,
+    ]), styling, theme, wrapping.of(wraps ? EditorView.lineWrapping : []),
     EditorState.lineSeparator.of('\n'),
     // The input keeps the focus for its shortcuts, so while no text is being written only a paste may add any.
     EditorState.transactionFilter.of(change => change.docChanged && !writing() && !change.isUserEvent('input.paste') ? [] : change),
