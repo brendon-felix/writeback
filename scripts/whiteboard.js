@@ -156,6 +156,34 @@ async (page) => page.evaluate(async () => {
     await key('Escape'); await undo();
     assert(!session.items.length, 'Text was not one undo step');
 
+    // Pressing a tool's key twice, or double-clicking its button, keeps it on until Escape.
+    const using = name => target.querySelector(`.board-tools [aria-label="${name}"]`).getAttribute('aria-pressed') === 'true';
+    await load();
+    await key('r', { code: 'KeyR' }); await key('r', { code: 'KeyR', repeat: true });
+    assert(using('Shape') && !target.querySelector('.lock'), 'Holding a key kept its tool on');
+    await drag([200, 100], [260, 150]);
+    assert(using('Select') && target.querySelector('rect.handle'), 'A tool used once stayed on');
+    await key('r', { code: 'KeyR' }); await key('r', { code: 'KeyR' });
+    await drag([300, 100], [360, 150]); await drag([400, 230], [470, 290]);
+    assert(session.items.length === 3 && using('Shape') && target.querySelector('.lock') && !target.querySelector('rect.handle'), 'A tool did not stay on');
+    await key('Escape');
+    assert(using('Select') && !target.querySelector('.lock'), 'Escape did not end a kept tool');
+    await load();
+    await press('Text'); await press('Text');
+    target.querySelector('[aria-label="Text"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await settle();
+    await click([300, 200]); await type('one'); await click([500, 300]);
+    assert(session.items.length === 1 && using('Text') && target.querySelector('.board-input.idle'), 'A click away did not just finish the text');
+    await click([500, 300]); await type('two');
+    assert(session.items.length === 2 && last().text === 'two', 'The next click did not place more text');
+    await key('Escape');
+    assert(using('Select'), 'Escape did not end the kept text tool');
+    await press('Line or arrow'); await press('Line or arrow');
+    target.querySelector('[aria-label="Line or arrow"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await settle();
+    assert(target.querySelector('.lock') && !target.querySelector('.popover'), 'Double-clicking left the menu open');
+    await press('Pen');
+    assert(!target.querySelector('.lock'), 'Another tool did not end a kept one');
+    await press('Select');
+
     // Wrapped text takes the same rows on the board and in the input, and scales from a corner.
     await load(text('words', 200, 120, 'Several words that will wrap when this box gets narrow'));
     await click([220, 132]); await pull(1, 0, 180 - sizeOf('words').width, 0);

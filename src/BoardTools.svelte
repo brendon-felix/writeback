@@ -1,14 +1,14 @@
 <script lang="ts">
-  import { Check, Eraser, Grid3x3, LayoutTemplate, MousePointer2, MoveLeft, MoveRight, Pencil, Redo2, Type, Undo2 } from 'lucide-svelte';
+  import { Check, Eraser, Grid3x3, LayoutTemplate, Lock, MousePointer2, MoveLeft, MoveRight, Pencil, Redo2, Type, Undo2 } from 'lucide-svelte';
   import { boardColors, colorStyle, inkPatterns, lineRoutes, shapeKinds, type BoardColor, type InkPattern, type LineRoute, type ShapeKind } from './board';
   import { angleStep, gridKinds, gridStyles } from './board-grid';
   import { shapeLabels } from './board-menu';
   import { tip, tooltips } from './board-tooltip';
   import { defaultSize, thicknesses, type BoardOptions, type BoardTool } from './board-options';
 
-  let { tool, arrow, options, mixed, selectionMenu, color, wordy, mod, canUndo, canRedo, onFocus, onTool, onOption, onColor, onUndo, onRedo, onTemplate }: {
-    tool: BoardTool; /** Whether lines have an arrow at either end. */ arrow: boolean; options: BoardOptions; mixed: ReadonlySet<string>; selectionMenu?: Popover; color: BoardColor; /** Only text is selected, which has a colour but no ink. */ wordy: boolean; mod: string; canUndo: boolean; canRedo: boolean;
-    /** Return the focus to the board. */ onFocus(): void; onTool(tool: BoardTool | 'arrow'): void; onOption(patch: Partial<BoardOptions>, gesture?: object): void; onColor(color: BoardColor): void;
+  let { tool, kept, arrow, options, mixed, selectionMenu, color, wordy, mod, canUndo, canRedo, onFocus, onTool, onKeep, onOption, onColor, onUndo, onRedo, onTemplate }: {
+    tool: BoardTool; /** Whether the tool stays on after placing something. */ kept: boolean; /** Whether lines have an arrow at either end. */ arrow: boolean; options: BoardOptions; mixed: ReadonlySet<string>; selectionMenu?: Popover; color: BoardColor; /** Only text is selected, which has a colour but no ink. */ wordy: boolean; mod: string; canUndo: boolean; canRedo: boolean;
+    /** Return the focus to the board. */ onFocus(): void; onTool(tool: BoardTool | 'arrow'): void; onKeep(tool: BoardTool): void; onOption(patch: Partial<BoardOptions>, gesture?: object): void; onColor(color: BoardColor): void;
     onUndo(): void; onRedo(): void; onTemplate?(): void;
   } = $props();
 
@@ -71,6 +71,13 @@
     onTool(next);
   }
 
+  /** For the tools that place one item at a time: how to keep them on, or that they are. */
+  function keeps(name: BoardTool, label: string, ...keys: string[]) {
+    const on = kept && tool === name;
+    return { ...tip(on ? `${label}, on until you press Esc` : `${label}, or double-click to keep it on`, ...keys),
+      'aria-description': on ? 'Stays on until you press Escape' : undefined, ondblclick: () => { open = undefined; onKeep(name); } };
+  }
+
   const slide = (event: Event) => onOption({ size: thicknesses[Number((event.currentTarget as HTMLInputElement).value)] }, sliding);
 
   function slid(event: PointerEvent) {
@@ -116,6 +123,10 @@
   <svg width="16" height="16" viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
 {/snippet}
 
+{#snippet lock(name: BoardTool)}
+  {#if kept && tool === name}<span class="lock"><Lock size={9} strokeWidth={3} aria-hidden="true" /></span>{/if}
+{/snippet}
+
 {#snippet check(label: string, hint: string, on: boolean, change: () => void)}
   <button type="button" class="row" role="switch" aria-label={label} aria-checked={on} onclick={change}>
     <span class="mark">{#if on}<Check size={14} />{/if}</span><span class="name">{label}</span>{#if hint}<kbd>{hint}</kbd>{/if}
@@ -128,9 +139,9 @@
   <div class="bar glass">
     <button type="button" class="tool" aria-label="Select" {...tip('Select and move', 'V')} aria-pressed={tool === 'select'} onclick={() => pick('select')}><MousePointer2 size={16} /></button>
     <button type="button" class="tool" aria-label="Pen" {...tip('Pen, or hold Shift for a straight line', 'P')} aria-pressed={tool === 'draw'} onclick={() => pick('draw')}><Pencil size={16} /></button>
-    <button type="button" class="tool" aria-label="Text" {...tip('Text', 'T')} aria-pressed={tool === 'text'} onclick={() => pick('text')}><Type size={16} /></button>
-    <button type="button" class="tool" aria-label="Line or arrow" {...tip('Line or arrow', 'L', 'A')} aria-pressed={tool === 'line'} data-menu="line" aria-expanded={menu === 'line'} onclick={event => choose('line', event)}>{@render glyph('M3 13 13 3M9 21 21 9M13 9h8v8')}</button>
-    <button type="button" class="tool" aria-label="Shape" {...tip('Shape', 'S')} aria-pressed={tool === 'shape'} data-menu="shape" aria-expanded={menu === 'shape'} onclick={event => choose('shape', event)}>{@render glyph(shapePaths[options.shape])}</button>
+    <button type="button" class="tool" aria-label="Text" {...keeps('text', 'Text', 'T')} aria-pressed={tool === 'text'} onclick={() => pick('text')}><Type size={16} />{@render lock('text')}</button>
+    <button type="button" class="tool" aria-label="Line or arrow" {...keeps('line', 'Line or arrow', 'L', 'A')} aria-pressed={tool === 'line'} data-menu="line" aria-expanded={menu === 'line'} onclick={event => choose('line', event)}>{@render glyph('M3 13 13 3M9 21 21 9M13 9h8v8')}{@render lock('line')}</button>
+    <button type="button" class="tool" aria-label="Shape" {...keeps('shape', 'Shape', 'S')} aria-pressed={tool === 'shape'} data-menu="shape" aria-expanded={menu === 'shape'} onclick={event => choose('shape', event)}>{@render glyph(shapePaths[options.shape])}{@render lock('shape')}</button>
     <button type="button" class="tool" aria-label="Erase" {...tip('Erase', 'E')} aria-pressed={tool === 'erase'} onclick={() => pick('erase')}><Eraser size={16} /></button>
     <span class="divider"></span>
     <button type="button" class="tool sample" aria-label="Colour and stroke" {...tip('Colour and stroke', '1–6', '[', ']')} data-menu="style" aria-expanded={menu === 'style'} onclick={event => toggle('style', event)}>
@@ -207,11 +218,12 @@
 <style>
   .board-tools { position: absolute; z-index: 1; bottom: 20px; left: 50%; translate: -50%; width: max-content; max-width: calc(100% - 24px); cursor: default; }
   .bar, .palette { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 4px; border-radius: 12px; }
-  .tool { display: grid; place-items: center; width: 32px; height: 28px; border-radius: 8px; color: var(--muted); }
+  .tool { position: relative; display: grid; place-items: center; width: 32px; height: 28px; border-radius: 8px; color: var(--muted); }
   button[aria-pressed='true'] { background: var(--teal-wash); color: var(--teal); }
   button[aria-pressed='mixed'] { box-shadow: inset 0 0 0 1px var(--ring); color: var(--teal); }
   button:enabled:hover { background: var(--teal-wash); color: var(--ink); }
   button[aria-pressed='true']:enabled:hover { background: color-mix(in srgb, var(--teal) 24%, transparent); color: var(--teal); }
+  .lock { position: absolute; right: 1px; bottom: 1px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: var(--teal); color: var(--paper); }
   .divider { width: 1px; margin: 4px; background: var(--line); }
   .swatch { width: 16px; height: 16px; border-radius: 50%; }
   .sample { width: 38px; }

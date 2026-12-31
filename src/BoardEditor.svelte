@@ -48,6 +48,9 @@
   let toolbar = $state<ReturnType<typeof BoardTools>>();
   let options = $state.raw(loadOptions());
   let tool = $state<BoardTool>('select');
+  /** The tool to stay with after each item it places, rather than going back to selecting. */
+  let keptTool = $state<BoardTool>();
+  const kept = $derived(tool === keptTool);
   let color = $state<BoardColor>('ink');
   let chosen = $state.raw<ReadonlySet<string>>(new Set());
   let erased = $state.raw<ReadonlyMap<string, Erasure>>(new Map());
@@ -207,8 +210,8 @@
       session.type(item);
     }
     before = undefined;
-    // The text tool writes one text at a time.
-    if (tool === 'text' && (editing || placed)) tool = 'select';
+    // The text tool writes one text at a time, unless it is kept on.
+    if (tool === 'text' && !kept && (editing || placed)) tool = 'select';
     editing = undefined;
     placed = false;
     input?.load('');
@@ -337,9 +340,11 @@
     erased = press.eraser.erased;
   }
 
-  function chooseTool(next: BoardTool) {
+  /** Switch tools. Choosing the one in use again leaves it kept on, if it was. */
+  function chooseTool(next: BoardTool, keep = kept && next === tool) {
     finish();
     tool = next;
+    keptTool = keep ? next : undefined;
     hover = cursor = undefined;
     if (next !== 'select') chosen = new Set();
     focus();
@@ -369,8 +374,15 @@
     if (!patch.size) focus();
   }
 
+  /** Whether a key asks for just what is in use already. Pressing it again keeps that on. */
+  function inUse(shortcut: BoardShortcut) {
+    if (shortcut === 'rectangle' || shortcut === 'ellipse') return tool === 'shape' && options.shape === shortcut;
+    if (shortcut === 'line' || shortcut === 'arrow') return tool === 'line' && (options.head || options.tail) === (shortcut === 'arrow');
+    return (shortcut === 'text' || shortcut === 'shape') && tool === shortcut;
+  }
+
   /** Use a tool or another shortcut. Tools start something new; the menus change what is selected. */
-  function useShortcut(shortcut: BoardShortcut) {
+  function useShortcut(shortcut: BoardShortcut, keep?: true) {
     if (typeof shortcut === 'object') { chooseColor(shortcut.color); return; }
     if (shortcut === 'fit') { zoomToFit(); return; }
     if (shortcut === 'template') { insertTemplate(); return; }
@@ -381,7 +393,7 @@
       if (next) chooseOption({ size: next });
       return;
     }
-    chooseTool(shortcut === 'arrow' ? 'line' : shortcut === 'rectangle' || shortcut === 'ellipse' ? 'shape' : shortcut);
+    chooseTool(shortcut === 'arrow' ? 'line' : shortcut === 'rectangle' || shortcut === 'ellipse' ? 'shape' : shortcut, keep);
     if (shortcut === 'line') chooseOption({ head: false, tail: false });
     else if (shortcut === 'arrow') { if (!options.head && !options.tail) chooseOption({ head: true }); }
     else if (shortcut === 'rectangle' || shortcut === 'ellipse') chooseOption({ shape: shortcut });
@@ -800,8 +812,11 @@
     const run = shown ? shownRun.get(shown) : undefined;
     if (run?.link && opens) { finish(); embeds.follow(run.link, true); return; }
     const offset = block && !embed ? blockOffset(block, event) : undefined;
+    const wrote = !erasing && kept && tool === 'text' && edited && !isBlank(edited);
     finish();
     focus();
+    // A click away from finished text only finishes it. The next one places more.
+    if (wrote) return;
     const at = boardPoint(event);
     if (event.isTrusted) pane.setPointerCapture(event.pointerId);
     hover = undefined;
@@ -984,8 +999,8 @@
       const bounds = itemFrame(made);
       if (event.type === 'pointercancel' || (made.type === 'shape' ? Math.min(bounds.width, bounds.height) : Math.max(bounds.width, bounds.height)) < 1) return;
       session.add(made);
-      // Its handles are ready at once, except while sketching.
-      if (tool !== 'draw') { tool = 'select'; chosen = new Set([made.id]); }
+      // Its handles are ready at once, except while sketching or placing several.
+      if (tool !== 'draw' && !kept) { tool = 'select'; chosen = new Set([made.id]); }
     } else if (event.type === 'pointercancel') return;
     else if (tool === 'text' && !text) placeText({ x, y });
   }
@@ -1033,6 +1048,7 @@
     if (event.key === 'Escape' && (editing || placed)) {
       event.preventDefault();
       event.stopPropagation();
+      keptTool = undefined;
       finish();
       return;
     }
@@ -1047,8 +1063,10 @@
     if (shortcut) {
       event.preventDefault();
       event.stopPropagation();
+      // Holding a key down is not pressing it twice.
+      if (event.repeat && shortcut !== 'thinner' && shortcut !== 'thicker') return;
       toolbar?.close();
-      useShortcut(shortcut);
+      useShortcut(shortcut, inUse(shortcut) || undefined);
       return;
     }
     if (event.key === 'Tab') {
@@ -1270,8 +1288,8 @@
   {#if !session.items.length && !live && !placed}
     <p class="board-hint">Double-click to add text, pick a tool to draw, or drop in a file.{#if hasTemplates && onInsertTemplate}<br />Press {mod === '⌘' ? '⌥' : 'Alt'} T to start from a template.{/if}</p>
   {/if}
-  <BoardTools bind:this={toolbar} {tool} {arrow} options={current} {mixed} {selectionMenu} color={edited?.color ?? (selected[0]?.color ?? color)} {mod} canUndo={session.canUndo} canRedo={session.canRedo}
-    wordy={selected.length ? selected.every(item => item.type === 'text') : !!edited} onFocus={focus} onTool={useShortcut} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} onTemplate={onInsertTemplate && (() => insertTemplate(viewCentre()))} />
+  <BoardTools bind:this={toolbar} {tool} {kept} {arrow} options={current} {mixed} {selectionMenu} color={edited?.color ?? (selected[0]?.color ?? color)} {mod} canUndo={session.canUndo} canRedo={session.canRedo}
+    wordy={selected.length ? selected.every(item => item.type === 'text') : !!edited} onFocus={focus} onTool={next => useShortcut(next)} onKeep={next => chooseTool(next, true)} onOption={chooseOption} onColor={chooseColor} onUndo={() => history(false)} onRedo={() => history(true)} onTemplate={onInsertTemplate && (() => insertTemplate(viewCentre()))} />
   <!-- svelte-ignore a11y_no_static_element_interactions (keeps toolbar clicks off the canvas and the text focused) -->
   <div class="board-tools zoom glass" use:tooltips onpointerdown={event => event.stopPropagation()} onmousedown={event => event.preventDefault()}>
     <button type="button" aria-label="Zoom out" {...tip('Zoom out', `${mod} −`)} disabled={session.view.zoom <= minZoom} onclick={() => zoomStep(false)}><Minus size={15} /></button>
