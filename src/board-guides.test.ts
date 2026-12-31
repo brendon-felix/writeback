@@ -21,6 +21,10 @@ describe('alignment guides', () => {
     expect(alignScale({ x: 300, y: 0 }, { x: -1, y: 0 }, { width: 50, height: 50 }, 1.96, targets, 6)).toBeCloseTo(2);
     expect(alignScale({ x: 0, y: 0 }, { x: 1, y: 1 }, { width: 0, height: 10 }, 1, targets, 6)).toBe(1);
   });
+  it('leaves out a middle that both edges already explain', () => {
+    expect(findGuides(box(100, 500, 100, 20), targets).map(guide => guide.at)).toEqual([100, 200]);
+    expect(findGuides(box(120, 500, 60, 20), targets).map(guide => guide.at)).toEqual([150]);
+  });
   it('draws one line through everything that agrees', () => {
     expect(findGuides(box(200, 500, 50, 20), targets)).toEqual([{ axis: 'x', at: 200, from: 100, to: 520, ids: ['a'] }]);
     const more = [...targets, { id: 'c', box: box(100, 700, 30, 10) }];

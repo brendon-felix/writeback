@@ -1230,11 +1230,13 @@
   <svg class="overlay" aria-hidden="true">
     {#if guides.length}
       {@const met = new Set(guides.flatMap(guide => guide.ids))}
+      <g class="guides">
       {#each shown as item (item.id)}{#if met.has(item.id)}<polygon class="aligned" points={edgesOf(item)} />{/if}{/each}
       {#each guides as { axis, at, from, to } (`${axis} ${at}`)}
         {@const start = onScreen(axis === 'x' ? { x: at, y: from, width: 0, height: to - from } : { x: from, y: at, width: to - from, height: 0 })}
         <line class="guide" x1={start.x} y1={start.y} x2={start.x + start.width} y2={start.y + start.height} />
       {/each}
+      </g>
     {/if}
     {#each selected as item (item.id)}
       {#if item !== line && !(turning && item.type !== 'text' && item.type !== 'shape')}
@@ -1326,9 +1328,10 @@
   .handle.active { fill: var(--teal); }
   .attach { fill: var(--teal); stroke: var(--paper); stroke-width: 2; }
   .attaching { fill: none; stroke: var(--teal); stroke-width: 1.5; stroke-linejoin: round; }
-  .aligned, .guide { fill: none; stroke: var(--accent); }
-  .aligned { stroke-width: 1.5; stroke-linejoin: round; }
-  .guide { stroke-width: 1; shape-rendering: crispEdges; }
+  /* Faded as a group, so that guides don't darken where they cross or run along an edge. */
+  .guides { fill: none; stroke: var(--accent); stroke-width: 1; opacity: .65; }
+  .aligned { stroke-linejoin: round; }
+  .guide { stroke-dasharray: 2 3; shape-rendering: crispEdges; }
   .outline.group { stroke-dasharray: 4 3; }
   .outline { fill: none; stroke: var(--ring); stroke-width: 1.5; }
   .marquee { fill: var(--teal-wash); stroke: var(--ring); }

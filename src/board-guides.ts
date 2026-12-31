@@ -56,5 +56,7 @@ export function findGuides(box: Bounds, targets: readonly GuideTarget[], slack =
     const boxes = [box, ...met.map(target => target.box)];
     guides.push({ axis, at, from: Math.min(...boxes.map(box => box[across])), to: Math.max(...boxes.map(box => along(box, across, 1))), ids: met.map(target => target.id) });
   }
-  return guides;
+  // Where both edges meet the same item, its middle does too and needs no line of its own.
+  return guides.filter(({ axis, at, ids }) => Math.abs(along(box, axis, .5) - at) > slack || !lengthOf(box, axis)
+    || !ids.every(id => [0, 1].every(part => guides.some(guide => guide.axis === axis && Math.abs(guide.at - along(box, axis, part)) <= slack && guide.ids.includes(id)))));
 }
